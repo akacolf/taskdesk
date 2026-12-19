@@ -156,7 +156,7 @@ function machine(home = os.homedir()) {
 // "chrome-store": chrome-store opens the extension's Chrome Web Store page in Chrome here (openChromeStore).
 // `device`: this computer holds a key for the person's vaults (devicekey.cjs): it answers what the Mac's logins helper
 // answers (set up, link with the phone, give it vaults, approve a release).
-const capsFor = (platform, cua = false, device = false, channel = false, update = false) => [...(platform === 'windows' ? ['resume'] : ['spawn', 'resume']), 'chrome-extra', 'chrome-store', ...(cua ? ['cua'] : []), ...(device ? DEVICE_CAPS : []), ...(channel ? ['update-channel'] : []), ...(update ? ['update-now'] : [])];
+const capsFor = (platform, cua = false, device = false, channel = false, update = false, awake = false) => [...(platform === 'windows' ? ['resume'] : ['spawn', 'resume']), 'chrome-extra', 'chrome-store', ...(cua ? ['cua'] : []), ...(device ? DEVICE_CAPS : []), ...(channel ? ['update-channel'] : []), ...(update ? ['update-now'] : []), ...(awake ? ['awake'] : [])];
 
 /** Claude Code's config text → signed in (it names an account) and its email; no secret is read. The same rule as
  *  server/claudethere.ts `claudeOfConfig` (the Mac's service), tested with the same cases. */
@@ -242,6 +242,30 @@ function channelAnswer(channel, wanted) {
   return { ok: true, channel: now };
 }
 
+/** This app's keep awake state for the hello and stats (`awake.get`), or nothing when not wired. */
+function awakeFields(awake) {
+  if (!awake) return {};
+  try {
+    const a = awake.get?.();
+    if (a && typeof a.on === 'boolean') return { awake: { on: a.on, ready: a.ready !== false } };
+  } catch {}
+  return {};
+}
+
+/** Settings › Your computer › Keep awake on the server (server/macchannel.ts setAwakeOn): toggles this app's
+ *  powerSaveBlocker preference (`awake.set`, persisted in prefs.json). Not a job: no command runs, no local OK asked. */
+function awakeAnswer(awake, wanted) {
+  if (!awake) return { ok: false, error: 'This app does not switch keep awake from the server.' };
+  if (typeof wanted !== 'boolean') return { ok: false, error: 'on must be true or false' };
+  try {
+    const cur = awake.set(wanted);
+    if (!cur || typeof cur.on !== 'boolean') return { ok: false, error: 'Keep awake could not be saved on this computer.' };
+    return { ok: true, awake: { on: cur.on, ready: cur.ready !== false } };
+  } catch {
+    return { ok: false, error: 'Keep awake could not be saved on this computer.' };
+  }
+}
+
 /** This computer's display name, as its own system shows it (CLAUDE.md "Rules": people only see this name): Linux's
  *  pretty hostname; Windows has none besides its hostname (the server makes that readable, web/device.ts). */
 function labelHere(platform) {
@@ -282,9 +306,9 @@ function updateFields(update) {
 }
 
 /** The hello: who this computer is and what it can do. */
-function helloOf({ platform = platformName(), host = os.hostname(), label = labelHere(platform), version = '', agent, home = os.homedir(), cua = false, device = null, claude, channel = null, chromePort = 0, update = null } = {}) {
+function helloOf({ platform = platformName(), host = os.hostname(), label = labelHere(platform), version = '', agent, home = os.homedir(), cua = false, device = null, claude, channel = null, chromePort = 0, update = null, awake = null } = {}) {
   const ch = channel ? channelNow(channel) : null;
-  return { t: 'hello', platform, host: String(host).replace(/\.local$/, ''), ...(label ? { label } : {}), version, agent, caps: capsFor(platform, cua, !!device, !!channel, !!update), home, ...(ch ? { channel: ch } : {}), ...(device ? { guard: device.guardInfo() } : {}), ...machine(home), ...(claude ? { claude } : {}), ...chromePortOf(chromePort), ...updateFields(update) };
+  return { t: 'hello', platform, host: String(host).replace(/\.local$/, ''), ...(label ? { label } : {}), version, agent, caps: capsFor(platform, cua, !!device, !!channel, !!update, !!awake), home, ...(ch ? { channel: ch } : {}), ...(device ? { guard: device.guardInfo() } : {}), ...machine(home), ...(claude ? { claude } : {}), ...chromePortOf(chromePort), ...updateFields(update), ...awakeFields(awake) };
 }
 
 /** The one process a computer without `spawn` (Windows) starts for the server: Cua Driver's MCP server, by the full
@@ -397,7 +421,7 @@ function killTree(p, signal = 'SIGTERM') {
  * The agent. `confirm({task, command, kind})` asks the person on this computer and resolves true (allowed for the
  * task) or false; `refused` are files file.read/file.write never touch (the app's own data).
  */
-function createAgent({ server, platform = platformName(), host = os.hostname(), version = '', home = os.homedir(), confirm = async () => false, refused = [], log = () => {}, WebSocketImpl = globalThis.WebSocket, onStatus = () => {}, onBusy = () => {}, toolLeaseMs = TOOL_LEASE_MS, headers = () => ({}), cua = () => null, device = null, kitPath = [], channel = null, chromePort = () => 0, agents = createAgentsCheck({ home }), update = null } = {}) {
+function createAgent({ server, platform = platformName(), host = os.hostname(), version = '', home = os.homedir(), confirm = async () => false, refused = [], log = () => {}, WebSocketImpl = globalThis.WebSocket, onStatus = () => {}, onBusy = () => {}, toolLeaseMs = TOOL_LEASE_MS, headers = () => ({}), cua = () => null, device = null, kitPath = [], channel = null, chromePort = () => 0, agents = createAgentsCheck({ home }), update = null, awake = null } = {}) {
   const AGENT = randomUUID();
   const status = { state: 'off', server: server || null, error: null, since: null, runs: 0 };
   const jobs = new Map();
@@ -728,7 +752,7 @@ function createAgent({ server, platform = platformName(), host = os.hostname(), 
 
   const statsOf = () => {
     const ch = channel ? channelNow(channel) : null;
-    return { t: 'stats', caps: capsFor(platform, !!cua(), !!device, !!channel, !!update), ...(ch ? { channel: ch } : {}), ...(device ? { guard: device.guardInfo() } : {}), ...machine(home), claude: claudeHere(home), ...agentsOf(agents), ...chromePortOf(chromePort()), ...updateFields(update) };
+    return { t: 'stats', caps: capsFor(platform, !!cua(), !!device, !!channel, !!update, !!awake), ...(ch ? { channel: ch } : {}), ...(device ? { guard: device.guardInfo() } : {}), ...machine(home), claude: claudeHere(home), ...agentsOf(agents), ...chromePortOf(chromePort()), ...updateFields(update), ...awakeFields(awake) };
   };
 
   /**
@@ -775,7 +799,7 @@ function createAgent({ server, platform = platformName(), host = os.hostname(), 
     sock.addEventListener('open', () => {
       retry = 2_000;
       status.error = null;
-      send({ ...helloOf({ platform, host, version, agent: AGENT, home, cua: !!cua(), device, claude: claudeHere(home), channel, chromePort: chromePort(), update }), ...agentsOf(agents) });
+      send({ ...helloOf({ platform, host, version, agent: AGENT, home, cua: !!cua(), device, claude: claudeHere(home), channel, chromePort: chromePort(), update, awake }), ...agentsOf(agents) });
       // The caps go along: Cua Driver may come (or go) while the app runs.
       stats = setInterval(() => send(statsOf()), 60_000);
       beat = setInterval(() => {
@@ -815,6 +839,11 @@ function createAgent({ server, platform = platformName(), host = os.hostname(), 
       if (status.state === 'connected' && m.t === 'update-channel' && typeof m.id === 'string') {
         const r = channelAnswer(channel, m.channel === 'trunk' ? 'edge' : m.channel);
         if (r.ok) log(`update channel: ${r.channel}`);
+        return send({ t: 'guard-result', id: m.id, ...r });
+      }
+      if (status.state === 'connected' && m.t === 'awake' && typeof m.id === 'string') {
+        const r = awakeAnswer(awake, m.on);
+        if (r.ok) log(`keep awake: ${r.awake.on ? 'on' : 'off'}`);
         return send({ t: 'guard-result', id: m.id, ...r });
       }
       if (status.state === 'connected' && device && onDevice(m, send)) return;
@@ -949,4 +978,4 @@ function confirmText({ task, command, kind, purpose }) {
   };
 }
 
-module.exports = { updateResult, updateFields, baseEnv, claudeOfConfig, claudeHere, commandPreview, PURPOSES, platformName, channelUrl, onPath, shellFor, expandPath, samePath, insideAny, machine, capsFor, helloOf, channelAnswer, toolSpawn, isToolSpawn, checkFileAction, jobText, taskOf, openFolder, openChromeStore, createAgent, shouldRun, confirmText, GRANT_MS, ASK_MS, TOOL_LEASE_MS };
+module.exports = { updateResult, updateFields, awakeFields, awakeAnswer, baseEnv, claudeOfConfig, claudeHere, commandPreview, PURPOSES, platformName, channelUrl, onPath, shellFor, expandPath, samePath, insideAny, machine, capsFor, helloOf, channelAnswer, toolSpawn, isToolSpawn, checkFileAction, jobText, taskOf, openFolder, openChromeStore, createAgent, shouldRun, confirmText, GRANT_MS, ASK_MS, TOOL_LEASE_MS };

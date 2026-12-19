@@ -471,6 +471,23 @@ fun PreviewScreen(preview: TaskItem.PreviewRef, api: Api?, demo: Boolean, beside
 }
 
 /**
+ * A part of a file (a video's or sound's `Range` request) goes to the WebView as the bytes arrive, not after the whole
+ * part has downloaded: the player used to wait for each full download (the first request is often `bytes=0-`, the
+ * whole file), so playback started late and stalled, while the same page plays on the desktop app. Closing the stream
+ * closes the response. Null for anything else (no `Range`, a compressed body, a redirect or an error): it is read
+ * whole as before.
+ */
+private fun streamedPart(resp: okhttp3.Response, headers: Map<String, String>, skip: Set<String>): WebResourceResponse? {
+    if (headers.keys.none { it.equals("Range", ignoreCase = true) }) return null
+    val body = resp.body ?: return null
+    if (resp.code !in 200..299 || resp.header("Content-Encoding") != null) return null
+    val type = resp.header("Content-Type") ?: "application/octet-stream" // i18n-ignore: a MIME type
+    val charset = Regex("charset=\"?([^;\"]+)", RegexOption.IGNORE_CASE).find(type)?.groupValues?.get(1)?.trim()
+    val out = resp.headers.names().filter { it.lowercase() !in skip }.associateWith { resp.headers.values(it).joinToString(", ") }
+    return WebResourceResponse(type.substringBefore(';').trim(), charset, resp.code, resp.message.ifBlank { "OK" }, out, body.byteStream())
+}
+
+/**
  * The answer to one request of the page for a task's file: the server's answer through `api` (status, type, headers
  * like its sandbox CSP), a redirect as a page that goes on (a WebView takes no 3xx here), an error as a 502 page.
  */
@@ -480,7 +497,8 @@ private fun fileResponse(api: Api?, address: String, headers: Map<String, String
     val path = Previews.serverPath(address) ?: return page(404, "Not found", "")
     if (api == null) return page(502, "not connected", "")
     return try {
-        api.localBrowserFile(path, Previews.forwarded(headers, mainFrame)).use { resp ->
+        val got = api.localBrowserFile(path, Previews.forwarded(headers, mainFrame))
+        streamedPart(got, headers, setOf("content-encoding", "content-length", "transfer-encoding", "connection")) ?: got.use { resp ->
             val body = resp.body?.bytes() ?: ByteArray(0)
             if (resp.code in 300..399) {
                 val next = Previews.redirectPage(resp.header("Location").orEmpty(), address)
@@ -521,8 +539,9 @@ private fun shareResponse(api: Api?, address: String, method: String, headers: M
     headers.entries.firstOrNull { it.key.equals("Accept-Language", ignoreCase = true) }?.let { ask["Accept-Language"] = it.value }
     cookies.getCookie(address)?.takeIf { it.isNotBlank() }?.let { ask["Cookie"] = it }
     return try {
-        api.shareFile(path, m, ask).use { resp ->
-            resp.headers("Set-Cookie").forEach { cookies.setCookie(address, it) }
+        val got = api.shareFile(path, m, ask)
+        got.headers("Set-Cookie").forEach { cookies.setCookie(address, it) }
+        streamedPart(got, headers, setOf("content-encoding", "content-length", "transfer-encoding", "connection", "set-cookie")) ?: got.use { resp ->
             val shareErr = resp.header("x-taskdesk-share-error")
             if (mainFrame && (shareErr == "not_found" || shareErr == "not_listening")) {
                 val reason = if (shareErr == "not_found") tr("This preview link is no longer active") else tr("This page's server is not running")

@@ -1,10 +1,10 @@
 ---
 paths:
-  - "ios/Taskdesk/Parts.swift"
+  - "ios/Dreamshift/Parts.swift"
   - "android/app/src/main/java/dev/taskdesk/mobile/ui/Parts.kt"
   - "design/tokens.json"
   - "scripts/tokens.mjs"
-  - "ios/Taskdesk/Theme.swift"
+  - "ios/Dreamshift/Theme.swift"
   - "android/app/src/main/java/dev/taskdesk/mobile/ui/Theme.kt"
   - "web/ui.tsx"
   - "web/components/ui/**"
@@ -14,7 +14,7 @@ paths:
   - "web/typing.ts"
   - "web/ui/**"
   - "web/ui/classes.ts"
-  - "ios/Taskdesk/OrchestratorRow.swift"
+  - "ios/Dreamshift/OrchestratorRow.swift"
   - "android/app/src/main/java/dev/taskdesk/mobile/ui/OrchestratorRow.kt"
   - "web/DesignGallery.tsx"
   - "scripts/design-lint.mjs"

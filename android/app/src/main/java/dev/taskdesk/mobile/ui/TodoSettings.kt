@@ -84,7 +84,7 @@ import kotlinx.coroutines.withContext
 // To-dos tab looks (its style, how long done ones stay), the groups, and the row into Import to-dos. Import to-dos lists
 // Linear, GitHub Issues and a CSV file, each opening its own page with what to pick, a preview and its last runs. A run
 // brings the open issues into shared groups; run again, it adds the new ones and follows what was closed or moved there
-// (server/issueimport.ts). ios/Taskdesk/TodoSettings.swift is the iPhone's.
+// (server/issueimport.ts). ios/Dreamshift/TodoSettings.swift is the iPhone's.
 
 /** The colours a group can take (web/todos.ts GROUP_COLORS). */
 private val GROUP_COLORS = listOf("#2563eb", "#16a34a", "#d97706", "#9333ea", "#dc2626", "#0891b2", "#db2777", "#65a30d")

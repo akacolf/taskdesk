@@ -430,7 +430,8 @@ export function assistantStats(
   const since = weekStart(now, tz);
   const week = chat.filter((e) => e.at >= since);
   const jobs = t.workflow?.jobs ?? [];
-  const routines = jobs.map((j) => ({ cron: j.cron, what: j.title || (j.prompt.split('\n')[0] ?? '').replace(/\s+/g, ' ').trim().slice(0, 90), nextRunAt: j.paused ? null : (j.nextRunAt ?? null), paused: !!j.paused }));
+  // The prompt line with clip: a limit inside an emoji drops one character, never half a surrogate pair.
+  const routines = jobs.map((j) => ({ cron: j.cron, what: j.title || clip((j.prompt.split('\n')[0] ?? '').replace(/\s+/g, ' ').trim(), 90), nextRunAt: j.paused ? null : (j.nextRunAt ?? null), paused: !!j.paused }));
   const next = routines.map((r) => r.nextRunAt).filter((n): n is number => !!n);
   const fromYou = week.filter((e) => e.from === 'person').length;
   const fromAssistant = week.length - fromYou;

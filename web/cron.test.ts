@@ -7,6 +7,9 @@ setLang("en");
 // The date follows the system's locale, as in the app (en-GB: "1 Jan", en-US: "Jan 1"), like ago.test.ts.
 const monthDay = (m: number, d: number) =>
   new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", timeZone: "UTC" }).format(new Date(Date.UTC(2024, m - 1, d)));
+// The weekday too: the app's English falls back to the system's locale (uiLocale), so the test must not hardcode "Monday".
+const weekDay = (d: number, style: "long" | "short" = "long") =>
+  new Intl.DateTimeFormat(undefined, { weekday: style, timeZone: "UTC" }).format(new Date(Date.UTC(2024, 0, 7 + d)));
 
 const CASES: [string, string, string?][] = [
   ["*/5 * * * *", "Every 5 min"],
@@ -22,8 +25,8 @@ const CASES: [string, string, string?][] = [
   ["0 8,12,16 * * *", "Every day at 8:00, 12:00 and 16:00"],
   ["0 9 * * 1-5", "Every weekday at 9:00"],
   ["0 9 * * 6,0", "Every weekend day at 9:00"],
-  ["0 9 * * 1", "Every Monday at 9:00"],
-  ["0 9 * * 1,3,5", "Mon, Wed and Fri at 9:00"],
+  ["0 9 * * 1", `Every ${weekDay(1)} at 9:00`],
+  ["0 9 * * 1,3,5", `${weekDay(1, "short")}, ${weekDay(3, "short")} and ${weekDay(5, "short")} at 9:00`],
   ["0 9 1 * *", "Monthly on the 1st at 9:00"],
   ["0 9 15 * *", "Monthly on the 15th at 9:00"],
   ["0 9 22 * *", "Monthly on the 22nd at 9:00"],

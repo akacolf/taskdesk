@@ -225,7 +225,7 @@ export function wipeDir(dir: string) {
 
 export type SetupState = 'starting' | 'url' | 'code-sent' | 'done' | 'failed' | 'cancelled';
 /** What the app sees of a flow: never the output, never the token. */
-export type SetupView = { id: string; state: SetupState; url: string | null; message: string; startedBy: string; accountId: string | null; startedAt: number };
+export type SetupView = { id: string; state: SetupState; url: string | null; message: string; startedBy: string; accountId: string | null; startedAt: number; loopback?: boolean };
 
 type Flow = SetupView & { kill: () => void; write: (s: string) => void; timer: NodeJS.Timeout; tmp: string; code: string; afterCode: string; codeTimer: NodeJS.Timeout | null };
 const flows = new Map<string, Flow>();

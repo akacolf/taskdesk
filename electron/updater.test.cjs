@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { compileFunction } = require('node:vm');
-const { uninstallCleanup, windowsHomeFiles, wantsUpdateNow, squirrelEvent, repairMissingShortcuts, legacyShortcuts, removeLegacyShortcuts, pickRelease, newer, downloadedBytes, updateExe, loginItem, startupItem, windowsIdentity, SQUIRREL_ID } = require('./updater.cjs');
+const { uninstallCleanup, windowsHomeFiles, wantsUpdateNow, squirrelEvent, repairMissingShortcuts, refreshInstalledIcon, legacyShortcuts, removeLegacyShortcuts, pickRelease, newer, downloadedBytes, updateExe, loginItem, startupItem, windowsIdentity, SQUIRREL_ID } = require('./updater.cjs');
 
 test('Windows installer hooks exit before loading normal desktop modules', () => {
   const main = compileFunction(fs.readFileSync(path.join(__dirname, 'main.cjs'), 'utf8'), ['require', 'process']);
@@ -951,4 +951,34 @@ test('windowsHomeFiles: the Dreamshift folder once moved, and the old name as th
   assert.match(lines[junction], /\[IO\.Directory\]::Delete/);
   assert.doesNotMatch(lines[junction], /-Recurse/);
   fs.rmSync(home, { recursive: true });
+});
+
+test('refreshInstalledIcon: an install from before the rename gets Dreamshift.ico as its Installed apps icon (#5202)', () => {
+  const os = require('node:os');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'td-icon-'));
+  try {
+    const install = path.join(root, 'taskdesk');
+    const exe = path.join(install, 'app-0.6.328', 'Taskdesk.exe');
+    fs.mkdirSync(path.dirname(exe), { recursive: true });
+    fs.writeFileSync(path.join(install, 'Update.exe'), '');
+    const icon = path.join(root, 'Dreamshift.ico');
+    fs.writeFileSync(icon, 'dreamshift');
+    const target = path.join(install, 'app.ico');
+    fs.writeFileSync(target, 'taskdesk ring');
+    assert.equal(refreshInstalledIcon(icon, { execPath: exe }), true);
+    assert.equal(fs.readFileSync(target, 'utf8'), 'dreamshift');
+    // Already the same: nothing is written again.
+    assert.equal(refreshInstalledIcon(icon, { execPath: exe }), false);
+    // No temp file is left behind.
+    assert.deepEqual(fs.readdirSync(install).sort(), ['Update.exe', 'app-0.6.328', 'app.ico']);
+    // The zip (no Update.exe next to it) has no Installed apps entry: nothing is written.
+    const zipExe = path.join(root, 'zip', 'app-0.6.328', 'Taskdesk.exe');
+    fs.mkdirSync(path.dirname(zipExe), { recursive: true });
+    assert.equal(refreshInstalledIcon(icon, { execPath: zipExe }), false);
+    assert.equal(fs.existsSync(path.join(root, 'zip', 'app.ico')), false);
+    // A missing icon file never throws.
+    assert.equal(refreshInstalledIcon(path.join(root, 'nope.ico'), { execPath: exe }), false);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 });

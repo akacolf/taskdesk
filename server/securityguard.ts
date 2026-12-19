@@ -14,7 +14,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { SECURITY_DIR, SECURITY_STATUS, requestSecurity, serverSecurity } from './serversecurity.ts';
+import { SECURITY_DIR, SECURITY_STATUS, requestSecurity, securityDone, serverSecurity } from './serversecurity.ts';
 import { addEvent, createTask, getEvents, getTask, updateTask, type Task } from './store.ts';
 import type { Bot } from './bots.ts';
 import { getPerson } from './people.ts';
@@ -131,7 +131,7 @@ export async function applyGuardSettings(patch: Partial<GuardSettings>, person: 
 
 /** The three choices: the setup's card (an agent asks, the person clicks; routes/tasks.ts applies it). */
 export const MODE_CHOICES: { mode: Mode; label: string; reply: string }[] = [
-  { mode: 'full', label: 'Taskdesk takes care of it (recommended)', reply: 'guard-full' },
+  { mode: 'full', label: 'Dreamshift takes care of it (recommended)', reply: 'guard-full' },
   { mode: 'basic', label: 'Base layer only', reply: 'guard-basic' },
   { mode: 'off', label: "I'll take care of it myself", reply: 'guard-off' },
 ];
@@ -142,9 +142,9 @@ export function proposeGuardMode(taskId: string): string {
   if (open) return 'Not asked again: the Server Security card is still open in this chat. Wait for the person.';
   addEvent(taskId, {
     kind: 'ask',
-    question: 'How should Taskdesk keep this server safe?',
+    question: 'How should Dreamshift keep this server safe?',
     context: [
-      `**Taskdesk takes care of it** (recommended): a firewall and SSH rules, Ubuntu's security updates at once, every other update after a ${DEFAULTS.delayDays}-day safety delay, reboots only in a quiet window at night, an hourly scan, and a Server Security bot that fixes what matters through a fixed list of allowed actions. It never gets root and runs only when the scan finds something new.`,
+      `**Dreamshift takes care of it** (recommended): a firewall and SSH rules, Ubuntu's security updates at once, every other update after a ${DEFAULTS.delayDays}-day safety delay, reboots only in a quiet window at night, an hourly scan, and a Server Security bot that fixes what matters through a fixed list of allowed actions. It never gets root and runs only when the scan finds something new.`,
       '**Base layer only**: the same without the bot.',
       "**I'll take care of it myself**: nothing changes.",
       '',
@@ -155,7 +155,68 @@ export function proposeGuardMode(taskId: string): string {
     commands: [],
     proposal: { kind: 'security-mode' },
   });
-  return 'Only the person chooses this: Taskdesk put its card with the three choices up in this chat (do not make one of your own). Taskdesk tells you the answer.';
+  return 'Only the person chooses this: Dreamshift put its card with the three choices up in this chat (do not make one of your own). Dreamshift tells you the answer.';
+}
+
+// ---- Servers from before Server Security -------------------------------------------------------------------------
+
+const offeredFile = (dir: string) => path.join(dir, 'offered.json');
+/** The chat the card goes into when the admin's setup chat is gone (not the bot's, which mode full makes). */
+export const OFFER_TITLE = 'Keep this server safe';
+/** The chat's first line, above the card: why Dreamshift asks now, without anyone having asked it. */
+export const OFFER_INTRO =
+  "This server was set up before Server Security existed, so nobody has chosen yet how Dreamshift keeps it safe: it is off for now. Dreamshift asks this once. Each choice is explained on the card below; any answer, Not now too, ends the question. You can change it any time in Settings › Maintenance › Server security.";
+
+/**
+ * Whether a server updated from before Server Security (0.5.x) should get the three choices now (#5178). Its setup
+ * item `security` is already done (the old hardening), so the setup never asks, and the mode stays off without
+ * anyone choosing it. Asked once: only while nobody chose a mode, the setup's step is done (hardened, or marked done)
+ * and no admin declined it, and never again once offered. Pure.
+ */
+export function wantsUpdateOffer(o: { installed: boolean; settings: GuardSettings; offered: boolean; setupDone: boolean; declined: boolean }): boolean {
+  return o.installed && !o.offered && o.settings.mode === 'off' && !o.settings.chosenAt && o.setupDone && !o.declined;
+}
+
+/**
+ * Put Server Security's card (proposeGuardMode) up once for a server updated from before it (wantsUpdateOffer): in the
+ * first admin's setup chat while it is still there, else in a chat of its own. Any answer, "Not now" too, ends it.
+ * Returns the chat's id, or null when there is nothing to ask.
+ */
+export async function offerToUpdatedServer(dir = SECURITY_DIR, now = Date.now()): Promise<string | null> {
+  if (fs.existsSync(offeredFile(dir))) return null;
+  const { listPeople } = await import('./people.ts');
+  const { loadStored } = await import('./setupitems.ts');
+  const admin = listPeople().find((p) => p.admin);
+  if (!admin) return null;
+  const admins = listPeople().filter((p) => p.admin).map((p) => loadStored(p.id));
+  const setupDone = securityDone(serverSecurity()) || admins.some((s) => !!s.done.security);
+  const declined = admins.some((s) => !!s.declined?.security);
+  if (!wantsUpdateOffer({ installed: guardInstalled(), settings: readGuardSettings(dir, now), offered: false, setupDone, declined })) return null;
+  const own = loadStored(admin.id).task;
+  const setup = own ? getTask(own) : undefined;
+  let taskId = setup && setup.status !== 'archived' && setup.owner === admin.id ? setup.id : null;
+  // Its agent is at work in it: the card waits for the next tick rather than cutting into the turn.
+  if (setup && taskId && (setup.busy || setup.status === 'working')) return null;
+  // Noted before the card goes up: a crash in between leaves it unasked rather than asked twice.
+  writeAtomic(offeredFile(dir), `${JSON.stringify({ at: now, person: admin.id })}\n`, 0o640);
+  if (!taskId) {
+    const { draftModel, homeFor } = await import('./inboxmanager.ts');
+    const model = await draftModel(admin.id);
+    const task = createTask({
+      prompt: `${BOT_NAME}: this server was set up before Server Security existed. Dreamshift asks the admin once how it should keep the server safe (the card in this chat); answer their choice briefly.`,
+      cwd: homeFor(admin.id),
+      provider: model.provider,
+      model: model.model,
+      title: OFFER_TITLE,
+      owner: admin.id,
+    });
+    taskId = task.id;
+  }
+  // Says why the card is there before it: it comes without anyone asking, often in a chat of its own.
+  addEvent(taskId, { kind: 'assistant', text: OFFER_INTRO });
+  proposeGuardMode(taskId);
+  updateTask(taskId, { status: 'input', pending: null });
+  return taskId;
 }
 
 // ---- What root wrote -----------------------------------------------------------------------------------------------
@@ -376,7 +437,7 @@ export function proposeGuardAction(taskId: string, r: ActionRequest): string {
     commands: [],
     proposal: { kind: 'security-action', action: r.action, args: r.args, reason: r.reason },
   });
-  return 'Only the person allows this step: Taskdesk put a card up for it in this chat. Do not ask again; Taskdesk tells you the answer.';
+  return 'Only the person allows this step: Dreamshift put a card up for it in this chat. Do not ask again; Dreamshift tells you the answer.';
 }
 
 // ---- The overview ----------------------------------------------------------------------------------------------------
@@ -427,19 +488,19 @@ export const BOT_JOB = 'Keeps this server safe: looks at what the hourly securit
 export function botMd(): string {
   return `# Server Security
 
-You are this server's built-in security bot (docs/server-security.md in the Taskdesk repository). You own one outcome:
+You are this server's built-in security bot (docs/server-security.md in the Dreamshift repository). You own one outcome:
 nothing the internet reaches on this server stays vulnerable longer than it has to, and nothing you do breaks the server.
 
 ## How you work
 
-- You have no root and never use sudo. Everything you change goes through the Taskdesk API, which hands it to root;
+- You have no root and never use sudo. Everything you change goes through the Dreamshift API, which hands it to root;
   root checks it against its own scan before anything runs:
   - \`GET /api/server-security\` (field \`guard\`): settings, the last scan (findings at level act and watch), updates
     that wait, recent actions. \`GET /api/server-security/findings\`: every finding.
   - \`POST /api/server-security/action\` {"action", "args", "reason"}: actions are upgrade {pkg}, rescan, restart-service
     {unit}, ignore {id} (30 days), unignore {id}, reboot, close-port {port, proto}, stop-container {owner, name}.
     \`GET /api/server-security/action/<id>\` gives root's answer (done or refused, and why).
-  - What only the person may do (open a port again, start a container): ask with the same POST; Taskdesk puts a card up.
+  - What only the person may do (open a port again, start a container): ask with the same POST; Dreamshift puts a card up.
 - You are woken only when the scan found something new that matters. Each wake-up: read the findings it names, decide,
   act or ignore with a clear reason, and end with one or two lines. No card when nothing needs the person.
 

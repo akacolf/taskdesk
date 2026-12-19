@@ -355,6 +355,8 @@ test('the deep link taskdesk://netshare/<id>; the preview session sends the secr
   const secret = 's'.repeat(64);
   const h = { Accept: '*/*' };
   assert.equal(m.withShareSecret(h, `http://${id}.share.localhost:23456/app`, base, secret)[m.HEADER], secret);
+  assert.equal(m.withShareSecret(h, `http://${id}.share.localhost:23456/app`, 'http://dreamshift.localhost:23456', secret)[m.HEADER], secret);
+  assert.equal(m.withShareSecret(h, `http://${id}.share.localhost:23456/app`, 'http://taskdesk.localhost:23456', secret)[m.HEADER], secret);
   assert.equal(m.withShareSecret(h, `ws://${id}.share.localhost:23456/hmr`, base, secret)[m.HEADER], secret);
   assert.equal(m.withShareSecret(h, `${base}/api/tasks`, base, secret)[m.HEADER], undefined, 'never Dreamshift itself');
   assert.equal(m.withShareSecret(h, `http://${id}.share.localhost:9999/`, base, secret)[m.HEADER], undefined, 'another port');

@@ -88,7 +88,7 @@ test('find: the installed .exe on Windows, a cua-driver on the PATH or in ~/.loc
   assert.equal(c.find({ platform: 'windows', env, exists: (p) => p === exe, read: none }), exe);
   assert.equal(c.find({ platform: 'windows', env, exists: () => false, read: none }), null);
   const own = 'C:\\L\\Taskdesk\\cua-driver\\0.73.0\\x\\cua-driver.exe';
-  assert.equal(c.find({ platform: 'windows', env, exists: () => true, read: () => `${own}\r\n`, paths: path.win32 }), own, 'Taskdesk\'s own first');
+  assert.equal(c.find({ platform: 'windows', env, exists: () => true, read: () => `${own}\r\n`, paths: path.win32 }), own, 'Dreamshift\'s own first');
   assert.equal(c.find({ platform: 'windows', env, exists: () => true, read: () => 'C:\\Evil\\cua-driver.exe', paths: path.win32 }), exe, 'current never points outside its folder');
   assert.equal(c.find({ platform: 'windows', env, exists: () => true, read: () => 'C:\\L\\Taskdesk\\cua-driver\\0.73.0\\calc.exe', paths: path.win32 }), exe);
   assert.equal(c.find({ platform: 'windows', env: { ...env, TASKDESK_CUA: '0' }, exists: () => true }), null);
@@ -237,7 +237,7 @@ test('Mac: after the yes to computer use, Cua AI\'s app goes to /Applications wi
   assert.ok(w.ran.some((r) => r[0] === '/usr/bin/codesign' && r.at(-1) === w.app), 'and again in place');
   assert.ok(!w.ran.some((r) => r[0] === '/usr/bin/pgrep'), 'a first install stops no daemon');
   assert.deepEqual(fs.readdirSync(w.appsDir), ['CuaDriver.app'], 'no backup left');
-  assert.deepEqual(fs.readdirSync(w.dir).filter((f) => f.startsWith('taskdesk-cua-')), [], 'the tarball is gone');
+  assert.deepEqual(fs.readdirSync(w.dir).filter((f) => f.startsWith('dreamshift-cua-')), [], 'the tarball is gone');
   assert.equal((await w.keeper.check()).did, 'nothing', 'the same day: nothing more');
 });
 
@@ -487,9 +487,9 @@ test('a PC without the driver gets it, checked and pinned; the agent hears of it
   assert.deepEqual(r, { did: 'installed', version: '0.73.0' });
   assert.ok(w.keeper.path()?.endsWith('cua-driver.exe'));
   assert.equal(w.changed, 1);
-  assert.ok(w.keeper.path().startsWith(path.join(c.ownRoot(w.env), '0.73.0')), 'in Taskdesk\'s own folder');
+  assert.ok(w.keeper.path().startsWith(path.join(c.ownRoot(w.env), '0.73.0')), 'in Dreamshift\'s own folder');
   assert.ok(w.ran.some((x) => x.args.includes('-Command')), 'unpacked and checked');
-  assert.deepEqual(fs.readdirSync(w.dir).filter((f) => f.startsWith('taskdesk-cua-')), [], 'the downloaded zip is gone');
+  assert.deepEqual(fs.readdirSync(w.dir).filter((f) => f.startsWith('dreamshift-cua-')), [], 'the downloaded zip is gone');
   assert.deepEqual(fs.readdirSync(c.ownRoot(w.env)).sort(), ['0.73.0', 'current'], 'no stage folder left');
   // The same day: nothing more.
   w.fetched.length = 0;

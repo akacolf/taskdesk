@@ -408,9 +408,9 @@ test('pptx: slides in order, placeholders placed by the layout, text sizes, pict
 });
 
 test('docx: a viewer page that lays the document out in the page, from the libraries under the token', () => {
-  const html = docxPage('r<x>.docx', '/preview/T/_taskdesk/', '');
-  assert.ok(html.includes('src="/preview/T/_taskdesk/docx/dist/docx-preview.min.js"'));
-  assert.ok(html.includes('src="/preview/T/_taskdesk/jszip/dist/jszip.min.js"'));
+  const html = docxPage('r<x>.docx', '/preview/T/_dreamshift/', '');
+  assert.ok(html.includes('src="/preview/T/_dreamshift/docx/dist/docx-preview.min.js"'));
+  assert.ok(html.includes('src="/preview/T/_dreamshift/jszip/dist/jszip.min.js"'));
   assert.ok(html.includes('r&lt;x&gt;.docx') && !html.includes('r<x>.docx'));
   assert.ok(html.includes('id="zoom"') && html.includes('wireZoom('));
 });

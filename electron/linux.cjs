@@ -140,6 +140,10 @@ function integrate({ kind, icon, env = process.env, home = os.homedir(), log = (
       if (!same) {
         fs.mkdirSync(path.dirname(iconFile), { recursive: true });
         fs.writeFileSync(iconFile, png);
+        log('icon', iconFile);
+        // A new picture under the same name (the Taskdesk ring before, #5174): the dock and the app grid read the
+        // theme's cache, so they show it only once that is made again. No gtk-update-icon-cache: harmless.
+        run('gtk-update-icon-cache', ['-q', '-t', '-f', path.join(dirs.data, 'icons', 'hicolor')], () => {});
       }
     }
     if (writeIfChanged(path.join(apps, DESKTOP_ID), desktopEntry({ exec, icon: 'taskdesk' }))) {

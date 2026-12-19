@@ -246,3 +246,11 @@ test('propose and history accept chronological historical readings, validate tim
   const pending = ok(changeGoal(undefined, [], { ...proposal, value: null, note: 'No runs yet' }, false, 'UTC', now)).goal!;
   assert.ok('error' in changeGoal(pending, [], { action: 'history', id: pending.id, readings: [{ at: d1, value: 10 }] }, false, 'UTC', now));
 });
+
+test('the tracking job title cut at 48 keeps a whole emoji', () => {
+  const now = Date.now();
+  const g = ok(changeGoal(undefined, [], { ...proposal, metric: `${'m'.repeat(47)}📅` }, false, 'UTC', now)).goal!;
+  const job = trackingJob(g, [], true, 'UTC', now);
+  assert.ok(!('error' in job));
+  assert.equal(job.title, 'm'.repeat(47));
+});

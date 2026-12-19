@@ -15,7 +15,7 @@ export type AuthProviderKind = 'claude' | 'codex' | 'antigravity' | 'acp';
 export type AuthEventKind =
   /** An access token was renewed with the refresh token. */
   | 'renewed'
-  /** A renewal failed (network, 5xx, or the provider refused it; `detail.grant` when the login ended for good). */
+  /** A renewal failed (network, 5xx, or the provider refused it; `detail.terminal` when the login ended for good). */
   | 'renew_failed'
   /** The provider refused the login a turn used (Claude: the account is marked rejected). */
   | 'rejected'

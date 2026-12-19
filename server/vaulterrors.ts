@@ -1,5 +1,5 @@
 // What a failed read of 1Password means, in words the person and the agent can act on. The same errors come from the
-// Mac (server/vaultsdk.ts, Node) and the iPhone (ios/Taskdesk/OnePassword.swift, the same SDK in a WKWebView), so one
+// Mac (server/vaultsdk.ts, Node) and the iPhone (ios/Dreamshift/OnePassword.swift, the same SDK in a WKWebView), so one
 // mapping serves both: the phone reports its raw error (POST /api/vault/logins/<id>/fail) and shows the text this
 // returns. Pure, tested in vaulterrors.test.ts.
 

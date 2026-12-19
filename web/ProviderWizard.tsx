@@ -635,7 +635,7 @@ function SignInStep({
               </div>
             ) : login ? (
               <>
-                <TourSignIn provider={login.provider} spec={login.spec} tab={login.tab} terminal={showTerm} cancel={cancelLogin} onConnected={onConnected} onHideTerminal={() => setShowTerm(false)} onRetry={() => void start()} />
+                <TourSignIn provider={login.provider} providerId={id ?? undefined} spec={login.spec} tab={login.tab} terminal={showTerm} cancel={cancelLogin} onConnected={onConnected} onHideTerminal={() => setShowTerm(false)} onRetry={() => void start()} />
                 <Button size="sm" variant="ghost" kbd="T" onClick={() => setShowTerm((s) => !s)}>{showTerm ? tr('Hide the terminal') : tr('Show the terminal')}</Button>
               </>
             ) : term ? (

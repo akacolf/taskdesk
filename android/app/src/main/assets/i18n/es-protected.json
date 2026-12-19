@@ -935,5 +935,13 @@
   "Stay": "Quedarse",
   "{site} says": "{site} dice",
   "This page says": "Esta página dice",
-  "OK": "OK"
+  "OK": "OK",
+  "Approving…": "Aprobando…",
+  "Denying…": "Rechazando…",
+  "Telling the agent.": "Avisando al agente.",
+  "Confirmed. Dreamshift completes it now.": "Confirmado. Dreamshift lo completa ahora.",
+  "Approved": "Aprobado",
+  "Denied": "Rechazado",
+  "The agent is told.": "El agente está avisado.",
+  "Keep the computer awake while chats work": "Mantener el ordenador activo mientras trabajan los chats"
 }

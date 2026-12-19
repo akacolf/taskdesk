@@ -10,6 +10,7 @@ import path from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { StringDecoder } from 'node:string_decoder';
 import { EventEmitter } from 'node:events';
+import { clip } from '../web/imagerefs.ts';
 
 export type Raw = { id?: number; method?: string; params?: any; result?: any; error?: { code: number; message: string }; sessionId?: string };
 export type ClientKind = 'agent' | 'view' | 'internal';
@@ -699,8 +700,9 @@ export class CdpMux extends EventEmitter {
         // The live view's agent pointer: where the agent clicks and what it types on this tab.
         const p = m.params ?? {};
         if (m.method === 'Input.dispatchMouseEvent' && typeof p.x === 'number' && typeof p.y === 'number') this.emit('agentInput', { target: t, kind: p.type === 'mousePressed' ? 'press' : 'move', x: p.x, y: p.y });
-        else if (m.method === 'Input.insertText' && typeof p.text === 'string') this.emit('agentInput', { target: t, kind: 'text', text: p.text.slice(0, 40) });
-        else if (m.method === 'Input.dispatchKeyEvent' && p.type === 'keyDown' && typeof p.text === 'string' && p.text) this.emit('agentInput', { target: t, kind: 'text', text: p.text.slice(0, 40) });
+        // clip, not slice: the live view's line never holds half an emoji.
+        else if (m.method === 'Input.insertText' && typeof p.text === 'string') this.emit('agentInput', { target: t, kind: 'text', text: clip(p.text, 40) });
+        else if (m.method === 'Input.dispatchKeyEvent' && p.type === 'keyDown' && typeof p.text === 'string' && p.text) this.emit('agentInput', { target: t, kind: 'text', text: clip(p.text, 40) });
       }
       this.emit('activity');
     }

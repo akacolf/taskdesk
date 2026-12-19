@@ -1,6 +1,6 @@
 # Versions, releases and the public repository
 
-Dreamshift is developed here, in the public repository (`taskdeskdev/taskdesk`): every change of the maintainers and of contributors is a pull request on this repository, and every commit is public the moment it is pushed. Until December 2026 the maintainers worked in a private repository and exported to this one; that repository is archived and read only (`taskdeskdev/taskdesk-archive`). This repository was called `taskdesk-oss` until then; GitHub sends the old name here. A release (a version tag) needs the owner's OK.
+Dreamshift is developed here, in the public repository (`dreamshiftdev/dreamshift`): every change of the maintainers and of contributors is a pull request on this repository, and every commit is public the moment it is pushed. Until December 2026 the maintainers worked in a private repository and exported to this one; that repository is archived and read only (`taskdeskdev/taskdesk-archive`). This repository was called `taskdesk-oss` until then; GitHub sends the old name here. A release (a version tag) needs the owner's OK.
 
 ## Versions
 
@@ -333,7 +333,7 @@ Releases are verified in five layers so promoting a beta does not depend on one 
 1. **Fast (every PR):** `pnpm test`, `pnpm typecheck`, and the Web UI chat end-to-end suite (`scripts/chat-e2e.mjs` in `ci.yml`, running `scripts/chat-canary.scenarios.json` against engine fakes through a real Dreamshift instance and headless Chrome, saving card screenshots as the `chat-e2e-shots` artifact). Flaky tests are fixed or quarantined within a day; a red `master` blocks the merge queue.
 2. **Server smoke on every beta (automated):** fresh install of the service on a clean Ubuntu environment (install script, setup chat, first start, API health, version name matches across platforms), and an upgrade from the last stable release keeping chats, cards, to-dos, Bots, and passwords.
 3. **Desktop smoke on three OS (automated, `.github/workflows/desktop-smoke.yml`, `scripts/desktop-smoke.mjs`):** runs on macOS, Windows, and Linux runners after a promotion (`Promote` / `Desktop channel`) or by hand. Starts a real local Dreamshift server, launches the packaged app against it (`TASKDESK_SMOKE=1 TASKDESK_SMOKE_SERVICE=1`), checks that it reaches the server (service page, not the start page) and reports the expected version, and tests auto-update from the previous published build on all three platforms.
-4. **Phone UI & connection tests (automated):** iOS UI tests (`ios/TaskdeskUITests`: `PhoneConnectionUITests` for pairing/reopen/notification tap and `ChatScenarioUITests` rendering `scripts/chat-canary.scenarios.json` against a real test server) and Android UI tests (`ChatScenarioUiTest` rendering the same catalog through Jetpack Compose + Robolectric in `testDebugUnitTest`).
+4. **Phone UI & connection tests (automated):** iOS UI tests (`ios/DreamshiftUITests`: `PhoneConnectionUITests` for pairing/reopen/notification tap and `ChatScenarioUITests` rendering `scripts/chat-canary.scenarios.json` against a real test server) and Android UI tests (`ChatScenarioUiTest` rendering the same catalog through Jetpack Compose + Robolectric in `testDebugUnitTest`).
 5. **Manual release checklist (short, below):** only what cannot be automated — fresh Mac first start with macOS permissions, TestFlight and Google Play installs, store review notes, and screen recording.
 
 **Chat canary (every night, real models; hard 24 h release gate):** `scripts/chat-canary.mjs` runs the chat scenarios (text, images and files in, every kind of card and click on a card, media on a card, a model switch in the middle of a chat) against the real models through a test instance of `master`, one chat per engine ([chat-canary.md](chat-canary.md)), and records each engine's native raw stream to flag unknown provider event types against `server/engines/fixtures`. It catches what the fakes of layer 1 cannot: a provider that changed its CLI, events, tool schemas or limits. A provider without capacity left is skipped, never red. `scripts/chat-canary-nightly.sh` publishes the verdict as a `chat-canary` GitHub commit status (`CANARY_PUBLISH_STATUS=1`) alongside `~/.taskdesk/chat-canary/latest/result.json`. Both `scripts/release-status.mjs` and `promote.yml` (`scripts/promote.mjs plan`) enforce a green canary within the last 24 h with no open `chat-canary` issue for beta and stable promotions (`-f skip_canary=true` overrides it only with explicit maintainer approval).
@@ -375,7 +375,7 @@ Releases are verified in five layers so promoting a beta does not depend on one 
 Use a disposable Ubuntu 24.04 VM with systemd for the upgrade check in the release checklist. Install the previous stable service in single-user mode, with automatic updates off so the baseline stays pinned during the test. Use no real Dreamshift data or provider credentials.
 
 ```sh
-sudo git clone https://github.com/taskdeskdev/taskdesk.git /opt/taskdesk-deploy
+sudo git clone https://github.com/dreamshiftdev/dreamshift.git /opt/taskdesk-deploy
 sudo git -C /opt/taskdesk-deploy checkout --detach v0.3.2
 sudo env TASKDESK_AUTO_UPDATE=0 SKIP_DOCKER=1 SKIP_MESH_ENGINE=1 SKIP_TAILSCALE=1 WITH_DICTATION=0 \
   /opt/taskdesk-deploy/scripts/install-server.sh
@@ -417,13 +417,19 @@ A run by hand (Actions › Desktop release › Run workflow, `force`) builds eve
   (`desktop-files.mjs fetch`: the artifact, checked against `SHA256SUMS`) and puts them onto the service release
   itself, `vX.Y.Z-beta.N` or `vX.Y.Z`, with the line `<!-- desktop: desktop-v<version> -->` in its notes. The release
   people see is the one with the files: one version everywhere.
+  Its release calls (the bridge, the pointers, `desktop-beta`, `desktop`) run with the release app's token, as the
+  tag does: `GITHUB_TOKEN` may not make a release on a build whose `.github/workflows` differ from `master`'s (HTTP
+  403, v0.6.0-beta.2); a fork without the app falls back to `GITHUB_TOKEN`.
 - on `beta` also: the release `desktop-beta` gets the build's files under the same fixed names (Taskdesk-arm64.dmg,
   Taskdesk-x64.dmg, TaskdeskSetup.exe, the AppImages, .deb, .rpm, SHA256SUMS): the "Beta" download links of the
-  website and README. No package repository follows beta: apt and dnf stay on stable. The website (`download.js`,
-  `app.sh`, `app.ps1` in taskdeskdev/website) reads it live from GitHub's API, so its Beta links follow without a deploy;
+  website and README. Every release that gets a build's files (`put`, `desktop-beta`, `desktop`) also has each
+  download under the name Dreamshift (Dreamshift-arm64.dmg, DreamshiftSetup.exe, Dreamshift-x86_64.AppImage,
+  dreamshift_amd64.deb, dreamshift-x86_64.rpm, …; `DOWNLOAD_NAMES` in `scripts/desktop-files.mjs`, #5182), a hard
+  link to the same file; the old names stay for the apps' updates, SHA256SUMS, apt/dnf and saved links. No package repository follows beta: apt and dnf stay on stable. The website (`download.js`,
+  `app.sh`, `app.ps1` in dreamshiftdev/website) reads it live from GitHub's API, so its Beta links follow without a deploy;
 - on `stable` also: the release `desktop` gets the build's files under fixed names (the download links of the website,
   README and SETUP.md 6b2/6b3), its apt index, and `rpm-repodata.tar.gz`, which the website's deploy puts on
-  https://taskdesk.dev/rpm/ (asked for right away with `WEBSITE_DISPATCH_TOKEN`); both point into `vX.Y.Z`. Then
+  https://dreamshift.dev/rpm/ (asked for right away with the release app's token); both point into `vX.Y.Z`. Then
   "Package repositories (apt, dnf)" installs from both on clean Ubuntu and Fedora, updating the previous stable
   build's package. So new downloads and package managers get stable.
 
@@ -470,7 +476,7 @@ sharp's `.node` and dylibs, `bin/taskdesk-guard` and `bin/taskdesk-logins` (Touc
 `taskdesk-fn` in `Contents/Resources/app/electron`, each with `electron/entitlements.mac.plist`.
 
 **The public docs.** https://dreamshift.dev/docs/ is part of every release, with nothing to run: the website's deploy
-(repository `taskdeskdev/website`, every 10 minutes) builds `/docs/` from the newest stable tag `vX.Y.Z` of this repository
+(repository `dreamshiftdev/website`, every 10 minutes) builds `/docs/` from the newest stable tag `vX.Y.Z` of this repository
 and `/docs/beta/` from the newest beta tag `vX.Y.Z-beta.N` while it is newer than the stable one (`scripts/docs-release.sh`
 there, from `docs/` and `kit/docs/` at the tag). So a doc change goes live with the next beta (beta docs) and the next
 stable release (stable docs), not on merge. Which files are public is `docs-published.txt` in the website repository: a
@@ -481,14 +487,15 @@ site keeps its committed copy.
 apt's index and dnf's `repomd.xml`, all with one GPG key (`scripts/linux-repo.mjs`). apt's flat repository index
 (`InRelease`, `Release`, `Release.gpg`, `Packages`, `Packages.gz`) goes onto the release `desktop`, InRelease last;
 its `Filename:` lines point into the stable release `vX.Y.Z`. dnf's repodata goes there as `rpm-repodata.tar.gz` (every
-package's location has `vX.Y.Z` as its base); the website (repository `taskdeskdev/website`, its deploy
+package's location has `vX.Y.Z` as its base); the website (repository `dreamshiftdev/website`, its deploy
 checks every 10 minutes) puts it on https://dreamshift.dev under `/rpm/` next to the key and the repository files under `/linux/` (`deploy/linux`; the .deb
 and .rpm carry the same files, so an installed package updates with `apt upgrade` / `dnf upgrade`). The job
 "Package repositories (apt, dnf)" then waits for the website and installs from both on clean Ubuntu and Fedora containers,
 updating the previous release's package (`scripts/linux-repo-check.sh live`). GitHub runs the website's 10-minute schedule
-late or skips it for hours, so with the repository secret `WEBSITE_DISPATCH_TOKEN` (a fine-grained token: Contents read
-and write on the website repository only) that job asks the website for its deploy right away and every 10 minutes while
-it waits; without the secret it only waits. When it gave up after 45 minutes: run the website's Deploy workflow by hand,
+late or skips it for hours, so that job asks the website for its deploy right away and every 10 minutes while it waits,
+with the release app's token (the app is installed on every repository of the organization, so it reaches `website`);
+a fork without the app can set the repository secret `WEBSITE_DISPATCH_TOKEN` (a fine-grained token: Contents read and
+write on its website repository only). Without either it only waits. When it gave up after 45 minutes: run the website's Deploy workflow by hand,
 then re-run the failed job.
 
 The key: the armored private key without passphrase is the secret `LINUX_SIGNING_KEY` of the environment
@@ -512,7 +519,7 @@ leaked, and say so in the release notes.
 4. Microsoft Entra ID › App registrations › New (e.g. `taskdesk-desktop-release`), then its Certificates & secrets ›
    Federated credentials › GitHub Actions: organization and repository of this repo, entity type Environment,
    environment `desktop-release`. No client secret. The subject names the repository by its current name
-   (`repo:taskdeskdev/taskdesk:environment:desktop-release`): after a rename add a credential for the new name.
+   (`repo:dreamshiftdev/dreamshift:environment:desktop-release`): after a rename add a credential for the new name.
 5. On the certificate profile (Access control): role "Artifact Signing Certificate Profile Signer" for that app.
 6. GitHub › Settings › Environments › `desktop-release` › variables (not secrets; none of them is a key):
    `AZURE_CLIENT_ID` (the app's Application ID), `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID`, `AZURE_SIGNING_ENDPOINT`,

@@ -7,7 +7,7 @@ set up without SSH (docs/deploy.md, "Without SSH") reports its install's progres
 for its first person. The person's desktop app or the website's `/setup/` page reads it and shows it. The relay cannot
 read any of it.
 
-The website's privacy policy says what it keeps (`privacy.html#setup-relay` in the repository taskdeskdev/website,
+The website's privacy policy says what it keeps (`privacy.html#setup-relay` in the repository dreamshiftdev/website,
 https://dreamshift.dev/privacy.html#setup-relay). Change both together.
 
 ## End to end encrypted

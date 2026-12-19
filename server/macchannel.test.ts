@@ -88,6 +88,13 @@ test('the first connection of a Mac only asks; the person allows it once', async
   assert.equal(mc.macStatus('ann').paired?.id, 'nMac');
 });
 
+test('the computer says its keep awake in its hello: the server\'s checklist item awake reads it (a Linux service here)', async () => {
+  await until('awake in the info', () => mc.macStatus('ann').macs.some((m) => m.online && m.info?.awake));
+  const a = mc.macStatus('ann').macs.find((m) => m.online)!.info!.awake!;
+  assert.equal(typeof a.ready, 'boolean');
+  assert.equal(a.on, true, 'keep awake and "also while the server runs chats here" are on by default');
+});
+
 test("callerComputer: a web request from the paired computer is told apart from another device (the bound-key switch's prompt)", async () => {
   const sockOf = () => {
     const s = new net.Socket();
@@ -106,7 +113,7 @@ test('the paired computer is named by the platform its hello said; without one a
   const { normPlatform } = await import('../web/device.ts');
   const { agentAppend } = await import('./prompts.ts');
   const { agentDevices } = await import('./runner.ts');
-  const { taskdeskTools } = await import('./tools.ts');
+  const { dreamshiftTools } = await import('./tools.ts');
   const plat = normPlatform(process.platform)!;
   assert.equal(mc.hasPairedMac('ann'), true);
   assert.equal(mc.computerPlatform('ann'), plat, 'kept from the hello at pairing');
@@ -115,14 +122,14 @@ test('the paired computer is named by the platform its hello said; without one a
   assert.equal(mc.computerPlatform('bob'), null);
 
   const bobTask = store.createTask({ prompt: 'no computer', cwd: dir, model: 'opus', owner: 'bob', createdBy: { kind: 'person', person: 'bob' } } as never);
-  const bobTools = taskdeskTools(bobTask.id, () => ({ ask: null, done: null }) as never);
+  const bobTools = dreamshiftTools(bobTask.id, () => ({ ask: null, done: null }) as never);
   assert.equal(bobTools.some((t) => t.name === 'run_on_mac'), false, 'no run_on_mac without a paired computer');
   const bobText = JSON.stringify(bobTools.map((t) => [t.description, z.toJSONSchema(z.object(t.shape))]));
   assert.doesNotMatch(bobText, /\bMac\b|my-mac|cua_mac/, 'no Mac in the tool texts');
   const bobPrompt = agentAppend('Bob', agentDevices(bobTask));
   assert.doesNotMatch(bobPrompt, /\bMac\b|run_on_mac|cua_mac|browser_mac/, 'no Mac line in the prompt');
 
-  const annTools = taskdeskTools(task.id, () => ({ ask: null, done: null }) as never);
+  const annTools = dreamshiftTools(task.id, () => ({ ask: null, done: null }) as never);
   const run = annTools.find((t) => t.name === 'run_on_mac');
   assert.ok(run, 'run_on_mac with a paired computer');
   const word = plat === 'mac' ? 'Mac' : plat === 'windows' ? 'PC' : 'Linux computer';
@@ -440,9 +447,9 @@ test('the server itself, another person’s Mac and an unknown device are refuse
 
 test('run_on_mac: setting off (default) shows a card; Always turns it on; then it runs at once', async () => {
   process.env.TASKDESK_CLAUDE = path.join(dir, 'no-claude');
-  const { taskdeskTools } = await import('./tools.ts');
+  const { dreamshiftTools } = await import('./tools.ts');
   const outcome = { ask: null, done: null } as { ask: { id: string } | null; done: null };
-  const tool = taskdeskTools(task.id, () => outcome as never).find((t) => t.name === 'run_on_mac');
+  const tool = dreamshiftTools(task.id, () => outcome as never).find((t) => t.name === 'run_on_mac');
   assert.ok(tool, 'server mode has run_on_mac');
   assert.deepEqual(mc.macAuto('ann'), { on: false }, 'off by default');
 
@@ -491,9 +498,9 @@ test('run_on_mac: setting off (default) shows a card; Always turns it on; then i
 });
 
 test('run_on_mac with the setting on while the Mac is away longer than the grace: a card, it runs when the Mac is back and the card closes', async () => {
-  const { taskdeskTools } = await import('./tools.ts');
+  const { dreamshiftTools } = await import('./tools.ts');
   const outcome = { ask: null, done: null } as { ask: { id: string } | null; done: null };
-  const tool = taskdeskTools(task.id, () => outcome as never).find((t) => t.name === 'run_on_mac')!;
+  const tool = dreamshiftTools(task.id, () => outcome as never).find((t) => t.name === 'run_on_mac')!;
   mc.setMacAuto('ann', true);
   process.env.TASKDESK_MAC_GRACE_MS = '300';
   agent.stopMacAgent();
@@ -519,9 +526,9 @@ test('run_on_mac with the setting on while the Mac is away longer than the grace
 test('run_on_mac while the Mac is away only a moment (its service restarts): no card, the job runs when it is back', async () => {
   // Prior tests share this task and stub the runner that normally clears a completed card's pending state.
   store.updateTask(task.id, { pending: null });
-  const { taskdeskTools } = await import('./tools.ts');
+  const { dreamshiftTools } = await import('./tools.ts');
   const outcome = { ask: null, done: null } as { ask: { id: string } | null; done: null };
-  const tool = taskdeskTools(task.id, () => outcome as never).find((t) => t.name === 'run_on_mac')!;
+  const tool = dreamshiftTools(task.id, () => outcome as never).find((t) => t.name === 'run_on_mac')!;
   mc.setMacAuto('ann', true);
   process.env.TASKDESK_MAC_GRACE_MS = '20000';
   await until('connected', () => mc.macConnected('ann'));
@@ -552,10 +559,10 @@ test('the setting is each person’s own', () => {
 });
 
 test('run_on_mac closes an older card that waited for the same command', async () => {
-  const { taskdeskTools } = await import('./tools.ts');
+  const { dreamshiftTools } = await import('./tools.ts');
   mc.setMacAuto('ann', true);
   const old = card('echo same command');
-  const tool = taskdeskTools(task.id, () => ({ ask: null, done: null }) as never).find((t) => t.name === 'run_on_mac')!;
+  const tool = dreamshiftTools(task.id, () => ({ ask: null, done: null }) as never).find((t) => t.name === 'run_on_mac')!;
   const r = await tool.handler({ why: 'Again, without the card', command: 'echo same command' });
   assert.match(r.content[0].text, /Closed the older card/);
   const ev = store.getEvents(task.id).find((e) => e.id === old.id) as { answered?: boolean; closed?: string };
@@ -839,4 +846,40 @@ test('a Mac\'s Cua Driver report (hello, stats): its two switches, strict boolea
   assert.equal(mc.cuaThereOf(null), undefined, 'explicitly not installed or computer use off');
   assert.equal(mc.cuaThereOf([]), undefined, 'arrays are not valid Cua reports');
   assert.equal(mc.cuaThereOf('ready'), undefined);
+});
+
+test('awakeThereOf: keep awake a computer reports, strict booleans', () => {
+  assert.equal(mc.awakeThereOf(undefined), undefined);
+  assert.equal(mc.awakeThereOf([true]), undefined);
+  assert.deepEqual(mc.awakeThereOf({ on: true, ready: 'yes' }), { on: true, ready: false });
+  assert.deepEqual(mc.awakeThereOf({ on: true, ready: true }), { on: true, ready: true });
+});
+
+test('setAwakeOn toggles keep awake on a paired computer over the channel and updates macStatus', async () => {
+  mc.unpair('ann');
+  from = '100.64.0.201';
+  // Offline: refused with 409.
+  const offline = await mc.setAwakeOn('ann', undefined, false);
+  assert.equal(offline.ok, false);
+  if (!offline.ok) assert.equal(offline.status, 409);
+
+  agent.startMacAgent();
+  try {
+    await until('pending', () => mc.macStatus('ann').pending?.id === 'nMac');
+    mc.answerPairing('ann', true, 'nMac');
+    await until('connected with awake cap', () => !!mc.macStatus('ann').macs.find((m) => m.id === 'nMac')?.info?.caps.includes('awake'));
+
+    const off = await mc.setAwakeOn('ann', 'nMac', false);
+    assert.equal(off.ok, true);
+    if (off.ok) assert.equal(off.awake.on, false);
+    assert.equal(mc.macStatus('ann').macs.find((m) => m.id === 'nMac')?.info?.awake?.on, false);
+
+    const on = await mc.setAwakeOn('ann', 'nMac', true);
+    assert.equal(on.ok, true);
+    if (on.ok) assert.equal(on.awake.on, true);
+    assert.equal(mc.macStatus('ann').macs.find((m) => m.id === 'nMac')?.info?.awake?.on, true);
+  } finally {
+    agent.stopMacAgent();
+    mc.unpair('ann');
+  }
 });

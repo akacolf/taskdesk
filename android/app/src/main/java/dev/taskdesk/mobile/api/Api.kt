@@ -25,7 +25,7 @@ import java.util.concurrent.TimeUnit
 class ApiException(val code: Int, message: String, val body: String? = null) : Exception(message)
 
 /**
- * The phone listener's calls (server/mobile.ts; the same allowlist as the iPhone app, ios/Taskdesk/API.swift):
+ * The phone listener's calls (server/mobile.ts; the same allowlist as the iPhone app, ios/Dreamshift/API.swift):
  * plain HTTP to the Dreamshift network's node on the phone (WireGuard encrypts the rest), the pairing token as a bearer token.
  */
 class Api(private val pairing: Pairing) {

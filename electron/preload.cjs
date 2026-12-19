@@ -181,6 +181,17 @@ const calls = {
     ipcRenderer.on('oauth-callback:done', on);
     return () => ipcRenderer.removeListener('oauth-callback:done', on);
   },
+  // One-click AI provider sign-in (Claude, Codex, Antigravity): loopback listener on this computer hands the callback
+  // URL back to the renderer, which completes the sign-in through the server's authenticated API.
+  loopbackOAuthStart: (provider, port, cbPath) => ipcRenderer.invoke('loopback-oauth:start', String(provider), port, cbPath),
+  loopbackOAuthExpect: (url) => ipcRenderer.invoke('loopback-oauth:expect', String(url)),
+  loopbackOAuthReply: (reqId, result) => ipcRenderer.invoke('loopback-oauth:reply', String(reqId), result),
+  loopbackOAuthCancel: () => ipcRenderer.invoke('loopback-oauth:cancel'),
+  onLoopbackOAuthCallback: (cb) => {
+    const on = (_e, r) => cb(r);
+    ipcRenderer.on('loopback-oauth:callback', on);
+    return () => ipcRenderer.removeListener('loopback-oauth:callback', on);
+  },
   // A download of this window was saved into the Downloads folder (main.cjs hookDownloads, downloads.cjs; never the
   // system's Save dialog): { state: 'completed' | 'cancelled' | 'interrupted', name, folder }.
   onDownloadDone: (cb) => {
@@ -199,7 +210,8 @@ const calls = {
   setKeys: (map) => ipcRenderer.send('app:keys', map && typeof map === 'object' ? { ...map } : {}),
 };
 
-contextBridge.exposeInMainWorld(
-  'taskdeskApp',
-  Object.fromEntries(Object.entries(calls).filter(([name]) => !ONLY_ON[name] || ONLY_ON[name].includes(process.platform))),
-);
+const exposed = Object.fromEntries(Object.entries(calls).filter(([name]) => !ONLY_ON[name] || ONLY_ON[name].includes(process.platform)));
+contextBridge.exposeInMainWorld('dreamshiftApp', exposed);
+// Old name kept until 2027-06-30: a server from before the rename serves a page that reads only window.taskdeskApp
+// (the app connects to servers of other versions). Same calls under both names; preload.test.cjs checks it.
+contextBridge.exposeInMainWorld('taskdeskApp', exposed);

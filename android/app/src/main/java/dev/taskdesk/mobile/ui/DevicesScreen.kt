@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
@@ -141,26 +142,24 @@ fun DevicesScreen(
         }
     }
 
-    Page(tr(dev.taskdesk.mobile.SettingsTree.section("places").key), onBack, list) {
-        error?.let { e -> item { Text(e, color = p.danger, modifier = Modifier.padding(16.dp)) } }
-        item {
-            Box(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
-                Button(onClick = { addMenu = true }, colors = ButtonDefaults.buttonColors(containerColor = p.ink, contentColor = p.onInk)) {
-                    Text(tr("Add"))
+    // Add sits in the top bar like every other page's add (Team, Memory): never a filled button inside the list.
+    Page(tr(dev.taskdesk.mobile.SettingsTree.section("places").key), onBack, list, actions = {
+        Box {
+            IconButton(onClick = { addMenu = true }) { Icon(Icons.Filled.Add, tr("Add")) }
+            DropdownMenu(expanded = addMenu, onDismissRequest = { addMenu = false }) {
+                if (mesh?.on == true) {
+                    DropdownMenuItem(text = { Text(tr("Add phone")) }, onClick = { addMenu = false; net.add("phone") })
+                    DropdownMenuItem(text = { Text(tr("Add computer")) }, onClick = { addMenu = false; net.scanComputer() })
                 }
-                DropdownMenu(expanded = addMenu, onDismissRequest = { addMenu = false }) {
-                    if (mesh?.on == true) {
-                        DropdownMenuItem(text = { Text(tr("Add phone")) }, onClick = { addMenu = false; net.add("phone") })
-                        DropdownMenuItem(text = { Text(tr("Add computer")) }, onClick = { addMenu = false; net.scanComputer() })
-                    }
-                    if (servers != null) DropdownMenuItem(text = { Text(tr("Add server")) },
-                        onClick = { addMenu = false; servers.onAdd() })
-                    if (admin) DropdownMenuItem(text = { Text(tr("Add SSH environment")) }, onClick = {
-                        addMenu = false; placeName = ""; placeSsh = ""; addingPlace = true
-                    })
-                }
+                if (servers != null) DropdownMenuItem(text = { Text(tr("Add server")) },
+                    onClick = { addMenu = false; servers.onAdd() })
+                if (admin) DropdownMenuItem(text = { Text(tr("Add SSH environment")) }, onClick = {
+                    addMenu = false; placeName = ""; placeSsh = ""; addingPlace = true
+                })
             }
         }
+    }) {
+        error?.let { e -> item { Text(e, color = p.danger, modifier = Modifier.padding(16.dp)) } }
         networkInvite(net)
         if ((places == null && !placesLoaded) || mesh == null) {
             if (error == null) item { SkeletonRows(4, leading = SkeletonLeading.DOT, trailing = SkeletonTrailing.BADGE) }

@@ -297,7 +297,7 @@ object Demo {
                 }))
                 // The server browser: a profile, so the Chats screen's globe shows; the live view itself is DemoLive.
                 url == "/api/browser" -> encode(mapOf("enabled" to true, "profiles" to listOf(mapOf("name" to "demo", "state" to "running"))))
-                url == "/api/bug-reports" -> encode(mapOf("sending" to false, "offers" to s.bugOffers, "reports" to s.reports, "repo" to "taskdeskdev/taskdesk", "github" to null))
+                url == "/api/bug-reports" -> encode(mapOf("sending" to false, "offers" to s.bugOffers, "reports" to s.reports, "repo" to "dreamshiftdev/dreamshift", "github" to null))
                 url == "/api/accounts" -> encode(listOf(
                     mapOf("id" to "a1", "email" to "alice@example.com", "plan" to "Max", "active" to (s.active == "a1"), "rank" to 0, "checkedAt" to now - 4 * 60_000, "tasks" to listOf(mapOf("id" to "t1", "title" to "Demo")),
                         "usage" to mapOf("fiveHour" to mapOf("pct" to 42, "resetsAt" to now + 2 * 3_600_000), "sevenDay" to mapOf("pct" to 71, "resetsAt" to now + 3 * 86_400_000))),
@@ -363,7 +363,7 @@ object Demo {
             url == "/api/bug-reports/preview" -> {
                 val text = b["text"] as? String ?: ""
                 val title = text.lineSequence().firstOrNull { it.isNotBlank() }?.trim() ?: "Bug" // i18n-ignore: demo data
-                val issueUrl = "https://github.com/taskdeskdev/taskdesk/issues/new?title=" + java.net.URLEncoder.encode(title, "UTF-8").replace("+", "%20")
+                val issueUrl = "https://github.com/dreamshiftdev/dreamshift/issues/new?title=" + java.net.URLEncoder.encode(title, "UTF-8").replace("+", "%20")
                 return encode(mapOf("report" to (b - "screenshot" + mapOf("schema" to "taskdesk.bug-report/1")), "sending" to false, "issue" to mapOf("title" to title, "body" to text, "url" to issueUrl)))
             }
             // Take it to GitHub: a new task as on a real Dreamshift (the demo's agent posts nothing).

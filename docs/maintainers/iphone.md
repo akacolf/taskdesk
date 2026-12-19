@@ -14,6 +14,13 @@ before the promoted commit. By hand: `BUILD=<build> node
 scripts/testflight-public.mjs` with the App Store Connect key. Until the first App Store release has been made by hand
 in App Store Connect, a stable promotion says "not on the App Store yet" and leaves the iPhone out.
 
+Every build checks the ids an installed app is known by before it uploads (`scripts/ios-archive-check.sh`: the bundle
+ids of the app and its three extensions, the URL schemes `taskdesk` and `dreamshift`, the Keychain groups, the App Group,
+the background refresh id): they never change, whatever the Xcode targets and folders are called (`ios/Dreamshift*`,
+named `Taskdesk*` until v0.6.0). To try a change to the build itself before the merge, run the workflow as a dry run on
+the branch: `gh workflow run testflight.yml --ref <branch> -f dry_run=true` builds the same Release archive unsigned and
+checks it, without secrets, upload, tag or testers (its job is "Dry run (no upload)", which the hourly decision ignores).
+
 ## Security review (protected connectors and website logins)
 
 From the threat model of docs/logins.md: a hacked server must not get the phone to hand over more than the person saw.
@@ -30,4 +37,4 @@ The same fixes as the Android app ([android.md](android.md), "Security review (p
   `SCOPES.read` in `server/vault.ts`), never falls back to an unscoped refresh, and sends no token whose granted scopes
   hold more than reading (`VaultOAuth.onlyReads`). Write approvals keep the server's write scopes and the fallback.
 
-Tests: `ios/TaskdeskTests/VaultSecurityTests.swift`.
+Tests: `ios/DreamshiftTests/VaultSecurityTests.swift`.

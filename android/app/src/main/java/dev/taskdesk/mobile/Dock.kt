@@ -241,12 +241,12 @@ object Cards {
     /** Text without Markdown marks, line by line: `_` only as emphasis, `#`/`>` only where they start a heading or a
      *  quote, so `parse_date`, "#4512" and "a > b" keep theirs (web/headline.ts `noMarks`, as `foldLineText`). */
     fun noMarks(text: String): String =
-        text.lineSequence().joinToString("\n") { it.replace(LINE_MARK, "").replace(EMPHASIS, "$1$3").replace(Regex("[*`]"), "") }
+        text.lineSequence().joinToString("\n") { unmark(it.replace(LINE_MARK, "")) }
 
     /** What the folded line of the open card says (web/dock.ts `foldLineText`). */
     fun foldLineText(card: ChatEvent): String {
         // `_` only as emphasis, `#`/`>` only where they start a heading or a quote: `parse_date`, "#4512" and "a > b" stay.
-        fun first(t: String?) = t.orEmpty().lineSequence().map { it.replace(LINE_MARK, "").replace(EMPHASIS, "$1$3").replace(Regex("[*`]"), "").trim() }.firstOrNull { it.isNotEmpty() }.orEmpty()
+        fun first(t: String?) = t.orEmpty().lineSequence().map { unmark(it.replace(LINE_MARK, "")).trim() }.firstOrNull { it.isNotEmpty() }.orEmpty()
         return when {
             card.kind == "done" -> "Done · " + first(card.summary)
             card.kind == "stack" -> "Decisions · " + first(card.title)
@@ -256,6 +256,22 @@ object Cards {
         }
     }
 
+    private val CODE = Regex("`[^`\n]*`")
+
+    /** Without `*`, backticks and `_`/`__` emphasis (web/headline.ts `noMarks`); `marks`: the signs that go outside code.
+     *  Inline code keeps every sign it holds, only its backticks go: `__init__.py` stays "__init__.py". */
+    private fun unmark(text: String, marks: Regex = Regex("[*`]")): String {
+        val out = StringBuilder()
+        var at = 0
+        for (m in CODE.findAll(text)) {
+            out.append(text.substring(at, m.range.first).replace(EMPHASIS, "$1$3").replace(marks, ""))
+            out.append(m.value, 1, m.value.length - 1)
+            at = m.range.last + 1
+        }
+        out.append(text.substring(at).replace(EMPHASIS, "$1$3").replace(marks, ""))
+        return out.toString()
+    }
+
     private val EMPHASIS = Regex("""(^|[^\p{L}\p{N}_])(__?)(?=\S)(.+?)(?<=\S)\2(?![\p{L}\p{N}_])""")
     private val LIST_MARK = Regex("""^[>+\-\s]*(?:\d{1,9}[.)]\s+)?""")
     private val LINE_MARK = Regex("""^\s*(?:>\s*|#{1,6}(?:\s+|$))*""")
@@ -263,7 +279,7 @@ object Cards {
     /** The first sentence of a done card's summary: what an older done card folds to. */
     fun firstSentence(text: String): String {
         // `_`/`__` only as emphasis: an underscore inside a name (`parse_date`) stays (web/headline.ts `noMarks`).
-        val t = text.trim().replace(EMPHASIS, "$1$3").replace(Regex("[*`#]"), "").lineSequence().firstOrNull { it.isNotBlank() }.orEmpty().trim()
+        val t = unmark(text.trim(), Regex("[*`#]")).lineSequence().firstOrNull { it.isNotBlank() }.orEmpty().trim()
             // A list or quote mark ("- ", "1. ") is not the first sentence (web/headline.ts).
             .replace(LIST_MARK, "")
         val m = Regex("""^(.+?[.!?])(\s|$)""").find(t)

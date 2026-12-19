@@ -941,5 +941,13 @@
   "{site} says": "{site} indique",
   "This page says": "Cette page indique",
   "OK": "OK",
-  "{n} passkeys": "{n} clés d’accès"
+  "{n} passkeys": "{n} clés d’accès",
+  "Approving…": "Approbation…",
+  "Denying…": "Refus…",
+  "Telling the agent.": "L’agent est prévenu.",
+  "Confirmed. Dreamshift completes it now.": "Confirmé. Dreamshift le termine maintenant.",
+  "Approved": "Approuvé",
+  "Denied": "Refusé",
+  "The agent is told.": "L’agent est prévenu.",
+  "Keep the computer awake while chats work": "Garder l’ordinateur éveillé pendant que les discussions travaillent"
 }

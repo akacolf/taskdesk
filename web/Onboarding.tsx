@@ -63,7 +63,7 @@ const USES: { id: 'everyday' | 'dev'; key: string; title: string; about: string 
 /** The steps of the server's tour (server/onboarding.ts) each screen answers; 'hello' answers 'use' too. */
 const STEP_OF: Partial<Record<ScreenId, string[]>> = { hello: ['hello', 'use'], model: ['model'], github: ['github'], computer: ['computer'], access: ['access'], intro: ['intro'] };
 /** The macOS desktop app: the tour's "About you" step adds the login item (start at login), and macOS shows a notice. */
-const desktop = () => (window as Window & { taskdeskApp?: { startAtLogin?: () => Promise<boolean> } }).taskdeskApp;
+const desktop = () => (window as Window & { dreamshiftApp?: { startAtLogin?: () => Promise<boolean> } }).dreamshiftApp;
 /** What comes after the tour: the setup task (first start), a new task, or the app as it is. */
 export type TourEnd = 'agent' | 'task' | 'none';
 const store = typeof localStorage === 'undefined' ? null : localStorage;
@@ -101,10 +101,11 @@ export function Onboarding({
   // The Mac app on a server only with its own Cua Driver calls (an older one leaves the permissions to the setup chat).
   const mac = canAllowMac(server);
   // What holds for this window (web/setupflow.ts Ctx). The server phase only in the desktop app on its own computer
-  // (not a server). ⌘K › Welcome tour: the computer-use question and the three things only.
+  // (not a server). ⌘K › Welcome tour: the computer-use question (wherever the first start asks it, also the Windows
+  // and Linux apps on a server) and the three things only.
   // The tour from the menu needs nothing of the setup info: it starts at once, also while /api/setup is slow or fails.
   const ctx = useMemo<Ctx | null>(() => {
-    if (!firstRun) return menuTourContext(mac, server);
+    if (!firstRun) return menuTourContext(mac, server, server ? inElectron : mac);
     if (!setup) return null;
     const app = !!setupApp()?.joinServer && !server;
     return { app, onServer: server, canLocal: app, computer: server ? inElectron : mac, mac, bring: server || hasSessions !== false, keys: true, hosted: setup.hosted };
@@ -574,7 +575,8 @@ export function Onboarding({
               </TourChoice>
             ))}
           </div>
-          {onMac && inElectron && !server && <p className="tour-note">{tr('When you continue, macOS shows a notice that Dreamshift can run in the background. That is expected: it keeps your agents working while the window is closed.')}</p>}
+          {/* Also on a server: the app adds its login item there too (the Mac's link to the server runs in it). */}
+          {onMac && inElectron && <p className="tour-note">{tr('When you continue, macOS shows a notice that Dreamshift can run in the background. That is expected: it keeps your agents working while the window is closed.')}</p>}
         </WizardScreen>
       )}
 

@@ -328,7 +328,7 @@ internal fun ChromeRow(call: SettingsCall, onNote: (Note) -> Unit) {
  *  server over the computer channel, macchannel.ts macBrowserOnMac); signing in happens in that Chrome on the computer,
  *  and its server and SSH addresses are set there too, so this page says so instead of offering them. */
 @Composable
-internal fun TaskdeskChromeRows(call: SettingsCall, offline: Boolean) {
+internal fun DreamshiftChromeRows(call: SettingsCall, offline: Boolean) {
     val p = LocalPalette.current
     val scope = rememberCoroutineScope()
     var st by remember { mutableStateOf<MacBrowserInfo?>(null) }

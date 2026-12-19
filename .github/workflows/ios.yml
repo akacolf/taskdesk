@@ -1,7 +1,7 @@
 name: iOS
 run-name: ${{ github.event_name == 'workflow_dispatch' && format('iOS manual (screenshots={0})', inputs.shots) || 'iOS' }}
 
-# The iPhone/iPad app: builds it for the simulator and takes screenshots against a real Taskdesk in server mode
+# The iPhone/iPad app: builds it for the simulator and takes screenshots against a real Dreamshift in server mode
 # (its server browser and the phone listener). Only when ios/ or the phone listener changes.
 on:
   # Only after the merge (and by hand): PR merges wait only for the core checks (ci.yml). A red run on master
@@ -98,8 +98,9 @@ jobs:
       contents: read
       actions: read
     runs-on: ${{ needs.pick.outputs.mac == 'td-mac' && 'td-mac' || (vars.RUNNERS != 'github' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'depot-macos-26' || 'macos-26') }}
-    # GitHub's macos-26 (vars.RUNNERS = github) takes about 24 min for the build alone; 25 cut every run off in the tests.
-    timeout-minutes: 50
+    # GitHub's macos-26 (vars.RUNNERS = github) takes ~11-24 min for the build plus ~35 min for tests and all EN/DE
+    # screenshots (including chat-scenarios); 50 cut runs off near the end of Screenshots before German shots ran.
+    timeout-minutes: 80
     env:
       ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
     steps:
@@ -157,35 +158,35 @@ jobs:
         run: |
           DEV="$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; print(next(x["udid"] for k,v in d.items() if "iOS" in k for x in v if x["name"].startswith("iPhone 16") or x["name"].startswith("iPhone 17")))')"
           xcrun simctl boot "$DEV" || true
-      - name: Taskdesk network from the cache
+      - name: Dreamshift network from the cache
         if: steps.latest.outputs.superseded != 'true'
         # gomobile takes about 10 min; scripts/mesh-ios.sh builds again only when its stamp (mesh/ and the scripts)
         # does not match, so a stale or missing cache only means a fresh build.
         id: meshcache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ios/TaskdeskNet.xcframework
+          path: ios/DreamshiftNet.xcframework
           key: mesh-ios-${{ runner.os }}-${{ hashFiles('mesh/**/*.go', 'mesh/go.mod', 'mesh/go.sum', 'scripts/mesh-go.sh', 'scripts/mesh-ios.sh') }}
-      - name: Taskdesk network (gomobile)
+      - name: Dreamshift network (gomobile)
         if: steps.latest.outputs.superseded != 'true'
         working-directory: ios
         run: |
           "$(git rev-parse --show-toplevel)/scripts/onepassword-sdk-ios.sh"  # the 1Password SDK the app bundles
-          "$(git rev-parse --show-toplevel)/scripts/mesh-ios.sh"  # the Taskdesk network (gomobile, pinned Go)
-      - name: Taskdesk network into the cache
+          "$(git rev-parse --show-toplevel)/scripts/mesh-ios.sh"  # the Dreamshift network (gomobile, pinned Go)
+      - name: Dreamshift network into the cache
         # Saved right after the build, not at the job's end: runs on master go in parallel, and one that starts while
         # this one still builds the app then finds it.
         if: steps.latest.outputs.superseded != 'true' && steps.meshcache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ios/TaskdeskNet.xcframework
+          path: ios/DreamshiftNet.xcframework
           key: ${{ steps.meshcache.outputs.cache-primary-key }}
       - name: Build for the simulator
         if: steps.latest.outputs.superseded != 'true'
         working-directory: ios
         run: |
           TASKDESK_TEAM="" TASKDESK_ENTITLEMENTS="" TASKDESK_BUNDLE_ID=dev.taskdesk.mobile xcodegen generate --quiet
-          xcodebuild -project Taskdesk.xcodeproj -scheme Taskdesk -configuration Debug -destination 'generic/platform=iOS Simulator' \
+          xcodebuild -project Dreamshift.xcodeproj -scheme Dreamshift -configuration Debug -destination 'generic/platform=iOS Simulator' \
             -derivedDataPath build CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= build-for-testing -quiet
       - name: Unit tests (the list rules, web/view.cases.json)
         if: steps.latest.outputs.superseded != 'true'
@@ -197,8 +198,8 @@ jobs:
           # the log and the run's summary (scripts/ios-test-failures.mjs).
           rm -rf "$RUNNER_TEMP/unit-tests.xcresult"
           set +e
-          xcodebuild test-without-building -project Taskdesk.xcodeproj -scheme Taskdesk -destination "id=$DEV" -derivedDataPath build \
-            -only-testing:TaskdeskTests -testLanguage en -testRegion US -resultBundlePath "$RUNNER_TEMP/unit-tests.xcresult" -quiet
+          xcodebuild test-without-building -project Dreamshift.xcodeproj -scheme Dreamshift -destination "id=$DEV" -derivedDataPath build \
+            -only-testing:DreamshiftTests -testLanguage en -testRegion US -resultBundlePath "$RUNNER_TEMP/unit-tests.xcresult" -quiet
           code=$?
           set -e
           [ "$code" = 0 ] || node ../scripts/ios-test-failures.mjs "$RUNNER_TEMP/unit-tests.xcresult" "iPhone unit tests"
@@ -210,8 +211,8 @@ jobs:
           DEV="$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; print(next(x["udid"] for k,v in d.items() if "iOS" in k for x in v if x["name"].startswith("iPhone 16") or x["name"].startswith("iPhone 17")))')"
           rm -rf "$RUNNER_TEMP/connection-tests.xcresult"
           set +e
-          xcodebuild test-without-building -project Taskdesk.xcodeproj -scheme Taskdesk -destination "id=$DEV" -derivedDataPath build \
-            -only-testing:TaskdeskUITests/PhoneConnectionUITests -testLanguage en -testRegion US -resultBundlePath "$RUNNER_TEMP/connection-tests.xcresult" -quiet
+          xcodebuild test-without-building -project Dreamshift.xcodeproj -scheme Dreamshift -destination "id=$DEV" -derivedDataPath build \
+            -only-testing:DreamshiftUITests/PhoneConnectionUITests -testLanguage en -testRegion US -resultBundlePath "$RUNNER_TEMP/connection-tests.xcresult" -quiet
           code=$?
           set -e
           [ "$code" = 0 ] || node ../scripts/ios-test-failures.mjs "$RUNNER_TEMP/connection-tests.xcresult" "Phone connection UI tests"
@@ -228,8 +229,8 @@ jobs:
         run: |
           DEV="$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; print(next(x["udid"] for k,v in d.items() if "iOS" in k for x in v if x["name"].startswith("iPhone 16") or x["name"].startswith("iPhone 17")))')"
           set +e
-          xcodebuild test-without-building -project Taskdesk.xcodeproj -scheme Taskdesk -destination "id=$DEV" -derivedDataPath build \
-            -only-testing:TaskdeskUITests/ScrollPerfTests -testLanguage en -testRegion US > "$RUNNER_TEMP/scroll-perf.log" 2>&1
+          xcodebuild test-without-building -project Dreamshift.xcodeproj -scheme Dreamshift -destination "id=$DEV" -derivedDataPath build \
+            -only-testing:DreamshiftUITests/ScrollPerfTests -testLanguage en -testRegion US > "$RUNNER_TEMP/scroll-perf.log" 2>&1
           code=$?
           set -e
           grep -E "measured \[|error:|' (passed|failed) " "$RUNNER_TEMP/scroll-perf.log" || tail -40 "$RUNNER_TEMP/scroll-perf.log"

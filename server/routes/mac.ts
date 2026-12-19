@@ -5,7 +5,7 @@
 import type { Router } from './router.ts';
 import { json, readBody, route } from './router.ts';
 import { isServer } from '../mode.ts';
-import { answerPairing, forgetRefused, macAuto, macGuardShown, macLog, macStatus, setMacAuto, resolveMac, setPrimaryMac, renameMac, setChannelOn, unpair, updateComputerNow } from '../macchannel.ts';
+import { answerPairing, forgetRefused, macAuto, macGuardShown, macLog, macStatus, setAwakeOn, setMacAuto, resolveMac, setPrimaryMac, renameMac, setChannelOn, unpair, updateComputerNow } from '../macchannel.ts';
 import { channelOf } from '../serverupdate.ts';
 import { macAgentStatus } from '../macagent.ts';
 import { ACTIONS } from '../macactions.ts';
@@ -54,6 +54,13 @@ export function register(router: Router) {
       if (parts[2] === 'auto') {
         if (typeof body.on !== 'boolean') return json(res, 400, { error: 'on must be true or false' });
         return json(res, 200, setMacAuto(ctx.person, body.on));
+      }
+      // Settings › Your computer › Keep awake: whether a paired computer stays awake while this server runs chats or tools there.
+      if (parts[2] === 'awake' && parts.length === 3) {
+        if (agent) return json(res, 403, { error: 'Only the person can do this, in Settings › Your computer.' });
+        if (typeof body.on !== 'boolean') return json(res, 400, { error: 'on must be true or false' });
+        const r = await setAwakeOn(ctx.person, typeof body.mac === 'string' ? body.mac : undefined, body.on);
+        return r.ok ? json(res, 200, { ok: true, awake: r.awake, ...macStatus(ctx.person) }) : json(res, r.status, { error: r.error });
       }
       // The Mac guard: the Mac asks for Touch ID and decides (macguardmac.ts setGuardHere); the server only asks. Waits
       // for the person at the Mac (up to two minutes).

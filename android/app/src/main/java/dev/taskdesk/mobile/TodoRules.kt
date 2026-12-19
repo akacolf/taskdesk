@@ -7,7 +7,7 @@ import java.time.temporal.ChronoUnit
 import java.util.Locale
 
 /**
- * The to-do list's rules (web/todos.ts, ios/Taskdesk/Todos.swift `TodoRules`): a due day without a time is due at 9:00;
+ * The to-do list's rules (web/todos.ts, ios/Dreamshift/Todos.swift `TodoRules`): a due day without a time is due at 9:00;
  * the list is grouped Overdue, Today, Next 7 days, Later, No date. Pure, tested.
  */
 object TodoRules {

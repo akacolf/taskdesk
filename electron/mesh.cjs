@@ -472,7 +472,7 @@ function withShareSecret(requestHeaders, reqUrl, baseUrl, secret) {
     const base = new URL(baseUrl);
     if (u.protocol !== 'http:' && u.protocol !== 'ws:') return requestHeaders;
     if (!/^[a-f0-9]{12,32}\.share\.localhost$/i.test(u.hostname) || !base.port || u.port !== base.port) return requestHeaders;
-    if (!['127.0.0.1', 'localhost'].includes(base.hostname)) return requestHeaders;
+    if (!['127.0.0.1', 'localhost', 'taskdesk.localhost', 'dreamshift.localhost'].includes(base.hostname.toLowerCase())) return requestHeaders;
   } catch {
     return requestHeaders;
   }

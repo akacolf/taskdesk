@@ -228,8 +228,8 @@ test('offerReport: a card once per error, not for limits, not when off; Send car
 
 test('githubReportPrompt: the repo, the guide, the masked report, a card before posting', async () => {
   const { githubReportPrompt } = await import('./prompts.ts');
-  const p = githubReportPrompt({ n: 'Alice', repo: 'taskdeskdev/taskdesk', kind: 'bug', note: 'It broke\nafter Archive', report: '{"x":1}', fromTask: 'abc123' });
-  assert.match(p, /taskdeskdev\/taskdesk/);
+  const p = githubReportPrompt({ n: 'Alice', repo: 'dreamshiftdev/dreamshift', kind: 'bug', note: 'It broke\nafter Archive', report: '{"x":1}', fromTask: 'abc123' });
+  assert.match(p, /dreamshiftdev\/dreamshift/);
   assert.match(p, /CONTRIBUTING\.md/);
   assert.match(p, /> It broke\n> after Archive/);
   assert.match(p, /taskdesk github login/);
@@ -237,7 +237,7 @@ test('githubReportPrompt: the repo, the guide, the masked report, a card before 
   assert.doesNotMatch(p, /git commit -s/);
   assert.match(p, /Do not fork, edit code, or open a pull request/);
   assert.match(githubReportPrompt({ n: 'A', repo: 'r/r', kind: 'idea', note: '', report: '{}' }), /feature request/);
-  assert.equal(br.reportRepo({}), 'taskdeskdev/taskdesk');
+  assert.equal(br.reportRepo({}), 'dreamshiftdev/dreamshift');
   assert.equal(br.reportRepo({ TASKDESK_REPORT_REPO: 'me/fork' }), 'me/fork');
 });
 
@@ -298,8 +298,8 @@ test('issueOf: the report as a GitHub issue, and the prefilled new-issue address
   for (const part of ['### What happened', 'Second line.', '### Error', 'TypeError: x', '- Dreamshift 0.5.0 (abc), server', '- linux 6.8 x64, Node v22', '- Client: web', '10:01 tool Bash', 'Last error: boom', '### Error lines', 'line 1'])
     assert.ok(i.body.includes(part), part);
   assert.equal(br.issueOf({ kind: 'idea', text: '' , summary: '' }).title, 'Idea');
-  const url = br.prefilledIssueUrl('taskdeskdev/taskdesk', i);
-  assert.ok(url.startsWith('https://github.com/taskdeskdev/taskdesk/issues/new?title=The%20card%20did%20not%20close.&body='));
+  const url = br.prefilledIssueUrl('dreamshiftdev/dreamshift', i);
+  assert.ok(url.startsWith('https://github.com/dreamshiftdev/dreamshift/issues/new?title=The%20card%20did%20not%20close.&body='));
   assert.equal(new URL(url).searchParams.get('body'), i.body);
   const long = br.prefilledIssueUrl('r/r', { title: 't', body: 'x'.repeat(20000) });
   assert.ok(long.length <= 7000 + 200, 'cut to fit');

@@ -1,5 +1,5 @@
 {
-  "about": "The list a task shows in. web/view.test.ts (web, desktop app, server push), ios/TaskdeskTests/ViewTests.swift (iPhone) and android/app/src/test/java/dev/taskdesk/mobile/ViewRuleTest.kt (Android) run every case. remindIn: seconds from now (negative: past). workflow: the task has a schedule. bot: a Bot task; view \"bots\": it is in no list, only in the Bots section (Bots on, no search; view.ts botAway).",
+  "about": "The list a task shows in. web/view.test.ts (web, desktop app, server push), ios/DreamshiftTests/ViewTests.swift (iPhone) and android/app/src/test/java/dev/taskdesk/mobile/ViewRuleTest.kt (Android) run every case. remindIn: seconds from now (negative: past). workflow: the task has a schedule. bot: a Bot task; view \"bots\": it is in no list, only in the Bots section (Bots on, no search; view.ts botAway).",
   "cases": [
     { "name": "a reply to read", "task": { "status": "input", "busy": false, "pending": "reply" }, "view": "input" },
     { "name": "a question card", "task": { "status": "input", "busy": false, "pending": "ask", "asking": true }, "view": "input" },

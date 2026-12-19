@@ -6,6 +6,7 @@
 /** One event as the kit reads it from the Calendar API (kit/lib/inboxsync.mjs `readAgenda`), trimmed. */
 export type RawEvent = {
   id: string;
+  iCalUID?: string;
   summary?: string;
   start?: { dateTime?: string; date?: string };
   end?: { dateTime?: string; date?: string };
@@ -26,6 +27,7 @@ export type Join = { url: string; kind: JoinKind };
 
 export type CalEvent = {
   id: string;
+  iCalUID?: string;
   /** The Inbox channel (a Gmail source) it came from, and that account's name for the label. */
   source: string;
   account: string;
@@ -168,6 +170,7 @@ export function toEvent(r: RawEvent, source: string, account: string, tz: string
   const join = joinLink(r);
   return {
     id: `${source}:${r.id}`,
+    ...(typeof r.iCalUID === "string" && r.iCalUID ? { iCalUID: r.iCalUID } : {}),
     source,
     account,
     title: (typeof r.summary === "string" && r.summary.trim().slice(0, 300)) || "",
@@ -177,7 +180,7 @@ export function toEvent(r: RawEvent, source: string, account: string, tz: string
     // A location that is only the meeting link says nothing more than the Join button.
     ...(loc && !(join && loc === join.url) ? { location: loc } : {}),
     ...(join ? { join } : {}),
-    ...(typeof r.htmlLink === "string" && /^https:\/\/(www\.)?google\.com\/calendar\//.test(r.htmlLink) ? { url: r.htmlLink } : {}),
+    ...(typeof r.htmlLink === "string" && /^https:\/\/(?:(?:www|calendar)\.)?google\.com\/calendar\//.test(r.htmlLink) ? { url: r.htmlLink } : {}),
     ...(r.self === "declined" ? { declined: true } : {}),
     ...(r.self === "tentative" ? { tentative: true } : {}),
   };
@@ -196,7 +199,9 @@ export function mergeAgenda(lists: CalEvent[][], range: [number, number]): CalEv
     const counts = new Map<string, number>();
     for (const e of list) {
       if (!onDay(e, range)) continue;
-      const key = `${e.allDay ? "d" : "t"}|${e.start}|${e.end}|${e.title.toLowerCase()}|${e.join?.url ?? ""}`;
+      // Copies of an invite share its iCalUID; each occurrence of a series has its own time.
+      // Older kits omit the UID, so retain their title/time/link comparison.
+      const key = e.iCalUID ? JSON.stringify([e.iCalUID, e.allDay, e.start, e.end]) : `${e.allDay ? "d" : "t"}|${e.start}|${e.end}|${e.title.toLowerCase()}|${e.join?.url ?? ""}`;
       const count = (counts.get(key) ?? 0) + 1;
       counts.set(key, count);
       if (e.title && count <= (seen.get(key) ?? 0)) continue;

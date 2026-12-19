@@ -225,8 +225,18 @@ case "$cmd" in
     shift 2
     # Anywhere else the files keep the old server's ids: a new target folder is root's only.
     [ "$target" = / ] || [ -e "$target" ] || install -d -m 0700 "$target"
+    # A restore of one folder does not write the dump, so the one the last nightly run left must not go over the live
+    # database: it waits aside and comes back unless this restore wrote a new one.
+    if [ "$target" = / ] && [ -f "$HS_DUMP/db.sqlite" ]; then
+      aside="$HS_DUMP/db.sqlite.before-restore"
+      mv -f "$HS_DUMP/db.sqlite" "$aside"
+      trap '[ -f "$HS_DUMP/db.sqlite" ] || mv -f "$aside" "$HS_DUMP/db.sqlite"; rm -f "$aside"' EXIT
+    fi
     restic restore "$snap" --target "$target" "$@"
-    if [ "$target" = / ]; then owners_here; put_back_headscale; fi
+    if [ "$target" = / ]; then
+      owners_here
+      if [ -f "$HS_DUMP/db.sqlite" ]; then put_back_headscale; fi
+    fi
     ;;
   restic) restic "$@" ;;
   *) sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;

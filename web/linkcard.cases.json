@@ -1,5 +1,5 @@
 {
-  "about": "The card of a page the agent opened or a visual it made (web/linkcard.ts linkCardOf). Each case: the event, then the card (null: the app shows the plain activity row) with its title and sub line in English and German and the address Open opens. Run by web/linkcard.test.ts, ios TaskdeskTests/LinkCardTests.swift and android LinkCardTest.kt. Regenerate only from the web code.",
+  "about": "The card of a page the agent opened or a visual it made (web/linkcard.ts linkCardOf). Each case: the event, then the card (null: the app shows the plain activity row) with its title and sub line in English and German and the address Open opens. Run by web/linkcard.test.ts, ios DreamshiftTests/LinkCardTests.swift and android LinkCardTest.kt. Regenerate only from the web code.",
   "cases": [
     {
       "name": "a page in the preview",

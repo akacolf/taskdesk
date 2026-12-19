@@ -13,7 +13,7 @@ paths:
   - "web/css/people.css"
   - "server/removeperson.ts"
   - "scripts/remove-person.sh"
-  - "ios/Taskdesk/PeopleView.swift"
+  - "ios/Dreamshift/PeopleView.swift"
   - "android/app/src/main/java/dev/taskdesk/mobile/ui/SettingsSections.kt"
   - "server/peopleadmin-solo.test.ts"
 ---

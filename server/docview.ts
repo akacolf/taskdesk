@@ -3,7 +3,7 @@
 // PDF, and none of them shows Office files).
 //
 // - PDF: a viewer page with pdf.js (pdfjs-dist), served from Dreamshift itself under the preview's own token
-//   (`/preview/<token>/_taskdesk/pdfjs/…`, `LIBS`), so it loads through every client's own connection. The page runs in the
+//   (`/preview/<token>/_dreamshift/pdfjs/…`, `LIBS`), so it loads through every client's own connection. The page runs in the
 //   preview's sandbox (an opaque origin): the worker starts from a `data:` module, and the file is fetched with `?raw=1`.
 // - Word (.docx): docx-preview lays it out in the page as Word pages (served the same way as pdf.js).
 // - Excel (.xlsx, .xlsm): read here (officezip.ts): every sheet as a table, tabs for the sheets, number and date
@@ -21,7 +21,7 @@ import path from 'node:path';
 import { child, find, findAll, kids, parseXml, rels, Zip, type XmlNode } from './officezip.ts';
 import { chartSvg, readChart } from './pptxchart.ts';
 
-export const LIB_SEGMENT = '_taskdesk/';
+export const LIB_SEGMENT = '_dreamshift/';
 
 export const DOC_KINDS: Record<string, 'pdf' | 'docx' | 'xlsx' | 'pptx' | 'csv' | 'tsv' | 'legacy'> = {
   '.pdf': 'pdf',
@@ -82,7 +82,7 @@ addEventListener("keydown",(e)=>{if(e.metaKey||e.ctrlKey||e.altKey||/^(SELECT|IN
 addEventListener("wheel",(e)=>{if(!e.ctrlKey&&!e.metaKey)return;e.preventDefault();zoom(scale*Math.exp(-e.deltaY/300));},{passive:false});
 zoom(fitScale(),true);return ()=>scale;}`;
 
-/** The viewers' own browser libraries, served under the local browser's token (`/preview/<token>/_taskdesk/<lib>/<file>`):
+/** The viewers' own browser libraries, served under the local browser's token (`/preview/<token>/_dreamshift/<lib>/<file>`):
  *  only these packages and, in each, only the files a viewer page loads. */
 const LIBS: Record<string, { pkg: string; files: RegExp }> = {
   pdfjs: { pkg: 'pdfjs-dist', files: /^(build\/pdf(\.worker)?\.min\.mjs|web\/pdf_viewer\.css|web\/images\/[\w.-]+\.(svg|png|gif)|wasm\/[\w.-]+\.(wasm|js)|standard_fonts\/[\w.-]+\.(pfb|ttf)|cmaps\/[\w.-]+\.bcmap)$/ },

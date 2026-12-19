@@ -2,7 +2,7 @@
 
 # Server / Linux
 
-The same Claude setup on a Dreamshift server, for each person's own Linux user `td-<person>` (the agents of [Dreamshift](https://github.com/taskdeskdev/taskdesk) on your server), and the server as the **one owner of every connector**: its keys and logins live there, and the Mac reaches the connectors through the server's **connector gateway**. So only the server ever renews a login; no refresh token is used in two places.
+The same Claude setup on a Dreamshift server, for each person's own Linux user `td-<person>` (the agents of [Dreamshift](https://github.com/dreamshiftdev/dreamshift) on your server), and the server as the **one owner of every connector**: its keys and logins live there, and the Mac reaches the connectors through the server's **connector gateway**. So only the server ever renews a login; no refresh token is used in two places.
 
 ```bash
 taskdesk export-to myserver --use-server    # into td-<your login name>: copy everything once, start the gateway, switch this Mac to it
@@ -79,7 +79,7 @@ taskdesk memory off                                    # stop (nothing deleted)
 
 ## On a Dreamshift server (since 20.11.2026)
 
-The kit is part of Dreamshift (`kit/` in taskdeskdev/taskdesk). Dreamshift's `scripts/install-server.sh` (every deploy, `sudo /opt/taskdesk-deploy/scripts/update-server.sh`) copies it to **`/opt/taskdesk/kit`** (root-owned, readable for every person's user), links `/usr/local/bin/taskdesk` to it, installs the gateway unit **`taskdesk-gateway@.service`** (Dreamshift's `deploy/`) and restarts the running gateways when the kit changed.
+The kit is part of Dreamshift (`kit/` in dreamshiftdev/dreamshift). Dreamshift's `scripts/install-server.sh` (every deploy, `sudo /opt/taskdesk-deploy/scripts/update-server.sh`) copies it to **`/opt/taskdesk/kit`** (root-owned, readable for every person's user), links `/usr/local/bin/taskdesk` to it, installs the gateway unit **`taskdesk-gateway@.service`** (Dreamshift's `deploy/`) and restarts the running gateways when the kit changed.
 
 Each person is set up with `sudo scripts/person-gateway.sh td-<person>` (`add-person.sh` runs it and adds a line `td-<person>` to `/etc/taskdesk/kit.people`; every deploy runs it again for each line):
 

@@ -228,7 +228,8 @@ private fun assistantInUse(wa: WhatsAppSummary?, chat: ChatSummary?): Boolean =
 private suspend fun featureInUse(call: SettingsCall, id: String, s: FeatureSettingsView): Boolean = when (id) {
     "inbox" -> s.inboxUsed == true
     "developer" -> s.gitSeen == true
-    "computerUse" -> true
+    // Off until the person says yes (only a yes installs Cua Driver), unless it is already there: agents may use it then.
+    "computerUse" -> s.cuaUsed == true
     "passwords" -> {
         val pw = runCatching { json.parseToJsonElement(call("/api/passwords", "GET", null)).jsonObject }.getOrNull()
         pw != null && ((pw["vaults"] as? JsonArray)?.size ?: 0) + ((pw["connected"] as? JsonArray)?.size ?: 0) > 0 && pw["available"]?.toString() != "false"
@@ -259,8 +260,9 @@ internal fun FeatureSwitch(call: SettingsCall, id: String, offline: Boolean, onC
     val on = mine ?: used
     val state = when {
         mine != null -> tr("Set by you")
-        used -> when (id) { "developer" -> tr("On by itself: a chat ran in a git folder"); "computerUse" -> tr("On until you turn it off"); else -> tr("On by itself: in use") }
+        used -> when (id) { "developer" -> tr("On by itself: a chat ran in a git folder"); else -> tr("On by itself: in use") }
         id == "developer" -> tr("Off until a chat runs in a git folder")
+        id == "computerUse" -> tr("Off until you turn it on")
         else -> tr("Off until you use it")
     }
     SwitchRow(tr(label), "${tr(about)}. $state", on, !offline) { v ->
@@ -1314,7 +1316,7 @@ internal fun WebhooksPage(call: SettingsCall, offline: Boolean, onBack: () -> Un
 // ---- GitHub ----
 
 /** Where self-hosters read how to register their own GitHub App (the web's GITHUB_APP_DOCS). */
-private const val GITHUB_APP_DOCS = "https://github.com/taskdeskdev/taskdesk/blob/master/docs/github-app.md"
+private const val GITHUB_APP_DOCS = "https://github.com/dreamshiftdev/dreamshift/blob/master/docs/github-app.md"
 
 /**
  * Settings › GitHub (the web's `connector-github`, web/GithubSettings.tsx): the one GitHub sign-in of the person's agents
@@ -1575,7 +1577,7 @@ internal fun AgentBrowserPage(call: SettingsCall, admin: Boolean, offline: Boole
             SetFoot(tr("Production dashboards and other sensitive sites: their sign-ins are deleted when a chat's turn ends, so no agent stays signed in."))
         }
         // Dreamshift Chrome: a Chrome profile of its own on the person's computer (a single computer: the only part here).
-        TaskdeskChromeRows(call, offline)
+        DreamshiftChromeRows(call, offline)
         // Your Chrome: the person's own Chrome on their computer (server/chromebridge.ts) and the retry there.
         if (computer) {
             if (!server) NoteRow(note)

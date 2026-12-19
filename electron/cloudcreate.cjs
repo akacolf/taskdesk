@@ -597,11 +597,13 @@ const hostinger = {
 
 };
 
-const scriptName = (requestId) => (requestId ? `Taskdesk setup ${requestId}` : 'Taskdesk setup');
-/** Hostinger's post-install script of one request, or null. */
+const scriptName = (requestId, app = 'Dreamshift') => (requestId ? `${app} setup ${requestId}` : `${app} setup`);
+/** Hostinger's post-install script of one request, or null. A request started before the rename to Dreamshift named
+ *  its script "Taskdesk setup <request>": still found, so its retry takes it over (drop after 2027-06-30). */
 async function hostingerScript(http, requestId) {
   const r = await http('GET', '/api/vps/v1/post-install-scripts');
-  return (Array.isArray(r) ? r : r.data || []).find((x) => x && x.name === scriptName(requestId)) || null;
+  const names = [scriptName(requestId), scriptName(requestId, 'Taskdesk')];
+  return (Array.isArray(r) ? r : r.data || []).find((x) => x && names.includes(x.name)) || null;
 }
 
 const PROVIDERS = { hetzner, digitalocean, vultr, linode, hostinger };

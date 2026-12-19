@@ -4,7 +4,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import zlib from 'node:zlib'
-import { listSessions, ownAgy, readClaude, readCodex, rolloutIds, showSession, splitSteps } from '../lib/sessions.mjs'
+import { listSessions, ownAgy, readClaude, readCodex, rolloutIds, selectMessages, showSession, splitSteps } from '../lib/sessions.mjs'
 
 const j = (o) => JSON.stringify(o)
 
@@ -204,4 +204,77 @@ test('Claude Code: a session copied into several folders (the desktop app\'s scr
   const list = await listSessions({ home })
   assert.equal(list.filter((s) => s.id === 'aaaaaaaa-1111').length, 1)
   assert.equal((await showSession('claude', 'aaaaaaaa-1111', { home })).title, 'Login page')
+})
+
+test('selectMessages keeps the first user message plus the latest 199 messages for long sessions', () => {
+  const msgs = Array.from({ length: 250 }, (_, i) => ({
+    role: i % 2 === 0 ? 'user' : 'assistant',
+    text: `msg-${i}`,
+    at: i,
+  }))
+  const picked = selectMessages(msgs)
+  assert.equal(picked.messages.length, 200)
+  assert.equal(picked.cut, 50)
+  assert.equal(picked.keptFirst, true)
+  assert.equal(picked.messages[0].text, 'msg-0', 'original opening user message is preserved')
+  assert.equal(picked.messages[1].text, 'msg-51')
+  assert.equal(picked.messages[199].text, 'msg-249')
+  // Edge cases max <= 1 must never duplicate or return the whole array.
+  assert.deepEqual(selectMessages(msgs, 0), { messages: [], cut: 250, keptFirst: false })
+  const one = selectMessages(msgs, 1)
+  assert.equal(one.messages.length, 1)
+  assert.equal(one.messages[0].text, 'msg-249')
+  assert.equal(one.keptFirst, false)
+})
+
+test('Codex archived_sessions and Claude Desktop claude-code-sessions are discovered and readable', async () => {
+  const home = fakeHome()
+  const at = new Date().toISOString()
+  // Codex archived session
+  const arch = path.join(home, '.codex', 'archived_sessions', '2026', '12', '10')
+  fs.mkdirSync(arch, { recursive: true })
+  fs.writeFileSync(path.join(arch, 'rollout-2026-12-10T08-00-00-11112222-aaaa.jsonl'), [
+    j({ type: 'session_meta', timestamp: at, payload: { id: '11112222-aaaa', cwd: '/Users/a/arch', originator: 'codex-tui' } }),
+    j({ type: 'response_item', timestamp: at, payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'Archived refactor' }] } }),
+    j({ type: 'response_item', timestamp: at, payload: { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'Refactored.' }] } }),
+  ].join('\n'))
+  // Claude Desktop local Claude Code session (Linux & macOS path pattern)
+  const desk = path.join(home, 'Library', 'Application Support', 'Claude', 'claude-code-sessions', 'ws-1')
+  fs.mkdirSync(desk, { recursive: true })
+  fs.writeFileSync(path.join(desk, '33334444-bbbb.jsonl'), [
+    j({ type: 'user', entrypoint: 'claude-desktop', cwd: '/Users/a/desk', timestamp: at, message: { role: 'user', content: 'Desktop code session' } }),
+    j({ type: 'assistant', cwd: '/Users/a/desk', timestamp: at, message: { role: 'assistant', content: [{ type: 'text', text: 'Ready.' }] } }),
+  ].join('\n'))
+
+  const list = await listSessions({ home })
+  assert.ok(list.some((s) => s.engine === 'codex' && s.id === '11112222-aaaa' && s.title === 'Archived refactor'))
+  assert.ok(list.some((s) => s.engine === 'claude' && s.id === '33334444-bbbb' && s.title === 'Desktop code session'))
+  const shownArch = await showSession('codex', '11112222-aaaa', { home })
+  assert.deepEqual(shownArch.messages.map((m) => m.text), ['Archived refactor', 'Refactored.'])
+  const shownDesk = await showSession('claude', '33334444-bbbb', { home })
+  assert.deepEqual(shownDesk.messages.map((m) => m.text), ['Desktop code session', 'Ready.'])
+
+  // Subagent transcripts nested under a session folder are never listed as top-level sessions.
+  const sub = path.join(home, '.claude', 'projects', '-Users-a-app', 'aaaaaaaa-1111', 'subagents')
+  fs.mkdirSync(sub, { recursive: true })
+  fs.writeFileSync(path.join(sub, 'agent-99998888.jsonl'), [
+    j({ type: 'user', entrypoint: 'cli', cwd: '/Users/a/app', timestamp: at, message: { role: 'user', content: 'Subagent task' } }),
+    j({ type: 'assistant', cwd: '/Users/a/app', timestamp: at, message: { role: 'assistant', content: [{ type: 'text', text: 'Done.' }] } }),
+  ].join('\n'))
+  const deskSub = path.join(desk, '33334444-bbbb', 'subagents')
+  fs.mkdirSync(deskSub, { recursive: true })
+  fs.writeFileSync(path.join(deskSub, 'agent-77776666.jsonl'), [
+    j({ type: 'user', entrypoint: 'claude-desktop', cwd: '/Users/a/desk', timestamp: at, message: { role: 'user', content: 'Desktop subagent' } }),
+  ].join('\n'))
+  // When the same Codex rollout exists in both active sessions and archived_sessions, active wins and is listed once.
+  fs.writeFileSync(path.join(arch, 'rollout-x-cccccccc-3333.jsonl.zst'), zlib.zstdCompressSync(Buffer.from([
+    j({ type: 'session_meta', timestamp: at, payload: { id: 'cccccccc-3333', cwd: '/Users/a/old', originator: 'codex_cli_rs' } }),
+    j({ type: 'response_item', timestamp: at, payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'Old copy' }] } }),
+  ].join('\n'))))
+
+  const after = await listSessions({ home })
+  assert.ok(!after.some((s) => s.id === 'agent-99998888' || s.id === 'agent-77776666'), 'subagent jsonls stay out')
+  const activeCx = after.filter((s) => s.engine === 'codex' && s.id === 'cccccccc-3333')
+  assert.equal(activeCx.length, 1, 'duplicate active+archived rollout is listed once')
+  assert.equal(activeCx[0].title, 'Add rate limits', 'active plain rollout wins over archived copy')
 })

@@ -144,6 +144,15 @@ test('servers of the common providers; Outlook says why it cannot', () => {
   // A Google Workspace domain on Gmail's servers: Google's own headers count, not gmail.com's.
   assert.deepEqual(serversFor('a@example.org', { imapHost: 'imap.gmail.com', smtpHost: 'smtp.gmail.com' }).authserv, ['google.com']);
   assert.deepEqual(serversFor('a@example.org', { imapHost: 'imap.gmail.com', smtpHost: 'smtp.gmail.com', authserv: 'example.net' }).authserv, ['example.net']);
+  // A provider under a two-level suffix: its own domain, never the suffix (every server under co.uk would count).
+  assert.deepEqual(serversFor('a@example.co.uk', { imapHost: 'imap.example.co.uk', smtpHost: 'smtp.example.co.uk' }).authserv, ['example.co.uk']); // private-scan: allow made-up address under a reserved example name
+  assert.deepEqual(serversFor('a@example.com.au', { imapHost: 'mail.example.com.au', smtpHost: 'mail.example.com.au' }).authserv, ['example.com.au']); // private-scan: allow made-up address under a reserved example name
+  const auth = serversFor('a@example.co.uk', { imapHost: 'imap.example.co.uk', smtpHost: 'smtp.example.co.uk' }).authserv; // private-scan: allow made-up address under a reserved example name
+  assert.equal(senderVerified(['mx.evil.co.uk; dmarc=pass header.from=example.net'], 'boss@example.net', auth), false, 'a header of another server under co.uk');
+  assert.equal(senderVerified(['mx.example.co.uk; dmarc=pass header.from=example.net'], 'boss@example.net', auth), true);
+  // A suffix saved by an older setup, or typed as the provider's domain, trusts no one.
+  assert.equal(senderVerified(['mx.evil.co.uk; dmarc=pass header.from=example.net'], 'boss@example.net', ['co.uk']), false);
+  assert.deepEqual(serversFor('a@example.co.uk', { imapHost: 'imap.example.co.uk', smtpHost: 'smtp.example.co.uk', authserv: 'co.uk' }).authserv, ['example.co.uk']); // private-scan: allow made-up address under a reserved example name
   assert.deepEqual(serversFor('a@example.org', { imapHost: 'mail.example.org:143', smtpHost: 'mail.example.org:587' }), {
     imap: { host: 'mail.example.org', port: 143, secure: false },
     smtp: { host: 'mail.example.org', port: 587, secure: false },

@@ -560,14 +560,9 @@ export function ensureGroup(person: string | null, name: string, o: { shared?: b
   if (!n) return null;
   const f = load();
   const me = meOf(person);
+  // A private group stays private: only the person makes it shared (Settings), never a match by name.
   const same = f.groups.find((g) => seesGroup(me, g) && g.name.toLowerCase() === n.toLowerCase());
-  if (same) {
-    if (o.shared && !same.shared && same.owner === me) {
-      same.shared = true;
-      save(f);
-    }
-    return same;
-  }
+  if (same) return same;
   const g = addGroupTo(f, me, n, { shared: o.shared ?? true, key: o.key });
   save(f);
   return g;
@@ -1032,7 +1027,8 @@ export function followsOutside(seen: IssueStatus | undefined, outside: IssueStat
 }
 
 /** Adds issues from outside (the Linear, GitHub and CSV imports) with their own keys, in shared groups (a Linear
- *  team, a GitHub repository, the CSV file's project). One already imported (the same outside id) is not added again:
+ *  team, a GitHub repository, the CSV file's project); a private group of the person with that name stays private.
+ *  One already imported (the same outside id) is not added again:
  *  its status follows the outside one when that changed there (`followsOutside`). One closed outside and not here
  *  yet is not added. */
 export function importIssues(person: string | null, list: ImportedIssue[]): { added: number; updated: number; skipped: number; groups: string[] } {
@@ -1113,12 +1109,12 @@ export function importedCount(person: string | null, source: 'linear' | 'github'
   return { all: mine.length, open: mine.filter((i) => !closed(i.status)).length };
 }
 
-/** The person's group of this name, shared (the team's), with this key when it is free. */
+/** The group of this name (or key) the person sees, else a new shared one (the team's) with this key when it is free.
+ *  A private group it matches stays private: an import never shares the issues already in it. */
 function ensureGroupWithKey(f: File, me: string, { name, key, generatedKey }: ImportedIssue['group']): Group {
   // A short key guessed from the name can be taken by an unrelated project.
   const same = f.groups.find((g) => seesGroup(me, g) && (g.name.toLowerCase() === name.toLowerCase() || (!generatedKey && g.key === key)));
   if (same) {
-    if (!same.shared && same.owner === me) same.shared = true;
     if (same.key !== key && !f.groups.some((g) => g.key === key) && !f.issues.some((i) => i.group === same.id)) same.key = key;
     return same;
   }

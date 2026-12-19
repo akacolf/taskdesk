@@ -11,7 +11,7 @@ the reason and a join code for the desktop app.
 
 The phone runs the desktop app's setup wizard (`web/setupflow.ts`, every screen in `docs/setup-flow.md`): the same
 screens in the same order, with the same titles, main buttons, words and Back. Its own copy of the flow
-(`ios/Taskdesk/SetupFlow.swift`, `android/…/setup/SetupFlow.kt`) is tested against `web/setupflow.cases.json`, which
+(`ios/Dreamshift/SetupFlow.swift`, `android/…/setup/SetupFlow.kt`) is tested against `web/setupflow.cases.json`, which
 `node scripts/setup-flow-doc.mjs` makes from `web/setupflow.ts` (every path a phone can take, each step with the screen
 it leads to, where Back goes, the hosting company and the phase bar). The rule: `.claude/rules/setup-parity.md`.
 
@@ -60,7 +60,7 @@ adapters), `electron/createflow.cjs` (the flow: one server per Create, the pendi
 `electron/setupwatch.cjs` and `electron/setupclaim.cjs` (the setup token, the sealed reports of the setup relay),
 wired up by `electron/phonesetup.cjs` and loaded by `electron/phoneloader.js` (a small `require` with the little of
 Node these files use). `scripts/phonesetup-bundle.mjs --write` puts them into one file for both apps
-(`ios/Taskdesk/phonesetup.bundle.js`, `android/app/src/main/assets/phonesetup.bundle.js`); `pnpm test` fails when a
+(`ios/Dreamshift/phonesetup.bundle.js`, `android/app/src/main/assets/phonesetup.bundle.js`); `pnpm test` fails when a
 copy is out of date, so a change to these files reaches the phones in the same PR.
 
 The app does the network calls (`request`: a web view could not call a provider's API across origins), https only,

@@ -6,7 +6,7 @@ import java.util.Locale
 
 /**
  * The words and rules of Settings, the same as the iPhone's SettingsView, NotificationsView and BehaviorView
- * (ios/Taskdesk/NewTaskView.swift), and UsageView.swift. Pure, tested in SettingsRulesTest.
+ * (ios/Dreamshift/NewTaskView.swift), and UsageView.swift. Pure, tested in SettingsRulesTest.
  */
 object SettingsRules {
 

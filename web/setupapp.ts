@@ -98,4 +98,4 @@ export type SetupApp = {
 
 const inElectron = typeof navigator !== 'undefined' && navigator.userAgent.includes('Electron');
 /** The desktop app's calls, or undefined in a browser. Feature-detect each one. */
-export const setupApp = (): SetupApp | undefined => (inElectron ? (window as Window & { taskdeskApp?: SetupApp }).taskdeskApp : undefined);
+export const setupApp = (): SetupApp | undefined => (inElectron ? (window as Window & { dreamshiftApp?: SetupApp }).dreamshiftApp : undefined);

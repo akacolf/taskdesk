@@ -27,6 +27,7 @@ import {
   type RemindFrom,
   type RewindPreview,
   type Task,
+  type TeamAccount,
   isViewOnly,
 } from "./api.ts";
 import { remindAtOf } from "./when.ts";
@@ -60,7 +61,7 @@ import { HANDOVER_EVENT, handoverShown, proposalShown } from "./takeover.ts";
 import { stickToEnd } from "./stickend.ts";
 import { NewMessagesPill, useChatScroll } from "./ChatScroll.tsx";
 import { answeredBy, authorOf, canDo, getMe, isMine, isMultiplayer, myId, nameOrYou, onlyText, personName, type OwnerAction } from "./team.ts";
-import { Avatar } from "./Team.tsx";
+import { AddAccount, Avatar } from "./Team.tsx";
 import { askIsOpen, letGoOfBox, cardAnswers, cardFolded, foldLineText, NO_FOLD, openCardOf, sentAfterCard, type CardFold, dockOf, doneAnswers, replyArchiveOf, answeredBelow, wantsText, type CardAnswer, type DoneAnswer } from "./dock.ts";
 import { archiveKey, needsYou, viewOf } from "./view.ts";
 import { rowMark, rowMarkText } from "./rowstatus.ts";
@@ -97,7 +98,7 @@ import { useHasStream, useStream } from "./streamstore.ts";
 import { StackRow } from "./Stack.tsx";
 import { QuestionThread } from "./CardQA.tsx";
 import { EmbeddedChat, owns, useOwns } from "./chatowner.ts";
-import { headline } from "./headline.ts";
+import { headline, plainLine } from "./headline.ts";
 
 /** An "Explain" click as a short message: only what it asks about, not the whole instruction to the agent. */
 function explainText(text: string): string {
@@ -748,7 +749,7 @@ export function AskCard({
           <span className="card-icon">
             <I.question />
           </span>
-          <span className="fold-q">{ev.question}</span>
+          <span className="fold-q">{plainLine(ev.question)}</span>
           {!ev.closed && by && <span className="card-by">{tr("Answered by {name}", { name: nameOrYou(by) })}</span>}
           {notRun > 0 && <Badge tone="warn" size="sm" className="not-run">{notRun === 1 && ev.commands.length === 1 ? tr("Command not run") : tr("{n} of {count} commands not run", { n: notRun, count: ev.commands.length })}</Badge>}
           <span className="chev">
@@ -1720,24 +1721,47 @@ type RowActions = {
   onOpenDiff?: (path: string) => void;
 };
 
-/** Only show rejected accounts this person can actually sign in again. The server checks ownership too. */
-function SignInAgain({ account, open }: { account?: string | null; open?: (id: string) => boolean | void }) {
+/** Only show rejected or expiring accounts this person can sign in again directly (one-click browser OAuth). */
+function SignInAgain({ account }: { account?: string | null }) {
   const tr = useT();
-  const [accounts, setAccounts] = useState<{ id: string; name: string }[]>([]);
-  const [busy, setBusy] = useState(false);
+  const [accounts, setAccounts] = useState<TeamAccount[]>([]);
+  const [again, setAgain] = useState<TeamAccount | null>(null);
+  const [reloadTick, setReloadTick] = useState(0);
   useEffect(() => {
     let live = true;
     void api.teamAccounts().then((all) => {
       if (!live) return;
-      const eligible = all.filter((a) => (a.owner === myId() || getMe().admin) && (a.expired || !a.hasToken || a.state === "rejected"));
+      const eligible = all.filter(
+        (a) =>
+          (a.owner === myId() || getMe().admin) &&
+          (!a.connectors || a.owner === myId()) &&
+          (a.expired || !a.hasToken || a.state === "rejected" || !!a.refreshRefused || !!a.expiringSoon),
+      );
       setAccounts(eligible.some((a) => a.id === account) ? eligible.filter((a) => a.id === account) : eligible);
     }, () => {});
     return () => { live = false; };
-  }, [account]);
-  return accounts.map((a) => <Button key={a.id} disabled={busy} onClick={() => {
-    setBusy(true);
-    void api.accountRelogin(a.id).then(({ taskId }) => open?.(taskId)).catch((err: Error) => flashNote(err.message)).finally(() => setBusy(false));
-  }} tip={tr("Start automatic sign-in")}>{tr("Sign in again")} · {a.name}</Button>);
+  }, [account, reloadTick]);
+  return (
+    <>
+      {accounts.map((a) => (
+        <Button key={a.id} onClick={() => setAgain(a)} tip={tr("Sign in again")}>
+          {tr("Sign in again")} · {a.name}
+        </Button>
+      ))}
+      {again && (
+        <AddAccount
+          dialog
+          again={again}
+          onDone={(msg) => {
+            setAgain(null);
+            flashNote(msg);
+            setReloadTick((n) => n + 1);
+          }}
+          onCancel={() => setAgain(null)}
+        />
+      )}
+    </>
+  );
 }
 
 export function Chat(props: {
@@ -3342,8 +3366,8 @@ export function Chat(props: {
         ref={scrollRef}
         onScroll={(e) => {
           scroll.onScroll();
-          // A chat loaded in part counts one row more: scrolling up to its top loads the next older page.
-          if (wantsMore(e.currentTarget.scrollTop, drawn, items.length + (older > 0 ? 1 : 0))) showEarlier();
+          // Scrolling up to the top of a chat loaded in part loads the next older page (its own jump to the end does not).
+          if (wantsMore(e.currentTarget.scrollTop, drawn, items.length, older > 0 && !stick.current)) showEarlier();
         }}
       >
         <div className="chat-body-wrap">
@@ -3447,7 +3471,7 @@ export function Chat(props: {
                       : tr("The Claude account hit its usage limit. Switch the account and the chat goes on.")}
               </span>
               <div className="limit-banner-acts">
-                {task.limitLogin && isMine(task) && isMultiplayer() && <SignInAgain key={task.id} account={task.account} open={props.onOpenTask} />}
+                {task.limitLogin && isMine(task) && isMultiplayer() && <SignInAgain key={task.id} account={task.account} />}
                 {fallbackOffers.map((p, i) => {
                   const bal = isCreditOffer(p) ? creditBalance(p.status) : null;
                   return (

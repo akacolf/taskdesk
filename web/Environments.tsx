@@ -912,7 +912,7 @@ function EnvAdvanced({ flash, mesh, hubName }: { flash: Flash; mesh: boolean; hu
       {mesh && ssh && (
         <>
           <div className="mgroup-head env-ghead" data-tip={tr("Reaches this server's SSH port through the desktop app while it is open; your SSH key still decides access")}>
-            {tr("SSH over the Taskdesk network")}
+            {tr("SSH over the Dreamshift network")}
           </div>
           <div className="env-row link">
             <span className="env-tile"><I.console /></span>

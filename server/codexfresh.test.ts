@@ -6,8 +6,18 @@ import os from 'node:os';
 import path from 'node:path';
 
 process.env.TASKDESK_DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'td-codexfresh-'));
-const { needsRenewal, freshRound, freshBeforeCopy, renewNow, resetCodexFresh, FRESH_DAYS, COPY_DAYS } = await import('./codexfresh.ts');
-const { readAuthEvents } = await import('./authevents.ts');
+const { needsRenewal, codexRenewal, freshBeforeCopy, renewNow, FRESH_DAYS, COPY_DAYS } = await import('./codexfresh.ts');
+const { createRefreshService, FIRST_BACKOFF_MS } = await import('./auth/refresh.ts');
+const { readAuthEvents, recordAuthEvent } = await import('./authevents.ts');
+type Deps = Parameters<typeof codexRenewal>[0];
+
+/** A refresh service of its own with only the Codex adapter on `deps` (the clock is deps.now). */
+function serviceFor(deps: Deps) {
+  const service = createRefreshService({ now: () => deps.now(), deadlineMs: 60_000, log: recordAuthEvent });
+  service.register(codexRenewal(deps));
+  return service;
+}
+const freshRound = (deps: Deps, service = serviceFor(deps)) => service.round();
 
 const DAY = 864e5;
 const now = Date.now();
@@ -27,8 +37,7 @@ test('needsRenewal: only an own ChatGPT login whose last renewal is FRESH_DAYS o
   assert.equal(needsRenewal({}, now), false, 'facts unreadable');
 });
 
-test('freshRound renews only the old logins, one after the other, and logs each result', async () => {
-  resetCodexFresh();
+test('the round renews only the old logins, one after the other, and logs each result', async () => {
   const files = new Map<string, Record<string, string | number | boolean | null>>([
     ['tim/codex', own(7)],
     ['tim/codex-2', own(2)],
@@ -39,8 +48,8 @@ test('freshRound renews only the old logins, one after the other, and logs each 
   let open = 0;
   const done = await freshRound({
     targets: () => [...files.keys()].map((k) => ({ id: k.split('/')[1], kind: 'codex', person: k.split('/')[0] })),
-    facts: async (t) => files.get(`${t.person}/${t.id}`)!,
-    renew: async (t) => {
+    facts: async (t: { id: string; person: string | null }) => files.get(`${t.person}/${t.id}`)!,
+    renew: async (t: { id: string; person: string | null }) => {
       assert.equal(open++, 0, 'one renewal at a time');
       const key = `${t.person}/${t.id}`;
       renewed.push(key);
@@ -52,17 +61,18 @@ test('freshRound renews only the old logins, one after the other, and logs each 
     now: () => now,
   });
   assert.deepEqual(renewed, ['tim/codex', 'ann/codex', 'ann/codex-2']);
-  assert.deepEqual(done, ['tim/codex', 'ann/codex']);
+  assert.deepEqual(done, ['codex/tim/codex', 'codex/ann/codex']);
   const rows = readAuthEvents(now - DAY, now + DAY, null);
   assert.deepEqual(rows.map((r) => `${r.person}/${r.account} ${r.kind}`), ['tim/codex renewed', 'ann/codex renewed', 'ann/codex-2 renew_failed']);
   assert.equal(rows[0].detail?.ageDays, 7);
+  assert.equal(rows[0].detail?.by, 'codexfresh');
+  assert.equal(rows[2].detail?.terminal, false, 'a passing failure: tried again later');
 });
 
-test('freshRound goes on after a failing check', async () => {
-  resetCodexFresh();
+test('the round goes on after a failing check', async () => {
   const done = await freshRound({
     targets: () => [{ id: 'codex', kind: 'codex', person: 'a' }, { id: 'codex', kind: 'codex', person: 'b' }],
-    facts: async (t) => {
+    facts: async (t: { person: string | null }) => {
       if (t.person === 'a') throw new Error('wrapper refused');
       return own(9);
     },
@@ -72,24 +82,28 @@ test('freshRound goes on after a failing check', async () => {
   assert.deepEqual(done, [], 'b renewed in Codex but the file did not move: not counted');
 });
 
-test('a failed login waits BACKOFF before the next try; a round never runs two renewals of one login', async () => {
-  resetCodexFresh();
+test('a failed login waits before the next try, longer after each failure', async () => {
   let renews = 0;
+  let clock = now;
   const deps = {
     targets: () => [{ id: 'codex-3', kind: 'codex', person: 'zed' }],
     facts: async () => own(9),
     renew: async () => (renews++, false),
-    now: () => now,
+    now: () => clock,
   };
-  await freshRound(deps);
-  await freshRound(deps);
+  const service = serviceFor(deps);
+  await freshRound(deps, service);
+  await freshRound(deps, service);
   assert.equal(renews, 1, 'second round skipped by the back-off');
-  await freshRound({ ...deps, now: () => now + 7 * 3_600_000 });
-  assert.equal(renews, 2, 'tried again after 6 h');
+  clock += FIRST_BACKOFF_MS + 1;
+  await freshRound(deps, service);
+  assert.equal(renews, 2, 'tried again after the first back-off');
+  clock += FIRST_BACKOFF_MS + 1;
+  await freshRound(deps, service);
+  assert.equal(renews, 2, 'the second back-off is twice as long');
 });
 
 test('freshBeforeCopy renews the owner of a shared Codex login only at COPY_DAYS, once for parallel turns', async () => {
-  resetCodexFresh();
   const owner = { linuxUser: 'td-owner' };
   let renews = 0;
   let age = 6.5;
@@ -100,26 +114,26 @@ test('freshBeforeCopy renews the owner of a shared Codex login only at COPY_DAYS
     now: () => now,
     personOf: (u: string) => (u === 'td-owner' ? 'owner' : undefined),
   };
-  await freshBeforeCopy({ id: 'codex', kind: 'codex' }, owner.linuxUser, deps);
+  const service = serviceFor(deps);
+  await freshBeforeCopy({ id: 'codex', kind: 'codex' }, owner.linuxUser, deps, service);
   assert.equal(renews, 0, '6.5 days: the copy is still younger than 8 days');
   age = 7.5;
-  await Promise.all([freshBeforeCopy({ id: 'codex', kind: 'codex' }, owner.linuxUser, deps), freshBeforeCopy({ id: 'codex', kind: 'codex' }, owner.linuxUser, deps)]);
-  assert.equal(renews, 1, 'two turns at once: one renewal');
+  await Promise.all([freshBeforeCopy({ id: 'codex', kind: 'codex' }, owner.linuxUser, deps, service), freshBeforeCopy({ id: 'codex', kind: 'codex' }, owner.linuxUser, deps, service), renewNow({ id: 'codex', kind: 'codex' }, 'owner', service)]);
+  assert.equal(renews, 1, 'two turns and the token broker at once: one renewal');
 });
 
 test('freshBeforeCopy ignores other kinds and unknown owners', async () => {
   let called = 0;
   const deps = { targets: () => [], facts: async () => (called++, own(9)), renew: async () => true, now: () => now, personOf: () => undefined };
-  await freshBeforeCopy({ id: 'antigravity', kind: 'antigravity' }, 'td-nobody', deps);
-  await freshBeforeCopy({ id: 'codex', kind: 'codex' }, 'td-nobody', deps);
+  await freshBeforeCopy({ id: 'antigravity', kind: 'antigravity' }, 'td-nobody', deps, serviceFor(deps));
+  await freshBeforeCopy({ id: 'codex', kind: 'codex' }, 'td-nobody', deps, serviceFor(deps));
   assert.equal(called, 0);
 });
 
-test('renewNow (days=0) does not short-circuit on an in-flight age-gated freshRound for a young login', async () => {
-  resetCodexFresh();
+test('renewNow does not short-circuit on an in-flight age-gated round for a young login', async () => {
   let release!: () => void;
   const gate = new Promise<void>((r) => (release = r));
-  let age = 2; // younger than FRESH_DAYS (6), so freshRound will return false
+  let age = 2; // younger than FRESH_DAYS (6), so round() skips it
   let renews = 0;
   let first = true;
   const deps = {
@@ -134,11 +148,12 @@ test('renewNow (days=0) does not short-circuit on an in-flight age-gated freshRo
     renew: async () => (renews++, (age = 0), true),
     now: () => now,
   };
-  const round = freshRound(deps);
-  const broker = renewNow({ id: 'codex', kind: 'codex' }, 'owner', deps);
+  const service = serviceFor(deps);
+  const round = freshRound(deps, service);
+  const broker = renewNow({ id: 'codex', kind: 'codex' }, 'owner', service);
   release();
   const [done, ok] = await Promise.all([round, broker]);
   assert.deepEqual(done, []);
-  assert.equal(ok, true, 'broker renewNow retries after the age-gated check returned false');
+  assert.equal(ok, true, 'broker renewNow succeeds while round() checks a young login');
   assert.equal(renews, 1);
 });

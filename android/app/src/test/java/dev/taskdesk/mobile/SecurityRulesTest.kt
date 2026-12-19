@@ -55,7 +55,7 @@ class SecurityRulesTest {
     @Test
     fun words() {
         val g = json.decodeFromString(ServerSecurity.serializer(), answer).guard!!
-        assertEquals("Taskdesk takes care of it", SecurityRules.status(g, now))
+        assertEquals("Dreamshift takes care of it", SecurityRules.status(g, now))
         assertEquals("Off", SecurityRules.status(g.copy(settings = g.settings.copy(mode = "off", pausedUntil = now + 1)), now))
         assertEquals("Paused until T", SecurityRules.status(g.copy(settings = g.settings.copy(pausedUntil = now + 1)), now) { "T" })
         assertEquals("Checked 12 min ago · 2 need action · 14 to watch", SecurityRules.scanLine(g.scan, now))

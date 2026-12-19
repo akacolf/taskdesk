@@ -1,5 +1,5 @@
 // SMS codes from the person's iPhone (`sms_code`, tools.ts). iOS lets no app read SMS, so the iPhone gets them in
-// one of two ways (ios/Taskdesk/SMSCodes.swift): a Shortcuts automation ("When I get a message containing Code / TAN")
+// one of two ways (ios/Dreamshift/SMSCodes.swift): a Shortcuts automation ("When I get a message containing Code / TAN")
 // hands the message to the app's intent, which keeps it on the phone for a few minutes; or the person taps iOS's own
 // code suggestion above the keyboard in the request's code field. Either way the code reaches the server only when an
 // agent asked for one and the person approved that request with Face ID on the phone (`/api/vault/sms/<id>/approve`,

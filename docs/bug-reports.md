@@ -90,7 +90,7 @@ device, screen, userAgent}, clientErrors?: string[], screenshot?: <data:image/pn
 their own last errors (at most 10, each one line plus a short stack) and send them as `clientErrors`; the web's go to
 `/api/client-error` already and the server adds them. The iPhone app also sends `clientPerf?: string[]` with "Errors and
 logs": MetricKit's last day (scroll hitches, hang times, launch and resume) and its last hangs with the main thread's
-stack as `Binary +0xoffset` frames (ios/Taskdesk/Perf.swift); they go after its errors in `errors.client`, each marked
+stack as `Binary +0xoffset` frames (ios/Dreamshift/Perf.swift); they go after its errors in `errors.client`, each marked
 `perf:`, at most 6. A screenshot is at most 1.5 MB (JPEG, longest side ≤ 2000 px).
 
 ## What leaves, and masking

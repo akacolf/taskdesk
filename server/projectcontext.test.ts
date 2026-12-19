@@ -63,7 +63,7 @@ test('the agent tools and project page endpoint enforce membership', async () =>
   const { createTask, updateTask } = await import('./store.ts');
   const { saveSettings } = await import('./settings.ts');
   const { LOCAL_CTX } = await import('./ctx.ts');
-  const { taskdeskTools, callApi, agentCtx } = await import('./tools.ts');
+  const { dreamshiftTools, callApi, agentCtx } = await import('./tools.ts');
   const source = createTask({ cwd: dir, model: 'opus', prompt: 'Source' });
   const sibling = createTask({ cwd: dir, model: 'opus', prompt: 'Ship the release checklist' });
   const outside = createTask({ cwd: dir, model: 'opus', prompt: 'A separate chat' });
@@ -73,7 +73,7 @@ test('the agent tools and project page endpoint enforce membership', async () =>
     [source.id]: 'Release', [sibling.id]: 'Release', [outside.id]: 'Other', [secret.id]: 'Release',
   } });
   saveSettings({ sidebar }, null);
-  const tools = Object.fromEntries(taskdeskTools(source.id, () => ({ ask: null, done: null })).map((tool) => [tool.name, tool.handler]));
+  const tools = Object.fromEntries(dreamshiftTools(source.id, () => ({ ask: null, done: null })).map((tool) => [tool.name, tool.handler]));
   const roster = JSON.stringify((await tools.project_chats({})).content);
   assert.ok(roster.includes(sibling.id));
   assert.ok(!roster.includes(outside.id) && !roster.includes(secret.id));
@@ -102,7 +102,7 @@ test('the agent tools and project page endpoint enforce membership', async () =>
   assert.equal((sneaky.body as { name: string }[]).at(-1)!.name, 'passwd');
   await callApi(LOCAL_CTX, 'POST', filesURL, { remove: (sneaky.body as { id: string }[]).at(-1)!.id });
   for (const chat of [outside, secret]) {
-    const read = taskdeskTools(chat.id, () => ({ ask: null, done: null })).find((t) => t.name === 'read_project_file')!;
+    const read = dreamshiftTools(chat.id, () => ({ ask: null, done: null })).find((t) => t.name === 'read_project_file')!;
     assert.equal((await read.handler({ fileId: file.id })).isError, true);
   }
   assert.deepEqual((await callApi(LOCAL_CTX, 'POST', filesURL, { remove: file.id })).body, []);

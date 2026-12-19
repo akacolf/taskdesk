@@ -43,7 +43,7 @@ class BotRowTest {
         )
 
         compose.setContent {
-            TaskdeskTheme {
+            DreamshiftTheme {
                 Column {
                     BotRow(assistant) {}
                     BotRow(manager) {}

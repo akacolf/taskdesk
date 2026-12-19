@@ -1,7 +1,7 @@
 name: Chrome extension
 
 # The Chrome extension's step of a promotion (docs/RELEASING.md, "The Chrome extension"). The extension carries
-# Taskdesk's version (store version X.Y.Z-beta.N -> X.Y.Z.N, X.Y.Z -> X.Y.Z.999). promote.yml calls it with the store
+# Dreamshift's version (store version X.Y.Z-beta.N -> X.Y.Z.N, X.Y.Z -> X.Y.Z.999). promote.yml calls it with the store
 # items that get a new package (Plan's chrome_items: the beta item on a beta, both items on a stable, each only when the
 # extension changed since its last tag chrome-<item>-v<store version>). Each item gets its package uploaded and submitted
 # (live once approved), the commit its tag, and the release the file chrome-extension-<taskdesk version>.zip. A
@@ -21,7 +21,7 @@ on:
         type: string
         required: true
       version:
-        description: 'The Taskdesk version or its release tag (X.Y.Z, vX.Y.Z-beta.N)'
+        description: 'The Dreamshift version or its release tag (X.Y.Z, vX.Y.Z-beta.N)'
         type: string
         required: true
       release:
@@ -39,7 +39,7 @@ on:
         description: 'The commit of the release'
         required: true
       version:
-        description: 'The Taskdesk version of the release (X.Y.Z or X.Y.Z-beta.N)'
+        description: 'The Dreamshift version of the release (X.Y.Z or X.Y.Z-beta.N)'
         required: true
       release:
         description: 'The service release that gets the file (empty: none)'

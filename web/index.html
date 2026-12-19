@@ -13,7 +13,7 @@
             .then(function (r) { return r.ok ? r.json() : null; })
             .catch(function () { return null; });
         };
-        window.taskdeskFirstList = {
+        window.dreamshiftFirstList = {
           at: Date.now(),
           me: read('/api/me'),
           tasks: read('/api/tasks?archived=none')

@@ -25,7 +25,7 @@ import { readSettings } from './securitysettings.mjs';
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
 export const ACTIONS = ['upgrade', 'rescan', 'restart-service', 'ignore', 'unignore', 'reboot', 'close-port', 'open-port', 'stop-container', 'start-container'];
-/** Ports Taskdesk itself needs from the internet, and SSH: never closed by the broker (closing them cuts people off). */
+/** Ports Dreamshift itself needs from the internet, and SSH: never closed by the broker (closing them cuts people off). */
 export const KEEP_OPEN = new Set(['tcp/22', 'tcp/443', 'udp/3478', 'udp/41641', 'udp/41642', 'tcp/8444', 'tcp/8443']);
 const PKG = /^[a-z0-9][a-z0-9+.-]{0,100}$/;
 const VERSION = /^[0-9][a-zA-Z0-9.+:~_-]{0,199}$/;
@@ -105,7 +105,7 @@ export function decide(req, ctx) {
 
     case 'restart-service': {
       const unit = String(a.unit ?? '');
-      if (!UNIT.test(unit)) return refuse('only Taskdesk’s own services can be restarted');
+      if (!UNIT.test(unit)) return refuse('only Dreamshift’s own services can be restarted');
       return { ok: true, message: `${unit} restarted`, run: [['systemctl', 'restart', unit]] };
     }
 
@@ -145,7 +145,7 @@ export function decide(req, ctx) {
         if (bot) return refuse('opening a port again is the person’s choice');
         return { ok: true, message: `${key} no longer blocked by Server Security`, run: [['ufw', 'delete', 'deny', `${port}/${proto}`]] };
       }
-      if (KEEP_OPEN.has(key)) return refuse(`${key} is how people reach this server (SSH or the Taskdesk network): never closed by Server Security`);
+      if (KEEP_OPEN.has(key)) return refuse(`${key} is how people reach this server (SSH or the Dreamshift network): never closed by Server Security`);
       const open = (ctx.scan?.ports ?? []).some((p) => p.proto === proto && p.port === port && p.exposure === 'open');
       if (!open) return refuse(`${key} is not open to the internet`);
       let e = null;
@@ -294,7 +294,7 @@ function handle(req, { data, state, now, trustPerson }) {
     const err = String(e?.stderr || e?.message || e).slice(-1500);
     return { ...base, ok: false, message: `${d.message}: failed: ${err}`, ...(d.emergency ? { emergency: d.emergency } : {}) };
   }
-  // After an upgrade: the delay's pins again, then a new scan; and whether Taskdesk itself still runs.
+  // After an upgrade: the delay's pins again, then a new scan; and whether Dreamshift itself still runs.
   if (d.after === 'delay') {
     try {
       sh('systemctl', ['start', '--no-block', 'taskdesk-security-scan.service']);
@@ -332,4 +332,4 @@ function main() {
   runAll({ data: args.data, state: args.state || process.env.TASKDESK_SECURITY_DIR || '/var/lib/taskdesk-security', trustPerson: process.env.TASKDESK_SECURITY_TRUST_PERSON === '1' });
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) main();
+if (process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) main();

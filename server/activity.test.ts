@@ -13,7 +13,7 @@ process.env.TASKDESK_CLAUDE = path.join(dir, 'no-claude');
 fs.mkdirSync(path.join(dir, 'data', 'events'), { recursive: true });
 
 const store = await import('./store.ts');
-const { taskdeskTools, closeQuestionTool, callApi } = await import('./tools.ts');
+const { dreamshiftTools, closeQuestionTool, callApi } = await import('./tools.ts');
 const { LOCAL_CTX } = await import('./ctx.ts');
 const { serverTextIn } = await import('../web/i18n/server.ts');
 const { register } = await import('./routes/tasks.ts');
@@ -21,7 +21,7 @@ const { Router } = await import('./routes/router.ts');
 register(new Router());
 
 const out = () => ({ ask: null, done: null });
-const tools = (id: string) => Object.fromEntries([...taskdeskTools(id, out), closeQuestionTool(id, 'Bob', out)].map((t) => [t.name, t.handler]));
+const tools = (id: string) => Object.fromEntries([...dreamshiftTools(id, out), closeQuestionTool(id, 'Bob', out)].map((t) => [t.name, t.handler]));
 const acts = (id: string) => store.getEvents(id).flatMap((e) => (e.kind === 'activity' ? [[e.act, e.text, e.ref?.id ?? null] as const] : []));
 const task = (title: string) => {
   const t = store.createTask({ prompt: title, cwd: dir, model: 'opus', title });

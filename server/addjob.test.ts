@@ -8,11 +8,12 @@ import path from 'node:path';
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'td-addjob-'));
 process.env.HOME = dir;
 process.env.TASKDESK_DATA = path.join(dir, 'data');
+process.env.TASKDESK_CLAUDE = path.join(dir, 'no-claude');
 fs.mkdirSync(process.env.TASKDESK_DATA, { recursive: true });
 
 const { addJob, checkCron, isOneDateCron } = await import('./addjob.ts');
 const store = await import('./store.ts');
-const { callApi, taskdeskTools } = await import('./tools.ts');
+const { callApi, dreamshiftTools } = await import('./tools.ts');
 const { LOCAL_CTX } = await import('./ctx.ts');
 
 test('a cron is valid, recurring and at most once an hour without a gate', () => {
@@ -86,7 +87,7 @@ test('a person’s job: fresh runs with every connector; the same cron again rep
 test('schedule tool: the same cron adds a connector to a frequent gated job and keeps its gate', async () => {
   const f = store.createTask({ prompt: 'p', cwd: dir, model: 'sonnet' });
   addJob(f.id, { cron: '*/15 * * * *', prompt: 'Watch', gate: 'echo TASKDESK_SKIP', fresh: true, connectors: ['slack'], title: 'Watch' });
-  const schedule = taskdeskTools(f.id, () => ({ ask: null, done: null }) as never).find((x) => x.name === 'schedule')!;
+  const schedule = dreamshiftTools(f.id, () => ({ ask: null, done: null }) as never).find((x) => x.name === 'schedule')!;
   const added = await schedule.handler({ cron: '*/15 * * * *', prompt: 'Watch', connectors: ['slack', 'github'] });
   assert.notEqual((added as { isError?: boolean }).isError, true, JSON.stringify(added));
   const job = store.getTask(f.id)!.workflow!.jobs[0];
@@ -155,7 +156,7 @@ test('schedule-title changes only the named routine, never its time or shell gat
 
 test('schedule tool: a job made fresh with the same cron gets no connectors, as the tool says (#3728)', async () => {
   const t = store.createTask({ prompt: 'p', cwd: dir, model: 'sonnet' });
-  const schedule = taskdeskTools(t.id, () => ({ ask: null, done: null }) as never).find((x) => x.name === 'schedule')!;
+  const schedule = dreamshiftTools(t.id, () => ({ ask: null, done: null }) as never).find((x) => x.name === 'schedule')!;
   const said = (r: unknown) => (r as { content: { text: string }[] }).content[0].text;
   await schedule.handler({ cron: '0 9 * * 1-5', prompt: 'Write the report', fresh: false });
   assert.equal(store.getTask(t.id)!.workflow!.jobs[0].connectors, undefined, 'a run in the task session has no list');
@@ -168,7 +169,7 @@ test('schedule tool: a job made fresh with the same cron gets no connectors, as 
   // A fresh job without a list (New task's Repeat) keeps every connector, and the tool says so.
   const p = store.createTask({ prompt: 'p', cwd: dir, model: 'sonnet' });
   addJob(p.id, { cron: '0 9 * * 1-5', prompt: 'Write the report', fresh: true, connectors: null });
-  const again = await taskdeskTools(p.id, () => ({ ask: null, done: null }) as never).find((x) => x.name === 'schedule')!.handler({ cron: '0 9 * * 1-5', prompt: 'Write the report' });
+  const again = await dreamshiftTools(p.id, () => ({ ask: null, done: null }) as never).find((x) => x.name === 'schedule')!.handler({ cron: '0 9 * * 1-5', prompt: 'Write the report' });
   assert.equal(store.getTask(p.id)!.workflow!.jobs[0].connectors, undefined);
   assert.match(said(again), /Fresh runs with every connector of the task/);
 });
@@ -179,4 +180,20 @@ test('a title or about cut at its limit keeps a whole emoji', () => {
   const job = store.getTask(t.id)!.workflow!.jobs[0];
   assert.equal(job.title, 'a'.repeat(47));
   assert.equal(job.about, 'b'.repeat(199));
+});
+
+test('a routine about set when creating or editing the task keeps a whole emoji', async () => {
+  const about = `${'b'.repeat(199)}📅`;
+  const kept = 'b'.repeat(199);
+  // New task's Repeat: the task API passes the about to addJob (repeatOf in routes/tasks.ts).
+  const created = await callApi(LOCAL_CTX, 'POST', '/api/tasks', { prompt: 'Morning summary', cwd: dir, provider: 'claude', model: 'opus', repeat: { cron: '0 9 * * *', about } });
+  assert.equal(created.status, 200, JSON.stringify(created.body));
+  const repeatJob = store.getTask((created.body as { id: string }).id)!.workflow!.jobs[0];
+  assert.equal(repeatJob.about, kept);
+  // Editing a routine's about from the task API (name-job).
+  const t = store.createTask({ prompt: 'Check', cwd: dir, model: 'sonnet' });
+  addJob(t.id, { cron: '0 9 * * *', prompt: 'Check', tz: 'UTC' });
+  const edited = await callApi(LOCAL_CTX, 'POST', `/api/tasks/${t.id}/name-job`, { jobId: store.getTask(t.id)!.workflow!.jobs[0].id, about });
+  assert.equal(edited.status, 200, JSON.stringify(edited.body));
+  assert.equal(store.getTask(t.id)!.workflow!.jobs[0].about, kept);
 });

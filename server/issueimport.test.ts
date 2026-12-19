@@ -14,7 +14,7 @@ process.env.LINEAR_API_KEY = 'lin_test';
 fs.mkdirSync(path.join(dir, 'data'), { recursive: true });
 after(() => fs.rmSync(dir, { recursive: true, force: true }));
 
-const { importLinear, fromGithub, missingGithubIssues, priorityFromLabels, parseCsv, fromCsv, listCell, csvDate, dayFirstDates, csvStatus, csvPriority, importCsv, previewCsv, keyFrom } = await import('./issueimport.ts');
+const { importLinear, fromGithub, fromLinear, missingGithubIssues, priorityFromLabels, parseCsv, fromCsv, listCell, csvDate, dayFirstDates, csvStatus, csvPriority, importCsv, previewCsv, keyFrom } = await import('./issueimport.ts');
 const issues = await import('./issues.ts');
 const { saveSettings } = await import('./settings.ts');
 
@@ -40,6 +40,10 @@ test('every open issue comes over, also past the first 30 pages; a list that sto
     return Response.json({ data: { issues: { nodes: [node(page)], pageInfo: { hasNextPage: page < pages, endCursor: next(page) } } } });
   });
   assert.equal((await importLinear(null, 'lin_test')).added, 45);
+  // A Linear label name cut at 30 keeps a whole emoji, and its color stays under the same name.
+  const ll = fromLinear({ ...node(1), labels: { nodes: [{ name: `${'b'.repeat(29)}📅x`, color: '00ff00' }] } }, () => null);
+  assert.deepEqual(ll.labels, ['b'.repeat(29)]);
+  assert.deepEqual(ll.labelColors, { ['b'.repeat(29)]: '00ff00' });
   assert.deepEqual(await importLinear(null, 'lin_test'), { added: 0, updated: 0, skipped: 45, groups: [] });
   asked = 0;
   pages = 1000;
@@ -126,6 +130,10 @@ test('GitHub issues: status, priority from labels, colors, the number kept, peop
   const g = (o: object = {}) => ({ number: 42, title: 'Crash on start', body: 'Steps', state: 'open' as const, labels: [{ name: 'bug', color: 'd73a4a' }, { name: 'P0' }], assignees: ['octo'], url: 'https://github.com/acme/rocket/issues/42', created: '2026-12-01T10:00:00Z', ...o });
   const x = fromGithub('acme/rocket', g(), (l) => (l === 'octo' ? 'me' : null));
   assert.deepEqual([x.ext.github, x.num, x.status, x.priority, x.assignee, x.group.name, x.group.key, x.labelColors], ['acme/rocket#42', 42, 'todo', 1, 'me', 'rocket', 'ROC', { bug: 'd73a4a' }]);
+  // A label name cut at 30 keeps a whole emoji, and its color stays under the same name.
+  const lx = fromGithub('acme/rocket', g({ labels: [{ name: `${'a'.repeat(29)}📅x`, color: 'ff0000' }] }), () => null);
+  assert.deepEqual(lx.labels, ['a'.repeat(29)]);
+  assert.deepEqual(lx.labelColors, { ['a'.repeat(29)]: 'ff0000' });
   assert.equal(fromGithub('acme/rocket', g({ assignees: [] }), () => null).status, 'backlog');
   assert.equal(fromGithub('acme/rocket', g({ state: 'closed', reason: 'not_planned' }), () => null).status, 'canceled');
   assert.equal(fromGithub('acme/rocket', g({ state: 'closed', reason: 'completed' }), () => null).status, 'done');

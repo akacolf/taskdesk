@@ -15,7 +15,7 @@ object SecurityRules {
 
     /** The three choices of the setup, recommended first: the mode (`settings.mode`) and its label. */
     val modes = listOf(
-        "full" to "Taskdesk takes care of it (recommended)",
+        "full" to "Dreamshift takes care of it (recommended)",
         "basic" to "Base layer only",
         "off" to "I'll take care of it myself",
     )
@@ -23,12 +23,12 @@ object SecurityRules {
 
     fun paused(s: ServerSecurity.Settings, now: Double = System.currentTimeMillis().toDouble()): Boolean = s.pausedUntil > now
 
-    /** "Off", "Base layer only", "Taskdesk takes care of it", or "Paused until <time>" while paused (not when off). */
+    /** "Off", "Base layer only", "Dreamshift takes care of it", or "Paused until <time>" while paused (not when off). */
     fun status(g: ServerSecurity.Guard, now: Double = System.currentTimeMillis().toDouble(), time: (Double) -> String = ::dateTime): String {
         val s = g.settings
         if (s.mode != "off" && paused(s, now)) return tr("Paused until {time}", "time" to time(s.pausedUntil))
         return when (s.mode) {
-            "full" -> tr("Taskdesk takes care of it")
+            "full" -> tr("Dreamshift takes care of it")
             "basic" -> tr("Base layer only")
             else -> tr("Off")
         }

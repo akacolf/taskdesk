@@ -196,9 +196,10 @@ class DockTest {
     }
 
     @Test fun noMarks() {
-        // A past question card's folded line: names keep their underscores, an issue number its #.
+        // A past question card's folded line: names keep their underscores, an issue number its #, inline code its signs.
         assertEquals("Rename user_id in #4512?", Cards.noMarks("**Rename** `user_id` in #4512?"))
         assertEquals("Ship it\nnow", Cards.noMarks("## Ship _it_\n> now"))
+        assertEquals("Fixed __init__.py and **kwargs?", Cards.noMarks("Fixed `__init__.py` and `**kwargs`?"))
     }
 
     @Test fun firstSentence() {
@@ -209,6 +210,8 @@ class DockTest {
         assertEquals("Fixed the login bug.", Cards.firstSentence("1. Fixed the login bug.\n2. Added tests."))
         assertEquals("step one done.", Cards.firstSentence("- 2. step one done. Then more."))
         assertEquals("2026 was the year.", Cards.firstSentence("2026 was the year. More."))
+        // Inline code keeps every sign it holds (web/headline.test.ts).
+        assertEquals("Moved __main__.py into src/.", Cards.firstSentence("Moved `__main__.py` into `src/`. Then more."))
     }
 
     /** Every case of web/cardfold.cases.json (the test resources include web/): the open card folds to one line once
@@ -233,6 +236,7 @@ class DockTest {
         }
         assertEquals("Done · Shipped the fix.", Cards.foldLineText(ChatEvent("d", kind = "done", summary = "**Shipped** the fix.\n\nMore text.")))
         assertEquals("Which region?", Cards.foldLineText(ask("Which `region`?")))
+        assertEquals("Fixed __init__.py and **kwargs?", Cards.foldLineText(ask("Fixed `__init__.py` and `**kwargs`?")))
         assertEquals("Dreamshift suggests · Merge with X?", Cards.foldLineText(ask("Merge with X?", proposal = Proposal("merge"))))
     }
 

@@ -98,7 +98,7 @@ import dev.taskdesk.mobile.LinkOpening
 import dev.taskdesk.mobile.RemindTimes
 import dev.taskdesk.mobile.SettingsRules
 import dev.taskdesk.mobile.SettingsTree
-import dev.taskdesk.mobile.TaskdeskApp
+import dev.taskdesk.mobile.DreamshiftApp
 import dev.taskdesk.mobile.api.AccountUsage
 import dev.taskdesk.mobile.api.BugReportRow
 import dev.taskdesk.mobile.api.BugReportsPage

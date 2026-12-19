@@ -1132,7 +1132,7 @@ test('live view touch drag: a screenshot clearing inputK mid-drag does not re-pr
         }
         return {};
       }
-      if (method === 'Runtime.evaluate' && typeof params?.expression === 'string' && params.expression.includes('window.__taskdeskT;')) {
+      if (method === 'Runtime.evaluate' && typeof params?.expression === 'string' && params.expression.includes('window.__dreamshiftT;')) {
         return { result: { value: lastProbe } };
       }
       return {};

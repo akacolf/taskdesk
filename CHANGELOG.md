@@ -4,6 +4,8 @@ What changed for the person who uses Dreamshift (formerly Taskdesk; entries befo
 
 ## Unreleased
 
+## 0.6.0 (2026-12-19)
+
 - Dreamshift 0.6.0 introduces the new Obsidian Corona mark and Source Serif 4 wordmark across web, desktop, iPhone, iPad, and Android. Existing installations keep the familiar Taskdesk icon and name until a one-time reveal plays on first launch, then switch the app icon and title automatically; fresh installs start directly as Dreamshift.
 - Taskdesk is now called Dreamshift. The apps, the website (dreamshift.dev) and the texts say Dreamshift; nothing changes in how it works. Commands, folders, settings and links that say `taskdesk` (`taskdesk secret get`, `~/.taskdesk`, `TASKDESK_*`, `taskdesk://`) keep working, and your data, sign-ins and connections stay where they are. On a Mac the app file stays `Taskdesk.app`; Windows replaces its Taskdesk shortcuts with Dreamshift ones on the first update.
 - The usage cap of a Claude account in the phone app takes 0 and 100 like the web: empty, 0 and 100 all mean no cap, so a cap can be set back to the full window from the phone.
@@ -16,15 +18,10 @@ What changed for the person who uses Dreamshift (formerly Taskdesk; entries befo
 - Icons line up with the first line of longer labels and scale with text on iPhone and iPad. Buttons keep a comfortable touch area on phones.
 - Filters, status labels and counts now share one look on desktop and phones. Notification badges in the system navigation keep their familiar colour.
 - Chats, setup and steps now use the same status symbols across the desktop and phone apps. A muted check means done, a key means approval and a live wave means working.
-
 - Green and amber status text on the web is easier to read in light mode: Running now, Working now, done ticks in the setup checklist, welcome tour and setup steps, All decided, and a scheduled chat's priority time use the darker green and amber. Dark mode looks the same.
-
 - Buttons, switches and badges stay readable in dark mode: the phone app's Report it (via GitHub) button and its other main buttons no longer show white text on a white button, switches show their knob, and on the web and Android the banners, counts and done ticks on red, green and blue no longer use white text that vanished on the light dark-mode colors. The Inbox's Sending… countdown bar shows in light mode.
-
 - The provider sign-in dialog groups the account and email, puts Check again beside the status and keeps Sign in easy to find on narrow screens. After Google asks for verification, waiting chats resume only once Antigravity accepts a prompt on that account.
-
 - Send now skips a ten-second shutdown delay on shared servers and includes a correction in the first prompt when a chat is still starting, even while an upload is being copied. Later replies stay queued.
-
 - Add Codex and Antigravity subscriptions by email. Hiding the sign-in terminal keeps the login open, and completing verification resumes chats waiting for that account.
 
 ## 0.5.0 (2026-12-15)

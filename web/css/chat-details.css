@@ -197,7 +197,6 @@
 
 @media (hover: hover) {
   .chat-outputs-tile:has(.chat-detail-open:hover) {
-    transform: translateY(-2px);
     box-shadow: var(--bento-lift);
   }
 

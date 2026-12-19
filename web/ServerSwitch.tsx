@@ -20,7 +20,7 @@ type DesktopServers = {
   onServersChanged?: (cb: () => void) => () => void;
 };
 const desktopApp = (): DesktopServers | null => {
-  const app = (window as Window & { taskdeskApp?: DesktopServers }).taskdeskApp;
+  const app = (window as Window & { dreamshiftApp?: DesktopServers }).dreamshiftApp;
   return app?.servers ? app : null;
 };
 

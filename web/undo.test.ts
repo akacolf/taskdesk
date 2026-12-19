@@ -77,4 +77,6 @@ test("quote: short, one line", () => {
   assert.equal(quote("Fix\n the  login"), "“Fix the login”");
   assert.equal(quote(""), "it");
   assert.equal(quote("x".repeat(50), 10), `“${"x".repeat(9)}…”`);
+  // A title cut at the limit keeps a whole emoji: half a surrogate is invalid text for the toast.
+  assert.equal(quote(`${"a".repeat(38)}📅tail`), `“${"a".repeat(38)}…”`);
 });

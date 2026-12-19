@@ -30,7 +30,7 @@ import {
 import { Chat, EXPLAIN, PICK_SEND, PICK_TOGGLE, type CardRef } from "./Chat.tsx";
 import { keepMessage, takeBackSent } from "./imagerefs.ts";
 import { DROP_QUOTE, QUOTE_MSG, QUOTE_SELECTION } from "./quote.ts";
-import { chatOf as storedChat, endSync, finishSync, hasChat, liveEvent, loadedChats, olderOf, setChat as storeChat, setOlder, startSync, updateChat } from "./eventstore.ts";
+import { changesFold, chatOf as storedChat, endSync, finishSync, hasChat, liveEvent, loadedChats, olderOf, setChat as storeChat, setOlder, startSync, updateChat } from "./eventstore.ts";
 import { chatLoadError, chatsToTrim, newerVersion, openChatToLoad, prependPage, reloadOnReconnect, trimChat } from "./chatload.ts";
 import { CHAT_CAP, CHAT_PAGE, CHAT_TAIL } from "./chattail.ts";
 import { reportError } from "./errors.ts";
@@ -187,12 +187,12 @@ import { stepSidebar } from "./sidebarnav.ts";
  * ('restarting', 'downloading', 'latest', 'error', 'off'; electron/updater.cjs); a Linux .deb/.rpm opens the new
  * version's download ('notice').
  */
-// The Mac app's "come to the front" (electron/main.cjs 'window:front'): the window's taskdeskApp; a plain browser has none.
+// The Mac app's "come to the front" (electron/main.cjs 'window:front'): the window's dreamshiftApp; a plain browser has none.
 // It answers true when it brought the window forward (false while Dreamshift was already the active app); an app
 // build from before that answer gives undefined.
 const desktopFront = () => {
-  const w = window as Window & { taskdeskApp?: { bringToFront?: () => Promise<boolean> | void } };
-  return w.taskdeskApp?.bringToFront;
+  const w = window as Window & { dreamshiftApp?: { bringToFront?: () => Promise<boolean> | void } };
+  return w.dreamshiftApp?.bringToFront;
 };
 type DesktopUpdater = {
   updateNow?: () => Promise<boolean | string>;
@@ -209,7 +209,7 @@ type DesktopUpdater = {
   onAppUpdate?: (cb: (u: AppUpdate | null) => void) => () => void;
 };
 type AppUpdate = { version: string | null };
-const desktopUpdater = () => (window as Window & { taskdeskApp?: DesktopUpdater }).taskdeskApp;
+const desktopUpdater = () => (window as Window & { dreamshiftApp?: DesktopUpdater }).dreamshiftApp;
 const macUpdater = () => desktopUpdater()?.updateNow;
 // The desktop app's downloaded update whose banner the person closed (its version): it stays closed until a newer one.
 const APP_UPDATE_CLOSED_KEY = "app-update-closed";
@@ -283,7 +283,7 @@ const inElectron = navigator.userAgent.includes("Electron");
 // Add a server (File › Server › Add Server…, every computer): the desktop app's start page with the address field.
 // The saved servers and switching between them: useServers (ServerSwitch.tsx).
 type ServerApp = { addServer?: () => Promise<boolean>; openCreateServer?: (preset: { provider?: string; size?: string }) => Promise<boolean> };
-const addServerApp = () => (window as Window & { taskdeskApp?: ServerApp }).taskdeskApp?.addServer;
+const addServerApp = () => (window as Window & { dreamshiftApp?: ServerApp }).dreamshiftApp?.addServer;
 const addServer = () => void addServerApp()?.();
 
 // The first three are the tabs at the top; the ones with an icon are entries in the sidebar.
@@ -421,7 +421,7 @@ const PERSONAL_PROJECT = "Personal"; // i18n-ignore: an id, shown with tr()
 
 declare global {
   interface Window {
-    taskdeskFirstList?: { at: number; me: Promise<unknown>; tasks: Promise<unknown> };
+    dreamshiftFirstList?: { at: number; me: Promise<unknown>; tasks: Promise<unknown> };
   }
 }
 
@@ -537,6 +537,10 @@ export function App() {
   // for what changed since (syncChat) instead of loading every chat again.
   const versionsRef = useRef(new Map<string, string>());
   const syncChatRef = useRef<(id: string) => void>(() => {});
+  const watchRef = useRef(watchChats);
+  watchRef.current = watchChats;
+  // A chat the service sent folded while finished turns no longer fold: it loads again with its steps.
+  const unfoldsNow = (id: string) => stepsModeRef.current !== "fold" && !!storedChat(id)?.some((e) => e.kind === "fold");
   const loadEvents = useCallback((id: string, first = false, again = false, ahead = false) => {
     // A newly started task whose POST /api/tasks is still in flight is not on the server yet: no 404 before creation.
     if (pendingTasksRef.current.has(id)) return;
@@ -563,16 +567,20 @@ export function App() {
         const ahead = q.ahead.has(next);
         q.ahead.delete(next);
         const tail = ahead && next !== selectedRef.current;
-        api.eventsTail(next, tail ? CHAT_TAIL : CHAT_PAGE, { folded: stepsModeRef.current === "fold" })
+        const folded = stepsModeRef.current === "fold";
+        let stale = false;
+        api.eventsTail(next, tail ? CHAT_TAIL : CHAT_PAGE, { folded })
           .then(({ events: evs, older, version, from }) => {
+            stale = folded && stepsModeRef.current !== "fold";
             if (tail && older > 0) partialRef.current.add(next);
             else partialRef.current.delete(next);
             setOlder(next, { older, from });
-            // Live events that came while this load ran are not in its answer yet: keep them. The chat counts as loaded
-            // at once (the store is not React state), so a load asked for meanwhile does not fetch it a second time.
-            updateChat(next, (cur) => {
+            // Live events that came while this load ran are not in its answer yet: keep them. They came after the rows the
+            // load started with; an older page that came meanwhile went in front of those and goes. The chat counts as
+            // loaded at once (the store is not React state), so a load asked for meanwhile does not fetch it a second time.
+            updateChat(next, (cur = []) => {
               const have = new Set(evs.map((e) => e.id));
-              const extra = (cur ?? []).filter((e) => !have.has(e.id) && !before.has(e.id));
+              const extra = cur.slice(cur.findLastIndex((e) => before.has(e.id)) + 1).filter((e) => !have.has(e.id));
               return extra.length ? [...evs, ...extra] : evs;
             });
             const live = versionsRef.current.get(next);
@@ -603,8 +611,9 @@ export function App() {
           .finally(() => {
             q.running--;
             q.busy.delete(next);
-            // Opened while its short end loaded: now a page.
-            if (tail && next === selectedRef.current && partialRef.current.has(next)) loadEvents(next, true, true);
+            const open = next === selectedRef.current;
+            // Opened while its short end loaded: now a page. Answered folded after finished turns stopped folding: again.
+            if ((tail && open && partialRef.current.has(next)) || stale) loadEvents(next, open, true, tail && !open);
             trimRef.current();
             pump();
           });
@@ -618,12 +627,13 @@ export function App() {
     const reload = () => loadEvents(id, id === selectedRef.current, true, partialRef.current.has(id));
     const version = versionsRef.current.get(id);
     if (!version) return reload();
+    if (unfoldsNow(id)) return loadEvents(id, id === selectedRef.current, true, !watchRef.current.includes(id));
     // Live events go on meanwhile: eventstore.ts puts the answer in before the ones newer than it.
     const sync = startSync(id, version);
     const instead = () => void (endSync(id, sync) && reload());
     api.eventsSince(id, sync.since)
       .then((d) => {
-        if (!("events" in d)) return instead();
+        if (!("events" in d) || changesFold(id, d)) return instead();
         if (!finishSync(id, sync, d)) return;
         if (newerVersion(d.version, versionsRef.current.get(id))) versionsRef.current.set(id, d.version!);
         chatLoadedRef.current(id);
@@ -693,7 +703,7 @@ export function App() {
   // The add-provider wizard (ProviderWizard.tsx), from ⌘K and the model picker's +.
   const [addingProvider, setAddingProvider] = useState(false);
   const openReport = useCallback(async (o: { task?: string | null; offer?: string | null; kind?: "bug" | "idea" } = {}) => {
-    const desktopShot = !!(window as Window & { taskdeskApp?: { capture?: unknown } }).taskdeskApp?.capture;
+    const desktopShot = !!(window as Window & { dreamshiftApp?: { capture?: unknown } }).dreamshiftApp?.capture;
     // The desktop app pictures the whole window, so the dialog waits for it; the web draws the page without the dialog.
     const shot = desktopShot ? await takeScreenshot() : takeScreenshot();
     setReport({ task: o.task ?? null, offer: o.offer ?? null, kind: o.kind, shot });
@@ -964,6 +974,8 @@ export function App() {
   const [chatStepsSet, setChatStepsSet] = useState<ChatSteps | null>(null);
   // A task of the person ran in a git folder (settings `gitSeen`): Developer shows by itself.
   const [gitSeen, setGitSeen] = useState(false);
+  // Cua Driver is already there for agents (`cuaUsed`): Computer use shows on by itself, as agents may use it.
+  const [cuaUsed, setCuaUsed] = useState(false);
   const [pwCount, setPwCount] = useState(0);
   useEffect(() => {
     if (!server) return;
@@ -974,7 +986,10 @@ export function App() {
     inbox: !!inbox && (inbox.threads.length > 0 || inbox.sources.length > 0),
     assistant: !!wa?.linked || [tg, sl, dc, em].some((c) => c?.linked) || tasksAll.some((t) => t.channel === "whatsapp"),
     passwords: pwCount > 0,
-    computerUse: true, // on until the person says no (computerUseOn)
+    // Off until the person says yes: only a yes (`computerUse: true`) installs Cua Driver (electron/cuadriver.cjs), so the
+    // switch never shows on while nothing installs. A Cua Driver already there shows it on by itself: agents may use it
+    // unless the person said no (computerUseOn), so the switch never shows off while they can.
+    computerUse: cuaUsed,
   };
   const featOn = (f: Feature) => featureOn(f, featureSet, featureUse);
   const inboxOn = featOn("inbox");
@@ -993,11 +1008,15 @@ export function App() {
     const was = chatStepsSet;
     setChatStepsSet(m);
     stepsModeRef.current = m;
-    if (m === "all" && selectedRef.current && (storedChat(selectedRef.current) ?? []).some((e) => e.kind === "fold")) {
-      loadEvents(selectedRef.current, true, true);
-    }
     api.saveSettings({ chatSteps: m }).catch((e: Error) => (setChatStepsSet(was), flash(e.message)));
   };
+  // Finished turns do not fold any more: the chats the service sent folded load again with their steps, also when the
+  // settings came after them. A chat on screen as a page, the others only their short end. One that cannot load now
+  // (offline) does at its next sync.
+  useEffect(() => {
+    if (stepsMode === "fold") return;
+    for (const id of loadedChats()) if (unfoldsNow(id)) loadEvents(id, id === selectedRef.current, true, !watchRef.current.includes(id));
+  }, [stepsMode, loadEvents]);
   useEffect(() => {
     document.documentElement.dataset.dev = devOn ? "1" : "0";
   }, [devOn]);
@@ -1027,7 +1046,7 @@ export function App() {
   // must not leave the app in single-user mode (no Mine / Everyone, no owners) until the next app restart.
   const [me, setMeState] = useState<Me | null>(null);
   const meRef = useRef<Me | null>(null);
-  const loadMe = useCallback((first?: Window["taskdeskFirstList"]) => {
+  const loadMe = useCallback((first?: Window["dreamshiftFirstList"]) => {
     let tries = 0;
     let timer: ReturnType<typeof setTimeout> | null = null;
     let stopped = false;
@@ -1062,8 +1081,8 @@ export function App() {
     };
   }, []);
   useEffect(() => {
-    let stop = loadMe(window.taskdeskFirstList);
-    delete window.taskdeskFirstList;
+    let stop = loadMe(window.dreamshiftFirstList);
+    delete window.dreamshiftFirstList;
     const again = () => {
       stop();
       stop = loadMe();
@@ -1228,6 +1247,7 @@ export function App() {
         setFeaturesLoaded(true);
         setChatStepsSet(chatStepsOf(s.chatSteps));
         setGitSeen(s.gitSeen === true);
+        setCuaUsed(s.cuaUsed === true);
         setFullContext(s.fullContext === true);
         setBringToFront(s.bringToFront === true);
         setVoiceOn(s.voice !== false);
@@ -1510,6 +1530,8 @@ export function App() {
   // Where a Local browser tab's page went after it opened (a link, the address bar; the desktop app's webview), per Preview
   // tab, so the tab is named by the page it shows now (tabOf).
   const [previewWhere, setPreviewWhere] = useState<Record<string, string>>({});
+  // Which Local browser tabs are loading right now, so their tab icon shimmers instead of looking frozen.
+  const [previewLoading, setPreviewLoading] = useState<Record<string, boolean>>({});
   const setPreviewList = useCallback((key: string, on: boolean) => setPreviewLists((m) => (!!m[key] === on ? m : { ...m, [key]: on })), []);
   /** A task's preview opens a page or closes. `tab`: which Local browser tab (a task can have several, each with its own
    *  page). Opening without a tab creates a new one, even when the link is already open. */
@@ -1928,7 +1950,7 @@ export function App() {
   // The desktop app saves a download straight into Downloads (electron/downloads.cjs, no Save dialog): say where it went.
   useEffect(() => {
     type Done = { state?: string; name?: string; folder?: string };
-    const on = (window as Window & { taskdeskApp?: { onDownloadDone?: (cb: (d: Done) => void) => () => void } }).taskdeskApp?.onDownloadDone;
+    const on = (window as Window & { dreamshiftApp?: { onDownloadDone?: (cb: (d: Done) => void) => () => void } }).dreamshiftApp?.onDownloadDone;
     if (!on) return;
     return on((d) => {
       if (!d?.name) return;
@@ -2288,7 +2310,7 @@ export function App() {
         setBugOffers(r.offers);
         setBugSending(r.sending);
         setBugRows(r.reports);
-        setBugGithub({ repo: r.repo ?? "taskdeskdev/taskdesk", login: r.github ?? null });
+        setBugGithub({ repo: r.repo ?? "dreamshiftdev/dreamshift", login: r.github ?? null });
       })
       .catch(() => setBugRows([]));
   }, []);
@@ -2920,7 +2942,7 @@ export function App() {
           }
           // Into the loaded chat (rewound or cancelled: out of it, and out of the number keys). Only what shows that chat
           // draws again (web/eventstore.ts).
-          liveEvent(msg.taskId, msg.event, typeof msg.rev === "string" ? msg.rev : undefined);
+          liveEvent(msg.taskId, msg.event, typeof msg.rev === "string" ? msg.rev : undefined, msg.patch === true);
           // The chat's version moves with its live events (server/store.ts eventsVersion), for the next reconnect's delta.
           if (typeof msg.rev === "string" && hasChat(msg.taskId) && newerVersion(msg.rev, versionsRef.current.get(msg.taskId))) versionsRef.current.set(msg.taskId, msg.rev);
         } else if (msg.type === "secrets") {
@@ -2966,7 +2988,7 @@ export function App() {
           window.dispatchEvent(new Event(MAC_EVENT));
         } else if (msg.type === "create-server") {
           // The setup agent opens "Create my server" (routes/setup.ts): only the desktop app has that page.
-          const open = (window as Window & { taskdeskApp?: ServerApp }).taskdeskApp?.openCreateServer;
+          const open = (window as Window & { dreamshiftApp?: ServerApp }).dreamshiftApp?.openCreateServer;
           if (open) void open(msg.preset ?? {}).catch(() => {});
           else if (inElectron) flashRef.current(tr("Create my server needs a newer desktop app: update it (⇧U)"));
         } else if (msg.type === "chromebridge") {
@@ -3540,7 +3562,7 @@ export function App() {
   };
   // The setup task shows the setup checklist in the details panel's column (SetupRail), whether or not details are on.
   const setupTaskOpen = !!task && !!setupList?.setupTask && task.id === setupList.setupTask;
-  const appRows = appsToShow(setupList, !!(window as Window & { taskdeskApp?: unknown }).taskdeskApp);
+  const appRows = appsToShow(setupList, !!(window as Window & { dreamshiftApp?: unknown }).dreamshiftApp);
   const setupShown = setupBoxShown({ open: showSetup(setupList) ? progress(setupList?.items ?? []).open : 0, apps: appRows.length, closed: appsClosed, onboardedAt, forced: setupForced });
   // The sidebar entry opens the setup chat itself (its checklist is on the right there); without one (or archived)
   // it starts it again. ⇧S and ⌘K do the same.
@@ -3827,7 +3849,7 @@ export function App() {
     if (!brandReady) return;
     applyWebBrand(brand, needing.length);
     if (!brandOverride) writeLocalBrand(brand);
-    (window as Window & { taskdeskApp?: { setBrand?: (b: Brand) => void } }).taskdeskApp?.setBrand?.(brand);
+    (window as Window & { dreamshiftApp?: { setBrand?: (b: Brand) => void } }).dreamshiftApp?.setBrand?.(brand);
   }, [brandReady, brand, needing.length, brandOverride]);
 
   // In a browser (server mode, or the web UI on the Mac): a system notification when a task newly needs the person
@@ -4594,7 +4616,7 @@ export function App() {
       if (card?.kind === "ask" && card.proposal?.kind === "bug" && askId && card.options.some((o) => (o.reply ?? o.label) === text)) {
         // A bug report offer (docs/bug-reports.md): "See it first" opens the report dialog, the rest Dreamshift does.
         if (text === "bug-look") return void openReport({ task: task.id, offer: card.proposal.report ?? null });
-        await mutate(task.id, {}, () => api.replyBugCard(task.id, text, askId, clientInfo(window, !!(window as Window & { taskdeskApp?: unknown }).taskdeskApp)))
+        await mutate(task.id, {}, () => api.replyBugCard(task.id, text, askId, clientInfo(window, !!(window as Window & { dreamshiftApp?: unknown }).dreamshiftApp)))
           .then((r) => {
             if (text === "bug-github" && r?.newTaskId) return openGithubTask(r.newTaskId);
             const st = r && typeof r.report === "object" ? r.report.status : null;
@@ -5513,7 +5535,7 @@ export function App() {
         label: tr("Screenshot of the local browser"),
         group: "This chat",
         keys: "⇧⌘S",
-        when: !!task && showPreview && (inElectron || !!(window as Window & { taskdeskApp?: { capture?: unknown } }).taskdeskApp?.capture),
+        when: !!task && showPreview && (inElectron || !!(window as Window & { dreamshiftApp?: { capture?: unknown } }).dreamshiftApp?.capture),
         run: () => window.dispatchEvent(new Event(PREVIEW_SHOT)),
       },
       {
@@ -6192,7 +6214,7 @@ export function App() {
         label: tr("Install the desktop app"),
         group: "Dreamshift",
         keys: undefined,
-        when: !(window as Window & { taskdeskApp?: unknown }).taskdeskApp && appsToShow(setupList, false).includes("desktop"),
+        when: !(window as Window & { dreamshiftApp?: unknown }).dreamshiftApp && appsToShow(setupList, false).includes("desktop"),
         hint: tr("An agent installs and opens it"),
         run: installMacApp,
       },
@@ -6211,7 +6233,7 @@ export function App() {
         id: "star-taskdesk",
         label: tr("Star Dreamshift on GitHub"),
         group: "Dreamshift",
-        run: () => void window.open("https://github.com/taskdeskdev/taskdesk", "_blank", "noreferrer"),
+        run: () => void window.open("https://github.com/dreamshiftdev/dreamshift", "_blank", "noreferrer"),
       },
       {
         id: "report-bug",
@@ -6470,7 +6492,8 @@ export function App() {
         when: botsShown && !!task && !task.bot && !task.incognito,
         run: () =>
           task &&
-          void api.setBot(task.id, { name: task.title.slice(0, 40), job: task.title }).then(
+          // The whole title: the server limits the name (botFrom, clip) without splitting an emoji.
+          void api.setBot(task.id, { name: task.title, job: task.title }).then(
             () => {
               record(tr("Made {title} a Bot", { title: quote(task.title) }), () => api.endBot(task.id));
               setBotEdit(task.id);
@@ -7379,7 +7402,7 @@ export function App() {
     return (
       <SetSwitch
         label={tr(f.label)}
-        tip={`${tr(f.about)}. ${typeof featureSet[f.id] === "boolean" ? tr("Set by you") : featureUse[f.id] ? (f.id === "developer" ? tr("On by itself: a chat ran in a git folder") : f.id === "computerUse" ? tr("On until you turn it off") : tr("On by itself: in use")) : f.id === "developer" ? tr("Off until a chat runs in a git folder") : f.id === "inbox" ? tr("Off by default — turn on only to test") : tr("Off until you use it")}`}
+        tip={`${tr(f.about)}. ${typeof featureSet[f.id] === "boolean" ? tr("Set by you") : featureUse[f.id] ? (f.id === "developer" ? tr("On by itself: a chat ran in a git folder") : tr("On by itself: in use")) : f.id === "developer" ? tr("Off until a chat runs in a git folder") : f.id === "inbox" ? tr("Off by default — turn on only to test") : f.id === "computerUse" ? tr("Off until you turn it on") : tr("Off until you use it")}`}
         on={featOn(f.id)}
         onChange={(on) => setFeature(f.id, on)}
       />
@@ -7469,9 +7492,9 @@ export function App() {
             )}
             </div>
   );
-  // Your computer › This computer: its power.
+  // Your computer › Keep awake: its power.
   const thisComputer = !server && (
-            <SetGroup title={tr("This computer")}>
+            <SetGroup title={tr("Keep awake")}>
               {<SetSwitch label={tr("Keep the computer awake while chats work")} keys="⇧W" tip={tr(caps.awakeLid === false ? "No sleep while a chat works" : "No sleep, lid closed too, while a chat works")} status={caps.awakeReady ? undefined : tr("This computer does not allow it yet: SETUP.md, “Keep awake”, has the one-time step")} on={keepAwake} onChange={toggleAwake} />}
               {!server && keepAwake && (
                 <>
@@ -7524,7 +7547,7 @@ export function App() {
             <SetGroup>
               {!inElectron && <BrowserNotify onChange={setNotifyOn} />}
               {!inElectron && notifyOn && <WebPushRow onEndpoint={setPushEndpoint} />}
-              {inElectron && <SetSwitch label={tr("Bring Taskdesk to the front when a chat needs you")} on={bringToFront} onChange={toggleBringToFront} />}
+              {inElectron && <SetSwitch label={tr("Bring Dreamshift to the front when a chat needs you")} on={bringToFront} onChange={toggleBringToFront} />}
               <SetSwitch label={tr("Sound when a chat needs you")} on={soundOn} onChange={toggleSound} />
               {soundOn && <SoundPick flash={flash} />}
             </SetGroup>
@@ -8297,7 +8320,12 @@ export function App() {
     const several = panelVisible.filter((x) => !x.startsWith("file:") && toolOf(x) === tool).length > 1;
     const numbered = n > 1 ? tr("{tool} {n}", { tool: tr(look.label), n: String(n) }) : tr(look.label);
     const label = page || (several ? (file ? baseName(file) : numbered) : tr(look.label));
-    const icon = shown ? (localBrowserKind(shown.url) === "file" ? <I.artifact /> : <I.globe />) : look.icon;
+    const tabLoading = Boolean(shown && key && !previewLists[key] && previewLoading[key]);
+    const icon = tabLoading
+      ? <Skeleton shape="circle" className="rp-tab-skel" />
+      : shown
+        ? (localBrowserKind(shown.url) === "file" ? <I.artifact /> : <I.globe />)
+        : look.icon;
     return { id, label, icon, title: shown ? `${localBrowserName(shown)} · ${shown.url}` : file || (n > 1 ? label : undefined) };
   };
   const counts = changeCounts && changeCounts.files ? (
@@ -9613,6 +9641,7 @@ export function App() {
               preview={link}
               onList={() => setPreviewList(key, true)}
               onWhere={(url) => setPreviewWhere((m) => (m[key] === url ? m : { ...m, [key]: url }))}
+              onLoading={(on) => setPreviewLoading((m) => (!!m[key] === on ? m : { ...m, [key]: on }))}
               onClose={() => setPreviewFor(id, null, tab)}
               onFail={(failed) => {
                 if (failed) deadPreviews.current.add(key);
@@ -10261,7 +10290,7 @@ function ReconnectBanner({ state, onRetry }: { state: { since: number; nextAt: n
     return () => (removeEventListener("online", update), removeEventListener("offline", update));
   }, []);
   useEffect(() => {
-    const check = (window as Window & { taskdeskApp?: { netCheck?: () => Promise<NetReport | null> } }).taskdeskApp?.netCheck;
+    const check = (window as Window & { dreamshiftApp?: { netCheck?: () => Promise<NetReport | null> } }).dreamshiftApp?.netCheck;
     if (!shown || !check) return;
     let stop = false;
     const run = () => void check().then((r) => !stop && r && setNet(r)).catch(() => {});
@@ -10279,7 +10308,7 @@ function ReconnectBanner({ state, onRetry }: { state: { since: number; nextAt: n
   // A browser cannot run DNS or ping, but it can ask the server itself: an HTTP status says the server answered
   // (restarting, 5xx), no answer at all says the connection to it fails.
   useEffect(() => {
-    const desktop = (window as Window & { taskdeskApp?: { netCheck?: unknown } }).taskdeskApp?.netCheck;
+    const desktop = (window as Window & { dreamshiftApp?: { netCheck?: unknown } }).dreamshiftApp?.netCheck;
     if (!shown || desktop) return;
     let stop = false;
     const run = () =>

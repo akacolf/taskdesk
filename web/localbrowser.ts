@@ -82,6 +82,7 @@ export function localBrowserAgo(at: number, now: number): string {
  *  no longer exists (HTTP 404 from the share proxy), `other` the rest (or when the dev server is known to be running
  *  and the failure is an HTTP/upstream error). */
 export function localBrowserFailure(url: string, error: string, serverRunning = false): 'local' | 'stopped' | 'gone' | 'other' {
+  if (isTaskFilePath(url) || /^https?:\/\/[^/]+\/(?:local-browser|preview)\//i.test(url)) return 'other';
   const local = /^https?:\/\/(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])(:\d+)?(\/|$)/i.test(url);
   if (local) return serverRunning ? 'other' : 'local';
   if (error === 'HTTP_404_SHARE') return 'gone';
@@ -102,7 +103,7 @@ export function restartAsk(p: { url: string; label: string; detail?: string }): 
 export function localBrowserAddress(url: string): string {
   try {
     const u = new URL(url);
-    if (!/^https?:$/.test(u.protocol) || (u.pathname.startsWith('/local-browser/') || u.pathname.startsWith('/preview/')) && !u.port) return '';
+    if (!/^https?:$/.test(u.protocol) || u.pathname.startsWith('/local-browser/') || u.pathname.startsWith('/preview/')) return '';
     if (/^[a-f0-9]{12,32}\.share\./i.test(u.hostname) || /^\/s\/[a-f0-9]{12,32}(\/|$)/i.test(u.pathname)) return '';
     return u.port ? `${u.hostname}:${u.port}` : u.hostname;
   } catch {
@@ -158,7 +159,7 @@ export function localBrowserDetail(url: string): string {
  *  time of the newest one it showed for this task; `since`: when this device started the rule, so pages from before it
  *  stay where they are). An entry's `at` grows when the agent opens it again or writes its file
  *  (server/previewwatch.ts), so a changed page comes back once more. The same rule as the phone apps' "unseen" page
- *  (ios/Taskdesk/LocalBrowser.swift `unseen`), so a page shows wherever the person comes to its task: also after another
+ *  (ios/Dreamshift/LocalBrowser.swift `unseen`), so a page shows wherever the person comes to its task: also after another
  *  task, a reload or another device. */
 export function pageToOpen<P extends { url: string; at: number }>(pages: P[] | undefined, seen: number | undefined, since: number): P | null {
   const p = pages?.[0];

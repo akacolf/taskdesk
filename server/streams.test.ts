@@ -37,7 +37,11 @@ fs.writeFileSync(path.join(data, 'people.json'), JSON.stringify({ people: [perso
 import type { ChatEvent } from './store.ts';
 const store = await import('./store.ts');
 const s = await import('./streams.ts');
-const { taskdeskTools, callApi, resolveSelfPath } = await import('./tools.ts');
+test('oneLine keeps a whole emoji at its length limit', () => {
+  assert.equal(s.oneLine(`${'a'.repeat(158)}📅tail`), `${'a'.repeat(158)}…`);
+  assert.equal(s.oneLine('short'), 'short');
+});
+const { dreamshiftTools, callApi, resolveSelfPath } = await import('./tools.ts');
 const { register } = await import('./routes/tasks.ts');
 const { Router } = await import('./routes/router.ts');
 const { Readable } = await import('node:stream');
@@ -271,7 +275,7 @@ test('Keep separate: that pair never gets a card again', async () => {
 
 test('agents start no tasks on their own: no new_task tool, a split goes through the card', () => {
   const t = work('Website and billing');
-  const tools = taskdeskTools(t.id, () => ({ ask: null, done: null }));
+  const tools = dreamshiftTools(t.id, () => ({ ask: null, done: null }));
   const names = tools.map((x) => x.name);
   assert.ok(!names.includes('new_task'));
   assert.ok(names.includes('propose_split'));
@@ -279,7 +283,7 @@ test('agents start no tasks on their own: no new_task tool, a split goes through
 
 test('Split: one card per part, no repeat of an open one; Split starts the task with the brief and tells the agent', async () => {
   const t = store.listTasks().find((x) => x.title === 'Website and billing')!;
-  const split = taskdeskTools(t.id, () => ({ ask: null, done: null })).find((x) => x.name === 'propose_split')!;
+  const split = dreamshiftTools(t.id, () => ({ ask: null, done: null })).find((x) => x.name === 'propose_split')!;
   const before = store.listTasks().length;
   const r1 = await split.handler({ title: 'Billing export', brief: 'Build the CSV export of invoices in src/billing.', reason: 'Billing is another area than the website.' });
   assert.equal(r1.isError, undefined);
@@ -311,7 +315,7 @@ test('Split: one card per part, no repeat of an open one; Split starts the task 
 
 test('Keep together: remembered for that part of that task', async () => {
   const t = work('App and docs');
-  const split = taskdeskTools(t.id, () => ({ ask: null, done: null })).find((x) => x.name === 'propose_split')!;
+  const split = dreamshiftTools(t.id, () => ({ ask: null, done: null })).find((x) => x.name === 'propose_split')!;
   await split.handler({ title: 'Docs site', brief: 'Write the docs site.', reason: 'Docs are another area.' });
   const card = cards(t.id)[0];
   assert.equal((await reply(t.id, 'together', card.id)).status, 200);
@@ -328,7 +332,7 @@ test('Follow-ups in the same task (a setting of the person): no split card, and 
   saveSettings({ sameTask: true }, 'ann');
   try {
     const t = work('Shop texts');
-    const tools = taskdeskTools(t.id, () => ({ ask: null, done: null }));
+    const tools = dreamshiftTools(t.id, () => ({ ask: null, done: null }));
     const r = await tools.find((x) => x.name === 'propose_split')!.handler({ title: 'Test box', brief: 'Build it.', reason: 'Product work.' });
     assert.equal(r.isError, true);
     assert.match(r.content[0].text, /keeps follow-ups in the same chat/);

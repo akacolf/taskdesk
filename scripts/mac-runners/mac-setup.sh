@@ -49,7 +49,7 @@ ACTIONS_RUNNER_HOOK_JOB_STARTED=$dir/job-guard.sh
 SHOTS_PORT=5282
 LANG=en_US.UTF-8
 EOF
-./config.sh --unattended --url https://github.com/taskdeskdev/taskdesk --token "$token" --name "$name" \
+./config.sh --unattended --url https://github.com/dreamshiftdev/dreamshift --token "$token" --name "$name" \
   --labels "td-mac,td-mac-$name" --work _work --replace
 ./svc.sh install && ./svc.sh start
 P="$HOME/Library/LaunchAgents/dev.taskdesk.ci-runner-gate.plist"

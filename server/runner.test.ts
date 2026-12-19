@@ -166,7 +166,7 @@ const { recover, send, stop } = await import('./runner.ts');
 const { unitForTask } = await import('./runas.ts');
 const settings = await import('./settings.ts');
 const places = await import('./places.ts');
-const { agentCtx, callApi, ownerName, taskdeskTools } = await import('./tools.ts');
+const { agentCtx, callApi, ownerName, dreamshiftTools } = await import('./tools.ts');
 
 // Removed at exit: the store may still write its files after the last test. A turn's fake CLI can still be writing then
 // (seen on a Mac), and a temp folder left behind must not fail the file.
@@ -1316,7 +1316,7 @@ test('agent tools: the owner\'s Ctx, names in descriptions, in-process API calls
   const task = ownTask('kim');
   assert.deepEqual(agentCtx(task), { person: 'kim', actor: { kind: 'agent', taskId: task.id, person: 'kim' } });
   assert.equal(ownerName(task), 'Kim');
-  const tools = taskdeskTools(task.id, () => ({ ask: null, done: null }));
+  const tools = dreamshiftTools(task.id, () => ({ ask: null, done: null }));
   assert.match(tools.find((t) => t.name === 'ask_user')!.description, /ask Kim/);
   const list = await tools.find((t) => t.name === 'list_tasks')!.handler({});
   // One line per task: id · status · title · folder · owner.
@@ -1336,7 +1336,7 @@ test('list_tasks: a reminder on the owner\'s clock, as agents write it, not a UT
   const task = ownTask('kim');
   settings.asPerson('kim', () => settings.saveSettings({ timeZone: 'America/Los_Angeles' }));
   store.updateTask(task.id, { remindAt: Date.parse('2026-12-15T01:00:00Z') }); // 17:00 on 14 Dec in Los Angeles
-  const tools = taskdeskTools(task.id, () => ({ ask: null, done: null }));
+  const tools = dreamshiftTools(task.id, () => ({ ask: null, done: null }));
   const list = await tools.find((t) => t.name === 'list_tasks')!.handler({ query: task.id });
   assert.match(list.content[0].text as string, /· reminder Mon 14 Dec, 17:00$/m);
   settings.asPerson('kim', () => settings.saveSettings({ timeZone: null }));
@@ -1344,7 +1344,7 @@ test('list_tasks: a reminder on the owner\'s clock, as agents write it, not a UT
 
 test('an agent starts no task itself: propose_split puts a card in the owner\'s task', async () => {
   const parent = ownTask('kim');
-  const tools = taskdeskTools(parent.id, () => ({ ask: null, done: null }));
+  const tools = dreamshiftTools(parent.id, () => ({ ask: null, done: null }));
   assert.ok(!tools.some((t) => t.name === 'new_task'));
   const before = store.listTasks().length;
   const r = await tools.find((t) => t.name === 'propose_split')!.handler({ title: 'Child work', brief: 'child work', reason: 'another area' });
@@ -1668,7 +1668,7 @@ test('canResumeJudge: repeats only a recent interrupted stop-check and leaves ma
   assert.equal(store.getTask(t.id)!.judgingStop, undefined);
 });
 
-test('an incognito task runs in its box: no Dreamshift prompt, tools or name; Taskdesk\'s own messages become one neutral line', async () => {
+test('an incognito task runs in its box: no Dreamshift prompt, tools or name; Dreamshift\'s own messages become one neutral line', async () => {
   const { boxFor, incognitoAvailable, INCOGNITO_CONTINUE } = await import('./incognito.ts');
   assert.equal(incognitoAvailable(), true);
   // A normal task for comparison: it reads the person's settings (CLAUDE.md, memory, skills).

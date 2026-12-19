@@ -30,7 +30,7 @@ process.env.FAKE_GH_FIXTURE = fixture
 process.env.GITHUB_REPOSITORY = 'acme/app'
 process.env.RELEASE_BRANCH = 'master'
 process.env.CHAT_CANARY_REPORT = join(dir, 'no-canary.json')
-const { planBeta, planStable } = await import('./release-gh.mjs')
+const { canaryStatus, planBeta, planStable } = await import('./release-gh.mjs')
 test.after(() => rmSync(dir, { recursive: true, force: true }))
 
 const R = 'repos/acme/app'
@@ -301,7 +301,7 @@ test('chat canary gate blocks beta and stable unless green within 24 h or explic
   const f = JSON.parse(readFileSync(fixture, 'utf8'))
   // Remove GitHub canary status: stable promotion must fail
   delete f[`${R}/commits/${sha('b')}/statuses?per_page=30`]
-  f[`${R}/commits?sha=master&per_page=15`] = [{ sha: sha('b'), date: hoursAgo(1), subject: 'B' }]
+  f[`${R}/commits?sha=master&per_page=100`] = [{ sha: sha('b'), date: hoursAgo(1), subject: 'B' }]
   writeFileSync(fixture, JSON.stringify(f))
   await assert.rejects(planStable({ commit: sha('b') }), /Chat canary gate failed: No chat canary run found/)
 
@@ -341,4 +341,29 @@ test('chat canary gate blocks beta and stable unless green within 24 h or explic
   } finally {
     process.env.CHAT_CANARY_REPORT = prevReport
   }
+})
+
+test('the canary gate looks back by time: a green run more than 15 commits back but inside 24 h counts, one before the window\'s first commit not', () => {
+  // 30 commits merged in the last 20 h; the canary ran on the 25th newest. Then an older head from 30 h ago.
+  const commits = Array.from({ length: 30 }, (_, i) => ({ sha: `c${String(i).padStart(39, '0')}`, date: hoursAgo(i * 0.6), subject: `C${i}` }))
+  const fx = {
+    [`${R}/commits?sha=master&per_page=100`]: [...commits, { sha: sha('o'), date: hoursAgo(30), subject: 'Old head' }, { sha: sha('p'), date: hoursAgo(40), subject: 'Older' }],
+    [`${R}/commits/${commits[24].sha}/statuses?per_page=30`]: canaryGreen,
+    [`${R}/issues?labels=chat-canary&state=open&per_page=100`]: [],
+  }
+  writeFileSync(fixture, JSON.stringify(fx))
+  const found = canaryStatus({ commitSha: commits[0].sha })
+  assert.equal(found.ok, true, found.reason)
+
+  // Nothing merged for a day: the run on the head from before the window still counts.
+  delete fx[`${R}/commits/${commits[24].sha}/statuses?per_page=30`]
+  fx[`${R}/commits/${sha('o')}/statuses?per_page=30`] = canaryGreen
+  writeFileSync(fixture, JSON.stringify(fx))
+  assert.equal(canaryStatus({ commitSha: commits[0].sha }).ok, true)
+
+  // A status further back than that head is not looked at (its run tested an older head than the window's first).
+  delete fx[`${R}/commits/${sha('o')}/statuses?per_page=30`]
+  fx[`${R}/commits/${sha('p')}/statuses?per_page=30`] = canaryGreen
+  writeFileSync(fixture, JSON.stringify(fx))
+  assert.equal(canaryStatus({ commitSha: commits[0].sha }).ok, false)
 })

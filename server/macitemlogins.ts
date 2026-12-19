@@ -5,7 +5,7 @@
 //   `scripts/logins-setup.ts --item`. They never leave this Mac.
 // - sync: every SYNC_MS (and after a change) the vaults' lists (title, URLs, username, a card's last 4; no secrets)
 //   go to the server, so agents can name what they need. No secret ever goes along: the iPhone reads 1Password itself
-//   (its own tokens, the same SDK code, ios/Taskdesk/OnePassword.swift).
+//   (its own tokens, the same SDK code, ios/Dreamshift/OnePassword.swift).
 // - 1Password through the official SDK (vaultsdk.ts + vaultops.cjs, the code the iPhone runs too), no `op` here.
 // - live reads and changes: only for a request the iPhone signed (Face ID; checked here with the trusted key and this
 //   Mac's clock, each signature once) or that the person approved here with Touch ID (the helper's "confirm").

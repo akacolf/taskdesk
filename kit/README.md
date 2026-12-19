@@ -51,7 +51,7 @@ Connectors
 ## Quick start
 
 ```bash
-gh repo clone taskdeskdev/taskdesk ~/Source/taskdesk
+gh repo clone dreamshiftdev/dreamshift ~/Source/taskdesk
 ```
 
 ```bash

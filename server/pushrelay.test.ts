@@ -1,7 +1,7 @@
 // The push relay path end to end: push.ts → pushrelay.ts → the relay Worker (push-relay/src/index.js, in memory) →
 // a fake Apple and a fake Google. Apple must see only the fixed text and a blob that opens to exactly what push.ts meant
 // to send; Google only a data message with that blob. Also the vectors the phones' tests open (server/pushseal.cases.json:
-// ios TaskdeskTests/PushSealTests.swift and android PushSealTest.kt, which also opens server/pushseal.fcm.cases.json).
+// ios DreamshiftTests/PushSealTests.swift and android PushSealTest.kt, which also opens server/pushseal.fcm.cases.json).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

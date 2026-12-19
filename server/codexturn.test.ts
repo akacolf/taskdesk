@@ -280,7 +280,7 @@ test('appServerThread: no app-server, an old one or one that cannot start is App
 
 const HOOKS = { PreToolUse: [{ matcher: '*', hooks: [{ type: 'command', command: 'node /opt/kit/hooks/engine-guard.mjs --level 2', timeout: 600 }] }] };
 
-test('appServerThread: Taskdesk\'s hooks and the folder\'s are trusted by hash, and the thread must list them as trusted', async () => {
+test('appServerThread: Dreamshift\'s hooks and the folder\'s are trusted by hash, and the thread must list them as trusted', async () => {
   const f = fake('plain', { FAKE_HOOKS: 'trust' });
   const { error } = await collect((await appServerThread(f.spawnChild, { ...opts, config: { hooks: HOOKS } }).runStreamed('hi')).events);
   assert.equal(error, null);
@@ -295,7 +295,7 @@ test('appServerThread: Taskdesk\'s hooks and the folder\'s are trusted by hash, 
   const g = fake('plain', { FAKE_HOOKS: 'ignore' });
   const untrusted = appServerThread(g.spawnChild, { ...opts, config: { hooks: HOOKS } });
   const r = await collect((await untrusted.runStreamed('hi')).events);
-  assert.ok(r.error instanceof AppServerUnavailable, 'a turn without Taskdesk\'s hooks runs through exec instead');
+  assert.ok(r.error instanceof AppServerUnavailable, 'a turn without Dreamshift\'s hooks runs through exec instead');
   assert.ok(!g.sent().some((m) => m.method === 'turn/start'));
 });
 

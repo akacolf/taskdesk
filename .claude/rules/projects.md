@@ -8,8 +8,8 @@ paths:
   - "web/css/sidebar-projects.css"
   - "server/projectcontext.ts"
   - "server/projectfiles.ts"
-  - "ios/Taskdesk/Projects.swift"
-  - "ios/Taskdesk/ProjectView.swift"
+  - "ios/Dreamshift/Projects.swift"
+  - "ios/Dreamshift/ProjectView.swift"
   - "android/app/src/main/java/dev/taskdesk/mobile/Projects.kt"
   - "android/app/src/main/java/dev/taskdesk/mobile/ui/ProjectScreen.kt"
 ---

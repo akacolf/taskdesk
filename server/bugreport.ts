@@ -36,7 +36,7 @@ export const DEFAULT_REPORT_URL = 'https://reports.taskdesk.dev/api/taskdesk-rep
 export const SUPPORT_EMAIL = 'support@dreamshift.dev';
 
 /** Where an agent takes a report on GitHub (the preferred way): issues of the open-source repo. */
-export const reportRepo = (env: Record<string, string | undefined> = process.env) => env.TASKDESK_REPORT_REPO?.trim() || 'taskdeskdev/taskdesk';
+export const reportRepo = (env: Record<string, string | undefined> = process.env) => env.TASKDESK_REPORT_REPO?.trim() || 'dreamshiftdev/dreamshift';
 export const TEXT_MAX = 5000;
 export const SCREENSHOT_MAX_BYTES = 1_500_000;
 const PER_HOUR = 10;

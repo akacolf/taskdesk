@@ -1,4 +1,4 @@
-// The phone apps' German (ios/Taskdesk/I18n.swift, android/…/I18n.kt): complete, placeholders kept, and the same
+// The phone apps' German (ios/Dreamshift/I18n.swift, android/…/I18n.kt): complete, placeholders kept, and the same
 // German as the web for the same English (web/i18n/de.ts), so one word reads the same on every device.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

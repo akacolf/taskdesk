@@ -1,5 +1,5 @@
 // The decision stack on every client (docs/cards.md "Decision stack"): which card shows, in which order, what it waits
-// for, the counts. Pure. The iPhone (ios/Taskdesk/Stack.swift) and Android (Stack.kt) port these rules and run the
+// for, the counts. Pure. The iPhone (ios/Dreamshift/Stack.swift) and Android (Stack.kt) port these rules and run the
 // cases of stack.cases.json, like web/stack.test.ts: change them together.
 import type { ChatEvent, StackCard, StackData } from './api.ts';
 

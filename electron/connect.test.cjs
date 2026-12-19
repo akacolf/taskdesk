@@ -351,3 +351,14 @@ test('no start page text sends the person to Tailscale or another way in (the Dr
     assert.doesNotMatch(`${s.title} ${s.body}`, /Tailscale|tailnet/i, kind);
   }
 });
+
+test('connecting shows a single shimmering "Connecting to Dreamshift" line paced to the icon pulse without timer resets', () => {
+  const s = c.pageState({ url: 'http://127.0.0.1:5270', reason: { kind: 'connecting' }, mac: true });
+  assert.equal(s.title, 'Connecting to Dreamshift');
+  assert.equal(s.body, '');
+  const html = decodeURIComponent(c.offlinePage(s).split(',')[1]);
+  assert.match(html, /animation:shim 3\.2s ease-in-out infinite/);
+  assert.match(html, /body\[data-kind=connecting\] \.next/);
+  assert.match(html, /\$\('t'\)\.classList\.toggle\('shim', s\.kind === 'connecting'\)/);
+  assert.match(html, /\$\('n'\)\.hidden = s\.kind === 'connecting'/);
+});

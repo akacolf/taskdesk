@@ -20,9 +20,9 @@ import { ENGINE_LABEL, ago, batches, enginesFound, folderName, grouped, picksOf,
 type Choice = 'all' | 'pick' | 'none';
 
 /** `onFoot`: in the setup wizard its footer (web/SetupShell.tsx) shows this part's Back and main button instead of its own. */
-export function ImportSessions({ tour = false, onDone, onSkip, onBack, bindKeys, onFoot }: { tour?: boolean; onDone?: (count: number) => void; onSkip?: () => void; onBack?: () => void; bindKeys?: (fn: ((e: KeyboardEvent) => boolean) | null) => void; onFoot?: (f: Foot) => void }) {
+export function ImportSessions({ tour = false, initialSources, onDone, onSkip, onBack, bindKeys, onFoot }: { tour?: boolean; initialSources?: SessionSource[]; onDone?: (count: number) => void; onSkip?: () => void; onBack?: () => void; bindKeys?: (fn: ((e: KeyboardEvent) => boolean) | null) => void; onFoot?: (f: Foot) => void }) {
   const tr = useT();
-  const [sources, setSources] = useState<SessionSource[] | null>(null);
+  const [sources, setSources] = useState<SessionSource[] | null>(initialSources ?? null);
   const [error, setError] = useState('');
   const [choice, setChoice] = useState<Choice>('all');
   const [picking, setPicking] = useState(false);
@@ -40,7 +40,9 @@ export function ImportSessions({ tour = false, onDone, onSkip, onBack, bindKeys,
       (e: Error) => setError(e.message),
     );
   }, []);
-  useEffect(load, [load]);
+  useEffect(() => {
+    if (!initialSources) load();
+  }, [initialSources, load]);
 
   const rows = useMemo(() => rowsOf(sources ?? []), [sources]);
   const now = Date.now();

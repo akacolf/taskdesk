@@ -58,9 +58,10 @@ export type Ctx = {
   hosted?: boolean;
 };
 
-// The menu skips initial setup, but a Mac connected to a server still uses that server's API.
-export function menuTourContext(mac: boolean, onServer: boolean): Ctx {
-  return { app: false, onServer, canLocal: false, computer: mac, mac, bring: false, keys: true };
+// The menu skips initial setup, but a Mac connected to a server still uses that server's API. `computer`: the
+// computer-use question shows where the first start asks it (a Mac on its own service, any desktop app on a server).
+export function menuTourContext(mac: boolean, onServer: boolean, computer: boolean = mac): Ctx {
+  return { app: false, onServer, canLocal: false, computer, mac, bring: false, keys: true };
 }
 
 /** The person's answers. Each screen's forward sets its own answer, so a stale one from a path given up never counts. */
@@ -412,7 +413,7 @@ export function back(f: Flow): Flow {
 export const canBack = (f: Flow) => f.history.length > 0;
 
 /** "Finish later" (top right, Esc) on a screen: in the server phase the "Only on this computer?" warning (none on the
- *  first screen, or where this computer cannot run Taskdesk); after it setup closes with 'none', so no agent starts. */
+ *  first screen, or where this computer cannot run Dreamshift); after it setup closes with 'none', so no agent starts. */
 export function finishLater(at: Target, c: Ctx): 'warn' | 'none' | undefined {
   if (at === END || at === 'where') return undefined;
   if (screenDef(at).phase === 'server') return c.canLocal ? 'warn' : undefined;
@@ -591,7 +592,7 @@ const SHOWN_DOC: Partial<Record<ScreenId, string>> = {
 };
 
 // ---- The phone apps (web/setupflow.cases.json): the iPhone and Android app run this same wizard, without what a phone
-// cannot have. Their own copies of the flow (ios/Taskdesk/SetupFlow.swift, android/…/setup/SetupFlow.kt) are tested
+// cannot have. Their own copies of the flow (ios/Dreamshift/SetupFlow.swift, android/…/setup/SetupFlow.kt) are tested
 // against the cases file, as web/setupflow.test.ts tests it against this file (.claude/rules/setup-parity.md).
 
 /** The phone apps before they have a server: the server phase as in the desktop app, nothing of this computer. */

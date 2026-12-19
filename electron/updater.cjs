@@ -16,7 +16,7 @@ const crypto = require('node:crypto');
 const { spawn } = require('node:child_process');
 const { homeDataDir } = require('./dreamshift-paths.cjs');
 
-const REPO = 'taskdeskdev/taskdesk';
+const REPO = 'dreamshiftdev/dreamshift';
 const TAG = /^desktop-v(\d+)\.(\d+)\.(\d+)$/;
 const EVERY = 5 * 60 * 1000; // a check every 5 min, like the Mac app's update job (scripts/install.sh StartInterval 300)
 // net.fetch waits forever for a connection that is open but never answers (a dropped VPN, a dead proxy), and the
@@ -479,6 +479,34 @@ function wantsUpdateNow(argv) {
 /** Update.exe of a Squirrel install: one folder above the running app-<version>\ folder. */
 function updateExe(execPath = process.execPath) {
   return path.resolve(path.dirname(execPath), '..', 'Update.exe');
+}
+
+/**
+ * Windows › Installed apps shows the Uninstall key's DisplayIcon, %LOCALAPPDATA%\taskdesk\app.ico. Squirrel writes that
+ * file only at install, so an install from before the rename kept the Taskdesk ring there after every update (#5202),
+ * while its shortcuts and taskbar pin already showed Dreamshift. Like every icon Windows itself shows, it does not wait
+ * for the in-app reveal: every start (main.cjs, after repairMissingShortcuts) puts `iconFile` (assets/Dreamshift.ico)
+ * there when the file there differs. Only in a Squirrel install; returns true when it wrote the file; never throws.
+ * Remove after 2027-06-30 with legacyShortcuts.
+ */
+function refreshInstalledIcon(iconFile, { execPath = process.execPath, exists = fs.existsSync, fsx = fs } = {}) {
+  try {
+    if (!windowsIdentity(execPath, exists).installed) return false;
+    const target = path.join(path.dirname(updateExe(execPath)), 'app.ico');
+    const want = fsx.readFileSync(iconFile);
+    let have = null;
+    try {
+      have = fsx.readFileSync(target);
+    } catch {}
+    if (have && Buffer.compare(have, want) === 0) return false;
+    // Through a temp file and a rename, so a crash mid-write never leaves Installed apps a broken icon.
+    const tmp = `${target}.tmp-${process.pid}`;
+    fsx.writeFileSync(tmp, want);
+    fsx.renameSync(tmp, target);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -1076,4 +1104,4 @@ function setupLinux({ app, net, shell, kind, appImage = process.env.APPIMAGE, re
   };
 }
 
-module.exports = { buildOf, EDGE_TAG, LEGACY_UNTIL, uninstallCleanup, windowsHomeFiles, wantsUpdateNow, shownOf, channelOf, channelFile, updateChannel, setUpdateChannel, startChannel, firstChannel, ownChannel, pointerTag, isHotfixRelease, releaseSource, squirrelEvent, repairMissingShortcuts, legacyShortcuts, removeLegacyShortcuts, pickRelease, pickMacRelease, macAssets, MAC_ZIP, MAC_FEED, newer, downloadedBytes, updateExe, loginItem, startupItem, windowsIdentity, handleSquirrelEvent, setup, linuxAsset, pickLinuxRelease, parseSums, swapAppImage, setupLinux, REPO, SQUIRREL_ID };
+module.exports = { buildOf, EDGE_TAG, LEGACY_UNTIL, uninstallCleanup, windowsHomeFiles, wantsUpdateNow, shownOf, channelOf, channelFile, updateChannel, setUpdateChannel, startChannel, firstChannel, ownChannel, pointerTag, isHotfixRelease, releaseSource, squirrelEvent, repairMissingShortcuts, refreshInstalledIcon, legacyShortcuts, removeLegacyShortcuts, pickRelease, pickMacRelease, macAssets, MAC_ZIP, MAC_FEED, newer, downloadedBytes, updateExe, loginItem, startupItem, windowsIdentity, handleSquirrelEvent, setup, linuxAsset, pickLinuxRelease, parseSums, swapAppImage, setupLinux, REPO, SQUIRREL_ID };

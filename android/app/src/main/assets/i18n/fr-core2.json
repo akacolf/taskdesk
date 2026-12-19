@@ -160,6 +160,7 @@
   "Week": "Semaine",
   "Month": "Mois",
   "Could not read {name}.": "Impossible de lire {name}.",
+  "{name} did not upload: {why}": "{name} n’a pas été envoyé : {why}",
   "{name} is larger than 50 MB.": "{name} dépasse 50 Mo.",
   "Model changed": "Modèle modifié",
   "Could not check the accounts: {error}": "Impossible de vérifier les comptes : {error}",

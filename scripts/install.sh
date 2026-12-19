@@ -198,7 +198,7 @@ if [ "${TASKDESK_SIGNED_LOGINS:-1}" != 0 ] && [ "$(cat "$LOGINS_APP.build" 2>/de
   LNAME="TaskdeskLogins-$LOGINS_SHORT-darwin-$LARCH.zip"
   # The rolling edge release first (every master build's files, docs/RELEASING.md "The desktop app"), then the newest
   # releases (a beta or stable, and the desktop-v… releases from before).
-  LAPI="https://api.github.com/repos/${TASKDESK_RELEASES_REPO:-taskdeskdev/taskdesk}/releases"
+  LAPI="https://api.github.com/repos/${TASKDESK_RELEASES_REPO:-dreamshiftdev/dreamshift}/releases"
   LURL="$( { curl -fsSL --max-time 20 "$LAPI/tags/desktop-edge"; curl -fsSL --max-time 20 "$LAPI?per_page=30"; } 2>/dev/null \
     | grep -o "\"browser_download_url\": *\"https://[^\"]*/$LNAME\"" | head -1 | sed 's/.*"\(https:[^"]*\)"$/\1/')"
   if [ -n "$LURL" ]; then
@@ -510,4 +510,4 @@ if [ "$JOINING" = 0 ]; then
   echo "Have a Dreamshift server? Paste its invite link (taskdesk://join?…) in the app: the welcome tour's "Dreamshift is already on my server", or File › Server › Add Server…"
 fi
 echo
-echo "Dreamshift is open source. If it saves you time, a star helps others find it: https://github.com/taskdeskdev/taskdesk"
+echo "Dreamshift is open source. If it saves you time, a star helps others find it: https://github.com/dreamshiftdev/dreamshift"

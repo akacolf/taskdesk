@@ -41,7 +41,8 @@ import java.util.concurrent.TimeUnit
  * "Create my server" on the phone (docs/phone-setup.md): the desktop app's own flow (electron/phonesetup.cjs with
  * createflow, cloudcreate, setupwatch, setupclaim) in one hidden WebView, loaded from the bundled
  * assets/phonesetup.bundle.js (scripts/phonesetup-bundle.mjs) and spoken to through electron/phoneloader.js's bridge:
- * the page posts JSON with `TaskdeskAndroid.post`, the app answers with `TaskdeskPhone.receive`.
+ * the page posts JSON with `DreamshiftAndroid.post` (or the old `TaskdeskAndroid.post`, [SETUP_BRIDGES]), the app
+ * answers with `TaskdeskPhone.receive`.
  *
  * App-wide, for the life of the process, not of a screen: a create that runs or a setup that is watched goes on while
  * the person moves around the app. Like vault/OnePassword.kt the page has no network of its own (every request of the
@@ -49,6 +50,13 @@ import java.util.concurrent.TimeUnit
  * access and never navigates. The provider token lives only in the page's memory (the `token` action); the three
  * records `persist` names go into [SetupRecords]. Headers and bodies are never logged.
  */
+/**
+ * The names the setup page finds the app's bridge under: `DreamshiftAndroid`, and the old `TaskdeskAndroid` that
+ * electron/phoneloader.js (bundled into assets/phonesetup.bundle.js) called before the rename.
+ */
+// Old name kept until 2027-06-30 (TaskdeskAndroid: a phoneloader.js bundle from before the rename still posts to it).
+internal val SETUP_BRIDGES = listOf("DreamshiftAndroid", "TaskdeskAndroid")
+
 object PhoneSetup {
     private const val HOST = "phonesetup.taskdesk.invalid"
     private const val BASE = "https://$HOST/"
@@ -196,7 +204,7 @@ object PhoneSetup {
             javaScriptCanOpenWindowsAutomatically = false
             setSupportMultipleWindows(false)
         }
-        w.addJavascriptInterface(Bridge(), "TaskdeskAndroid")
+        Bridge().let { b -> SETUP_BRIDGES.forEach { w.addJavascriptInterface(b, it) } }
         w.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) = true
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse {

@@ -123,7 +123,7 @@ type Vapid = { key: KeyObject; publicKey: string; subject: string };
 let cachedVapid: Vapid | null | undefined;
 
 /** The P-256 key from its 32-byte private part (base64url): the public point comes from it. */
-export function vapidFrom(d: string, subject = 'https://github.com/taskdeskdev/taskdesk'): Vapid {
+export function vapidFrom(d: string, subject = 'https://github.com/dreamshiftdev/dreamshift'): Vapid {
   // Node's getPrivateKey() drops leading zero bytes (about 1 key in 256 is 31 bytes): put them back.
   const raw = unb64(d.trim());
   if (raw.length < 1 || raw.length > 32) throw new Error('the VAPID private key must be 32 bytes, base64url');

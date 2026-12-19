@@ -16,7 +16,7 @@ interface ViewTask {
 
 /**
  * The list a task shows in: the rule of web/view.ts (web, Mac app, the server's push) and of `TaskItem.view` in
- * ios/Taskdesk/API.swift, written again here. Every case of web/view.cases.json runs in ViewRuleTest. Change them together.
+ * ios/Dreamshift/API.swift, written again here. Every case of web/view.cases.json runs in ViewRuleTest. Change them together.
  */
 object ViewRule {
     /** The task waits for the person: an open card, or a stop not yet put away; not while its agent is at work. */

@@ -35,14 +35,17 @@ Archived chats, private sessions, messenger and inbox conversations stay out. A 
 count as one family. Two chats of one person on the same feature branch use the existing merge card.
 
 A match adds a short line to each chat with a link to the other. The agents get at most one automatic
-notice per pair per day and two per chat per hour. The pair history lives in `<data>/overlap.json`.
+notice per pair per day and two per chat per hour. The pair history and named peers live in
+`<data>/overlap.json`, so peer access survives service restarts.
 Both signals share this history, so a title match followed by a file edit sends only one notice.
 
 ## What agents can share
 
-- `read_chat` can read an active chat named by Dreamshift, including a teammate's visible chat.
+- `read_chat` can read an active chat named by Dreamshift (or directly linked as parent/child when one
+  chat spawned or split the other), including a teammate's visible chat.
   Existing access to sibling chats in the same project is unchanged.
-- `tell_chat` sends a short note to a named peer. The receiving chat shows the note and can reply.
+- `tell_chat` sends a short note to a named peer or direct parent/child chat. The receiving chat shows
+  the note and can reply.
   The limit is three notes per sender and recipient per hour. Dreamshift marks content from other chats
   as reference material. Another agent's note cannot grant permission to act for the person.
 

@@ -2,7 +2,7 @@
 paths:
   - "web/unread.ts"
   - "web/SessionMenu.tsx"
-  - "ios/Taskdesk/Unread.swift"
+  - "ios/Dreamshift/Unread.swift"
   - "android/app/src/main/java/dev/taskdesk/mobile/Unread.kt"
 ---
 

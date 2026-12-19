@@ -47,7 +47,7 @@ for n in dreamshift taskdesk; do
     as_u ln -sfn "$KIT/bin/$n" "$l"
     ok "$l → $KIT/bin/$n"
   else
-    warn "$l is not Taskdesk's: left as it is"
+    warn "$l is not Dreamshift's: left as it is"
   fi
 done
 

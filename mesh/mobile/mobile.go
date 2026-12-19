@@ -9,7 +9,7 @@ import (
 	"encoding/json"
 	"sync"
 
-	"github.com/taskdeskdev/taskdesk/mesh/meshclient"
+	"github.com/dreamshiftdev/dreamshift/mesh/meshclient"
 )
 
 var (

@@ -2,7 +2,7 @@
 // access token"). A connector at "Asks you" keeps its sign-in sealed in a vault the server never opens; when the person
 // approves a task's request on this device, the device opens the sign-in, refreshes it at the provider itself and hands
 // the server only the short-lived access token. Used by the desktop app (devicekey.cjs) and the Mac's own service
-// (server/loginsmac.ts); the phone apps port it (ios/Taskdesk, android vault/) and run connmint.cases.json.
+// (server/loginsmac.ts); the phone apps port it (ios/Dreamshift, android vault/) and run connmint.cases.json.
 //
 // Pure: the sealed boxes' open/seal (ECIES, server/sealed.ts) and fetch are given, so the tests run both ends.
 //

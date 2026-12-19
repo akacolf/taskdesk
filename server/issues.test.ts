@@ -450,6 +450,15 @@ test('the Linear import: statuses, keys, labels, people by email; again only the
   assert.equal(next.key, 'LIN-389', 'new ones go on after the highest imported number');
 });
 
+test('an import never shares a private group it matches by key or name', () => {
+  const own = issues.addGroup('ann', { name: 'Phoenix', shared: false, key: 'PHX' });
+  const secret = issues.addIssue(ann, { title: 'Private plan', group: own.id });
+  const imp = (id: string, team: { key: string; name: string }) => ({ ext: { linear: id }, key: `${team.key}-1`, text: 'Imported', status: 'todo' as const, priority: 0, labels: [], group: team, assignee: null, at: 1 });
+  issues.importIssues('ann', [imp('lin-phx-1', { key: 'PHX', name: 'Platform' }), imp('lin-phx-2', { key: 'OTH', name: 'phoenix' })]);
+  assert.equal(issues.listIssues('ann').groups.find((g) => g.id === own.id)?.shared, false);
+  assert.equal(issues.findIssue('bob', secret.id), undefined, 'Bob still does not see it');
+});
+
 test('agentTodos: an agent cannot restore a removed personal to-do by sending assignee: agent', async () => {
   const { callApi } = await import('./tools.ts');
   const { saveSettings } = await import('./settings.ts');

@@ -130,7 +130,7 @@ test('a PDF opens in the pdf.js viewer page; ?raw=1 is the file itself, without 
   assert.match(page.h.get('content-type') ?? '', /^text\/html/);
   assert.match(page.h.get('content-security-policy') ?? '', /sandbox allow-scripts/);
   const token = url.split('/')[2];
-  assert.ok(page.body.includes(`/local-browser/${token}/_taskdesk/pdfjs/`), 'the viewer loads pdf.js under the same token');
+  assert.ok(page.body.includes(`/local-browser/${token}/_dreamshift/pdfjs/`), 'the viewer loads pdf.js under the same token');
   const r = await get(`${url}?raw=1`);
   assert.equal(r.h.get('content-type'), 'application/pdf');
   assert.equal(r.h.get('content-security-policy'), null);
@@ -143,17 +143,19 @@ test('a PDF opens in the pdf.js viewer page; ?raw=1 is the file itself, without 
 
 test('pdf.js files are served under a known token only, and only the viewer’s own files', async () => {
   const token = pv.localBrowserUrlFor(task, 'site/doc.pdf').split('/')[2];
-  const lib = await get(`/local-browser/${token}/_taskdesk/pdfjs/build/pdf.min.mjs`);
+  const lib = await get(`/local-browser/${token}/_dreamshift/pdfjs/build/pdf.min.mjs`);
   assert.equal(lib.status, 200);
   assert.match(lib.h.get('content-type') ?? '', /^text\/javascript/);
   assert.equal(lib.h.get('access-control-allow-origin'), '*');
+  assert.equal((await get(`/local-browser/${token}/_dreamshift/pdfjs/build/pdf.worker.min.mjs`)).status, 200);
+  // The segment before the rename stays served until 2027-06-30 (localbrowser.ts): a viewer opened before an update.
   assert.equal((await get(`/local-browser/${token}/_taskdesk/pdfjs/build/pdf.worker.min.mjs`)).status, 200);
-  assert.equal((await get(`/local-browser/${token}/_taskdesk/pdfjs/package.json`)).status, 404);
-  assert.equal((await get(`/local-browser/${token}/_taskdesk/pdfjs/../../package.json`)).status, 404);
+  assert.equal((await get(`/local-browser/${token}/_dreamshift/pdfjs/package.json`)).status, 404);
+  assert.equal((await get(`/local-browser/${token}/_dreamshift/pdfjs/../../package.json`)).status, 404);
   for (const name of ['constructor', '__proto__', 'toString']) {
-    assert.equal((await get(`/local-browser/${token}/_taskdesk/${name}/x`)).status, 404, name);
+    assert.equal((await get(`/local-browser/${token}/_dreamshift/${name}/x`)).status, 404, name);
   }
-  assert.equal((await get(`/local-browser/AAAAAAAAAAAAAAAAAAAAAA/_taskdesk/pdfjs/build/pdf.min.mjs`)).status, 404);
+  assert.equal((await get(`/local-browser/AAAAAAAAAAAAAAAAAAAAAA/_dreamshift/pdfjs/build/pdf.min.mjs`)).status, 404);
 });
 
 test('the shim is one script that parses, and goes in whatever shape the page has', () => {

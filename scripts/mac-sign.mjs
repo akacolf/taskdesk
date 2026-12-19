@@ -41,7 +41,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { DMG_FORMAT } from './desktop-mac.mjs';
+import { DMG_FORMAT, DMG_VOLUME, DMG_VOLUME_ICON } from './desktop-mac.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -198,7 +198,7 @@ export const DMG_LAYOUT = {
 export function dmgSpec({ app, background, icon, layout = DMG_LAYOUT }) {
   const name = path.basename(app);
   return {
-    title: 'Taskdesk',
+    title: DMG_VOLUME,
     icon,
     background,
     'icon-size': layout.iconSize,
@@ -326,7 +326,7 @@ function makeDmg(app, dmg, tmp, root) {
     run(py, ['-c', 'import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)'], { quiet: true });
     run(py, ['-m', 'pip', 'install', '--quiet', '--disable-pip-version-check', '--require-hashes', '--only-binary', ':all:', '--no-deps', '-r', path.join(root, 'scripts', 'dmg-requirements.txt')], { quiet: true });
     const settings = path.join(tmp, 'dmg.json');
-    const spec = dmgSpec({ app, background: path.join(root, 'assets', 'dmg', 'background.png'), icon: path.join(root, 'assets', 'Taskdesk.icns') });
+    const spec = dmgSpec({ app, background: path.join(root, 'assets', 'dmg', 'background.png'), icon: path.join(root, DMG_VOLUME_ICON) });
     fs.writeFileSync(settings, JSON.stringify(spec, null, 2));
     run(py, ['-m', 'dmgbuild', '-s', settings, spec.title, dmg]);
     return { laidOut: true };
@@ -338,7 +338,7 @@ function makeDmg(app, dmg, tmp, root) {
     run('ditto', [app, path.join(stage, path.basename(app))]);
     fs.symlinkSync('/Applications', path.join(stage, 'Applications'));
     fs.rmSync(dmg, { force: true });
-    run('hdiutil', ['create', '-volname', 'Taskdesk', '-srcfolder', stage, '-fs', 'HFS+', '-format', DMG_FORMAT, '-ov', dmg]);
+    run('hdiutil', ['create', '-volname', DMG_VOLUME, '-srcfolder', stage, '-fs', 'HFS+', '-format', DMG_FORMAT, '-ov', dmg]);
     return { laidOut: false };
   }
 }

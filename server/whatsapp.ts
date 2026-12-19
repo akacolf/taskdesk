@@ -467,8 +467,8 @@ async function connect(person: string | null, opts: { pair?: string | null; fres
 }
 
 /** The Dreamshift icon as the agent number's profile picture, once per link (`avatar` in the config). */
-const ICON = path.join(path.dirname(fileURLToPath(import.meta.url)), '../ios/Taskdesk/Assets.xcassets/DreamshiftIcon.appiconset/icon.png');
-const LEGACY_ICON = path.join(path.dirname(fileURLToPath(import.meta.url)), '../ios/Taskdesk/Assets.xcassets/AppIcon.appiconset/icon.png');
+const ICON = path.join(path.dirname(fileURLToPath(import.meta.url)), '../ios/Dreamshift/Assets.xcassets/DreamshiftIcon.appiconset/icon.png');
+const LEGACY_ICON = path.join(path.dirname(fileURLToPath(import.meta.url)), '../ios/Dreamshift/Assets.xcassets/AppIcon.appiconset/icon.png');
 async function setAvatar(person: string | null, sock: Socket) {
   const me = sock.user?.id;
   const iconFile = fs.existsSync(ICON) ? ICON : LEGACY_ICON;

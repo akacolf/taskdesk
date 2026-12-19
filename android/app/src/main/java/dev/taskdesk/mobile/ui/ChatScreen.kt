@@ -133,7 +133,7 @@ fun shownEvents(events: List<ChatEvent>): List<ChatEvent> =
     }
 
 /** Holds finished/closed decision stacks right above the reply that answered them (or at the end of the chat where
- *  StackDock was), matching web/chatitems.ts and ios/Taskdesk/ChatModel.swift. */
+ *  StackDock was), matching web/chatitems.ts and ios/Dreamshift/ChatModel.swift. */
 fun orderPastCards(events: List<ChatEvent>): List<ChatEvent> {
     val out = ArrayList<ChatEvent>(events.size)
     val held = ArrayList<ChatEvent>()

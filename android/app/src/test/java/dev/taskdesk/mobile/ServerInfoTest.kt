@@ -16,7 +16,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** Every case of web/serverinfo.cases.json (the test resources include web/), the cases web/serverinfo.test.ts and
- *  ios/TaskdeskTests/ServerInfoTests.swift run too. */
+ *  ios/DreamshiftTests/ServerInfoTests.swift run too. */
 class ServerInfoTest {
     private val cases = Json.parseToJsonElement(javaClass.classLoader!!.getResource("serverinfo.cases.json")!!.readText()).jsonObject
 

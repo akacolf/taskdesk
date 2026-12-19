@@ -332,9 +332,9 @@ func serve(sockPath string, argv []string) {
 	}()
 
 	os.Remove(sockPath)
-	old := syscall.Umask(0o177) // the socket is made 0600 from the start
+	restoreUmask := privateUmask() // the socket is made 0600 from the start
 	ln, err := net.ListenUnix("unix", &net.UnixAddr{Name: sockPath, Net: "unix"})
-	syscall.Umask(old)
+	restoreUmask()
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "taskdesk-relay: %v\n", err)
 		os.Exit(1)

@@ -863,7 +863,7 @@ export async function squarePicture(file: File, size = 256): Promise<string> {
 }
 
 /** The line under "Profile picture": where the picture shown comes from (the phones show the same, `pictureSource` in
- *  ios/Taskdesk/SettingsRows.swift and android/…/ui/SettingsRows.kt). */
+ *  ios/Dreamshift/SettingsRows.swift and android/…/ui/SettingsRows.kt). */
 function pictureSource(pic: ProfilePicture, tr: ReturnType<typeof useT>): string {
   return pic.mode === "upload" ? tr("Your own picture") : tr("Your initial");
 }

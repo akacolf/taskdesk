@@ -908,15 +908,15 @@ const UPLOAD_KEEP_MS = 2 * 60 * 60 * 1000;
 /** Before a long-press's right-click: notes whether the page handles the context menu itself (its own menu). */
 // The probe touch of touchFactor: recorded and stopped before the page's own listeners (window, capture phase).
 const TOUCH_PROBE_JS = `(() => {
-  window.__taskdeskT = null;
-  window.__taskdeskTOn = true;
-  if (window.__taskdeskTSet) return;
-  window.__taskdeskTSet = true;
+  window.__dreamshiftT = null;
+  window.__dreamshiftTOn = true;
+  if (window.__dreamshiftTSet) return;
+  window.__dreamshiftTSet = true;
   const stop = (e) => {
-    if (!window.__taskdeskTOn) return;
-    if (!window.__taskdeskT) {
+    if (!window.__dreamshiftTOn) return;
+    if (!window.__dreamshiftT) {
       const p = e.touches && e.touches[0] ? e.touches[0] : e;
-      if (typeof p.clientX === 'number' && (e.type === 'pointerdown' || e.type === 'touchstart')) window.__taskdeskT = [p.clientX, p.clientY];
+      if (typeof p.clientX === 'number' && (e.type === 'pointerdown' || e.type === 'touchstart')) window.__dreamshiftT = [p.clientX, p.clientY];
     }
     e.stopImmediatePropagation();
     if (e.cancelable) e.preventDefault();
@@ -925,8 +925,8 @@ const TOUCH_PROBE_JS = `(() => {
 })()`;
 
 const CONTEXT_ARM_JS = `(() => {
-  window.__taskdeskCtx = { seen: false, prevented: false };
-  addEventListener('contextmenu', (e) => { window.__taskdeskCtx = { seen: true, prevented: e.defaultPrevented }; }, { once: true });
+  window.__dreamshiftCtx = { seen: false, prevented: false };
+  addEventListener('contextmenu', (e) => { window.__dreamshiftCtx = { seen: true, prevented: e.defaultPrevented }; }, { once: true });
 })()`;
 
 /**
@@ -934,7 +934,7 @@ const CONTEXT_ARM_JS = `(() => {
  * menu. \`handled\`: the page showed its own menu (or stopped the event), then the phone shows none.
  */
 export const contextInfoJs = (x: number, y: number) => `((x, y) => {
-  const c = window.__taskdeskCtx; delete window.__taskdeskCtx;
+  const c = window.__dreamshiftCtx; delete window.__dreamshiftCtx;
   const handled = !c || !c.seen || c.prevented;
   let el = document.elementFromPoint(x, y);
   while (el && el.shadowRoot) { const inner = el.shadowRoot.elementFromPoint(x, y); if (!inner || inner === el) break; el = inner; }
@@ -2128,10 +2128,10 @@ export class LiveView {
     const px = Math.max(x, 50), py = Math.max(y, 50);
     if (touch) return (this.inputK = await this.touchFactor(s, px, py));
     // Two moves: Chrome sends no event for a move to where the pointer already is (the last measure was there).
-    await this.cdp.call('Runtime.evaluate', { expression: `window.__taskdeskK = null; if (!window.__taskdeskKOn) { window.__taskdeskKOn = true; addEventListener('mousemove', (e) => { window.__taskdeskK = [e.clientX, e.clientY]; }, { capture: true, passive: true }); }` }, s, INPUT_MS).catch(() => {});
+    await this.cdp.call('Runtime.evaluate', { expression: `window.__dreamshiftK = null; if (!window.__dreamshiftKOn) { window.__dreamshiftKOn = true; addEventListener('mousemove', (e) => { window.__dreamshiftK = [e.clientX, e.clientY]; }, { capture: true, passive: true }); }` }, s, INPUT_MS).catch(() => {});
     await this.cdp.call('Input.dispatchMouseEvent', { type: 'mouseMoved', x: px + 13, y: py + 13, button: 'none', buttons: 0 }, s, INPUT_MS).catch(() => {});
     await this.cdp.call('Input.dispatchMouseEvent', { type: 'mouseMoved', x: px, y: py, button: 'none', buttons: 0 }, s, INPUT_MS).catch(() => {});
-    const r = await this.cdp.call<{ result?: { value?: [number, number] | null } }>('Runtime.evaluate', { expression: '(() => { const v = window.__taskdeskK; delete window.__taskdeskK; return v; })()', returnByValue: true }, s, INPUT_MS).catch(() => null);
+    const r = await this.cdp.call<{ result?: { value?: [number, number] | null } }>('Runtime.evaluate', { expression: '(() => { const v = window.__dreamshiftK; delete window.__dreamshiftK; return v; })()', returnByValue: true }, s, INPUT_MS).catch(() => null);
     const v = r?.result?.value;
     let k = Array.isArray(v) && v[0] > 0 ? v[0] / px : 1;
     if (!(k > 0.15 && k < 1.5) || Math.abs(k - 1) < 0.05) k = 1;
@@ -2155,7 +2155,7 @@ export class LiveView {
       await cdp.call('Runtime.evaluate', { expression: TOUCH_PROBE_JS }, s, INPUT_MS).catch(() => {});
       await cdp.call('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: px, y: py, id: 0 }] }, s, INPUT_MS).catch(() => {});
       await cdp.call('Input.dispatchTouchEvent', { type: 'touchCancel', touchPoints: [] }, s, INPUT_MS).catch(() => {});
-      const r = await cdp.call<{ result?: { value?: [number, number] | null } }>('Runtime.evaluate', { expression: '(() => { const v = window.__taskdeskT; window.__taskdeskTOn = false; delete window.__taskdeskT; return v; })()', returnByValue: true }, s, INPUT_MS).catch(() => null);
+      const r = await cdp.call<{ result?: { value?: [number, number] | null } }>('Runtime.evaluate', { expression: '(() => { const v = window.__dreamshiftT; window.__dreamshiftTOn = false; delete window.__dreamshiftT; return v; })()', returnByValue: true }, s, INPUT_MS).catch(() => null);
       const v = r?.result?.value;
       k = Array.isArray(v) && v[0] > 0 ? v[0] / px : 1;
       if (!(k > 0.15 && k < 1.5) || Math.abs(k - 1) < 0.05) k = 1;

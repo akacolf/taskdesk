@@ -1,6 +1,6 @@
 // When an OAuth token endpoint's failure is worth another try, and how long to wait first: the one rule of every place
 // that renews a connector's sign-in (the kit's gateway, kit/lib/gateway.mjs; the devices that mint a sealed sign-in,
-// electron/connmint.cjs and its ports ios/Taskdesk/ConnMint.swift and android vault/ConnMint.kt). A provider's own
+// electron/connmint.cjs and its ports ios/Dreamshift/ConnMint.swift and android vault/ConnMint.kt). A provider's own
 // outage (Google answers `internal_failure`, Microsoft `temporarily_unavailable`, any 5xx, a 429, no answer) is tried
 // again within a few seconds, so a person never sees one blip as a failed approval or a broken connector; a refused
 // sign-in (`invalid_grant`) or a refusal that names what is wrong (`invalid_client`, `invalid_scope`, any 4xx) is not:

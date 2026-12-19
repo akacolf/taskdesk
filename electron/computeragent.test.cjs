@@ -112,7 +112,7 @@ test('the local question stays short: the start of a long command, the rest behi
   assert.ok(wide.full && wide.detail.length < 400);
 });
 
-test('Taskdesk\'s own steps say what they are for; an unknown purpose falls back to the plain question', () => {
+test('Dreamshift\'s own steps say what they are for; an unknown purpose falls back to the plain question', () => {
   const scan = a.confirmText({ task: { id: 'import-from-computer' }, command: 'Get-ChildItem', kind: 'run', purpose: 'import-scan' });
   assert.match(scan.message, /Import from your computer/);
   assert.match(scan.message, /names and counts/);
@@ -508,6 +508,52 @@ test('onBusy tracks running jobs and tool leases so the desktop app can hold kee
       agent._onProc('p1', { t: 'kill' }, (m) => sent.push(m));
       await until('tool exit releases busy', () => events.at(-1) === false, 5_000);
     }
+  } finally {
+    agent.stop();
+    ch.close();
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test('awake: desktop app reports keep awake in hello and switches it on channel message', async () => {
+  assert.equal(a.awakeAnswer(null, true).ok, false);
+  assert.equal(a.awakeAnswer({ set: () => ({ on: true, ready: true }) }, 'yes').ok, false);
+
+  let keepAwake = true;
+  const awake = {
+    get: () => ({ on: keepAwake, ready: true }),
+    set: (on) => {
+      keepAwake = !!on;
+      return { on: keepAwake, ready: true };
+    },
+  };
+  const ch = await channel();
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'td-awake-'));
+  const agent = a.createAgent({
+    server: ch.url,
+    platform: process.platform === 'win32' ? 'windows' : 'linux',
+    host: 'test-pc',
+    home,
+    awake,
+  });
+  agent.start();
+  try {
+    const hello = await ch.next((m) => m.t === 'hello');
+    assert.ok(hello.caps.includes('awake'));
+    assert.deepEqual(hello.awake, { on: true, ready: true });
+    ch.send({ t: 'ready', id: 'c1', name: 'PC' });
+
+    ch.send({ t: 'awake', id: 'aw1', on: false });
+    const r1 = await ch.next((m) => m.t === 'guard-result' && m.id === 'aw1');
+    assert.equal(r1.ok, true);
+    assert.deepEqual(r1.awake, { on: false, ready: true });
+    assert.equal(keepAwake, false);
+
+    ch.send({ t: 'awake', id: 'aw2', on: true });
+    const r2 = await ch.next((m) => m.t === 'guard-result' && m.id === 'aw2');
+    assert.equal(r2.ok, true);
+    assert.deepEqual(r2.awake, { on: true, ready: true });
+    assert.equal(keepAwake, true);
   } finally {
     agent.stop();
     ch.close();

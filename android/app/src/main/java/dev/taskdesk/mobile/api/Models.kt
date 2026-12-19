@@ -918,7 +918,7 @@ data class ChatEvent(
     val sending: Boolean = true,
     val offers: Boolean = true,
     val reports: List<BugReportRow> = emptyList(),
-    /** Where "Take it to GitHub" opens the issue, e.g. "taskdeskdev/taskdesk". */
+    /** Where "Take it to GitHub" opens the issue, e.g. "dreamshiftdev/dreamshift". */
     val repo: String? = null,
     /** The person's GitHub login, null when not signed in (the agent then asks). */
     val github: String? = null,

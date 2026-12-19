@@ -80,7 +80,7 @@ import dev.taskdesk.mobile.api.PersonItem
 import dev.taskdesk.mobile.api.TaskItem
 
 /**
- * A Bot's page on the phone (ios/Taskdesk/BotSheet.swift, docs/bots.md; the web's Bot settings): its state, its work
+ * A Bot's page on the phone (ios/Dreamshift/BotSheet.swift, docs/bots.md; the web's Bot settings): its state, its work
  * list (Backlog, In progress, Done), its routines (Run now, Pause, Resume), its face, name, job, budget and level, and
  * End Bot. Every change is a task action (`bot`, `rename`, `pause-job`, `resume-job`, `run-job`), the same calls as the
  * web. `run` makes one and says whether it worked. Anything can open it: the chat's ⋯ menu and a Bot's tiles.

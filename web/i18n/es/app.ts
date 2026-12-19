@@ -450,7 +450,7 @@ export const ES_APP: Record<string, string> = {
   "Show · ?": "Mostrar · ?",
   "Set by you": "Configurado por ti",
   "On by itself: a chat ran in a git folder": "Activado automáticamente: un chat se ejecutó en una carpeta git",
-  "On until you turn it off": "Activado hasta que lo desactives",
+  "Off until you turn it on": "Desactivado hasta que lo actives",
   "On by itself: in use": "Activado automáticamente: en uso",
   "Off until a chat runs in a git folder": "Desactivado hasta que un chat se ejecute en una carpeta git",
   "Off until you use it": "Desactivado hasta que lo uses",

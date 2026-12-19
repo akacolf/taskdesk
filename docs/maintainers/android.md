@@ -5,7 +5,7 @@ everyone: [../android.md](../android.md).
 
 ## iPhone app vs. Android: what maps to what
 
-| iPhone (`ios/Taskdesk`) | Android | Notes |
+| iPhone (`ios/Dreamshift`) | Android | Notes |
 | --- | --- | --- |
 | `API.swift` (models, `Pairing`, client) | `api/` (kotlinx.serialization models, OkHttp client) | Same JSON, unknown fields ignored. |
 | Keychain token (`Pairing.writeToken`) | Android Keystore AES key + an encrypted file | Token never in plain preferences or backups. |
@@ -90,7 +90,7 @@ then the app installs as an APK from the GitHub Actions run and works without pu
 - To-dos: own to-dos and the open to-dos of done cards in one list by due day (Overdue, Today, Next 7 days, Later, No
   date), group chips to filter (+ makes a group, a long press removes one; "New group…" in the editor too), bucket
   heads that fold (kept on this phone), a folded "Done n" section where a tap makes a to-do open again, an editor for
-  text, notes, group and due day (`TodoRules.kt`, the rules of `web/todos.ts` and `ios/Taskdesk/Todos.swift`,
+  text, notes, group and due day (`TodoRules.kt`, the rules of `web/todos.ts` and `ios/Dreamshift/Todos.swift`,
   tested). A done card's to-do opens its task.
 - New chat: the Automatic folder by default, Incognito when the server has it (`/api/me` `incognito`), and the task
   opens at once: the app picks its id (`NewTaskRules.kt`) and shows it while it uploads and starts; a failure takes it

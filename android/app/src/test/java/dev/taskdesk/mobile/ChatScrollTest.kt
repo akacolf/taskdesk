@@ -12,7 +12,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 /** Every case of web/chatscroll.cases.json (the test resources include web/), the cases web/chatscroll.test.ts and
- *  ios/TaskdeskTests/ChatScrollTests.swift run too. */
+ *  ios/DreamshiftTests/ChatScrollTests.swift run too. */
 class ChatScrollTest {
     private val cases = Json.parseToJsonElement(javaClass.classLoader!!.getResource("chatscroll.cases.json")!!.readText()).jsonObject
 

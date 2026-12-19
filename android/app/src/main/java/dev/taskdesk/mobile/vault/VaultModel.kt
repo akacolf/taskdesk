@@ -72,6 +72,10 @@ class VaultModel(private val app: Application, private val scope: CoroutineScope
     /** The popup: requests put off with Later, and the last decision for a moment. */
     val later = MutableStateFlow<Set<String>>(emptySet())
     val result = MutableStateFlow<Pair<String, Note>?>(null)
+    /** The decision under way: set the moment the fingerprint, face or screen lock passed (or Deny was tapped), until
+     *  its outcome shows, so the popup says at once that it is being approved (ios ApprovalCenter.working). */
+    val working = MutableStateFlow<Working?>(null)
+    data class Working(val id: String, val denying: Boolean, val sms: Boolean)
     /** A request a task's card or a push asked to bring to the front. */
     val front = MutableStateFlow<String?>(null)
     /** "Link <computer> again" from its notification (the security switch, routes/passwords.ts switch-phone): Your
@@ -201,6 +205,7 @@ class VaultModel(private val app: Application, private val scope: CoroutineScope
     }
 
     private fun finish(id: String, n: Note?, retry: Pending? = null) {
+        if (working.value?.id == id) working.value = null
         if (n != null) {
             note.value = n
             failed = retry
@@ -223,17 +228,21 @@ class VaultModel(private val app: Application, private val scope: CoroutineScope
         val a = Api(server)
         val asked = round
         busy.value = item.id
+        val authed = { working.value = Working(item.id, denying = false, sms = item is Pending.Sms) }
         scope.launch {
             try {
                 val n = when (item) {
-                    is Pending.Mac -> Approve.mac(a, item.g, window.value)
-                    is Pending.Login -> Approve.login(a, app, item.g, item.page)
-                    is Pending.Connector -> Approve.connector(a, app, item.g, item.page)
-                    is Pending.Sms -> Approve.sms(a, item.r, SmsCode.clean(code.orEmpty()), typed, sender)
+                    is Pending.Mac -> Approve.mac(a, item.g, window.value, authed)
+                    is Pending.Login -> Approve.login(a, app, item.g, item.page, authed)
+                    is Pending.Connector -> Approve.connector(a, app, item.g, item.page, authed)
+                    is Pending.Sms -> Approve.sms(a, item.r, SmsCode.clean(code.orEmpty()), typed, sender, authed)
                 }
                 if (asked != round || pairing.value != server) return@launch
                 finish(item.id, n, if (n != null && item.canRetry(n)) item else null)
-            } finally { busy.value = null }
+            } finally {
+                busy.value = null
+                if (working.value?.id == item.id) working.value = null
+            }
         }
     }
 
@@ -242,14 +251,18 @@ class VaultModel(private val app: Application, private val scope: CoroutineScope
         if (server != source || busy.value != null || pending().none { it.id == item.id }) return
         val asked = round
         busy.value = item.id
+        working.value = Working(item.id, denying = true, sms = item is Pending.Sms)
         scope.launch {
             try {
                 val error = Approve.deny(Api(server), item.path)
                 if (asked == round && pairing.value == server) {
                     if (error == null) later.value = later.value + item.id
-                    finish(item.id, error)
+                    finish(item.id, error ?: Note(true, tr("The agent is told."), denied = true))
                 }
-            } finally { busy.value = null }
+            } finally {
+                busy.value = null
+                if (working.value?.id == item.id) working.value = null
+            }
         }
     }
 
@@ -347,6 +360,33 @@ class VaultModel(private val app: Application, private val scope: CoroutineScope
         mac.value = before?.copy(auto = MacPage.Switch(on))
         scope.launch {
             runCatching { a.call("/api/mac/auto", "POST", mapOf("on" to on)) }.onFailure { mac.value = before; note.value = Note(false, it.message ?: tr("Failed.")) }
+        }
+    }
+
+    /** Settings › Your computer › Keep awake (POST /api/mac/awake): toggles keep awake on a paired computer. */
+    fun setMacAwake(c: MacPage.Paired, on: Boolean) {
+        val a = api ?: return
+        val key = "awake-${c.id}"
+        if (busy.value == key) return
+        val before = mac.value
+        val ready = c.info?.awake?.ready ?: (c.platform != "mac")
+        mac.value = before?.copy(macs = before.macs.map { m -> if (m.id == c.id) m.copy(info = (m.info ?: MacPage.Paired.Info()).copy(awake = MacPage.Paired.Awake(on, ready))) else m })
+        busy.value = key
+        scope.launch {
+            try {
+                val r = json.parseToJsonElement(a.call("/api/mac/awake", "POST", mapOf("on" to on, "mac" to c.id))).jsonObject
+                val aw = r["awake"]?.jsonObject
+                val updated = MacPage.Paired.Awake(
+                    on = aw?.get("on")?.jsonPrimitive?.booleanOrNull ?: on,
+                    ready = aw?.get("ready")?.jsonPrimitive?.booleanOrNull ?: ready,
+                )
+                mac.value = mac.value?.let { cur -> cur.copy(macs = cur.macs.map { m -> if (m.id == c.id) m.copy(info = (m.info ?: MacPage.Paired.Info()).copy(awake = updated)) else m }) }
+            } catch (e: Exception) {
+                mac.value = before
+                note.value = Note(false, e.message ?: tr("Failed."))
+            } finally {
+                if (busy.value == key) busy.value = null
+            }
         }
     }
 
@@ -867,6 +907,7 @@ class VaultModel(private val app: Application, private val scope: CoroutineScope
         round++
         source = null
         dismissResult()
+        working.value = null
         front.value = null
         window.value = prefs.getInt("macWindow", 120).takeIf { w -> Signed.windows.any { it.first == w } } ?: 120
     }

@@ -4,7 +4,7 @@ paths:
   - "server/routes/usage.ts"
   - "web/Usage.tsx"
   - "web/css/ai-cost.css"
-  - "ios/Taskdesk/UsageReport.swift"
+  - "ios/Dreamshift/UsageReport.swift"
   - "android/app/src/main/java/dev/taskdesk/mobile/ui/UsageReportScreen.kt"
   - "android/app/src/main/java/dev/taskdesk/mobile/UsageRules.kt"
   - "server/prices.ts"

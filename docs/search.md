@@ -6,7 +6,7 @@ desktop app, the iPhone and iPad, and Android. Change the three apps together.
 
 ## Matching: one rule
 
-The rule lives in `web/search.ts`. `ios/Taskdesk/SearchMatch.swift` and
+The rule lives in `web/search.ts`. `ios/Dreamshift/SearchMatch.swift` and
 `android/app/src/main/java/dev/taskdesk/mobile/SearchMatch.kt` are ports of it. The cases are in
 `web/search.cases.json`, and all three apps run every case: `web/search.test.ts`, iOS `SearchMatchTests`, Android
 `SearchMatchTest`. A change to the rule changes the three files and gets a case.
@@ -41,7 +41,7 @@ the web find the same archived chats.
   button (×, "Clear search") while it has text, Esc clears the text and a second Esc leaves the field, the page's
   `/` key shown on the right while it is empty (`shortcut="/"`). `size="sm"` (32 px) in page headers and
   toolbars, the default (36 px) in dialogs and forms (docs/ui.md rule 1a). Never a hand-made search box.
-- **iPhone and iPad**: `SearchField` in `ios/Taskdesk/SearchField.swift`, pinned at the top of the page with
+- **iPhone and iPad**: `SearchField` in `ios/Dreamshift/SearchField.swift`, pinned at the top of the page with
   `.pinnedSearch($query, prompt: tr("Search to-dos"))` (`.safeAreaInset(edge: .top)` on the page background, and
   `.scrollDismissesKeyboard(.immediately)`). An inline field, not `.searchable`: no system search controller, so
   nothing dims or blurs the page and no Liquid Glass capsule stays behind on the Duo (#2712). Return (Search)

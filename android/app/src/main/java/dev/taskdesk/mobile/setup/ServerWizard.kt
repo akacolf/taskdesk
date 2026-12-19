@@ -75,6 +75,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import java.util.TimeZone
 import dev.taskdesk.mobile.ui.busy
+import dev.taskdesk.mobile.ui.EclipseMark
 import dev.taskdesk.mobile.ui.ShimmerText
 
 /** S2: the hosting companies Dreamshift rents a server at (electron/cloudcreate.cjs), with one line each (web/ServerWizard.tsx HOSTS). */
@@ -629,7 +630,10 @@ private fun InviteScreen(joining: Boolean, joinError: String?, onPair: (String) 
     fun connect(text: String) { bad = !onPair(text.trim()) }
     WizardTitle(tr(SetupFlow.screen("invite").title), tr("Paste the invite link from your server."))
     if (joining) {
-        ShimmerText(tr("Connecting to your server…"))
+        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            EclipseMark(Modifier.padding(bottom = 54.dp), size = 64.dp)
+            ShimmerText(tr("Connecting to Dreamshift"), durationMillis = 3200)
+        }
     }
     joinError?.let { Text(it, color = p.danger) }
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -671,10 +675,11 @@ internal fun Choice(on: Boolean, title: String, sub: String?, badge: String? = n
             RadioButton(selected = on, onClick = null, enabled = enabled)
             Column(Modifier.padding(start = 8.dp).weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(title, color = if (enabled) p.ink else p.inkFaint, fontWeight = FontWeight.Medium)
+                    // The title wraps (weight without fill) and the badge keeps its one line, as on iOS (Badge: lineLimit(1).fixedSize()).
+                    Text(title, color = if (enabled) p.ink else p.inkFaint, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f, fill = false))
                     badge?.let {
                         Surface(shape = RoundedCornerShape(50), color = p.bubble) {
-                            Text(it, style = MaterialTheme.typography.labelSmall, color = p.ink, modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp))
+                            Text(it, style = MaterialTheme.typography.labelSmall, color = p.ink, maxLines = 1, softWrap = false, modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp))
                         }
                     }
                 }

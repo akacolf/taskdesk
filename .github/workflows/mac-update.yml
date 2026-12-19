@@ -9,7 +9,7 @@ name: Mac app update
 #   - "stable → beta": the stable build (the newest vX.Y.Z release) after a channel switch to beta (an update when beta is newer, else the app
 #     as it is);
 #   - "Update Now": N to N+1 through the app's own menu item (quitAndInstall), not a plain quit;
-#   - "network port taken": N to N+1 on a (fake) Taskdesk network server, with the network helper's port taken by
+#   - "network port taken": N to N+1 on a (fake) Dreamshift network server, with the network helper's port taken by
 #     another program the moment the quit frees it: before the fix the app then moved port and started itself again
 #     during the quit (#926, #929). A "from" build without the fix is reported as known failing (a warning).
 # Runs after each desktop release, every day, by hand, and on a PR that changes the check. It tests published builds:

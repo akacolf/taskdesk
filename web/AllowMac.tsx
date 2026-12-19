@@ -53,7 +53,7 @@ const previewApp: App = {
     return true;
   },
 };
-const app = (): App | undefined => (preview ? previewApp : (window as Window & { taskdeskApp?: App }).taskdeskApp);
+const app = (): App | undefined => (preview ? previewApp : (window as Window & { dreamshiftApp?: App }).dreamshiftApp);
 const cuaState = (): Promise<CuaPermissions> => (preview ? Promise.resolve({ ...sampleCua }) : api.macPermissions());
 /** Cua Driver as the Mac app reads it on this Mac (the screen on a server); null when the app cannot say. */
 const cuaHere = async (): Promise<CuaHere | null> => (await app()?.cuaStatus?.().catch(() => null)) ?? null;

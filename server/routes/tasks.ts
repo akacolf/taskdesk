@@ -51,6 +51,7 @@ import type { ChatEvent as WebChatEvent } from '../../web/api.ts';
 import { purgeBox, purgeTaskTmp, runAs, stopRunAs, tmpKeyForTask, unitForTask, wrapperHasTaskTmp } from '../runas.ts';
 import { boxFor, incognitoAvailable, incognitoEngineProblem, INCOGNITO_ONLY_HERE } from '../incognito.ts';
 import { keepSeparate, keepTogether, mergeMessage, proposeMacMove } from '../streams.ts';
+import { linkPeers } from '../overlap.ts';
 import { MAC_PLACE, macAgentProblem } from '../macplace.ts';
 import { AUTO_FOLDER, aboutFolder, defaultFolderOf, facts, makeRepo, mergeFolderCandidates, projectsRoot, promptFolders, readChoice, rules, within, type Candidate, type FolderChoice } from '../folderpick.ts';
 import os from 'node:os';
@@ -70,7 +71,8 @@ import { priorityFor, priorityLeft } from '../../web/priority.ts';
 import { claimVoice, joinVoice, voiceOf, voiceResult, voiceTask, type VoiceRef } from '../voice.ts';
 import { claudeCodeReply } from '../movedsignin.ts';
 import { clip } from '../../web/imagerefs.ts';
-import { foldEventsForWire, foldSliceForWire, itemOptsOf, withItems } from '../../shared/items/chatitem.ts';
+import { foldEventsForWire, itemOptsOf, withItems } from '../../shared/items/chatitem.ts';
+import { foldedPage, foldSteps } from '../foldedchat.ts';
 
 /** What a request to /api/tasks/<id>/<action> does, for authz.ts. */
 /** A reminder time for an activity row: "Mon 21 Nov, 09:00", in the time zone of the app that set it (`tz`), else
@@ -743,7 +745,7 @@ async function answerProposal(ctx: Ctx, task: Task, card: AskEv, choice: string,
       return { status: 200, body: { ok: true } };
     }
     await applyGuardSettings({ mode: c.mode }, ctx.person ?? null);
-    void send(task.id, `${userName()} chose: ${c.label}. ${c.mode === 'off' ? 'Nothing changes; mark the setup item security as declined.' : 'Taskdesk hardens the server first when it is not yet, then scans. Check `GET /api/server-security` between items and report in a few short lines when hardened (and how SSH is reached, and the ports open to the internet).'}`, 'continue', 'system');
+    void send(task.id, `${userName()} chose: ${c.label}. ${c.mode === 'off' ? 'Nothing changes; mark the setup item security as declined.' : 'Dreamshift hardens the server first when it is not yet, then scans. Check `GET /api/server-security` between items and report in a few short lines when hardened (and how SSH is reached, and the ports open to the internet).'}`, 'continue', 'system');
     return { status: 200, body: { ok: true } };
   }
   if (p.kind === 'security-action') {
@@ -981,7 +983,7 @@ function repeatOf(v: unknown): { cron: string; about?: string } | { error: strin
   if (!r || typeof r !== 'object' || typeof r.cron !== 'string') return { error: 'Repeat needs a cron.' };
   const c = checkCron(r.cron);
   if (!c.ok) return { error: c.why === 'invalid' ? 'Invalid cron. Use 5 fields: minute hour day-of-month month day-of-week.' : c.why === 'one-date' ? 'This cron fires on one date only. Set a reminder instead.' : 'A chat can repeat at most once an hour.' };
-  const about = typeof r.about === 'string' && r.about.trim() ? r.about.replace(/\s+/g, ' ').trim().slice(0, 200) : undefined;
+  const about = typeof r.about === 'string' && r.about.trim() ? clip(r.about.replace(/\s+/g, ' ').trim(), 200) : undefined;
   return { cron: c.cron, ...(about ? { about } : {}) };
 }
 
@@ -1196,6 +1198,9 @@ export function register(router: Router) {
             return json(res, 500, { error: 'Could not save the chat in this project.' });
           }
         }
+        // A chat spawned by another chat's agent can coordinate directly with its parent (both single-user and multiplayer).
+        const parentAgent = ctx.actor.kind === 'agent' ? ctx.actor.taskId : ctx.via;
+        if (parentAgent) linkPeers(parentAgent, task.id);
         // A task that runs in a git folder turns Developer on for its person (web/features.ts); off the request's path.
         if (!body.channel) void gitInfoAs(task.owner ? getPerson(task.owner) : undefined, task.cwd).then((g) => g.branch && noteGitFolder(task.owner ?? null), () => {});
         if (fromTodo) {
@@ -1313,40 +1318,12 @@ export function register(router: Router) {
         const fold = q.get('fold');
         const folded = q.get('folded') === '1';
         const limit = tailParam(q.get('limit') ?? q.get('tail'));
-        const before = q.get('before') ?? undefined;
+        const before = q.get('before')?.replace(/^fold-/, ''); // a fold's id (foldEventsForWire) is its first event's
         const stateTag = `${task.busy ? 1 : 0}.${task.status}`;
         const tag = `ev.${eventsVersion(task.id)}.${task.owner ?? ''}.${stateTag}.${limit ?? ''}.${before ?? ''}.${q.get('v') ?? ''}.${folded ? 'f' : ''}.${fold ?? ''}`;
-        if (fold) return jsonVersioned(req, res, tag, () => foldSliceForWire(withItems(getEvents(task.id), opts), fold, opts));
+        if (fold) return jsonVersioned(req, res, tag, () => foldSteps(task, fold));
         if (limit) return jsonVersioned(req, res, tag, () => {
-          if (folded) {
-            const all = foldEventsForWire(withItems(getEvents(task.id), opts), opts);
-            let end = all.length;
-            if (before) {
-              end = all.findIndex((e) => e.id === before);
-              if (end < 0) return { events: [], older: 0, version: eventsVersion(task.id) };
-            }
-            const start = Math.max(0, end - limit);
-            const slice = all.slice(start, end);
-            const from = slice.length ? slice[0].id : undefined;
-            let older = start;
-            if (!before && start > 0) {
-              const extra: number[] = [];
-              for (const kind of ['ask', 'done', 'stack'] as const) {
-                if (slice.some((e) => e.kind === kind)) continue;
-                for (let j = start - 1; j >= 0; j--) {
-                  if (all[j].kind !== kind) continue;
-                  extra.push(j);
-                  older--;
-                  break;
-                }
-              }
-              if (extra.length) {
-                extra.sort((a, b) => a - b);
-                slice.unshift(...extra.map((j) => all[j]));
-              }
-            }
-            return { events: slice, older, version: eventsVersion(task.id), ...(from ? { from } : {}) };
-          }
+          if (folded) return foldedPage(task, { limit, before });
           const page = eventsPage(task.id, { limit, before });
           return { ...page, events: withItems(page.events, opts) };
         });
@@ -2127,7 +2104,7 @@ export function register(router: Router) {
           const patch: Partial<typeof job> = {};
           if (body.title !== undefined) patch.title = typeof body.title === 'string' && body.title.trim() ? clip(body.title.trim(), 48) : undefined;
           // One plain sentence on what the job checks or does (a Bot's work list shows it).
-          if (body.about !== undefined) patch.about = typeof body.about === 'string' && body.about.trim() ? body.about.replace(/\s+/g, ' ').trim().slice(0, 200) : undefined;
+          if (body.about !== undefined) patch.about = typeof body.about === 'string' && body.about.trim() ? clip(body.about.replace(/\s+/g, ' ').trim(), 200) : undefined;
           if (body.gate !== undefined) {
             const gate = typeof body.gate === 'string' ? body.gate.trim() : '';
             if (gate.length > 2000 || /[\0\n]/.test(gate)) return json(res, 400, { error: 'The gate is one shell command line.' });

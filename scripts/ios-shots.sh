@@ -44,8 +44,8 @@ if [ "${SHOTS_ONLY:-}" = chat-hold ]; then
   cd "$ROOT/ios"
   result="$DATA/chat.xcresult"
   code=0
-  xcodebuild test-without-building -project Taskdesk.xcodeproj -scheme Taskdesk -destination "id=$DEV" \
-    -derivedDataPath build -only-testing:TaskdeskUITests/ChatHoldTests -testLanguage en -testRegion US \
+  xcodebuild test-without-building -project Dreamshift.xcodeproj -scheme Dreamshift -destination "id=$DEV" \
+    -derivedDataPath build -only-testing:DreamshiftUITests/ChatHoldTests -testLanguage en -testRegion US \
     -resultBundlePath "$result" || code=$?
   xcrun xcresulttool export attachments --path "$result" --output-path "$OUT/chat-hold"
   exit "$code"
@@ -433,7 +433,7 @@ server_pid=$!
 for _ in $(seq 1 60); do grep -q "Chrome .* up\|did not start" "$OUT/server.log" 2>/dev/null && break; sleep 1; done
 cat "$OUT/server.log"
 TOKEN="$(cat "$DATA/mobile-token")"
-APP="$ROOT/ios/build/Build/Products/Debug-iphonesimulator/Taskdesk.app"
+APP="$ROOT/ios/build/Build/Products/Debug-iphonesimulator/Dreamshift.app"
 xcrun simctl install "$DEV" "$APP"
 PAIR="taskdesk://pair?host=$IP&port=$PORT&token=$TOKEN"
 LANG_ARGS=()
@@ -503,8 +503,8 @@ chat_scenario_tests() {
   rm -rf "$result" "$OUT/chat-scenarios"
   local code=0
   (cd "$ROOT/ios" && TEST_RUNNER_PAIR="$PAIR" TEST_RUNNER_API="http://$IP:$PORT" TEST_RUNNER_TOKEN="$TOKEN" \
-    xcodebuild test-without-building -project Taskdesk.xcodeproj -scheme Taskdesk -destination "id=$DEV" \
-    -derivedDataPath build -only-testing:TaskdeskUITests/ChatScenarioUITests -testLanguage en -testRegion US \
+    xcodebuild test-without-building -project Dreamshift.xcodeproj -scheme Dreamshift -destination "id=$DEV" \
+    -derivedDataPath build -only-testing:DreamshiftUITests/ChatScenarioUITests -testLanguage en -testRegion US \
     -resultBundlePath "$result" -quiet) || code=$?
   xcrun xcresulttool export attachments --path "$result" --output-path "$OUT/chat-scenarios" 2>/dev/null || true
   if [ "$code" != 0 ]; then
@@ -519,12 +519,12 @@ if [ "${SHOTS_ONLY:-}" = chat-scenarios ]; then
   exit "$rc"
 fi
 if [ "${SHOTS_ONLY:-}" = gestures ]; then
-  # The card's swipes with real touches (ios/TaskdeskUITests), recorded: $OUT/gestures.mp4. TASK picks the demo task.
+  # The card's swipes with real touches (ios/DreamshiftUITests), recorded: $OUT/gestures.mp4. TASK picks the demo task.
   xcrun simctl io "$DEV" recordVideo --codec h264 --force "$OUT/gestures.mp4" &
   REC=$!
   sleep 1
-  (cd "$ROOT/ios" && TEST_RUNNER_PAIR="$PAIR" TEST_RUNNER_TASK="${TASK:-demo-long}" xcodebuild test -project Taskdesk.xcodeproj \
-    -scheme Taskdesk -destination "id=$DEV" -only-testing:TaskdeskUITests/CardGestureTests 2>&1 | grep -E "Test Case|error:|TEST (SUCCEEDED|FAILED)") || true
+  (cd "$ROOT/ios" && TEST_RUNNER_PAIR="$PAIR" TEST_RUNNER_TASK="${TASK:-demo-long}" xcodebuild test -project Dreamshift.xcodeproj \
+    -scheme Dreamshift -destination "id=$DEV" -only-testing:DreamshiftUITests/CardGestureTests 2>&1 | grep -E "Test Case|error:|TEST (SUCCEEDED|FAILED)") || true
   kill -INT "$REC"; wait "$REC" 2>/dev/null || true
   kill %1 2>/dev/null || true
   exit 0
@@ -570,6 +570,8 @@ approval_shots() { # the approval popup (ApprovalPrompt.swift), one per kind, de
   shot 72-approval-mac 8 -demoApproval mac
   shot 73-approval-sms 8 -demoApproval sms
   shot 74-approval-connector 8 -demoApproval connector
+  shot 74-approval-working 8 -demoApproval working
+  shot 74-approval-denying 8 -demoApproval denying
   shot 74-approval-used 8 -demoApproval login-used
   shot 74-approval-error 8 -demoApproval login-error
   shot 74-approval-chat 8 -demoApproval chat -demoOpen demo-workflow-idle
@@ -599,7 +601,7 @@ dark_shots() { # the main screens in dark mode (contrast: nothing light on light
 }
 # SHOTS_ONLY=share: "Share to…" after a share from another app, and the chat of the picked task with it in the reply box.
 share_shots() {
-  local icon="$ROOT/ios/Taskdesk/Assets.xcassets/AppIcon.appiconset/icon.png"
+  local icon="$ROOT/ios/Dreamshift/Assets.xcassets/AppIcon.appiconset/icon.png"
   shot 80-share-picker 8 -demoShare "https://example.com/invoice-march" -demoShareFile "$icon"
   shot 81-share-into-task 10 -demoShare "https://example.com/invoice-march" -demoShareFile "$icon" -demoShareInto demo-remind-done
 }

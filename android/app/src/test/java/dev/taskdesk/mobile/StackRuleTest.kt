@@ -20,7 +20,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** The decision stack: every case of web/stack.cases.json (the test resources include web/), the cases web/stack.test.ts
- *  and ios/TaskdeskTests/StackTests.swift run too. */
+ *  and ios/DreamshiftTests/StackTests.swift run too. */
 class StackRuleTest {
     private val json = Json { ignoreUnknownKeys = true }
     private val file = json.parseToJsonElement(javaClass.classLoader!!.getResource("stack.cases.json")!!.readText()).jsonObject
