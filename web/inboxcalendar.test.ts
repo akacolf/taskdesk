@@ -158,3 +158,16 @@ test('toEvent retains HTTPS event links on the Calendar host', () => {
   assert.equal(urlFor(link.replace('google.com/', 'google.com.example.org/')), undefined);
   assert.equal(urlFor(link.replace('/calendar/', '/other/')), undefined);
 });
+
+test('mergeAgenda deduplicates untitled invitations by UID and keeps unrelated untitled events', () => {
+  const day = dayRange('2026-12-11', 'UTC');
+  const start = day[0] + 9 * H;
+  const end = start + H;
+  const invitation = { title: '', iCalUID: 'invite-1' };
+  const work = [ev('work:a', start, end, invitation), ev('work:b', start, end, { title: '' })];
+  const home = [
+    ev('home:a', start, end, { ...invitation, source: 'home' }),
+    ev('home:b', start, end, { title: '', source: 'home' }),
+  ];
+  assert.deepEqual(mergeAgenda([work, home], day).map((e) => e.id), ['work:a', 'work:b', 'home:b']);
+});
