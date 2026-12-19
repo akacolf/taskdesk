@@ -122,8 +122,15 @@ export function useVaultAction(on: (kind: "new" | "import" | "computer") => void
   }, []);
 }
 
+/** "1 login", "3 logins": a vault often holds one card or one passkey. The phones say the same (iOS `PasswordSettings`, Android `counts`). */
+export const LOGINS = ["1 login", "{n} logins"] as const;
+const CARDS = ["1 card", "{n} cards"] as const;
+const PASSKEYS = ["1 passkey", "{n} passkeys"] as const;
+const NOTES = ["1 note", "{n} notes"] as const;
+export const countOf = (tr: Tr, [one, many]: readonly [string, string], n: number | null | undefined) => (n === 1 ? tr(one) : tr(many, { n: n ?? 0 }));
+
 const counts = (tr: Tr, v: Vault) =>
-  [tr("{n} logins", { n: v.logins }), v.cards ? tr("{n} cards", { n: v.cards }) : "", v.passkeys ? tr("{n} passkeys", { n: v.passkeys }) : "", v.notes ? tr("{n} notes", { n: v.notes }) : ""].filter(Boolean).join(" · ");
+  [countOf(tr, LOGINS, v.logins), v.cards ? countOf(tr, CARDS, v.cards) : "", v.passkeys ? countOf(tr, PASSKEYS, v.passkeys) : "", v.notes ? countOf(tr, NOTES, v.notes) : ""].filter(Boolean).join(" · ");
 
 /** The back link of a page inside Passwords, the same as Settings' own back to a parent section. */
 export function BackTo({ label, onBack }: { label: string; onBack: () => void }) {
@@ -194,10 +201,10 @@ export function VaultList({ page, onOpen, onAdd }: { page: PwOpenPage; onOpen: (
               {v.from?.error && <span className="pwl-desc bad" title={v.from.error}>{v.from.error}</span>}
             </span>
             <span className="pwl-cells">
-              <PwNum n={v.logins} tip={tr("{n} logins", { n: v.logins })}><I.key /></PwNum>
-              <PwNum n={v.cards} tip={tr("{n} cards", { n: v.cards })}><I.card /></PwNum>
-              <PwNum n={v.passkeys} tip={tr("{n} passkeys", { n: v.passkeys ?? 0 })}><I.passkey /></PwNum>
-              <PwNum n={v.notes} tip={tr("{n} notes", { n: v.notes })}><I.note /></PwNum>
+              <PwNum n={v.logins} tip={countOf(tr, LOGINS, v.logins)}><I.key /></PwNum>
+              <PwNum n={v.cards} tip={countOf(tr, CARDS, v.cards)}><I.card /></PwNum>
+              <PwNum n={v.passkeys} tip={countOf(tr, PASSKEYS, v.passkeys)}><I.passkey /></PwNum>
+              <PwNum n={v.notes} tip={countOf(tr, NOTES, v.notes)}><I.note /></PwNum>
               {v.from?.sync ? (
                 <PwCell tip={v.from.error ? tr("Kept in sync with {name} · the last copy failed", { name: from }) : tr("Kept in sync with {name}", { name: from })} tone={v.from.error ? "bad" : undefined}>
                   {v.from.error ? <I.warn /> : <I.refresh />}

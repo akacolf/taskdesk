@@ -630,7 +630,7 @@ internal fun VaultActions(vm: VaultModel, web: PwWeb?, reload: () -> Unit) {
                     if (a != null && format != null && a.id != "other" && format !in a.formats) {
                         Text(tr("This file is a {format} export, not {app}. Dreamshift reads it as what it is.", "format" to (pv["label"]?.jsonPrimitive?.contentOrNull ?: format).replace(Regex(" \\(.*\\)$"), ""), "app" to tr(a.name)), style = MaterialTheme.typography.bodySmall, color = p.warn)
                     }
-                    Text("${pv["label"]?.jsonPrimitive?.contentOrNull ?: f.first} · ${tr("{n} logins", "n" to n("logins"))}" + (if (n("cards") > 0) " · " + tr("{n} cards", "n" to n("cards")) else "") + (if (n("notes") > 0) " · " + tr("{n} notes", "n" to n("notes")) else "")) // i18n-ignore: its parts go through tr()
+                    Text("${pv["label"]?.jsonPrimitive?.contentOrNull ?: f.first} · ${loginCount(n("logins"))}" + (if (n("cards") > 0) " · " + cardCount(n("cards")) else "") + (if (n("notes") > 0) " · " + noteCount(n("notes")) else "")) // i18n-ignore: its parts go through tr()
                     Text(tr("Into vault"), style = MaterialTheme.typography.labelMedium, color = p.inkFaint)
                     web?.vaults.orEmpty().forEach { v ->
                         Row(Modifier.fillMaxWidth().clickable { into = v.slug }, verticalAlignment = Alignment.CenterVertically) {

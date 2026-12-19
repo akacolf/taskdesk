@@ -497,7 +497,7 @@ private fun ConnectedManagers(vm: VaultModel, page: LoginsPage, busy: String?) {
             val app = PW_APPS.firstOrNull { it.id == when (v.manager) { "bitwarden" -> "bitwarden"; "keepassxc" -> "keepassxc"; else -> "1password" } }
             val unread = v.items == null && page.listTokens?.get(v.slug) != null
             CellRow(v.name, sub = if (unread) tr("list not read yet") else null, lead = app?.let { a -> { PwAppLogo(a, 22.dp) } }) {
-                NumCell(v.items?.takeIf { it > 0 }?.toString(), tr("{n} logins", "n" to (v.items ?: 0)), LineIcons.Key)
+                NumCell(v.items?.takeIf { it > 0 }?.toString(), loginCount(v.items ?: 0), LineIcons.Key)
                 IconCell(if (v.tier == "free") tr("Fills at once") + " · " + tr("Free: agents use these logins without asking you")
                     else tr("Needs your approval here") + " · " + tr("On request: you approve on your phone or computer (fingerprint or face)"),
                     if (v.tier == "free") LineIcons.Zap else LineIcons.Fingerprint)

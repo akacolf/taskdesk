@@ -392,7 +392,7 @@ struct WebLoginsSections: View {
                         PwAppLogo(app: app, size: 22).tipOnHold(app.name)
                     }
                     IconColWho(name: v.name, sub: v.items == nil && page.listTokens?[v.slug] != nil ? tr("list not read yet") : nil)
-                    NumCell(n: v.items, symbol: "key", tip: tr("{n} logins", ["n": v.items ?? 0]), width: 40)
+                    NumCell(n: v.items, symbol: "key", tip: v.items == 1 ? tr("1 login") : tr("{n} logins", ["n": v.items ?? 0]), width: 40)
                     IconCell(symbol: v.tier == "free" ? LevelIcon.of("free") : LevelIcon.of("approval"),
                              tip: v.tier == "free" ? "\(tr("Fills at once")) · \(tr("Free: agents use these logins without asking you"))" : "\(tr("Needs your approval here")) · \(tr("On request: you approve on your phone or computer (fingerprint or face)"))")
                 }

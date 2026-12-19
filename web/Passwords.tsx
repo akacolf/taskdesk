@@ -6,7 +6,7 @@
 // computer, where their tokens stay sealed.
 import { useRef, useState, type ReactNode } from "react";
 import { api } from "./api.ts";
-import { CopyForm, Devices, PwCell, PwNum, hasDevices, ImportFile, loginVaults, NewVault, SyncRows, usePwPage, useVaultAction, VaultPage, VaultList, BackTo } from "./PasswordVaults.tsx";
+import { CopyForm, countOf, Devices, LOGINS, PwCell, PwNum, hasDevices, ImportFile, loginVaults, NewVault, SyncRows, usePwPage, useVaultAction, VaultPage, VaultList, BackTo } from "./PasswordVaults.tsx";
 import { useSiteLogins } from "./Mac.tsx";
 import { SetGroup, SetRow, SetTitle, SubpageRow } from "./Settings.tsx";
 import { Notice, Segmented, Button, Card, IconButton, SkeletonRows } from "./ui.tsx";
@@ -266,7 +266,7 @@ export function PasswordsPage({ flash, top }: { flash: (text: string) => void; /
               <span className="set-label-text pwl-name" title={v.name}>{v.name}</span>
             </span>
             <span className="pwl-cells">
-              <PwNum n={v.items} tip={tr("{n} logins", { n: v.items ?? 0 })}><I.key /></PwNum>
+              <PwNum n={v.items} tip={countOf(tr, LOGINS, v.items)}><I.key /></PwNum>
               <PwCell tip={level}>
                 {v.tier === "free" ? <I.zap /> : <I.fingerprint />}
                 {v.tier !== "free" && v.tier !== "request" && <span className="pwl-one">1</span>}

@@ -75,11 +75,17 @@ internal fun vaultLevelTip(l: String): String = when (l) {
 
 /** What a vault holds, in one line. */
 internal fun counts(v: PwVault): String = listOfNotNull(
-    if (v.logins == 1) tr("1 login") else tr("{n} logins", "n" to v.logins),
-    v.cards.takeIf { it > 0 }?.let { if (it == 1) tr("1 card") else tr("{n} cards", "n" to it) },
-    v.passkeys.takeIf { it > 0 }?.let { tr("{n} passkeys", "n" to it) },
-    v.notes.takeIf { it > 0 }?.let { if (it == 1) tr("1 note") else tr("{n} notes", "n" to it) },
+    loginCount(v.logins),
+    v.cards.takeIf { it > 0 }?.let { cardCount(it) },
+    v.passkeys.takeIf { it > 0 }?.let { passkeyCount(it) },
+    v.notes.takeIf { it > 0 }?.let { noteCount(it) },
 ).joinToString(" · ")
+
+/** "1 login", "3 logins": a vault often holds one of a kind (the web's `countOf`, iOS `PasswordSettings`). */
+internal fun loginCount(n: Int) = if (n == 1) tr("1 login") else tr("{n} logins", "n" to n)
+internal fun cardCount(n: Int) = if (n == 1) tr("1 card") else tr("{n} cards", "n" to n)
+internal fun passkeyCount(n: Int) = if (n == 1) tr("1 passkey") else tr("{n} passkeys", "n" to n)
+internal fun noteCount(n: Int) = if (n == 1) tr("1 note") else tr("{n} notes", "n" to n)
 
 /**
  * Settings › Passwords and keys: the person's Dreamshift vaults (docs/passwords.md). A tap opens one (its own page),
@@ -95,10 +101,10 @@ internal fun LazyListScope.passwordsSection(list: PwList?, onOpen: (String) -> U
             // (the words on a long press); the whole row opens it. Text under the name only when it is not on this phone.
             CellRow(v.name, Modifier.clickable { onOpen(v.slug) }.padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
                 sub = if (v.keep == null) tr("not on this phone") else v.from?.error, bad = v.keep == null || v.from?.error != null) {
-                NumCell(v.logins.takeIf { it > 0 }?.toString(), tr("{n} logins", "n" to v.logins), LineIcons.Key)
-                NumCell(v.cards.takeIf { it > 0 }?.toString(), tr("{n} cards", "n" to v.cards), LineIcons.Card)
-                NumCell(v.passkeys.takeIf { it > 0 }?.toString(), tr("{n} passkeys", "n" to v.passkeys), LineIcons.Passkey)
-                NumCell(v.notes.takeIf { it > 0 }?.toString(), tr("{n} notes", "n" to v.notes), LineIcons.Note)
+                NumCell(v.logins.takeIf { it > 0 }?.toString(), loginCount(v.logins), LineIcons.Key)
+                NumCell(v.cards.takeIf { it > 0 }?.toString(), cardCount(v.cards), LineIcons.Card)
+                NumCell(v.passkeys.takeIf { it > 0 }?.toString(), passkeyCount(v.passkeys), LineIcons.Passkey)
+                NumCell(v.notes.takeIf { it > 0 }?.toString(), noteCount(v.notes), LineIcons.Note)
                 val f = v.from
                 if (f?.sync == true) IconCell(if (f.error != null) tr("Kept in sync with {name} · the last copy failed", "name" to f.vault) else tr("Kept in sync with {name}", "name" to f.vault),
                     if (f.error != null) LineIcons.Warn else LineIcons.Refresh, if (f.error != null) CellTone.BAD else CellTone.NONE)
