@@ -233,8 +233,9 @@ export function writeRequest(req: PersonRequest | RemoveRequest): void {
  *     that home. Connectors, keys and sign-ins stay there too; the page says to set them up again. */
 export function soloToTeamCommands(o: { name: string; home: string; deployDir?: string }): string[] {
   const dir = o.deployDir ?? '/opt/taskdesk-deploy';
-  // The name goes into a shell line: letters, digits, spaces, dots and dashes only, in single quotes.
-  const clean = o.name.normalize('NFC').replace(/[^\p{L}\p{N} .-]/gu, '').replace(/\s+/g, ' ').trim().slice(0, 40).trim();
+  // The name goes into a shell line: letters (with their vowel signs, \p{M}: "अमित", not "अमत"), digits, spaces, dots
+  // and dashes only, in single quotes.
+  const clean = o.name.normalize('NFC').replace(/[^\p{L}\p{M}\p{N} .-]/gu, '').replace(/\s+/g, ' ').trim().slice(0, 40).trim();
   const user = `td-${SOLO_USER}`;
   return [
     `sudo TASKDESK_OWNER_ID=${SOLO_USER}${clean ? ` TASKDESK_OWNER_NAME='${clean}'` : ''} WITH_HARDEN=0 ${dir}/scripts/server/mesh-first.sh`,

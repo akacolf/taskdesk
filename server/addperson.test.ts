@@ -357,6 +357,9 @@ test('a server for one person: the commands that make it a team server keep its 
   // Nothing of the name reaches the shell but letters, digits, spaces, dots and dashes.
   const [quoted] = soloToTeamCommands({ name: "O'Brien `echo x`; $(id) \\ \"", home: '/home/taskdesk' });
   assert.equal(quoted, "sudo TASKDESK_OWNER_ID=owner TASKDESK_OWNER_NAME='OBrien echo x id' WITH_HARDEN=0 /opt/taskdesk-deploy/scripts/server/mesh-first.sh");
+  // Vowel signs belong to the letters (Hindi, Tamil, Thai): "अमित" is not cut to "अमत".
+  assert.match(soloToTeamCommands({ name: 'अमित शर्मा', home: '/x' })[0], /TASKDESK_OWNER_NAME='अमित शर्मा' /);
+  assert.match(soloToTeamCommands({ name: 'สมชาย', home: '/x' })[0], /TASKDESK_OWNER_NAME='สมชาย' /);
   // No name: mesh-first.sh's own default.
   assert.equal(soloToTeamCommands({ name: '  ', home: '/x', deployDir: '/srv/d' })[0], 'sudo TASKDESK_OWNER_ID=owner WITH_HARDEN=0 /srv/d/scripts/server/mesh-first.sh');
 });
