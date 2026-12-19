@@ -7,7 +7,7 @@
 //   the upload tries again twice before it gives up; after that the reason line has a Try again button that
 //   sends the bytes already read, without removing and adding the file.
 // - The file is too large: said at once, without sending 50 MB first.
-import type { Upload } from './api.ts';
+import { ApiError, type Upload } from './api.ts';
 
 /** The upload route's limit (server/routes/media.ts). */
 export const UPLOAD_LIMIT = 50 * 1024 * 1024;
@@ -31,10 +31,13 @@ type Tr = (key: string, vars?: Record<string, string | number>) => string;
 export function retryable(e: unknown): boolean {
   if (e instanceof FinalUploadError) return false;
   if (e instanceof TypeError) return true;
-  const m = /^HTTP (\d{3})$/.exec((e as Error)?.message ?? '');
-  if (!m) return false;
-  const s = Number(m[1]);
+  const s = httpStatus(e);
   return s >= 500 || s === 408 || s === 429;
+}
+
+/** Also accepts the plain HTTP errors returned by upload callbacks. */
+function httpStatus(e: unknown): number {
+  return e instanceof ApiError ? e.status : Number(/^HTTP (\d{3})$/.exec((e as Error)?.message ?? '')?.[1]);
 }
 
 /** The text a person reads for a failed upload. */
@@ -61,7 +64,8 @@ export async function readNow(file: File, tr: Tr): Promise<File> {
 /** Whether the Try again button can help: not for a file too large or refused for good (403, 413, …). */
 export function canRetry(e: unknown): boolean {
   if (e instanceof FinalUploadError) return !e.final;
-  return retryable(e) || !/^HTTP 4\d\d$/.test((e as Error)?.message ?? '');
+  const status = httpStatus(e);
+  return retryable(e) || !(status >= 400 && status < 500);
 }
 
 type SendOpts = { wait?: (ms: number) => Promise<unknown>; onHeld?: (held: File) => void };
