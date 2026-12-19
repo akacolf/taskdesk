@@ -356,7 +356,7 @@ export function Devices({ page, flash, reload }: { page: Extract<PwPage, { avail
                 <>
                   {c.linked && c.toShare > 0 && (
                     <Button size="sm" disabled={busy || !c.online} onClick={() => share(c)} tip={tr("Give your phone the vaults only this computer holds (you approve there) · C")}>
-                      {tr("Give phone {n} vaults", { n: c.toShare })}
+                      {c.toShare === 1 ? tr("Give phone 1 vault") : tr("Give phone {n} vaults", { n: c.toShare })}
                     </Button>
                   )}
                   {canBind(c) && (

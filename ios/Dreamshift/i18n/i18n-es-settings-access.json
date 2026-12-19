@@ -60,6 +60,7 @@
   "Remove this computer: its copies of your vaults go, your other devices keep theirs": "Eliminar este ordenador: sus copias de tus bóvedas se borran, tus otros dispositivos conservan las suyas",
   "Waiting for {host}…": "Esperando a {host}…",
   "Give phone {n} vaults": "Pasar {n} bóvedas al móvil",
+  "Give phone 1 vault": "Pasar 1 bóveda al móvil",
   "{host} is offline: open Dreamshift there to give your phone its vaults.": "{host} está sin conexión: abre Dreamshift allí para darle sus bóvedas a tu móvil.",
   "Your phone has the vaults of {host} now.": "Tu móvil ya tiene las bóvedas de {host}.",
   "{host} did not give any vault. Approve it there, then try again.": "{host} no entregó ninguna bóveda. Apruébalo allí y vuelve a intentarlo.",

@@ -590,6 +590,7 @@ export const FR_LOGINS: Record<string, string> = {
   "Make this computer's key for your vaults (kept by Windows) · C": "Créer la clé de cet ordinateur pour vos coffres (conservée par Windows) · C",
   "Make this computer's key for your vaults (kept in your keyring) · C": "Créer la clé de cet ordinateur pour vos coffres (conservée dans votre trousseau) · C",
   "Give phone {n} vaults": "Donner {n} coffres au téléphone",
+  "Give phone 1 vault": "Donner 1 coffre au téléphone",
   "Make this computer's key for your vaults (Secure Enclave) · C": "Créer la clé de cet ordinateur pour vos coffres (Secure Enclave) · C",
   "“Asks you” and “Never for agents” need a device that holds their key: set up this computer above, or the phone app (Settings › Passwords and keys).": "« Vous demande » et « Jamais pour les agents » nécessitent un appareil qui détient leur clé : configurez cet ordinateur ci-dessus ou l’app téléphone (Paramètres › Mots de passe et clés).",
   "Hide steps": "Masquer les étapes",

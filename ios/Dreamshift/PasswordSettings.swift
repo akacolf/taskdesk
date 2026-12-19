@@ -417,7 +417,7 @@ struct PwDevicesSection: View {
                 Button { Task { await share(c) } } label: {
                     if busy == "share-" + c.publicKey {
                         Text(tr("Waiting for {host}…", ["host": c.shown])).shimmer()
-                    } else { Text(tr("Give phone {n} vaults", ["n": c.toShare])) }
+                    } else { Text(c.toShare == 1 ? tr("Give phone 1 vault") : tr("Give phone {n} vaults", ["n": c.toShare])) }
                 }
                 .disabled(busy != nil || !c.online)
         }), cells: {

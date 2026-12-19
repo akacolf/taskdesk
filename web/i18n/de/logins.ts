@@ -649,6 +649,7 @@ export const DE_LOGINS: Record<string, string> = {
   "Make this computer's key for your vaults (kept by Windows) · C": 'Den Schlüssel dieses Computers für deine Tresore erzeugen (bei Windows aufbewahrt) · C',
   "Make this computer's key for your vaults (kept in your keyring) · C": 'Den Schlüssel dieses Computers für deine Tresore erzeugen (in deinem Schlüsselbund) · C',
   'Give phone {n} vaults': 'Handy {n} Tresore geben',
+  'Give phone 1 vault': 'Handy 1 Tresor geben',
   "Make this computer's key for your vaults (Secure Enclave) · C": 'Den Schlüssel dieses Computers für deine Tresore erzeugen (Secure Enclave) · C',
   '“Asks you” and “Never for agents” need a device that holds their key: set up this computer above, or the phone app (Settings › Passwords and keys).': '„Fragt dich“ und „Nie für Agenten“ brauchen ein Gerät, das ihren Schlüssel hat: richte oben diesen Computer ein oder die Handy-App (Einstellungen › Passwörter und Schlüssel).',
   'Hide steps': 'Schritte ausblenden',

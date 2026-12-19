@@ -590,6 +590,7 @@ export const ES_LOGINS: Record<string, string> = {
   "Make this computer's key for your vaults (kept by Windows) · C": "Crear la clave de este ordenador para tus bóvedas (guardada por Windows) · C",
   "Make this computer's key for your vaults (kept in your keyring) · C": "Crear la clave de este ordenador para tus bóvedas (guardada en tu depósito de claves) · C",
   "Give phone {n} vaults": "Pasar {n} bóvedas al móvil",
+  "Give phone 1 vault": "Pasar 1 bóveda al móvil",
   "Make this computer's key for your vaults (Secure Enclave) · C": "Crear la clave de este ordenador para tus bóvedas (Secure Enclave) · C",
   "“Asks you” and “Never for agents” need a device that holds their key: set up this computer above, or the phone app (Settings › Passwords and keys).": "“Te pregunta” y “Nunca para agentes” necesitan un dispositivo que tenga su clave: configura arriba este ordenador o la app del móvil (Ajustes › Contraseñas y claves).",
   "Hide steps": "Ocultar pasos",
