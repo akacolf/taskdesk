@@ -71,3 +71,12 @@ test("the old Home IP and Network exit per site addresses open Residential IP (u
   // The old addresses are kept for a few releases only: remove them (and this test) after 2027-06-30.
   assert.ok(Date.now() < Date.parse("2027-07-01"), "remove the home-ip/browser-sites → residential-ip aliases in web/route.ts now");
 });
+
+test('settings aliases preserve section names inherited from Object.prototype', () => {
+  for (const section of ['constructor', 'toString', '__proto__']) {
+    const hash = `#/settings/${section}`;
+    assert.deepEqual(parseRoute(hash), { page: 'settings', section });
+    assert.equal(routeHash(parseRoute(hash)), hash);
+  }
+  assert.deepEqual(parseRoute('#settings=constructor'), { page: 'settings', section: 'constructor' });
+});
