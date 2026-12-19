@@ -792,7 +792,7 @@ class VaultModel(private val app: Application, private val scope: CoroutineScope
                 val r = json.decodeFromString(PwMoved.serializer(), a.call("/api/passwords/move-many", "POST", body, long = true))
                 runCatching { Passwords.refresh(app, a) }
                 val name = r.vault?.name ?: Passwords.list.value?.vaults?.firstOrNull { it.slug == r.to }?.name ?: r.to
-                note.value = Note(true, tr("Moved {n} items to {name}.", "n" to r.moved, "name" to name))
+                note.value = Note(true, if (r.moved == 1) tr("Moved 1 item to {name}.", "name" to name) else tr("Moved {n} items to {name}.", "n" to r.moved, "name" to name))
                 done(true)
             } catch (e: Exception) { note.value = Note(false, e.message ?: tr("Failed.")); done(false) }
             finally { busy.value = null }

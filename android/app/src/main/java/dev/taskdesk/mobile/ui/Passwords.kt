@@ -487,7 +487,7 @@ internal fun SplitDialog(vm: VaultModel, from: String, fromName: String, suggest
         title = { Text(tr("Protect banking, shopping and cards?")) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(tr("These {n} items are in {vault} (agents fill without asking). Uncheck any you want to keep there, then move the rest in one step.", "n" to suggestions.size, "vault" to fromName), style = MaterialTheme.typography.bodySmall, color = p.inkMuted)
+                Text(if (suggestions.size == 1) tr("This item is in {vault} (agents fill without asking). Uncheck it to keep it there, or move it in one step.", "vault" to fromName) else tr("These {n} items are in {vault} (agents fill without asking). Uncheck any you want to keep there, then move the rest in one step.", "n" to suggestions.size, "vault" to fromName), style = MaterialTheme.typography.bodySmall, color = p.inkMuted)
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     TextButton(onClick = { picked = suggestions.map { it.id }.toSet() }) { Text(tr("Select all")) }
                     TextButton(onClick = { picked = emptySet() }) { Text(tr("Select none")) }
@@ -525,7 +525,7 @@ internal fun SplitDialog(vm: VaultModel, from: String, fromName: String, suggest
         confirmButton = {
             TextButton(enabled = busy == null && picked.isNotEmpty() && (dest != null || newName.isNotBlank()), onClick = {
                 vm.moveMany(from, suggestions.map { it.id }.filter { it in picked }, dest, newName, newLevel) { ok -> if (ok) onDone(true) }
-            }) { Text(tr("Move {n} items", "n" to picked.size), modifier = Modifier.busy(busy == "pwmovemany:" + from)) }
+            }) { Text(if (picked.size == 1) tr("Move 1 item") else tr("Move {n} items", "n" to picked.size), modifier = Modifier.busy(busy == "pwmovemany:" + from)) }
         },
         dismissButton = { TextButton(onClick = { onDone(false) }) { Text(tr("Not now")) } },
     )
