@@ -2066,7 +2066,7 @@ function showAbout() {
     const img = nativeImage.createFromPath(brand.brandIconPath(APP_ROOT, currentBrand, process.platform));
     if (!img.isEmpty()) opts.icon = img;
   } catch {}
-  const parent = win && !win.isDestroyed() && win.isVisible() ? win : null;
+  const parent = appVersion.aboutParent(process.platform, win);
   void (parent ? dialog.showMessageBox(parent, opts) : dialog.showMessageBox(opts)).catch(() => {});
 }
 const aboutItem = () => ({ label: L(currentBrand === 'taskdesk' ? 'About Taskdesk' : 'About Dreamshift'), click: showAbout });

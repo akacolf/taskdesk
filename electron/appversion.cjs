@@ -45,4 +45,13 @@ function aboutDialog(shown, name, title) {
   return { type: 'none', title, message: name, detail: name === 'Dreamshift' ? `${version}\nFormerly Taskdesk` : version };
 }
 
-module.exports = { shownVersion, readShown, aboutOptions, aboutDialog };
+/**
+ * The window About belongs to. On the Mac a message box with a parent is a sheet that holds the whole window until it
+ * closes, so About opens as a window of its own there (no parent, #5211); on Windows and Linux it sits on the visible
+ * main window.
+ */
+function aboutParent(platform, win) {
+  return platform !== 'darwin' && win && !win.isDestroyed() && win.isVisible() ? win : null;
+}
+
+module.exports = { shownVersion, readShown, aboutOptions, aboutDialog, aboutParent };
