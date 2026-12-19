@@ -303,9 +303,14 @@ function tabbed(name: string, sheets: { name: string; html: string }[], shim: st
   return shell(name, `${bar(name)}${FX}${inputs}<div class="panes">${panes}</div><nav class="tabs">${labels}</nav>${SHEET_JS}`, shim, css);
 }
 
-/** CSV or TSV as a table (quotes and line breaks in quotes as in RFC 4180). */
-export function parseDelimited(text: string, sep: string): string[][] {
+/** CSV or TSV as a table (quotes and line breaks in quotes as in RFC 4180): the first MAX_ROWS rows, and how many rows the whole text has. */
+export function parseDelimited(text: string, sep: string): { rows: string[][]; total: number } {
   const out: string[][] = [];
+  let total = 0;
+  const end = (r: string[]) => {
+    total++;
+    if (out.length < MAX_ROWS) out.push(r);
+  };
   let row: string[] = [];
   let f = '';
   let q = false;
@@ -331,23 +336,22 @@ export function parseDelimited(text: string, sep: string): string[][] {
     } else if (ch === '\n' || ch === '\r') {
       if (ch === '\r' && text[i + 1] === '\n') i++;
       row.push(f);
-      out.push(row);
+      end(row);
       row = [];
       closedQuote = false;
       f = '';
-      if (out.length > MAX_ROWS) break;
     } else f += ch;
   }
   // A final "" is a record even though its only field has no characters.
   if (f !== '' || row.length || closedQuote) {
     row.push(f);
-    out.push(row);
+    end(row);
   }
-  return out;
+  return { rows: out, total };
 }
 
 export function delimitedPage(name: string, text: string, sep: string, shim: string): string {
-  const data = parseDelimited(text.replace(/^﻿/, ''), sep);
+  const { rows: data, total } = parseDelimited(text.replace(/^﻿/, ''), sep);
   const rows = new Map<number, Map<number, Cell>>();
   let nCols = 0;
   data.forEach((r, i) => {
@@ -358,9 +362,7 @@ export function delimitedPage(name: string, text: string, sep: string, shim: str
     });
     rows.set(i, m);
   });
-  let total = 1;
-  for (let i = text.indexOf('\n'); i >= 0; i = text.indexOf('\n', i + 1)) total++;
-  return tabbed(name, [{ name, html: tableHtml(rows, new Map(), Math.max(data.length, data.length > MAX_ROWS ? total : 0), nCols) }], shim);
+  return tabbed(name, [{ name, html: tableHtml(rows, new Map(), total, nCols) }], shim);
 }
 
 // ---------- Excel ----------

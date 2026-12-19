@@ -192,7 +192,7 @@ test('columns, CSV and links', () => {
   assert.equal(colName(0), 'A');
   assert.equal(colName(27), 'AB');
   assert.equal(colIndex('AB'), 27);
-  assert.deepEqual(parseDelimited('a,"b,c"\n"x ""y""",z\r\n', ','), [['a', 'b,c'], ['x "y"', 'z']]);
+  assert.deepEqual(parseDelimited('a,"b,c"\n"x ""y""",z\r\n', ','), { rows: [['a', 'b,c'], ['x "y"', 'z']], total: 2 });
   assert.equal(guessSep('name;city;amount\nA;B;1,5'), ';');
   assert.equal(guessSep('a\tb\tc'), '\t');
   assert.equal(safeLinks('<a href="javascript:alert(1)">x</a><a href="https://example.com">y</a>'), '<a>x</a><a href="https://example.com">y</a>');
@@ -207,6 +207,14 @@ function populatedPreviewRows(page: string): string[][] {
   ).filter((row) => row.length > 0);
 }
 
+test('the note over a cut table counts the rows of the file: no row after the last line break, none inside quotes', () => {
+  const lines = Array.from({ length: 5000 }, (_, i) => `${i},"a\nb",c`);
+  assert.match(delimitedPage('t.csv', lines.join('\n') + '\n', ',', ''), /of 5000 × 3\./);
+  assert.match(delimitedPage('t.csv', lines.join('\r\n'), ',', ''), /of 5000 × 3\./);
+  const inches = Array.from({ length: 4000 }, (_, i) => `${i},5" pipe,c`).join('\n');
+  assert.match(delimitedPage('t.csv', inches, ',', ''), /of 4000 × 3\./, 'a quote inside a cell opens no quoted field');
+});
+
 test('the note over a cut table counts the columns of the file, not the empty ones of the grid', () => {
   const tall = Array.from({ length: 3500 }, (_, i) => `${i},b,c`).join('\n');
   assert.match(delimitedPage('t.csv', tall, ',', ''), /Showing the first 3000 rows and 3 columns of 3500 × 3\./);
@@ -215,8 +223,8 @@ test('the note over a cut table counts the columns of the file, not the empty on
 });
 
 test('CSV preview keeps a final quoted empty field without adding a row after a line break', () => {
-  assert.deepEqual(parseDelimited('ok\n""', ','), [['ok'], ['']]);
-  assert.deepEqual(parseDelimited('ok\n', ','), [['ok']]);
+  assert.deepEqual(parseDelimited('ok\n""', ','), { rows: [['ok'], ['']], total: 2 });
+  assert.deepEqual(parseDelimited('ok\n', ','), { rows: [['ok']], total: 1 });
 });
 
 test('CSV and TSV previews read the UTF-16 byte order mark before splitting rows and columns', async () => {
