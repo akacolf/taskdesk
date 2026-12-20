@@ -18,3 +18,5 @@ Spoken punctuation (`spokenMarks` in `server/dictformat.ts`, pure, tested) runs 
 See also (notes that name the same files; read them before you change shared rules): `http-server-routes`, `load-history`.
 
 - **Keys in Settings › Voice › Shortcuts** (`web/VoiceShortcuts.tsx`): Hold to talk (fn and/or the extra key; Change runs the helper's learn and the learned key replaces the hold key) and Hands-free (`config.toggle`, an Electron accelerator, default `Control+Alt+D`; the menu item's accelerator and, on Windows and Linux, the global shortcut follow it; a key another app holds answers `taken`). Calls `dictShortcuts`, `setDictShortcuts`, `learnDictKey` (preload, all platforms; `hold` is null where no fn helper runs). Validation `validToggle`/`validKey`, tested in `electron/dictkeys.test.cjs`; the notation in `web/accel.ts`.
+
+Dictation skips saved snippet cues containing only hyphens and whitespace. A cue with words can still use either separator between them.

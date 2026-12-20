@@ -76,7 +76,7 @@ function cuePattern(cue: string) {
  *  Longer cues first, so "mein Kalenderlink lang" wins over "mein Kalenderlink". All cues are replaced in one pass over
  *  the dictated text: a cue that shows up inside another snippet's text is left alone. */
 export function applySnippets(text: string, snippets: { cue: string; text: string }[]): { text: string; used: string[] } {
-  const list = [...snippets].filter((s) => s.cue.trim().length >= 2).sort((a, b) => b.cue.length - a.cue.length);
+  const list = snippets.filter((s) => s.cue.trim().length >= 2 && /[^\s-]/.test(s.cue)).sort((a, b) => b.cue.length - a.cue.length);
   for (const s of list) if (cuePattern(s.cue).test(text)) return { text: s.text, used: [s.cue] };
   if (!list.length) return { text, used: [] };
   const any = new RegExp(`(?<![\\p{L}\\p{N}])(?:${list.map((s) => `(${cueBody(s.cue)})`).join('|')})(?![\\p{L}\\p{N}])[.!]?`, 'giu');

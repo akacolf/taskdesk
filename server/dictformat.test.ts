@@ -84,3 +84,10 @@ test('spokenMarks: a bracket or quote keeps the sentence end the person said aro
   assert.equal(spokenMarks('Klammer auf. siehe oben. Klammer zu'), '(siehe oben)');
   assert.equal(spokenMarks('Is it done question mark. Yes.'), 'Is it done? Yes.');
 });
+
+test('a separator-only snippet cue never inserts text', () => {
+  const snippets = [{ cue: '- -', text: 'ignored' }, { cue: 'my-address', text: 'the address' }];
+  assert.deepEqual(applySnippets('Send it there.', snippets), { text: 'Send it there.', used: [] });
+  assert.deepEqual(applySnippets('Send it to my address.', snippets), { text: 'Send it to the address', used: ['my-address'] });
+  assert.deepEqual(applySnippets('...', snippets), { text: '...', used: [] });
+});
