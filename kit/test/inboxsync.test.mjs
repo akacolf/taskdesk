@@ -610,6 +610,12 @@ test('bodyOf: a hidden tag ends at its own close; unclosed blocks and any case a
   assert.equal(body('<title>T<p>Body</p>'), 'TBody')
 })
 
+test('bodyOf: visible header and custom elements survive a stray closing tag', () => {
+  const body = html => s.bodyOf({ mimeType: 'text/html', body: { data: enc(html) } })
+  assert.equal(body('<HEADER><p>Visible header</p></HEADER><p>Visible body</p></head><p>Footer</p>'), 'Visible header\nVisible body\nFooter')
+  assert.equal(body('<style-card><p>Visible text</p></style-card></style><style media="all">.hidden {}</style><p>Body</p>'), 'Visible text\nBody')
+})
+
 test('bodyOf: a crafted HTML mail takes time in step with its size', () => {
   // Anyone can mail the person, and on this computer the sync reads the mail inside the service: each of these kept
   // it busy 5 to 13 s before (an opener that is never closed searched the whole rest of the mail again).
@@ -1276,9 +1282,12 @@ test('readMail: an image named many times stays a cid: address (no copy per ment
   const img = (n, size) => ({ filename: `i${n}.png`, mimeType: 'image/png', headers: [{ name: 'Content-ID', value: `<c${n}>` }], body: { size, attachmentId: `a${n}` } })
   const data = 'A'.repeat(Math.ceil((399_000 * 4) / 3))
   const mail = (id, html, n) => ({ id, payload: { mimeType: 'multipart/related', parts: [{ mimeType: 'text/html', body: { data: b64(html) } }, ...Array.from({ length: n }, (_, k) => img(k, 399_000))] } })
+  const unnamed = mail('unnamed', '<img src="cid:c0">', 1)
+  delete unnamed.payload.parts[1].filename
   const thread = { messages: [
     mail('evil', '<img src="cid:c0">'.repeat(1000), 1),
-    mail('news', Array.from({ length: 7 }, (_, k) => `<img src="cid:c${k}">`).join(''), 7),
+    mail('news', Array.from({ length: 6 }, (_, k) => `<img src="cid:c${k}">`).join(''), 6),
+    unnamed,
   ] }
   const fetched = []
   const fetcher = async url => {
@@ -1292,7 +1301,9 @@ test('readMail: an image named many times stays a cid: address (no copy per ment
   assert.ok(evil.html.length < 100_000, `crafted mail grew to ${evil.html.length}`)
   assert.ok(evil.html.includes('cid:c0'))
   assert.ok(!fetched.some(p => p.includes('/evil/')), 'the image that does not fit is not fetched')
-  assert.ok(!news.html.includes('cid:') && news.html.split('data:image/png;base64,').length === 8)
+  assert.ok(!news.html.includes('cid:') && news.html.split('data:image/png;base64,').length === 7)
+  assert.equal(r.messages[2].html, '<img src="data:image/png;base64,' + data + '">')
+  assert.deepEqual(r.messages[2].files, [])
 })
 
 test('slackHit: a snippet cut at its limit keeps an emoji whole', () => {

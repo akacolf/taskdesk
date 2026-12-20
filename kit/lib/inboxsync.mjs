@@ -232,8 +232,8 @@ function dropBlocks(s, opener, nested = false) {
   return out + s.slice(cur)
 }
 
-const BLOCK = /<(head|style|script|title)/gi
-/** The next <head, <style, <script or <title. */
+const BLOCK = /<(head|style|script|title)(?=[\t\n\f\r />])/gi
+/** The next head, style, script or title opening tag. */
 function blockAt(s, from) {
   BLOCK.lastIndex = from
   const m = BLOCK.exec(s)
@@ -1313,9 +1313,10 @@ export function mailParts(payload) {
     const type = String(p.mimeType ?? '').toLowerCase()
     const cid = header(p, 'Content-ID').replace(/^<|>$/g, '')
     const disp = header(p, 'Content-Disposition').toLowerCase()
-    if (p.filename) {
-      const f = { name: p.filename, size: p.body?.size ?? 0, mime: type, id: p.body?.attachmentId }
-      if (cid && type.startsWith('image/') && !disp.startsWith('attachment')) out.inline.push({ ...f, cid })
+    const inline = cid && type.startsWith('image/') && !disp.startsWith('attachment')
+    if (inline || p.filename) {
+      const f = { name: p.filename || '', size: p.body?.size ?? 0, mime: type, id: p.body?.attachmentId }
+      if (inline) out.inline.push({ ...f, cid })
       else out.files.push(f)
     }
     for (const c of p.parts ?? []) walk(c)
