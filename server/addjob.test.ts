@@ -244,3 +244,25 @@ test('moving a routine twice keeps its original state even when a rename would f
     assert.equal(fs.readFileSync(stateFileOf(to, moved.id, moved.stateTaskId), 'utf8'), 'last report 42');
   }
 });
+
+test('replacing a routine at the same cron keeps its run and gate history', () => {
+  const t = store.createTask({ prompt: 'Check', cwd: dir, model: 'sonnet' });
+  const cron = '0 9 * * *';
+  addJob(t.id, { cron, prompt: 'Check', title: 'Check', tz: 'UTC' });
+  const before = store.getTask(t.id)!.workflow!.jobs[0];
+  const history = {
+    lastRunAt: 1000, lastCheckAt: 2000, skips: 2,
+    tally: { checks: 7, runs: 4, quiet: 3, since: 500 },
+  };
+  store.updateTask(t.id, { workflow: { jobs: [{ ...before, ...history, failures: 3, paused: 2100 }] } });
+  addJob(t.id, { cron, prompt: 'Check again', title: 'Check', tz: 'UTC' });
+  const after = store.getTask(t.id)!.workflow!.jobs[0];
+  assert.equal(after.id, before.id);
+  assert.equal(after.prompt, 'Check again');
+  assert.deepEqual(
+    { lastRunAt: after.lastRunAt, lastCheckAt: after.lastCheckAt, skips: after.skips, tally: after.tally },
+    history,
+  );
+  assert.equal(after.paused, undefined);
+  assert.equal(after.failures, undefined);
+});

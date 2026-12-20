@@ -69,7 +69,24 @@ export function addJob(taskId: string, args: JobArgs) {
   const fresh = args.fresh !== false;
   const connectors = fresh && args.connectors ? args.connectors : null;
   // The same cron again: the same job (its id names its state file), resumed if it was paused.
-  jobs.push({ id: old?.id ?? randomUUID().slice(0, 8), ...(old?.stateTaskId ? { stateTaskId: old.stateTaskId } : {}), cron, prompt: args.prompt, ...(title ? { title } : {}), ...(about ? { about } : {}), ...(old?.last ? { last: old.last } : {}), nextRunAt: next, ...(own ? { tz: own } : {}), ...(args.ranNow ? { lastRunAt: Date.now() } : {}), ...(gate ? { gate } : {}), ...(fresh ? { fresh: true } : {}), ...(model ? { model } : {}), ...(connectors ? { connectors } : {}) });
+  const lastRunAt = args.ranNow ? Date.now() : old?.lastRunAt;
+  jobs.push({
+    id: old?.id ?? randomUUID().slice(0, 8),
+    ...(old?.stateTaskId ? { stateTaskId: old.stateTaskId } : {}),
+    cron, prompt: args.prompt, nextRunAt: next,
+    ...(title ? { title } : {}),
+    ...(about ? { about } : {}),
+    ...(old?.last ? { last: old.last } : {}),
+    ...(lastRunAt !== undefined ? { lastRunAt } : {}),
+    ...(old?.lastCheckAt !== undefined ? { lastCheckAt: old.lastCheckAt } : {}),
+    ...(old?.skips !== undefined ? { skips: old.skips } : {}),
+    ...(old?.tally ? { tally: old.tally } : {}),
+    ...(own ? { tz: own } : {}),
+    ...(gate ? { gate } : {}),
+    ...(fresh ? { fresh: true } : {}),
+    ...(model ? { model } : {}),
+    ...(connectors ? { connectors } : {}),
+  });
   updateTask(taskId, { workflow: { jobs } });
   if (!title) void nameJobs(taskId).catch(() => {});
   const extras = [gate && 'with a gate', fresh && 'fresh sessions', connectors && (connectors.length ? `connectors: ${connectors.join(', ')}` : 'no connectors'), model].filter(Boolean).join(', ');
