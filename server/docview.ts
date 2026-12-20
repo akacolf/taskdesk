@@ -549,14 +549,19 @@ export function formatNumber(v: number, code: string | undefined, date1904 = fal
   if (/^general$/i.test(bare.trim())) return general();
   // An elapsed time counts on past a day: `[h]:mm` (also `[hh]`, or after `[Red]` or `[$-409]`) is 36:00 for 1.5 days,
   // `[mm]:ss` 2160:00, `[ss]` 129600; the unit in brackets has no limit, the ones after it wrap as on a clock.
-  const elapsed = /\[(h+|m+|s+)\]/i.exec(pick.replace(/"[^"]*"/g, '').replace(/\\./g, ''))?.[1];
+  const elapsed = /\[(h+|m+|s+)\](?:\.(0+))?/i.exec(pick.replace(/"[^"]*"/g, '').replace(/\\./g, ''));
   if (elapsed) {
-    const unit = elapsed[0]!.toLowerCase();
-    const total = Math.round(Math.abs(v) * 86400);
+    const unit = elapsed[1]![0]!.toLowerCase();
+    const digits = Math.min(3, (unit === 's' ? elapsed[2] : /s\.(0+)/i.exec(bare)?.[1])?.length ?? 0);
+    const precision = 10 ** digits;
+    const seconds = Math.abs(v) * 86400;
+    const ticks = digits ? Math.round(roundShown(seconds, digits) * precision) : Math.round(seconds);
+    const total = Math.floor(ticks / precision);
     const big = unit === 'h' ? Math.floor(total / 3600) : unit === 'm' ? Math.floor(total / 60) : total;
     const mins = unit === 'h' && /m/i.test(bare) ? `:${pad(Math.floor((total % 3600) / 60))}` : '';
     const secs = unit !== 's' && /s/i.test(bare) ? `:${pad(total % 60)}` : '';
-    return `${v < 0 ? '-' : ''}${pad(big, elapsed.length)}${mins}${secs}`;
+    const fraction = digits ? `.${pad(ticks % precision, digits)}` : '';
+    return `${v < 0 ? '-' : ''}${pad(big, elapsed[1]!.length)}${mins}${secs}${fraction}`;
   }
   if (/[dmyhs]/i.test(bare) && !/^[#0.,%\sE+-]*$/.test(bare)) {
     // Tenths, hundredths or thousandths of a second ("mm:ss.0", built-in 47): the clock is rounded to them.

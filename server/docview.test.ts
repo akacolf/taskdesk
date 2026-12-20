@@ -155,6 +155,14 @@ test('Excel dates before March 1900 count the 1900 leap day like Excel', () => {
   assert.equal(formatNumber(59, 'yyyy-mm-dd', true), '1904-02-29');
 });
 
+test('Excel preview shows fractional seconds in elapsed durations', () => {
+  const sec = (n: number) => n / 86400;
+  assert.equal(formatNumber(sec(36 * 3600 + 65.25), '[h]:mm:ss.000'), '36:01:05.250');
+  assert.equal(formatNumber(sec(125.125), '[mm]:ss.00'), '02:05.13');
+  assert.equal(formatNumber(sec(59.96), '[mm]:ss.0'), '01:00.0');
+  assert.equal(formatNumber(sec(-65.5), '[ss].0'), '-65.5');
+});
+
 test('number formats: a comma after the last digit shows thousands or millions (a report "in thousands")', () => {
   // Each comma that ends the digits divides by 1,000; one between digits stays the thousands separator.
   assert.equal(formatNumber(1234567, '#,##0,'), '1,235');
