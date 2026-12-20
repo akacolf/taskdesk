@@ -67,6 +67,22 @@ test('cookiesForSite keeps only the site (Storage.getCookies returns the whole p
   assert.equal(out[1].expires, undefined, 'a session cookie stays a session cookie');
   assert.equal(out[0].httpOnly, true);
   assert.equal(cookiesForSite(JAR, 'example.org').length, 0);
+  // A partitioned cookie whose topLevelSite path or query ends with the site name must not pass.
+  assert.equal(
+    cookiesForSite(
+      [
+        { name: 'bad-path', value: 'never', domain: '.stripe.com', partitionKey: { topLevelSite: 'https://evil.example/a.stripe.com' } },
+        { name: 'bad-query', value: 'never', domain: '.stripe.com', partitionKey: { topLevelSite: 'https://evil.example?a.stripe.com' } },
+        { name: 'bad-bare', value: 'never', domain: '.stripe.com', partitionKey: 'evil.example/a.stripe.com' },
+        { name: 'bad-scheme', value: 'never', domain: '.stripe.com', partitionKey: { topLevelSite: 'ftp://stripe.com' } },
+        { name: 'own-top', value: 'ok', domain: '.stripe.com', partitionKey: { topLevelSite: 'https://dashboard.stripe.com' } },
+      ],
+      'stripe.com',
+    )
+      .map((c) => c.name)
+      .join(','),
+    'own-top',
+  );
 });
 
 test('sitesOf lists sites with counts; account and email logins are marked', () => {

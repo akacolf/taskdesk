@@ -62,6 +62,18 @@ export type Cookie = {
   partitionKey?: unknown;
 };
 
+function topSiteHost(top: string): string | null {
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(top)) {
+    try {
+      const u = new URL(top);
+      return u.protocol === 'https:' || u.protocol === 'http:' ? u.hostname : null;
+    } catch {
+      return null;
+    }
+  }
+  return /[/?#@\s]/.test(top) ? null : top;
+}
+
 /** The cookies of one site, cut down to what Storage.setCookies takes. */
 export function cookiesForSite(all: Cookie[], site: string): Cookie[] {
   const out: Cookie[] = [];
@@ -71,7 +83,10 @@ export function cookiesForSite(all: Cookie[], site: string): Cookie[] {
     // A partitioned cookie set under another top-level site belongs to that site too.
     const pk = c.partitionKey as { topLevelSite?: string } | string | undefined;
     const top = typeof pk === 'string' ? pk : pk?.topLevelSite;
-    if (top && !onSite(top.replace(/^https?:\/\//, ''), site)) continue;
+    if (top) {
+      const host = topSiteHost(top);
+      if (!host || !onSite(host, site)) continue;
+    }
     out.push({
       name: c.name,
       value: c.value,
