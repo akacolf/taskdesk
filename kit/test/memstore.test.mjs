@@ -690,3 +690,14 @@ test('import: a long description or body is cut to the store\'s limits at whole 
   assert.ok(!store.notes().some((n) => lone.test(n.description + n.body)))
   assert.deepEqual(store.lint({ home }).tooLong, [])
 })
+
+test('empty frontmatter scalars read as text or as absent values', () => {
+  const text = '---\nname: plan\ndescription:\nmetadata:\n  type: project\n  source: ""\n---\nThe project plan.'
+  assert.deepEqual(parseNote(text), {
+    meta: { name: 'plan', description: '', type: 'project', updated: null, source: '', project: null },
+    body: 'The project plan.',
+  })
+  const name = '---\nname:\ndescription: ""\nmetadata:\n  type: user\n---\nBody'
+  assert.equal(parseNote(name).meta.name, null)
+  assert.equal(parseNote(name).meta.description, '')
+})

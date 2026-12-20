@@ -113,8 +113,8 @@ export function parseNote(text) {
       const raw = top[2].trim()
       const v = unquote(top[2])
       last = v === '' || /^["']/.test(raw) ? null : top[1]
-      // Only a key with nothing after it starts a block. `description: ""` is a value that happens to be empty.
-      if (raw === '') {
+      // Only `metadata:` with nothing after it starts a block. Empty scalars stay empty/null.
+      if (top[1] === 'metadata' && raw === '') {
         block = top[1]
         meta[block] = meta[block] ?? {}
       } else {
@@ -128,7 +128,7 @@ export function parseNote(text) {
   const md = typeof meta.metadata === 'object' ? meta.metadata : {}
   return {
     meta: {
-      name: meta.name ?? null,
+      name: meta.name || null,
       description: meta.description ?? '',
       type: md.type ?? meta.type ?? null,
       updated: md.updated ?? meta.updated ?? null,

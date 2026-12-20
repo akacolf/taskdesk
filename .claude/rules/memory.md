@@ -25,3 +25,5 @@ The Settings › Memory list shows a note's `updated` day (YYYY-MM-DD) as that c
 An import that updates a note (`importClaude` or `importOthers`) also updates its index line in `MEMORY.md`, keeping the line's title and taking the note's new description (leaving hand-written lines without `[title](file.md)` as they are, like `Store.save`).
 
 A note read from disk loses a leading byte order mark first (`parseNote`), so an editor that writes one (some on Windows) does not hide the frontmatter: the note keeps its name, description and type.
+
+In note frontmatter, only the metadata heading starts a nested mapping. A blank description reads as empty text and a blank name falls back to the filename.
