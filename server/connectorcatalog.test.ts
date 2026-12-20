@@ -314,6 +314,8 @@ test('readRanks: Majestic columns, "rank,domain" lines or one domain per line; s
   assert.deepEqual([...(await read('TldRank,Domain,GlobalRank\n1,a.com,2\n2,b.org,1\n')).ranks], [['a.com', 2], ['b.org', 1]]);
   assert.deepEqual([...(await read('1,x.com\r\n2,Y.com\r\n3,z.com', 2)).ranks], [['x.com', 1], ['y.com', 2]]);
   assert.deepEqual([...(await read('# ours\nfirst.com\nsecond.com\n')).ranks], [['first.com', 1], ['second.com', 2]]);
+  assert.deepEqual([...(await read('# ours\r\n Domain \r\nfirst.com\r\nsecond.com\r\nthird.com', 2)).ranks], [['first.com', 1], ['second.com', 2]]);
+  assert.deepEqual([...(await read('domain\nfirst.com')).ranks], [['first.com', 1]]);
 });
 
 test('popularity data: the Majestic Million weekly (top 100k, streamed, asked with its date), downloads and stars daily; never without a fetch in tests', async () => {

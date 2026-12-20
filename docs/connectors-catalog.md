@@ -153,7 +153,7 @@ ETag; never both, the server then ignores the date) and an unchanged list answer
 stops after rank 100,000 (7.7 MB of the 80 MB file, less on the wire with compression), so the whole file is never fetched or held in memory.
 Downloads and stars are kept in `<data>/connector-popularity.json`, never in the repository. An entry without data
 scores 0 on that part. `TASKDESK_DOMAIN_RANKS_URL=off` leaves reach out; an https address there is a ranking CSV used
-instead: Majestic's columns (`GlobalRank`, `Domain`), `rank,domain` lines, or one domain per line in rank order.
+instead: Majestic's columns (`GlobalRank`, `Domain`), `rank,domain` lines, or one domain per line in rank order with an optional `Domain` header.
 
 The Majestic Million is published by Majestic-12 Ltd under
 [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/); Dreamshift uses its ranks, unchanged, to order the catalog.

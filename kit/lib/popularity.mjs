@@ -123,7 +123,7 @@ export const DOMAIN_RANKS_URL = 'https://downloads.majestic.com/majestic_million
 /**
  * Reads a ranking CSV as it streams in and stops after rank `keep` (the list is in rank order), so the 80 MB Majestic
  * Million never sits in memory and is read only as far as needed. Takes Majestic's columns (a header with GlobalRank
- * and Domain), "rank,domain" lines, or one domain per line. Returns { ranks: Map domain → rank, bytes read }.
+ * and Domain), "rank,domain" lines, or one domain per line with an optional Domain header. Returns { ranks: Map domain → rank, bytes read }.
  */
 export async function readRanks(body, { keep = KEEP_RANKS } = {}) {
   const ranks = new Map()
@@ -141,6 +141,7 @@ export async function readRanks(body, { keep = KEEP_RANKS } = {}) {
     const cols = t.split(',')
     if (first) {
       first = false
+      if (cols.length === 1 && t.toLowerCase() === 'domain') return
       const g = cols.indexOf('GlobalRank')
       const d = cols.indexOf('Domain')
       if (g >= 0 && d >= 0) return void ((rankCol = g), (domainCol = d))
