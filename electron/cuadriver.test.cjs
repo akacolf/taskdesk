@@ -567,7 +567,7 @@ function linuxTarball(dir, v, { extra } = {}) {
 }
 
 /** A fake GitHub with the given releases ({version: tarball}), the real tar, and the driver's --version from its file. */
-function linuxWorld({ versions = { '0.73.0': null }, env: extraEnv = {}, consent = true, tamper = false, tarWarns = false, versionFails = false } = {}) {
+function linuxWorld({ versions = { '0.73.0': null }, env: extraEnv = {}, consent = true, tamper = false, tarWarns = false, versionFailure } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'td-cua-linux-'));
   const home = path.join(dir, 'home');
   fs.mkdirSync(home);
@@ -592,7 +592,7 @@ function linuxWorld({ versions = { '0.73.0': null }, env: extraEnv = {}, consent
   const run = async (bin, args) => {
     ran.push([bin, ...args]);
     if (args[0] === '--version') {
-      if (versionFails) return { code: 127, out: 'cua-driver: error while loading shared libraries: libXtst.so.6: cannot open shared object file\n', stdout: '' };
+      if (versionFailure) return versionFailure;
       const m = fs.existsSync(bin) ? /cua-driver (\S+)/.exec(fs.readFileSync(bin, 'utf8')) : null;
       return m ? { code: 0, out: `cua-driver ${m[1]}\n`, stdout: `cua-driver ${m[1]}\n` } : { code: 1, out: '', stdout: '' };
     }
@@ -720,12 +720,19 @@ test('Linux: a harmless tar warning on stderr does not refuse a good tarball', {
 });
 
 test('Linux: a driver that cannot run here (a missing library) leaves nothing behind, and the error says why', { skip: LINUX_ONLY_POSIX }, async () => {
-  const w = linuxWorld({ versionFails: true });
+  const w = linuxWorld({ versionFailure: { code: 127, out: 'cua-driver: error while loading shared libraries: libXtst.so.6: cannot open shared object file\n', stdout: '' } });
   const r = await w.keeper.check();
   assert.equal(r.did, 'failed');
-  assert.match(r.error, /reports nothing instead of 0\.73\.0.*libXtst\.so\.6/);
+  assert.match(r.error, /reports nothing instead of 0\.73\.0 \(exit 127: .*libXtst\.so\.6/);
   assert.deepEqual(fs.readdirSync(w.root), [], 'no version folder, no stage, no current');
   assert.equal(w.keeper.path(), null);
+});
+
+test('Linux: a driver launch error with no output has no trailing colon', { skip: LINUX_ONLY_POSIX }, async () => {
+  const w = linuxWorld({ versionFailure: { code: null, error: 'spawn cua-driver ENOENT', out: '', stdout: '' } });
+  const r = await w.keeper.check();
+  assert.equal(r.did, 'failed');
+  assert.equal(r.error, 'unpacked, but cua-driver reports nothing instead of 0.73.0 (spawn cua-driver ENOENT)');
 });
 
 test('Linux: updates once a day to a newer release, the old version goes; TASKDESK_CUA_UPDATE=0 keeps it', { skip: LINUX_ONLY_POSIX }, async () => {

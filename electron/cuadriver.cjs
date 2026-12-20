@@ -415,7 +415,10 @@ function createKeeper({ platform, arch = process.arch, env = process.env, stateF
   async function versionRun(p) {
     const r = await run(p, ['--version'], { env: TELEMETRY_OFF, timeout: 20_000 });
     const version = r.code === 0 ? versionOf(r.out) : null;
-    return { version, why: version ? '' : `${r.error ?? `exit ${r.code ?? 'none'}`}: ${String(r.out ?? '').trim().split(/\r?\n/).slice(-3).join(' | ')}` };
+    if (version) return { version, why: '' };
+    const reason = r.error ?? `exit ${r.code ?? 'none'}`;
+    const output = String(r.out ?? '').trim().split(/\r?\n/).slice(-3).join(' | ');
+    return { version, why: output ? `${reason}: ${output}` : reason };
   }
 
   /** The release's file for this computer, downloaded and checked (SHA256SUMS and both GitHub digests). */
