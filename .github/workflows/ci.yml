@@ -33,6 +33,7 @@ jobs:
     outputs:
       core: ${{ steps.files.outputs.core }}
       mac_cua: ${{ steps.files.outputs.mac_cua }}
+      mac_server_agents: ${{ steps.files.outputs.mac_server_agents }}
       native: ${{ steps.files.outputs.native }}
       win_import: ${{ steps.files.outputs.win_import }}
       chat_e2e: ${{ steps.files.outputs.chat_e2e }}
@@ -49,6 +50,7 @@ jobs:
           GLOBAL_FILES: '^(package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|\.nvmrc|tsconfig[^/]*\.json|server/testenv\.ts|scripts/(affected|mode)-tests\.mjs|\.github/workflows/ci\.yml)$'
           # The Mac Cua Driver check and what its tests read.
           MAC_CUA: '^(electron/(cuadriver|localservice)|scripts/mac-cua-check\.mjs$|package\.json$|\.nvmrc$|\.github/workflows/ci\.yml$)'
+          MAC_SERVER_AGENTS: '^(scripts/install-(acp-agent|agy|codex)\.(sh|test\.mjs)$|deploy/acp-agents\.json$|\.nvmrc$|\.github/workflows/ci\.yml$)'
           # The Mac's Swift helpers and what their self tests read.
           NATIVE: '^(native/|electron/allowpanel\.cases\.json$|\.github/workflows/ci\.yml$)'
           # Import from your computer on a Windows PC: the PowerShell scripts and what turns their answer into the kit's.
@@ -81,6 +83,7 @@ jobs:
           SINGLE='["1/1"]'
           if [ -z "$BEFORE" ] || [ "$BEFORE" = "0000000000000000000000000000000000000000" ] || ! files="$(gh api "repos/$GITHUB_REPOSITORY/compare/${BEFORE}...${AFTER}" --jq '.files[] | .filename, (.previous_filename // empty)' 2>/dev/null)"; then
             echo "mac_cua=true" >> "$GITHUB_OUTPUT"
+            echo "mac_server_agents=true" >> "$GITHUB_OUTPUT"
             echo "native=true" >> "$GITHUB_OUTPUT"
             echo "win_import=true" >> "$GITHUB_OUTPUT"
             echo "chat_e2e=true" >> "$GITHUB_OUTPUT"
@@ -95,6 +98,11 @@ jobs:
             echo "mac_cua=true" >> "$GITHUB_OUTPUT"
           else
             echo "mac_cua=false" >> "$GITHUB_OUTPUT"
+          fi
+          if [ "$file_count" -ge 300 ] || printf '%s\n' "$files" | grep -qE "$MAC_SERVER_AGENTS"; then
+            echo "mac_server_agents=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "mac_server_agents=false" >> "$GITHUB_OUTPUT"
           fi
           if [ "$file_count" -ge 300 ] || printf '%s\n' "$files" | grep -qE "$NATIVE"; then
             echo "native=true" >> "$GITHUB_OUTPUT"
@@ -285,6 +293,25 @@ jobs:
           else
             node scripts/mode-tests.mjs --run --shard="$SHARD"
           fi
+
+  mac-server-agents:
+    name: Server agent installers (macOS)
+    needs: changes
+    if: github.event_name == 'push' && needs.changes.outputs.mac_server_agents == 'true'
+    concurrency:
+      group: ci-mac-server-agents-${{ github.ref }}
+      cancel-in-progress: false
+    runs-on: macos-latest
+    timeout-minutes: 10
+    env:
+      TASKDESK_MODE: server
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version-file: .nvmrc
+      - name: Check the pinned agent installers
+        run: node --test scripts/install-acp-agent.test.mjs scripts/install-agy.test.mjs scripts/install-codex.test.mjs
 
   native:
     # "Swift helpers (macOS)": every native/*.swift compiles (the helpers the Mac app and install.sh build: fn key,

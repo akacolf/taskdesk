@@ -1,4 +1,4 @@
-// install-agy.sh against stubbed uname/curl/sha512sum/install: the URL and sum per architecture, the no-op when the
+// install-agy.sh against stubbed uname, curl, checksum and install commands: the URL and sum per architecture, the no-op when the
 // pinned version is there, and nothing installed on a bad sum or an unknown architecture.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -13,7 +13,7 @@ const SRC = fs.readFileSync(SCRIPT, 'utf8');
 const [VERSION, BUILD] = ['AGY_VERSION', 'AGY_BUILD'].map((k) => SRC.match(new RegExp(`^${k}=(\\S+)`, 'm'))[1]);
 const URL_BASE = `https://storage.googleapis.com/antigravity-public/antigravity-cli/${VERSION}-${BUILD}`;
 
-function run(arch, { have, sumOk = true } = {}) {
+function run(arch, { os: platform = 'Linux', have, sumOk = true } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'td-install-agy-'));
   const stub = (name, body) => fs.writeFileSync(path.join(dir, name), `#!/usr/bin/env bash\n${body}\n`, { mode: 0o755 });
   const read = (f) => (fs.existsSync(path.join(dir, f)) ? fs.readFileSync(path.join(dir, f), 'utf8').trim() : '');
@@ -21,9 +21,11 @@ function run(arch, { have, sumOk = true } = {}) {
     stub('antigravity', `echo ${VERSION}`);
     spawnSync('tar', ['-czf', path.join(dir, 'fixture.tgz'), '-C', dir, 'antigravity']);
     if (have) stub('agy', `echo ${have}`);
-    stub('uname', `echo ${arch}`);
+    stub('uname', `case "$1" in -s) echo ${platform} ;; -m) echo ${arch} ;; *) exit 1 ;; esac`);
     stub('curl', `echo "\${@: -3:1}" > ${dir}/url; cp ${dir}/fixture.tgz "\${@: -1}"`);
-    stub('sha512sum', `cat > ${dir}/sum; exit ${sumOk ? 0 : 1}`);
+    for (const tool of ['sha512sum', 'shasum']) {
+      stub(tool, `cat > ${dir}/sum; exit ${sumOk ? 0 : 1}`);
+    }
     stub('install', `echo "$*" > ${dir}/installed; cp "\${@: -2:1}" "\${@: -1}"`);
     const env = { PATH: `${dir}:${process.env.PATH}`, AGY_DEST: path.join(dir, 'agy') };
     const r = spawnSync('bash', [SCRIPT], { env, encoding: 'utf8' });
@@ -46,6 +48,23 @@ test('each architecture downloads its own file, checks its own sum and installs 
     assert.match(arm.sum, /^[0-9a-f]{128}$/);
     assert.notEqual(arm.sum, x64.sum);
   }
+});
+
+test('macOS uses the pinned archives for Intel and Apple silicon', () => {
+  const intel = run('x86_64', { os: 'Darwin' });
+  const silicon = run('arm64', { os: 'Darwin' });
+  for (const r of [intel, silicon]) {
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.installed, /^-m 0755 -o root -g wheel /);
+    assert.match(r.sum, /^[0-9a-f]{128}$/);
+  }
+  assert.equal(intel.url, `${URL_BASE}/darwin-x64/cli_mac_x64.tar.gz`);
+  assert.equal(silicon.url, `${URL_BASE}/darwin-arm/cli_mac_arm64.tar.gz`);
+  assert.notEqual(intel.sum, silicon.sum);
+
+  const bad = run('arm64', { os: 'Darwin', sumOk: false });
+  assert.notEqual(bad.status, 0);
+  assert.equal(bad.installed, '');
 });
 
 test('the pinned version already there is a no-op', () => {

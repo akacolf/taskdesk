@@ -105,8 +105,12 @@ test('every agent is in the pin file with the same command, and every pin is exa
     }
     assert.ok(Date.parse(p.published) + 3 * day <= checked, `${a.id}: ${p.published} is not 3 days before ${pins.checked}`);
     assert.ok(targets.length || p.npm?.length, `${a.id}: nothing pinned`);
+    if (p.binary) {
+      assert.deepEqual(Object.keys(p.binary).sort(), [
+        'darwin-aarch64', 'darwin-x86_64', 'linux-aarch64', 'linux-x86_64',
+      ], `${a.id}: targets`);
+    }
     for (const [t, b] of targets) {
-      assert.match(t, /^linux-(x86_64|aarch64)$/);
       assert.match(b.archive, /^https:\/\//, `${a.id} ${t}`);
       assert.match(b.sha256, /^[0-9a-f]{64}$/, `${a.id} ${t}`);
     }
