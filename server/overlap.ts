@@ -366,11 +366,14 @@ export function peersOf(taskId: string, now = Date.now()): Task[] {
 
 /** Chats of the same person: a chat may reach every other watched chat of its owner (read_chat, tell_chat), named
  *  or not, so an agent can ask the chat its person points to even when it was not on the bounded start list.
- *  Teammates' chats stay behind peersOf's rule. Single-user Dreamshift has no owners: every chat is the person's. */
+ *  A shared Bot coordinates with named peers instead of inheriting its owner's full chat list.
+ *  Single-user Dreamshift has no owners: every chat is the person's. */
 export function ownChatsOf(taskId: string): Task[] {
   const me = getTask(taskId);
   if (!overlapOn() || !me || !watched(me)) return [];
   const owner = me.owner ?? null;
+  const bot = me.bot;
+  if (isMultiplayer() && bot && [bot.manager, ...(bot.team ?? [])].some((person) => person && person !== owner)) return [];
   return listTasks().filter((t) => t.id !== taskId && watched(t) && (t.owner ?? null) === owner);
 }
 
@@ -519,7 +522,7 @@ export function checkOverlaps(now = Date.now()): number {
 const toldNotes = new Map<string, number[]>();
 
 /** Why read_chat or tell_chat cannot reach a chat: the rule in one sentence, for both tools. */
-export const NOT_REACHABLE = (what: string) => `${what}: not a chat you can reach from here. You can reach your person's own chats (not archived, incognito or a messenger chat; list_tasks finds their ids), chats in your project, and a teammate's chat only while Dreamshift named it to you as other work in progress.`;
+export const NOT_REACHABLE = (what: string) => `${what}: not a chat you can reach from here. You can reach your person's own chats (not archived, incognito or a messenger chat; list_tasks finds their ids), chats in your project, and a teammate's chat only while Dreamshift named it to you as other work in progress. Shared Bots use their project and named peers.`;
 
 /** tell_chat: a short note from one agent to a peer's agent or another chat of the same person. */
 export function tellChat(fromId: string, toId: string, text: string, now = Date.now()): { ok: boolean; text: string } {

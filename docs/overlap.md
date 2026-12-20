@@ -48,7 +48,8 @@ Both signals share this history, so a title match followed by a file edit sends 
   as long as it is not archived, incognito or a messenger chat. The start list shows at most 12 chats, so
   without this an agent could not ask a chat its person points to ("ask the agent that unifies the
   cards") once more chats are active. `list_tasks` gives the ids. A teammate's chat stays reachable only
-  while Dreamshift named it (or through the project). Incognito chats reach no one.
+  while Dreamshift named it (or through the project). Shared Bots with another person on the team or
+  as manager use the named-peer and project rules. Incognito chats reach no one.
 - `tell_chat` sends a short note to a named peer, a direct parent/child chat or another chat of the same
   person. The receiving chat shows the note and can reply.
   The limit is three notes per sender and recipient per hour. Dreamshift marks content from other chats

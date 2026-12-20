@@ -447,3 +447,17 @@ test('read_chat and tell_chat reach every chat of the same person, named or not;
   assert.deepEqual(o.reachableFrom(me.id), []);
   delete process.env.TASKDESK_OVERLAP;
 });
+
+test('shared Bots coordinate with peers without inheriting the owner’s full chat list', () => {
+  archiveAll();
+  o.resetOverlap();
+  const regular = chat('Regular chat', 'bob');
+  const bot = chat('Shared Bot', 'bob');
+  const other = chat('Older chat', 'bob');
+  store.updateTask(other.id, { updatedAt: Date.now() - o.START_WINDOW - 1000 });
+  store.updateTask(bot.id, { bot: { name: 'Shared Bot', face: '🤖', job: 'Check CI', budget: 0, level: 1, dir: '~/ci', since: 0, team: ['ann'] } });
+  assert.ok(o.ownChatsOf(regular.id).some((t) => t.id === other.id));
+  assert.deepEqual(o.ownChatsOf(bot.id), []);
+  o.startNoteFor(store.getTask(bot.id)!);
+  assert.ok(o.reachableFrom(bot.id).some((t) => t.id === regular.id), 'named peers still work');
+});
