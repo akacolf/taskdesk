@@ -29,14 +29,25 @@ export type GithubEntry = {
   avatar?: string;
   /** "owner/repo", lower case. */
   repo?: string;
-  /** Remote addresses without a trailing slash, lower case. */
+  /** Remote addresses with normalized hosts and their original path and query casing. */
   urls: string[];
   /** "npm:<name>" / "pypi:<name>". */
   packages: string[];
 };
-type Stored = { v: 1; at: number; bytes?: number; entries: GithubEntry[] };
+// Version 1 lowercased paths and queries. Refresh it to recover their original casing.
+type Stored = { v: 1 | 2; at: number; bytes?: number; entries: GithubEntry[] };
 
-export const bareUrl = (u: unknown) => (typeof u === 'string' ? u.trim().replace(/\/+$/, '').toLowerCase() : '');
+export function bareUrl(u: unknown): string {
+  if (typeof u !== 'string') return '';
+  const address = u.trim();
+  try {
+    const url = new URL(address);
+    url.pathname = url.pathname.replace(/\/+$/, '');
+    return url.href;
+  } catch {
+    return address.replace(/\/+$/, '');
+  }
+}
 const str = (v: unknown) => (typeof v === 'string' && v ? v : undefined);
 const https = (v: unknown) => (typeof v === 'string' && /^https:\/\//.test(v) && v.length <= 500 ? v : undefined);
 const HINT: Record<string, string> = { npx: 'npm', node: 'npm', uvx: 'pypi', uv: 'pypi', python: 'pypi', pip: 'pypi' };
@@ -89,6 +100,7 @@ export class GithubList {
   private list: GithubEntry[] = [];
   private at = 0;
   private bytes = 0;
+  private needsRefresh = false;
   private lastTry = 0;
   private loaded: Promise<void> | null = null;
   private running: Promise<void> | null = null;
@@ -118,8 +130,10 @@ export class GithubList {
     this.loaded ??= (async () => {
       try {
         const s = JSON.parse(await fs.promises.readFile(this.file, 'utf8')) as Stored;
-        if (s?.v === 1 && Array.isArray(s.entries)) {
-          this.list = s.entries;
+        if ((s?.v === 1 || s?.v === 2) && Array.isArray(s.entries)) {
+          this.needsRefresh = s.v === 1;
+          // Keep name, repository and package matches while the original URLs are fetched again.
+          this.list = this.needsRefresh ? s.entries.map((entry) => ({ ...entry, urls: [] })) : s.entries;
           this.at = s.at || 0;
           this.bytes = s.bytes || 0;
           this.version++;
@@ -138,8 +152,8 @@ export class GithubList {
   due(): boolean {
     if (!this.network() || this.running) return false;
     const now = this.now();
-    if (this.lastTry > this.at && now - this.lastTry < RETRY_MS) return false;
-    return now - this.at >= GITHUB_MS;
+    if (this.lastTry && now - this.lastTry < RETRY_MS) return false;
+    return this.needsRefresh || now - this.at >= GITHUB_MS;
   }
   refresh(): Promise<void> {
     if (this.running) return this.running;
@@ -182,11 +196,12 @@ export class GithubList {
     if (!out.size) throw new Error('an empty list');
     this.list = [...out.values()];
     this.at = started;
+    this.needsRefresh = false;
     this.bytes = bytes;
     this.version++;
     await fs.promises.mkdir(path.dirname(this.file), { recursive: true });
     const tmp = `${this.file}.${process.pid}.tmp`;
-    await fs.promises.writeFile(tmp, JSON.stringify({ v: 1, at: this.at, bytes, entries: this.list } satisfies Stored));
+    await fs.promises.writeFile(tmp, JSON.stringify({ v: 2, at: this.at, bytes, entries: this.list } satisfies Stored));
     await fs.promises.rename(tmp, this.file);
   }
 }

@@ -109,6 +109,23 @@ test('the default page: connected, then setups, team and GitHub entries by popul
   assert.ok(!c.rows.some((r) => r.e.title === 'Linear (registry)' || r.e.title === 'CRM (registry)' || r.e.id === 'com.example/docker-only'));
 });
 
+test('connected markers match the same endpoint, including case in the path and query', () => {
+  const c = catalogRows({
+    kit: [],
+    registry: [
+      reg('com.example/upper', { server: { transport: 'http', url: 'https://MCP.EXAMPLE.COM/Team?tenant=Blue' } }),
+      reg('com.example/lower', { server: { transport: 'http', url: 'https://mcp.example.com/team?tenant=Blue' } }),
+      reg('com.example/query', { server: { transport: 'http', url: 'https://mcp.example.com/Team?tenant=blue' } }),
+    ],
+    mine: [{ name: 'work', url: 'https://mcp.example.com/Team?tenant=Blue' }],
+  });
+  assert.deepEqual(c.rows.map(({ e }) => [e.id, e.connected]), [
+    ['com.example/upper', ['work']],
+    ['com.example/lower', []],
+    ['com.example/query', []],
+  ]);
+});
+
 test('filters: source=registry shows registry-only entries; kind and category narrow; facets count the other filters', () => {
   const c = catalogRows({ kit, registry, github, pop });
   const r = catalogPage(c, { source: 'registry' }, false);
@@ -390,7 +407,7 @@ test('GitHub list: v0.1 pages (server.json, GitHub facts in _meta) kept small (n
       description: 'd',
       version: '1.0.0',
       repository: { url: `https://github.com/${name.replace(/^io\.github\./, '')}`, source: 'github' },
-      remotes: [{ type: 'streamable-http', url: `https://${name.replace(/[/.]/g, '-')}.example.com/mcp/` }],
+      remotes: [{ type: 'streamable-http', url: `https://${name.replace(/[/.]/g, '-')}.example.com/Mcp/` }],
       packages: [
         { registryType: 'npm', identifier: '@x/y', version: '1.0.0', transport: { type: 'stdio' } },
         { registryType: 'pypi', identifier: 'Some_Tool', runtimeHint: 'uvx', version: '1.0.0', transport: { type: 'stdio' } },
@@ -412,11 +429,18 @@ test('GitHub list: v0.1 pages (server.json, GitHub facts in _meta) kept small (n
     return Response.json(c ? { servers: [item('io.github.b/two', 5)], metadata: {} } : { servers: [item('io.github.a/one', 10)], metadata: { nextCursor: 'n1' } });
   }) as typeof fetch;
   const file = path.join(dir, 'connector-github.json');
+  fs.writeFileSync(file, JSON.stringify({ v: 1, at: now, entries: [
+    { name: 'io.github.a/one', stars: 10, org: false, urls: ['https://example.com/mcp'], packages: [] },
+  ] }));
   const g = new GithubList({ file, fetch: f, now: () => now });
+  await g.load();
+  assert.equal(g.entries()[0].stars, 10, 'keep cached metadata until the refresh');
+  assert.deepEqual(g.entries()[0].urls, [], 'the old cache lost the path’s original casing');
+  assert.equal(g.due(), true, 'refresh the legacy cache even if it was just written');
   await g.refresh();
   assert.equal(asked[0].pathname, '/v0.1/servers');
   assert.equal(asked[1].searchParams.get('cursor'), 'n1');
-  assert.deepEqual(g.entries()[0], { name: 'io.github.a/one', displayName: 'Nice', stars: 10, org: true, pushedAt: '2026-11-30T00:00:00Z', avatar: 'https://avatars.githubusercontent.com/u/9?v=4', repo: 'a/one', urls: ['https://io-github-a-one.example.com/mcp'], packages: ['npm:@x/y', 'pypi:some-tool'] });
+  assert.deepEqual(g.entries()[0], { name: 'io.github.a/one', displayName: 'Nice', stars: 10, org: true, pushedAt: '2026-11-30T00:00:00Z', avatar: 'https://avatars.githubusercontent.com/u/9?v=4', repo: 'a/one', urls: ['https://io-github-a-one.example.com/Mcp'], packages: ['npm:@x/y', 'pypi:some-tool'] });
   assert.ok(fs.statSync(file).size < 2000, 'no READMEs kept');
   assert.ok(g.info().bytes > 10_000, 'the bytes of a refresh are counted');
   assert.equal(g.due(), false);
@@ -427,6 +451,7 @@ test('GitHub list: v0.1 pages (server.json, GitHub facts in _meta) kept small (n
   const again = new GithubList({ file, network: false });
   await again.load();
   assert.equal(again.entries().length, 2);
+  assert.deepEqual(again.entries()[0].urls, g.entries()[0].urls);
   assert.equal(again.info().bytes, g.info().bytes);
   // GitHub's older v0 shape still reads the same.
   assert.deepEqual(githubEntry({ server: { name: 'x/y', packages: [{ name: 'z', runtime_hint: 'npx' }] }, 'x-github': { stargazer_count: 3, name_with_owner: 'X/Y' } }), { name: 'x/y', stars: 3, org: false, repo: 'x/y', urls: [], packages: ['npm:z'] });
