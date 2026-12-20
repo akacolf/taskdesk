@@ -6,7 +6,8 @@
 
 /** An address in <…>, also when the line wraps right after the "<" ("Ada <" / "ada@example.com>"). */
 const BRACKETED = /<\s?[^\s<>@]+@[^\s<>]+>/
-const namesSender = (s) => s.length <= 400 && BRACKETED.test(s) && /\d/.test(s.replace(BRACKETED, '')) && /:\s*$/.test(s)
+const COLON_END = /[:：]\s*$/
+const namesSender = (s) => s.length <= 400 && BRACKETED.test(s) && /\d/.test(s.replace(BRACKETED, '')) && COLON_END.test(s)
 const isQuote = (l) => /^\s*>/.test(l)
 /** The next line with text is a "> " line. */
 const quoteBelow = (lines, i) => isQuote(lines.slice(i).find((l) => l.trim()) ?? '')
@@ -18,7 +19,7 @@ export function quoteHeadAt(lines, i) {
   if (isQuote(l)) return 0
   if (namesSender(l) && quoteBelow(lines, i + 1)) return 1
   // Wrapped: the break is in or right before the address; else the first line is the person's own ("At 10:" / "Ask Ada <…>:").
-  if (n.trim() && !isQuote(n) && !/:\s*$/.test(l) && (l.includes('<') || n.trimStart().startsWith('<'))
+  if (n.trim() && !isQuote(n) && !COLON_END.test(l) && (l.includes('<') || n.trimStart().startsWith('<'))
     && !namesSender(n) && namesSender(`${l.trimEnd()} ${n.trim()}`) && quoteBelow(lines, i + 2)) return 2
   return 0
 }

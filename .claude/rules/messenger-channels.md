@@ -30,3 +30,5 @@ See also (notes that name the same files; read them before you change shared rul
 Discord inline code and deep headings (`toDiscord` in `server/discord.ts`): inline code is set aside like fenced code blocks so image links inside backticks stay verbatim, and `####`–`######` headings pass through `unbold` so `#### **Summary**` becomes `**Summary**` instead of `****Summary****`; test in `server/discord.test.ts`.
 
 The conversion's own marks (`toTelegram`, `toDiscord`, `toSlack`): the message loses `\u0000` (the mark a part set aside carries) before anything else, as it already does in `toChatText`, and on Slack `\u0001` (bold, until it becomes `*`) with it. A message of the agent's or the person's that holds one of them — bytes of a file, a terminal capture, a log line — was read as such a mark and came back carrying another part's text, or `undefined`; the restore step also keeps text it finds no part for. Tests in `server/telegram.test.ts`, `server/discord.test.ts` and `server/slack.test.ts`.
+
+Email and Inbox share reply-header detection in kit/lib/quotehead.mjs. A dated sender line above quoted text can end with an ASCII or fullwidth colon.

@@ -51,6 +51,14 @@ test('stripQuoted: a quote header in another language goes by its shape, the per
   assert.equal(s.stripQuoted('Le 14, écris à Ada <ada@example.com> :\nelle a le devis.'), 'Le 14, écris à Ada <ada@example.com> :\nelle a le devis.')
 })
 
+test('a localized reply header can end in a fullwidth colon', () => {
+  const header = '2026年12月14日 10:15、送信者 <ada@example.com> さんのメール：'
+  assert.equal(s.stripQuoted(['承知しました。', '', header, '> 木曜日はいかがですか？', '木曜日でお願いします。'].join('\n')),
+    '承知しました。\n\n木曜日でお願いします。')
+  assert.equal(s.stripQuoted(header + '\nMy own text'), header + '\nMy own text')
+})
+
+
 test('stripQuoted: Outlook\'s header block goes by its shape in any language, with everything below it', () => {
   for (const [from, sent, date, to, subject] of [
     ['De :', 'Envoyé :', 'lundi 14 décembre 2026 10:15', 'À :', 'Objet :'],
