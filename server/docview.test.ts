@@ -619,3 +619,13 @@ test('Excel hour-only clocks omit minutes and honor the hour token width', () =>
   assert.equal(formatNumber(morning + 0.5, 'h'), '18');
   assert.equal(formatNumber(morning + 0.5, 'hh AM/PM'), '06 PM');
 });
+
+test('Excel clock previews omit minutes when the format omits them', () => {
+  const at = (6 * 3600 + 23 * 60 + 9) / 86400;
+  assert.equal(formatNumber(at, 'hh:ss'), '06:09');
+  assert.equal(formatNumber(at, 'h:ss AM/PM'), '6:09 AM');
+  assert.equal(formatNumber(at, 'h:mmAM/PM'), '6:23AM');
+  assert.equal(formatNumber(46023 + at, 'yyyy-mm-dd hh'), '2026-01-01 06');
+  assert.equal(formatNumber(46023 + at, 'yyyy-mm-dd hh:ss'), '2026-01-01 06:09');
+  assert.equal(formatNumber(46023 + at, 'yyyy-mm-dd hh:mm:ss'), '2026-01-01 06:23:09');
+});

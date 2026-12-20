@@ -564,7 +564,10 @@ export function formatNumber(v: number, code: string | undefined, date1904 = fal
     // A clock without hours ("mm:ss", built-in 45 and 47) starts at the minutes: 65 seconds is 01:05, not 00:01:05.
     const hasHour = /h/i.test(bare);
     const hours = !hasHour ? '' : amPm ? pad(hour % 12 || 12, /hh/i.test(bare) ? 2 : 1) : pad(hour);
-    const minutes = hasHour ? (!amPm || /h[^a-z]*m/i.test(bare) ? `:${pad(d.getUTCMinutes())}` : '') : /m[^a-z]*s/i.test(bare) ? pad(d.getUTCMinutes(), /mm/i.test(bare) ? 2 : 1) : '';
+    // A month in the date portion is distinct from minutes, which follow hours or precede seconds.
+    const minuteToken = /h+[^a-z]*(m{1,2})(?!m)|(?<![a-z])(m{1,2})[^a-z]*s/i.exec(bare);
+    const minuteWidth = minuteToken?.[1]?.length ?? minuteToken?.[2]?.length ?? 0;
+    const minutes = minuteWidth ? `${hasHour ? ':' : ''}${pad(d.getUTCMinutes(), hasHour ? 2 : minuteWidth)}` : '';
     const seconds = /s/i.test(bare) ? `${hours || minutes ? ':' : ''}${pad(d.getUTCSeconds())}` : '';
     const fraction = fracDigits ? `.${pad(d.getUTCMilliseconds(), 3).slice(0, fracDigits)}` : '';
     const period = amPm ? amPm[1] + (hour < 12 ? 'AM' : 'PM') : '';

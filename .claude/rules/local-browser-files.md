@@ -26,7 +26,7 @@ Empty sections of an Excel number format (`formatNumber` in `server/docview.ts`)
 
 Conditions in an Excel number format take precedence over the usual positive, negative and zero sections. The preview uses the first matching comparison or the remaining numeric section, so `[>=1000000]0.0,,"M";[>=1000]0.0,"K";0` shows `1.2K` for 1200 and `999` for 999. Test `server/docview.test.ts`.
 
-Excel hour-only clock formats show just the hour. `h` shows `6` and `hh` shows `06` for a time in the sixth hour (`server/docview.test.ts`).
+Excel hour-only clock formats show just the hour. `h` shows `6` and `hh` shows `06` for a time in the sixth hour. A time without a minute token omits minutes, including `hh:ss` and a date followed by `hh` (`server/docview.test.ts`).
 
 Excel custom formats apply the text section to shared strings, inline strings, and cached text from formulas. An unescaped `@` inserts the cell text, so `0;-0;0;"SKU "@` displays `SKU 0042` for the string `0042`. Test `server/docview.test.ts`.
 
