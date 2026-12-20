@@ -30,6 +30,9 @@ export function calendarSources(sources: InboxSource[]): InboxSource[] {
 export async function agendaFor(person: string | null, day: string, tz: string, { fresh = false, now = Date.now() } = {}): Promise<Agenda> {
   const range = dayRange(day, tz);
   const sources = calendarSources(readInbox(person).sources);
+  if (range[0] === range[1]) {
+    return { day, tz, accounts: sources.map((s) => ({ source: s.id, account: s.label || s.account, ok: true })), events: [] };
+  }
   const accounts: CalAccount[] = [];
   const lists: CalEvent[][] = [];
   await Promise.all(

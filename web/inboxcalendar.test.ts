@@ -192,3 +192,16 @@ test('dayRange assigns both occurrences of midnight to the day that starts there
     assert.equal(onDay({ start, end: start }, day), true);
   }
 });
+
+test('dayRange is empty for a local date skipped by a time-zone change', () => {
+  const tz = 'Pacific/Apia';
+  const boundary = Date.parse('2011-12-30T10:00:00Z');
+  const previous = dayRange('2011-12-29', tz);
+  const skipped = dayRange('2011-12-30', tz);
+  const following = dayRange('2011-12-31', tz);
+  assert.equal(previous[1], boundary);
+  assert.equal(previous[1] - previous[0], 24 * H);
+  assert.deepEqual(skipped, [boundary, boundary]);
+  assert.equal(following[0], boundary);
+  assert.equal(onDay({ start: boundary - H, end: boundary + H }, skipped), false);
+});

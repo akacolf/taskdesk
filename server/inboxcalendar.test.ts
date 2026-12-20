@@ -71,6 +71,12 @@ test('GET /api/inbox/calendar: every Google account of the Inbox, merged, labell
   const half = await api('GET', '/api/inbox/calendar?day=2026-12-12&tz=Europe/Berlin');
   assert.deepEqual(half.body.accounts.map((a: { ok: boolean; error?: string }) => [a.ok, a.error ?? null]), [[true, null], [false, 'signed out: sign in to the connector again']]);
 
+  setAgendaReader(async () => { throw new Error('An empty day must not be fetched'); });
+  const skipped = await api('GET', '/api/inbox/calendar?day=2011-12-30&tz=Pacific/Apia');
+  assert.equal(skipped.status, 200);
+  assert.deepEqual(skipped.body.events, []);
+  assert.deepEqual(skipped.body.accounts.map((a: { ok: boolean }) => a.ok), [true, true]);
+
   // Nothing writes: no other method on the route.
   assert.equal((await api('POST', '/api/inbox/calendar', { day: '2026-12-11' })).status, 404);
   setAgendaReader(null);

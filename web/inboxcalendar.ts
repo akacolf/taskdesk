@@ -61,27 +61,22 @@ export function zoneOf(tz: unknown): string {
   }
 }
 
-/** The zone's offset from UTC at an instant, in ms (Berlin in summer: +2 h). */
-export function zoneOffset(at: number, tz: string): number {
-  const p = new Intl.DateTimeFormat("en-US", { timeZone: tz, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" }).formatToParts(new Date(at));
-  const n = (k: string) => Number(p.find((x) => x.type === k)?.value ?? 0);
-  const local = Date.UTC(n("year"), n("month") - 1, n("day"), n("hour") % 24, n("minute"), n("second"));
-  return local - Math.floor(at / 1000) * 1000;
-}
-
 /** The instant of a wall-clock midnight in a zone (also on days that switch to or from summer time). */
 function midnight(y: number, m: number, d: number, tz: string): number {
   const guess = Date.UTC(y, m - 1, d);
   // If midnight occurs twice, the first occurrence starts the day.
   const first = instantOf(guess, -Infinity, tz);
   if (first !== null && wallOf(first, tz) === guess) return first;
-  let t = guess - zoneOffset(guess, tz);
-  t = guess - zoneOffset(t, tz);
-  // Where the clocks jump at midnight (Chile, Cuba, the Azores) that day has no 00:00: it starts at the jump, so step
-  // forward from the hour before to the first instant that shows the day.
-  const day = `${y}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
-  for (let i = 0; i < 16 && dayOf(t, tz) < day; i++) t += 15 * 60_000;
-  return t;
+  // When midnight is skipped, find the change from the previous date to this date or later.
+  // A date-line change can skip the entire day, so the boundary can be the next day's midnight.
+  let before = guess - 2 * 86_400_000;
+  let after = guess + 2 * 86_400_000;
+  while (after - before > 1) {
+    const mid = Math.floor((before + after) / 2);
+    if (wallOf(mid, tz) < guess) before = mid;
+    else after = mid;
+  }
+  return after;
 }
 
 /** "2026-12-11" in the zone at an instant. */
@@ -192,7 +187,7 @@ export function toEvent(r: RawEvent, source: string, account: string, tz: string
 }
 
 /** Whether an event touches the day [from, to). A zero-length event counts at its start. */
-export const onDay = (e: Pick<CalEvent, "start" | "end">, [from, to]: [number, number]) => (e.end > e.start ? e.start < to && e.end > from : e.start >= from && e.start < to);
+export const onDay = (e: Pick<CalEvent, "start" | "end">, [from, to]: [number, number]) => from < to && (e.end > e.start ? e.start < to && e.end > from : e.start >= from && e.start < to);
 
 /** Every account's events of one day, merged: all-day first, then by start, then by end, then by title. The same
  *  meeting in two of the person's calendars (an invite to both accounts) shows once, under the first account. */
