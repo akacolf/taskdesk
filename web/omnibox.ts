@@ -102,9 +102,16 @@ export function siteEntries(list: HistEntry[], q: string): HistEntry[] {
 
 /** The history's pages that fit the input, best first. */
 export function matches(list: HistEntry[], q: string, now: number, limit = 8, hidden: ReadonlySet<string> = new Set()): HistEntry[] {
-  const sites = siteEntries(list, q).filter((e) => !hidden.has(e.url));
+  const hiddenPages = new Set([...hidden].map((url) => url.split('#')[0]));
+  const siteRoot = (url: string) => /^https?:\/\/[^/?#]+\/?$/i.test(url) ? bare(url).toLowerCase() : '';
+  const hiddenRoots = new Set([...hiddenPages].map(siteRoot).filter(Boolean));
+  const visible = list.filter((e) => {
+    const page = e.url.split('#')[0];
+    return !hiddenPages.has(page) && !hiddenRoots.has(siteRoot(page));
+  });
+  const sites = siteEntries(visible, q).filter((e) => !hiddenRoots.has(siteRoot(e.url)));
   const roots = new Set(sites.map((e) => bare(e.url)));
-  return [...sites, ...list.filter((e) => !roots.has(bare(e.url)))]
+  return [...sites, ...visible.filter((e) => !roots.has(bare(e.url)))]
     .map((e) => ({ e, s: score(e, q, now) }))
     .filter((x) => x.s > 0)
     .sort((a, b) => b.s - a.s || b.e.last - a.e.last)

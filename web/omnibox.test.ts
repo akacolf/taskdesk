@@ -116,3 +116,13 @@ test('rows preserve ranked history without recreating a removed start page', () 
   const deep = e('https://example.com/guide', 'Guide', 5);
   assert.deepEqual(suggestions('example', [deep], [], NOW).filter((row) => row.kind === 'history').map((row) => row.url), [deep.url]);
 });
+
+test('dismissing a site start page survives a change in the preferred history variant', () => {
+  const hidden = new Set(['http://www.example.com/#top', 'https://example.com/old']);
+  const pages = [e('https://example.com/', 'Home'), e('https://www.example.com/guide', 'Guide'),
+    e('https://example.com/old#section', 'Old'), e('https://docs.example.com/', 'Docs')];
+  assert.deepEqual(matches(pages, 'example', NOW, 8, hidden).map(x => x.url).sort(),
+    ['https://docs.example.com/', 'https://www.example.com/guide']);
+  assert.deepEqual(matches(pages, 'example', NOW, 8, new Set(['https://example.com/old'])).map(x => x.url).sort(),
+    ['https://docs.example.com/', 'https://example.com/', 'https://www.example.com/guide']);
+});

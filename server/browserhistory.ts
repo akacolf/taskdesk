@@ -83,6 +83,5 @@ export async function suggestFor(dataDir: string, profile: string, profileDir: s
   const text = String(q ?? '').slice(0, 300);
   if (!text.trim()) return [];
   const hidden = hiddenOf(dataDir, profile);
-  const list = (await chromeHistory(profileDir)).filter((e) => !hidden.has(e.url.split('#')[0]));
-  return matches(list, text, Date.now(), limit, hidden);
+  return matches(await chromeHistory(profileDir), text, Date.now(), limit, hidden);
 }
