@@ -15,6 +15,8 @@ Bring in sessions (`server/sessionimport.ts`, `routes/sessionimport.ts`, `GET`/`
 
 Codex session titles and imported messages skip standalone Codex Apps page events when the page ID and all other fields are null. Only a single-part selected-page event can carry the snapshot header. Keep the whole message when a request accompanies the event, even in a separate text block.
 
+Antigravity step offsets are checked before slicing transcript text. A malformed first chunk with user text is skipped so the other sessions still list and Dreamshift can still filter its own sessions by their first message.
+
 Batches: one POST brings in at most `MAX_PICKS` (100; picks past it come back in `failed`, never dropped unanswered), so the app sends the picks in batches of `PICKS_PER_REQUEST` (`batches` in `web/sessionpick.ts`) and adds up the answers; a batch that fails after others came in counts its picks and the rest as failed with that error.
 
 See also: `first-start-tour`, `computer-channel`, `providers-engines`.

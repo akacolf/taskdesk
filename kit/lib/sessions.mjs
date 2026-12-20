@@ -411,8 +411,16 @@ export function splitSteps(body, offsets) {
   } catch {
     return []
   }
-  const raw = asText(body) ?? ''
+  const raw = asText(body)
+  if (typeof raw !== 'string' || !Array.isArray(list)) return []
   const buf = Buffer.from(raw, 'utf8')
+  let previous = 0
+  for (const entry of list) {
+    if (!Array.isArray(entry)) return []
+    const [step, start] = entry
+    if (!Number.isSafeInteger(step) || step < 0 || !Number.isSafeInteger(start) || start < previous || start > buf.length) return []
+    previous = start
+  }
   const out = []
   for (let i = 0; i < list.length; i++) {
     const [step, start] = list[i]
@@ -462,7 +470,7 @@ async function agyList(home, since) {
       if (at < since || r.parent || r.steps < 2) continue
       const first = db.prepare('SELECT user_body AS b, user_step_byte_offsets AS uo FROM conversations_fts WHERE conversation_id = ? AND chunk_index = 0').get(r.id)
       const firstText = first ? splitSteps(first.b, first.uo)[0]?.text ?? '' : ''
-      if (ownAgy(firstText) || ownAgy(r.title)) continue
+      if ((first?.b?.length && !firstText) || ownAgy(firstText) || ownAgy(r.title)) continue
       let cwd = null
       try {
         cwd = fileUri(JSON.parse(r.ws || '[]')[0])
