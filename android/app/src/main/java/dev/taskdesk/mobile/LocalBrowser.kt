@@ -243,7 +243,8 @@ object ChatPath {
         val m = lineTail.matchEntire(s) ?: return null
         var p = m.groupValues[1]
         val line = m.groupValues[2].takeIf { it.isNotEmpty() }?.toIntOrNull()
-        if (p.startsWith("./")) p = p.substring(2)
+        val explicitRelative = p.startsWith("./")
+        if (explicitRelative) p = p.substring(2)
         if (p.isEmpty() || ':' in p || p.startsWith("//") || p.startsWith("$") || (p.startsWith("~") && !p.startsWith("~/"))) return null
         val home = p.startsWith("~/")
         val abs = p.startsWith("/")
@@ -257,7 +258,7 @@ object ChatPath {
         if (!named.matches(last) && !dotName.matches(last) && !known.matches(last)) return null
         if (parts.size == 1 && !abs && !home) {
             if (version.matches(last)) return null
-            if (line == null && (!single.matches(last) || domain.containsMatchIn(last))) return null
+            if (!explicitRelative && line == null && (!single.matches(last) || domain.containsMatchIn(last))) return null
         }
         return Hit(p, line)
     }

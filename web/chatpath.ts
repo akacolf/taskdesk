@@ -34,7 +34,8 @@ export function chatPathOf(text: string): ChatPath | null {
   if (!m) return null;
   let p = m[1];
   const line = m[2] ? Number(m[2]) : undefined;
-  if (p.startsWith("./")) p = p.slice(2);
+  const explicitRelative = p.startsWith("./");
+  if (explicitRelative) p = p.slice(2);
   if (!p || p.includes(":") || p.startsWith("//") || p.startsWith("$") || (p.startsWith("~") && !p.startsWith("~/"))) return null;
   const home = p.startsWith("~/");
   const abs = p.startsWith("/");
@@ -52,7 +53,7 @@ export function chatPathOf(text: string): ChatPath | null {
     // "1.5" or "v2.0" alone is a number, not a file.
     if (/^v?\d+(\.\d+)+$/.test(last)) return null;
     // One name alone, without a line: "App.tsx", not "i.e", "task.id" or "example.com".
-    if (!line && (!/^[^.]{2,}.*\.[a-z]{1,5}$/i.test(last) || DOMAIN.test(last))) return null;
+    if (!explicitRelative && !line && (!/^[^.]{2,}.*\.[a-z]{1,5}$/i.test(last) || DOMAIN.test(last))) return null;
   }
   return line ? { path: p, line } : { path: p };
 }

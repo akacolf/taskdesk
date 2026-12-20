@@ -18,6 +18,7 @@ fs.mkdirSync(path.join(work, 'docs'), { recursive: true });
 fs.mkdirSync(path.join(home, 'notes'), { recursive: true });
 fs.mkdirSync(path.join(dir, 'elsewhere'), { recursive: true });
 fs.writeFileSync(path.join(work, 'docs', 'plan.md'), '# Plan\n');
+fs.writeFileSync(path.join(work, 'a.ts'), 'export {};\n');
 fs.writeFileSync(path.join(work, '.env'), 'SECRET=1\n');
 fs.writeFileSync(path.join(work, 'credentials.json'), '{}');
 fs.writeFileSync(path.join(home, 'notes', 'idea.md'), '# Idea\n');
@@ -55,6 +56,12 @@ test('a file inside the chat folder opens, with its line taken off, and is kept 
   assert.equal(pages[0].url, page.url);
   // Another device does not open it by itself as the agent's new page.
   assert.equal(pageToOpen(pages, undefined, 0), null);
+});
+
+test('an explicit relative path opens a short file name at the chat root', async () => {
+  const r = await open('./a.ts');
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(fileOf(pageOf(r).url), path.join(work, 'a.ts'));
 });
 
 test('outside the chat folder: from the home (~/…) and an absolute path; a file without a preview too', async () => {

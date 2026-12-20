@@ -188,7 +188,8 @@ enum ChatPath {
         guard let m = lineTail.firstMatch(in: s, range: NSRange(location: 0, length: ns.length)) else { return nil }
         var p = ns.substring(with: m.range(at: 1))
         let line: Int? = m.range(at: 2).location == NSNotFound ? nil : Int(ns.substring(with: m.range(at: 2)))
-        if p.hasPrefix("./") { p = String(p.dropFirst(2)) }
+        let explicitRelative = p.hasPrefix("./")
+        if explicitRelative { p = String(p.dropFirst(2)) }
         if p.isEmpty || p.contains(":") || p.hasPrefix("//") || p.hasPrefix("$") || (p.hasPrefix("~") && !p.hasPrefix("~/")) { return nil }
         let home = p.hasPrefix("~/")
         let abs = p.hasPrefix("/")
@@ -202,7 +203,7 @@ enum ChatPath {
         guard has(named, last) || has(dotName, last) || has(known, last) else { return nil }
         if parts.count == 1 && !abs && !home {
             if has(version, last) { return nil }
-            if line == nil && (!has(single, last) || has(domain, last.lowercased())) { return nil }
+            if !explicitRelative && line == nil && (!has(single, last) || has(domain, last.lowercased())) { return nil }
         }
         return Hit(path: p, line: line)
     }
