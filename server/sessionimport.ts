@@ -123,7 +123,8 @@ const providerFor = (engine: Engine, providers: Provider[] = listProviders()) =>
  *  `/Users/x/Source/app` → `~/Source/app`), else the home folder. Pure but for the existence checks. */
 export function localFolder(cwd: string | null, fromHome: string | null, home: string, exists = (p: string) => fs.existsSync(p)): string {
   if (cwd && cwd.startsWith(home + path.sep) && exists(cwd)) return cwd;
-  if (cwd && fromHome && (cwd === fromHome || cwd.startsWith(fromHome + path.sep))) {
+  const prefix = fromHome?.endsWith(path.sep) ? fromHome : fromHome ? fromHome + path.sep : null;
+  if (cwd && fromHome && prefix && (cwd === fromHome || cwd.startsWith(prefix))) {
     const mapped = path.join(home, path.relative(fromHome, cwd));
     if (exists(mapped)) return mapped;
   }

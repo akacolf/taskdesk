@@ -92,3 +92,12 @@ test('a failed import can retry, but concurrent imports create only one task', a
   assert.deepEqual(results.flatMap((r) => r.failed), [{ id, error: 'already in Dreamshift' }]);
   assert.equal(store.listTasks().filter((t) => t.sessionId === id).length, 1);
 });
+
+test('a computer session maps its folder when the source home has a trailing slash', () => {
+  const home = path.join(dir, 'home');
+  const target = path.join(home, 'Source', 'app');
+  const has = (candidate: string) => candidate === target;
+  const sourceHome = path.join(dir, 'source', 'alice');
+  assert.equal(localFolder(path.join(sourceHome, 'Source', 'app'), sourceHome + path.sep, home, has), target);
+  assert.equal(localFolder(path.join(sourceHome + '-other', 'Source', 'app'), sourceHome + path.sep, home, has), home);
+});

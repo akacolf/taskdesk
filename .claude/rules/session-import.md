@@ -15,6 +15,8 @@ Bring in sessions (`server/sessionimport.ts`, `routes/sessionimport.ts`, `GET`/`
 
 Codex session titles and imported messages skip standalone Codex Apps page events when the page ID and all other fields are null. Only a single-part selected-page event can carry the snapshot header. Keep the whole message when a request accompanies the event, even in a separate text block.
 
+A session folder under the paired computer’s home maps to the same relative folder under the destination home when that folder exists. A trailing separator on the source home is accepted (`server/sessionimport.test.ts`).
+
 Batches: one POST brings in at most `MAX_PICKS` (100; picks past it come back in `failed`, never dropped unanswered), so the app sends the picks in batches of `PICKS_PER_REQUEST` (`batches` in `web/sessionpick.ts`) and adds up the answers; a batch that fails after others came in counts its picks and the rest as failed with that error.
 
 See also: `first-start-tour`, `computer-channel`, `providers-engines`.
