@@ -20,13 +20,15 @@ object DeepLink {
     private const val ALIAS = "dreamshift://"
 
     /**
-     * `dreamshift://…` (the scheme in any case, after leading white space, which is kept) as `taskdesk://…`; anything
+     * Either app scheme (in any case, after leading white space, which is kept) as `taskdesk://…`; anything
      * else as it is (a link inside other text is left to that text's own rule).
      */
     fun canonical(s: String): String {
         val lead = s.indexOfFirst { !it.isWhitespace() }.let { if (it < 0) s.length else it }
-        if (!s.regionMatches(lead, ALIAS, 0, ALIAS.length, ignoreCase = true)) return s
-        return s.substring(0, lead) + CANONICAL + s.substring(lead + ALIAS.length)
+        val prefix = listOf(CANONICAL, ALIAS).firstOrNull {
+            s.regionMatches(lead, it, 0, it.length, ignoreCase = true)
+        } ?: return s
+        return s.substring(0, lead) + CANONICAL + s.substring(lead + prefix.length)
     }
 
     /** Text that holds one of the app's links under either name (a whole link typed into a field). */

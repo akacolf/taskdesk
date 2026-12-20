@@ -7,6 +7,7 @@
     { "name": "a connector sign-in that is done", "url": "dreamshift://logins?connectorLogin=notion&ok=1", "want": "taskdesk://logins?connectorLogin=notion&ok=1" },
     { "name": "the share extension's link", "url": "dreamshift://share?id=7D9F3A2E-1C4B-4E8A-9F00-123456789ABC", "want": "taskdesk://share?id=7D9F3A2E-1C4B-4E8A-9F00-123456789ABC" },
     { "name": "the old name stays as it is", "url": "taskdesk://join?control=https%3A%2F%2Fmesh.example.com&key=k1", "want": "taskdesk://join?control=https%3A%2F%2Fmesh.example.com&key=k1" },
+    { "name": "the legacy scheme in mixed case preserves the rest of the link", "url": "  TaskDesk://netshare/0123456789abcdef/ReadMe?name=A%2FB#Top", "want": "  taskdesk://netshare/0123456789abcdef/ReadMe?name=A%2FB#Top" },
     { "name": "a web page named like the app is no deep link", "url": "https://dreamshift.example.com/join", "want": "https://dreamshift.example.com/join" },
     { "name": "another scheme that starts with the name", "url": "dreamshift-preview://x", "want": "dreamshift-preview://x" },
     { "name": "the name without slashes", "url": "dreamshift:join", "want": "dreamshift:join" },

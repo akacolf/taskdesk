@@ -13,9 +13,9 @@ const SCHEMES = ['taskdesk', 'dreamshift'];
  */
 const LINK_SCHEME = 'taskdesk';
 
-/** `dreamshift://…` as `taskdesk://…` (the scheme in any case, spaces before it kept); anything else as it is. */
+/** Either app scheme as `taskdesk://…` (the scheme in any case, spaces before it kept); anything else as it is. */
 function canonicalLink(text) {
-  return String(text ?? '').replace(/^(\s*)dreamshift:\/\//i, '$1taskdesk://');
+  return String(text ?? '').replace(/^(\s*)(?:dreamshift|taskdesk):\/\//i, '$1taskdesk://');
 }
 
 /** Whether a string is one of the app's deep links (either name). */

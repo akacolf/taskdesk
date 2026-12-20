@@ -13,13 +13,15 @@ enum DeepLink {
     /// The new name's scheme, an alias of `taskdesk://`.
     private static let aliasPrefix = "dreamshift://"
 
-    /// `dreamshift://…` (the scheme in any case, after leading white space, which is kept) as `taskdesk://…`;
+    /// Either app scheme (in any case, after leading white space, which is kept) as `taskdesk://…`;
     /// anything else as it is (a link inside other text is left to that text's own rule).
     static func canonical(_ s: String) -> String {
         let lead = s.prefix(while: { $0.isWhitespace })
         let rest = s[lead.endIndex...]
-        guard rest.count >= aliasPrefix.count, rest.prefix(aliasPrefix.count).lowercased() == aliasPrefix else { return s }
-        return String(lead) + canonicalPrefix + String(rest.dropFirst(aliasPrefix.count))
+        guard let prefix = [canonicalPrefix, aliasPrefix].first(where: {
+            rest.prefix($0.count).lowercased() == $0
+        }) else { return s }
+        return String(lead) + canonicalPrefix + String(rest.dropFirst(prefix.count))
     }
 
     /// The same for a URL (onOpenURL, a scanned or pasted code).

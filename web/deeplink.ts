@@ -12,5 +12,5 @@ export const SCHEMES = ["taskdesk", "dreamshift"] as const;
  */
 export const LINK_SCHEME = "taskdesk";
 
-/** `dreamshift://…` as `taskdesk://…` (the scheme in any case, spaces before it kept); anything else as it is. */
-export const canonicalLink = (text: string): string => String(text ?? "").replace(/^(\s*)dreamshift:\/\//i, "$1taskdesk://");
+/** Either app scheme as `taskdesk://…` (the scheme in any case, spaces before it kept); anything else as it is. */
+export const canonicalLink = (text: string): string => String(text ?? "").replace(/^(\s*)(?:dreamshift|taskdesk):\/\//i, "$1taskdesk://");
