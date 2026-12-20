@@ -18,7 +18,7 @@ process.env.TASKDESK_DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'td-catalog-da
 const { catalogPage, catalogRows, topRows } = await import('./connectorcatalog.ts');
 const { ConnectorIndex } = await import('./connectorindex.ts');
 const { GithubList, githubEntry } = await import('./connectorgithub.ts');
-const { LOW_USAGE_REACH, PopularityData, lowUsage, popularityOf, rankOf, reachScore, readRanks, trustedDomain, usageScore } = await import('./connectorpopularity.ts');
+const { LOW_USAGE_REACH, PopularityData, lowUsage, oneReachPerDomain, popularityOf, rankOf, reachScore, readRanks, trustedDomain, usageScore } = await import('./connectorpopularity.ts');
 const { fetchIcon, iconHash, iconPath, privateAddress, resetIcons, serveIcon } = await import('./connectoricons.ts');
 
 const kit: KitEntry[] = [
@@ -281,6 +281,13 @@ test('one reach per domain: only the most used entry of a service keeps it, a se
   assert.equal(c.find('zeta-setup')!.e.popularity, Math.round(p('zeta-setup').reach * 800) / 1000);
 });
 
+test('one reach per domain: a hosted server with no numbers keeps its whole reach before a barely used server with half', () => {
+  const hosted = popularityOf({ domain: 'example.com', rank: 300 });
+  const barely = popularityOf({ stars: 20, downloads: 300, domain: 'example.com', rank: 300 });
+  // The barely used one is used more (0.31 against 0), but keeps only half the reach: the hosted one is more popular.
+  assert.deepEqual(oneReachPerDomain([{ parts: hosted }, { parts: barely, prefer: 1 }]).map((x) => [x.reach, x.popularity]), [[0.505, 0.404], [0, 0.062]]);
+});
+
 const MAJESTIC = 'https://downloads.majestic.com/majestic_million.csv';
 /** A Majestic Million of a million rows, made as it is read; says how many rows were read and whether the read stopped. */
 function majestic() {
@@ -339,8 +346,13 @@ test('popularity data: the Majestic Million weekly (top 100k, streamed, asked wi
     return new Response('no', { status: 404 });
   }) as typeof fetch;
   const d = new PopularityData({ dir, fetch: f, now: () => now, sleep: async () => {} });
+  await d.load();
+  assert.equal(d.hasRanks(), false);
+  assert.equal(d.ranksPending(), true, 'a fresh install: the ranks are on their way (the setup brief waits for them)');
   d.ensure({ packages: ['npm:slack-mcp-server', 'npm:@hubspot/mcp-server', 'pypi:workspace-mcp'], repos: ['someone/google-mcp'] });
   await d.refresh();
+  assert.equal(d.hasRanks(), true);
+  assert.equal(d.ranksPending(), false);
   assert.equal(d.rank('google.com'), 1);
   assert.equal(d.rank('slack.com'), 290);
   assert.equal(d.rank('site100000.example'), 100_000);
@@ -358,7 +370,8 @@ test('popularity data: the Majestic Million weekly (top 100k, streamed, asked wi
   assert.equal(again.rank('slack.com'), 290);
   assert.equal(again.downloads('pypi:workspace-mcp'), 297_000);
   assert.equal(again.rank('site100000.example'), 100_000);
-  assert.equal(fs.readFileSync(path.join(dir, 'connector-domain-ranks.txt'), 'utf8').split('\n')[0], 'google.com');
+  // rank,domain: a restart reads the same ranks back (a domain per line alone would give its position).
+  assert.equal(fs.readFileSync(path.join(dir, 'connector-domain-ranks.txt'), 'utf8').split('\n')[0], '1,google.com');
   // A day later the counts are due, the domain ranks only after a week.
   now += 25 * 60 * 60_000;
   asked.length = 0;
@@ -377,6 +390,7 @@ test('popularity data: the Majestic Million weekly (top 100k, streamed, asked wi
   const none = new PopularityData({ dir: path.join(dir, 'none') });
   none.ensure({ packages: ['npm:x'] });
   assert.equal(none.due(), false);
+  assert.equal(none.ranksPending(), false, 'off the network nothing is on its way: picksReady never waits');
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
@@ -413,7 +427,10 @@ test('GitHub list: v0.1 pages (server.json, GitHub facts in _meta) kept small (n
   }) as typeof fetch;
   const file = path.join(dir, 'connector-github.json');
   const g = new GithubList({ file, fetch: f, now: () => now });
+  await g.load();
+  assert.equal(g.pending(), true, 'a fresh install: the list is on its way');
   await g.refresh();
+  assert.equal(g.pending(), false);
   assert.equal(asked[0].pathname, '/v0.1/servers');
   assert.equal(asked[1].searchParams.get('cursor'), 'n1');
   assert.deepEqual(g.entries()[0], { name: 'io.github.a/one', displayName: 'Nice', stars: 10, org: true, pushedAt: '2026-11-30T00:00:00Z', avatar: 'https://avatars.githubusercontent.com/u/9?v=4', repo: 'a/one', urls: ['https://io-github-a-one.example.com/mcp'], packages: ['npm:@x/y', 'pypi:some-tool'] });
@@ -427,6 +444,7 @@ test('GitHub list: v0.1 pages (server.json, GitHub facts in _meta) kept small (n
   const again = new GithubList({ file, network: false });
   await again.load();
   assert.equal(again.entries().length, 2);
+  assert.equal(new GithubList({ file: path.join(dir, 'none.json'), network: false }).pending(), false, 'off the network: never pending');
   assert.equal(again.info().bytes, g.info().bytes);
   // GitHub's older v0 shape still reads the same.
   assert.deepEqual(githubEntry({ server: { name: 'x/y', packages: [{ name: 'z', runtime_hint: 'npx' }] }, 'x-github': { stargazer_count: 3, name_with_owner: 'X/Y' } }), { name: 'x/y', stars: 3, org: false, repo: 'x/y', urls: [], packages: ['npm:z'] });
@@ -558,7 +576,7 @@ function deps(o: { addr?: string; status?: number; type?: string; body?: Buffer;
 }
 
 test('private, loopback, link-local and CGNAT addresses are refused, also inside IPv6', () => {
-  for (const ip of ['10.1.2.3', '127.0.0.1', '169.254.169.254', '172.16.5.4', '172.31.255.1', '192.168.1.1', '100.64.0.1', '0.0.0.0', '::1', '::', 'fc00::1', 'fd12::1', 'fe80::1', '::ffff:10.0.0.1', '::ffff:7f00:1', '64:ff9b::a00:1', '2002:a00:1::1', 'not-an-ip'])
+  for (const ip of ['10.1.2.3', '127.0.0.1', '169.254.169.254', '172.16.5.4', '172.31.255.1', '192.168.1.1', '100.64.0.1', '0.0.0.0', '::1', '::', 'fc00::1', 'fd12::1', 'fe80::1', '::ffff:10.0.0.1', '::ffff:7f00:1', '::127.0.0.1', '::7f00:1', '64:ff9b::a00:1', '2002:a00:1::1', 'not-an-ip'])
     assert.equal(privateAddress(ip), true, ip);
   for (const ip of ['8.8.8.8', '1.1.1.1', '2606:4700:4700::1111']) assert.equal(privateAddress(ip), false, ip);
 });

@@ -11,7 +11,7 @@ settings:
     # The version name (CFBundleShortVersionString): package.json's version, on every platform the same (docs/RELEASING.md,
     # "Version names"). Kept equal to package.json (release-lib.test.mjs; promote.mjs raises both); testflight.yml sets it
     # from package.json too. The build number (CURRENT_PROJECT_VERSION) is the counter.
-    MARKETING_VERSION: "0.6.2"
+    MARKETING_VERSION: "0.6.4"
     CURRENT_PROJECT_VERSION: "1"
     # Defaults for a plain `xcodegen generate` without the TASKDESK_* variables: xcodegen leaves an unset ${VAR} as is and
     # Xcode resolves it from these. Without a bundle id the app's Info.plist has no CFBundleIdentifier and Xcode's
@@ -293,6 +293,8 @@ targets:
       - path: ../web/netlinks.cases.json  # where a link opens on the Dreamshift network, the same cases as web/netlinks.test.ts
         buildPhase: resources
       - path: ../web/deeplink.cases.json  # dreamshift:// as taskdesk:// (DeepLink.swift), the same cases as web/deeplink.test.ts
+        buildPhase: resources
+      - path: ../web/settingsask.cases.json  # an agent's Settings page for its chat (SettingsAsk.swift), the same cases as web/settingsask.test.ts
         buildPhase: resources
       - path: ../web/brand.cases.json  # v0.6.0 rebrand reveal state machine (BrandReveal.swift), the same cases as web/brand.test.ts
         buildPhase: resources

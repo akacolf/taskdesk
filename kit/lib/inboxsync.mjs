@@ -48,7 +48,7 @@ async function getJson(fetcher, url, token, init = {}) {
 }
 
 /** Plain text for the Inbox: entities decoded, at most MAX_TEXT characters. */
-const clip = s => String(s ?? '').replace(/\r/g, '').trim().slice(0, MAX_TEXT)
+const clip = s => cutText(String(s ?? '').replace(/\r/g, '').trim(), MAX_TEXT)
 
 /** `s` cut to `n` UTF-16 units, never between the two halves of an emoji: the half is invalid UTF-8 and the mail shows
  *  a broken character (web/imagerefs.ts `clip` is the same rule on the app's side). */
@@ -1150,7 +1150,7 @@ function recipients(v, seen) {
     if (seen.has(e)) continue
     seen.add(e)
     // The name as typed, quoted when it has specials, as an RFC 2047 word when it is not plain ASCII.
-    const n = /</.test(a) && name && name.toLowerCase() !== e ? name.replace(/["\\]/g, '').slice(0, 200) : ''
+    const n = /</.test(a) && name && name.toLowerCase() !== e ? cutText(name.replace(/["\\]/g, ''), 200) : ''
     out.push(!n ? e : /^[\x20-\x7e]*$/.test(n) ? `${/[(),.:;<>@[\]]/.test(n) ? `"${n}"` : n} <${e}>` : `${mimeWord(n)} <${e}>`)
   }
   return out
@@ -1383,7 +1383,8 @@ export async function readMail(a, { fetcher = fetch, dir = CONFIG_DIR } = {}) {
 const CALENDAR = 'https://www.googleapis.com/calendar/v3/calendars/primary/events'
 /** Events one read returns at most (a day rarely has more). */
 export const AGENDA_MAX = 100
-const urlsOf = t => [...String(t ?? '').matchAll(/https:\/\/[^\s<>"'()]+/g)].map(m => m[0]).slice(0, 8)
+// An HTML description escapes the & between query parameters (href="…?a=1&amp;pwd=x"): read it as & or Join loses the passcode.
+const urlsOf = t => [...String(t ?? '').matchAll(/https:\/\/[^\s<>"'()]+/g)].map(m => m[0].replace(/&(?:amp|#0*38|#x0*26);/gi, '&')).slice(0, 8)
 
 /** The events of a Google account's primary calendar between two instants, trimmed to what the pane shows (no
  *  description, no attendees: only the web addresses of the description, for its meeting link). Read only.
@@ -1413,10 +1414,10 @@ export async function readAgenda(a, { fetcher = fetch, dir = CONFIG_DIR } = {}) 
       id: e.id,
       iCalUID: typeof e.iCalUID === 'string' ? e.iCalUID : undefined,
       status: e.status,
-      summary: typeof e.summary === 'string' ? e.summary.slice(0, 300) : undefined,
+      summary: typeof e.summary === 'string' ? cutText(e.summary, 300) : undefined,
       start: e.start ? { dateTime: e.start.dateTime, date: e.start.date } : undefined,
       end: e.end ? { dateTime: e.end.dateTime, date: e.end.date } : undefined,
-      location: typeof e.location === 'string' ? e.location.slice(0, 500) : undefined,
+      location: typeof e.location === 'string' ? cutText(e.location, 500) : undefined,
       hangoutLink: typeof e.hangoutLink === 'string' ? e.hangoutLink : undefined,
       video: (e.conferenceData?.entryPoints ?? []).filter(p => p?.entryPointType === 'video' && typeof p.uri === 'string').map(p => p.uri).slice(0, 3),
       urls: urlsOf(e.description),
@@ -1459,7 +1460,7 @@ export function gmailHit(th, me) {
     subject: header(msgs[0].payload, 'Subject') || '(no subject)',
     from: people.join(', ') || from.name || from.email || '',
     at: Number(last.internalDate) || 0,
-    snippet: tidyText(decodeEntities(last.snippet ?? '')).slice(0, 300),
+    snippet: cutText(tidyText(decodeEntities(last.snippet ?? '')), 300),
     url: `https://mail.google.com/mail/?authuser=${encodeURIComponent(me)}#all/${th.id}`,
     count: msgs.length,
     ...(labels.has('UNREAD') ? { unread: true } : {}),
@@ -1473,7 +1474,7 @@ export function slackHit(m) {
   const ch = m.channel ?? {}
   const who = m.username || m.user || ''
   const where = ch.is_im ? `${who} (DM)` : ch.is_mpim ? 'Group DM' : `#${ch.name ?? ch.id}`
-  return { ext: slackKey(m), subject: where, from: who, at: Math.round(Number(m.ts) * 1000), snippet: slackPlain(slackText(m.text)).replace(/\s+/g, ' ').trim().slice(0, 300), url: m.permalink || '' }
+  return { ext: slackKey(m), subject: where, from: who, at: Math.round(Number(m.ts) * 1000), snippet: cutText(slackPlain(slackText(m.text)).replace(/\s+/g, ' ').trim(), 300), url: m.permalink || '' }
 }
 
 /** The whole mailbox, searched with the channel's own search: Gmail's threads.list with the query as typed (Gmail's
@@ -1482,7 +1483,7 @@ export function slackHit(m) {
 export async function searchMail(a, { fetcher = fetch, dir = CONFIG_DIR, clock = Date.now, sleep } = {}) {
   const c = a?.connector ? connectorsOf(dir)[a.connector] : null
   const kind = adapterOf(a ?? {}, c)
-  const q = String(a?.q ?? '').trim().slice(0, 500)
+  const q = cutText(String(a?.q ?? '').trim(), 500)
   if (!kind) return { ok: false, unsupported: true }
   if (!q) return { ok: true, hits: [] }
   try {

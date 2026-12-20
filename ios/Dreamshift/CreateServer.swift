@@ -24,7 +24,7 @@ final class PhoneSetupEngine: NSObject, ObservableObject, WKScriptMessageHandler
     @Published private(set) var watch: WatchState?
     /// The watch ended (joined elsewhere, expired, gone): its last view.
     @Published private(set) var ended: WatchState?
-    /// The new server's join code arrived: the app asks the person before it joins.
+    /// The new server's join code arrived: the app asks the person before it joins (a server it created joins at once).
     @Published var join: JoinOffer?
     /// A message of the page (`error`), shown on the screen.
     @Published private(set) var failure: String?
@@ -33,13 +33,15 @@ final class PhoneSetupEngine: NSObject, ObservableObject, WKScriptMessageHandler
     /// Counts up each time the flow says the person left it (Back on the provider list, Cancel).
     @Published private(set) var left = 0
     /// The texts of a server Dreamshift does not rent (the wizard's S6–S9, `setupStart`): each hosting company's steps and
-    /// setup text, the one command and the coding agent's prompt, for the setup token being watched.
+    /// setup text, the one command and the AI agent's prompt, for the setup token being watched.
     @Published private(set) var texts: SetupTexts?
 
     struct JoinOffer: Identifiable, Equatable {
         var code: String
         var control: String
         var ip: String
+        /// A server this app created (phonesetup.cjs `joinsAtOnce`): joined without asking.
+        var auto = false
         var id: String { code }
     }
 
@@ -218,7 +220,7 @@ final class PhoneSetupEngine: NSObject, ObservableObject, WKScriptMessageHandler
             }
         case "join":
             let code = o["code"] as? String ?? ""
-            if !code.isEmpty { join = JoinOffer(code: code, control: o["control"] as? String ?? "", ip: o["ip"] as? String ?? "") }
+            if !code.isEmpty { join = JoinOffer(code: code, control: o["control"] as? String ?? "", ip: o["ip"] as? String ?? "", auto: o["auto"] as? Bool ?? false) }
         case "end":
             ended = (o["view"] as? [String: Any]).map(WatchState.init) ?? WatchState([:])
             watch = nil
@@ -460,7 +462,7 @@ struct SetupTexts: Equatable {
     var providers: [Provider]
     /// The one command for a server the person has (S8).
     var line: String
-    /// The prompt for a coding agent (S9).
+    /// The prompt for an AI agent (S9).
     var prompt: String
 
     init(_ o: [String: Any]) {

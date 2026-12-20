@@ -12,8 +12,8 @@ import { promptTitle } from '../firsttitle.ts';
 import { isAuto, ROUTE_MODES, ROUTE_START, type RouteMode } from '../modelroute.ts';
 import { dropStaleGrants } from '../vaultmcp.ts';
 import { cardTodoFields, getTodo } from '../todos.ts';
-import { issueForTask, issueOfCard, startedByAgent } from '../issues.ts';
-import { sideChatNote, todoTaskPrompt } from '../prompts.ts';
+import { doneBlockers, issueForTask, issueOfCard, remindsWhom, setWaitHooks, startedByAgent } from '../issues.ts';
+import { sideChatNote, todoTaskPrompt, type DoneBlocker } from '../prompts.ts';
 import fs from 'node:fs';
 import { answerOffer, buildReport, getStored, mask, previewOf, reportRepo, reportUrl, saveStored, sendReport, SUPPORT_EMAIL, type BuildInput, type ClientInfo, type Report } from '../bugreport.ts';
 import { githubReportPrompt } from '../prompts.ts';
@@ -36,7 +36,7 @@ import { afterCardCommand, explainText, withNote } from '../asks.ts';
 import { askOnCard, stackTextAsks } from '../cardqaflow.ts';
 import { SKIP, waiting } from '../stack.ts';
 import { approveCardCommand, autoBy, log as logMac, macAuto, setMacAuto, setMacNotify } from '../macchannel.ts';
-import { addEvent, copyEvents, createTask, eventsPage, eventsSince, eventsVersion, getEvents, getTask, listTasks, tasksFor, tasksVersion, patchEvent, updateTask, deleteTask, type ChatEvent, type Command, type CreatedBy, type Task } from '../store.ts';
+import { addEvent, copyEvents, createTask, eventsPage, eventsSince, eventsVersion, getEvents, getTask, listTasks, tasksFor, tasksVersion, patchEvent, closeOpenDone, reopenDone, bringBackSideChats, updateTask, deleteTask, type ChatEvent, type Command, type CreatedBy, type Task } from '../store.ts';
 import { isEmoji, toggleReaction, reactTarget } from '../../web/reactions.ts';
 import { issueKeys, linearIssues } from '../linear.ts';
 import { phonePanel } from '../phonepanel.ts';
@@ -198,6 +198,13 @@ export function archiveSideChats(main: Task) {
   }
 }
 
+/** Undo after Back to Bots: the side chats it put away come back. The Bot never left Archive, so updateTask does not
+ *  do it; only when Back to Bots is the Bot's last activity row, so an Undo of something later brings nothing back. */
+function undoBackToBots(id: string) {
+  const last = getEvents(id).findLast((e) => e.kind === 'activity' && !e.hidden);
+  if (last?.kind === 'activity' && last.act === 'archive' && last.text.startsWith('Back to Bots')) bringBackSideChats(id, last.at);
+}
+
 /** The first message of a task split off for a reminder: the follow-up, where it comes from, and its due time. */
 export function reminderPrompt(from: Pick<Task, 'id' | 'title' | 'brief'>, reply: string, until: number, tz?: unknown): string {
   return `${reply}
@@ -315,6 +322,7 @@ function actionOf(method: string, action: string | undefined, body: Record<strin
     case 'model':
     case 'place':
     case 'brief':
+      return action;
     case 'archive':
       return body.endJobs === true ? 'schedule' : 'archive';
     case 'unarchive':
@@ -946,7 +954,7 @@ async function answerProposal(ctx: Ctx, task: Task, card: AskEv, choice: string,
   return { status: 200, body: { ok: true, newTaskId: next.id } };
 }
 
-type TodoSource = { todo: { text: string; notes?: string; due?: string; key?: string }; tick: { path: string; body: string }; from?: Task; link: (taskId: string) => void };
+type TodoSource = { todo: { text: string; notes?: string; due?: string; key?: string; after?: DoneBlocker[] }; tick: { path: string; body: string }; from?: Task; link: (taskId: string) => void };
 
 /** The to-do a new task does (`todo` on `POST /api/tasks`): an own one (`{ id }`) or one of a done card
  *  (`{ task, index }`, the task's newest done card). `link` marks it with the task that does it. */
@@ -958,7 +966,7 @@ function todoSource(ctx: Ctx, raw: unknown): TodoSource | { error: string } {
     if (own.done || own.status === 'canceled') return { error: 'This issue is closed already.' };
     const from = own.taskId ? getTask(own.taskId) : undefined;
     return {
-      todo: { text: own.text, notes: own.notes, due: own.due ?? undefined, key: own.key },
+      todo: { text: own.text, notes: own.notes, due: own.due ?? undefined, key: own.key, after: doneBlockers(own) },
       tick: { path: `/api/issues/${own.key}`, body: '{"status": "done"}' },
       from: from && can(ctx, from, 'read') ? from : undefined,
       link: (taskId) => startedByAgent(ctx.person, own.id, taskId),
@@ -1009,9 +1017,35 @@ async function taskOptions(task: Task): Promise<OptionDescriptor[]> {
   return (await providerModels(p, task.owner).catch(() => [])).find((m) => m.id === task.model)?.options ?? [];
 }
 
+// End Bot's kept routines back on the schedule (Undo of End Bot, Restore Bot): a routine at a time already set stays
+// out, a goal check by its id, and a time that passed while the Bot was ended is not made up.
+function keptJobsBack(task: Task, now: number): Partial<Task> {
+  const set = task.workflow?.jobs ?? [];
+  const goalIds = new Set(metrics(task.bot).map((g) => g.id));
+  const back = (task.endedJobs ?? [])
+    .filter((j) => !set.some((x) => (goalIds.has(j.id) ? x.id === j.id : !goalIds.has(x.id) && normalizeCron(x.cron) === normalizeCron(j.cron))))
+    .map((j) => (j.nextRunAt > now ? j : { ...j, nextRunAt: nextCron(j.cron, now, jobZone(task, j)) ?? j.nextRunAt }));
+  return { ...(back.length ? { workflow: { jobs: [...set, ...back] } } : {}), endedJobs: null };
+}
+
 const nextInFlight = new Set<string>();
 
+/** Waits for (docs/todos.md): a to-do whose person let an agent do it when ready starts its chat once every to-do it waits
+ *  for is done, as that person's "Let an agent do it" (the same route, in their scope). */
+function waitHooks() {
+  setWaitHooks({
+    start: async (i) => {
+      const p = remindsWhom(i);
+      const ctx: Ctx = isMultiplayer() && p !== 'me' ? { person: p, actor: { kind: 'person', person: p } } : { person: null, actor: { kind: 'system' } };
+      const { callApi } = await import('../tools.ts');
+      const r = await callApi(ctx, 'POST', '/api/tasks', { todo: { id: i.id } });
+      if (r.status !== 200) throw new Error((r.body as { error?: string })?.error ?? `HTTP ${r.status}`);
+    },
+  });
+}
+
 export function register(router: Router) {
+  waitHooks();
   // What the agent hears when a Mac command of a card finished (as for a terminal command).
   setMacNotify((taskId, text, mode, askId) => void send(taskId, text, mode, 'system', askId));
   router.add(async (ctx, req, res, url) => {
@@ -1869,10 +1903,14 @@ export function register(router: Router) {
           // A Bot ends only by End Bot (endJobs); every other Archive on it is Back to Bots (bots.ts backToBots).
           if (standingBot(task) && body.endJobs !== true) {
             if (task.status === 'archived') return json(res, 200, { ok: true });
+            const closedCard = closeOpenDone(task.id, 'Back to Bots');
+            // Already idle and nothing open: a second click (a stale card, a double tap) changes and writes nothing.
+            if (!closedCard && task.status === 'input' && !task.pending && !task.busy) return json(res, 200, { ok: true, already: true });
             stop(task.id);
             updateTask(task.id, backToBots());
-            archiveSideChats(task);
+            // The row first: Undo brings back the side chats archived at its time or later (undoBackToBots).
             activity(task.id, 'archive', 'Back to Bots', { by: byOf(ctx, task.id) });
+            archiveSideChats(task);
             return json(res, 200, { ok: true });
           }
           stop(task.id);
@@ -1882,7 +1920,12 @@ export function register(router: Router) {
           return json(res, 200, { ok: true });
         }
         if (action === 'unarchive') {
-          updateTask(task.id, { status: 'input', pending: 'reply', remindAt: null });
+          // The phones' Undo of Back to Bots is this call too: its done card opens again.
+          const card = task.status !== 'archived' && standingBot(task) && reopenDone(task.id);
+          // Restore Bot starts the kept routines only for whoever may change the schedule: they run as the owner.
+          const maySchedule = standingBot(task) && (can(ctx, task, 'schedule') || isAdmin(ctx));
+          updateTask(task.id, { status: 'input', pending: card ? 'done' : 'reply', remindAt: null, ...(maySchedule ? keptJobsBack(task, Date.now()) : {}) });
+          if (task.status !== 'archived' && standingBot(task)) undoBackToBots(task.id);
           activity(task.id, 'unarchive', 'Unarchived', { by: byOf(ctx, task.id) });
           return json(res, 200, { ok: true });
         }
@@ -1922,13 +1965,11 @@ export function register(router: Router) {
             : null;
           // The state before the undo, read before updateTask changes the task.
           const was = { status: task.status, remindAt: task.remindAt };
-          const now = Date.now();
-          const set = task.workflow?.jobs ?? [];
-          const goalIds = new Set(metrics(task.bot).map((g) => g.id));
-          const back = (body.jobs === true ? (task.endedJobs ?? []) : [])
-            .filter((j) => !set.some((x) => (goalIds.has(j.id) ? x.id === j.id : !goalIds.has(x.id) && normalizeCron(x.cron) === normalizeCron(j.cron))))
-            .map((j) => (j.nextRunAt > now ? j : { ...j, nextRunAt: nextCron(j.cron, now, jobZone(task, j)) ?? j.nextRunAt }));
-          updateTask(task.id, { status, pending, remindAt, remindThen, ...(back.length ? { workflow: { jobs: [...set, ...back] } } : {}), ...(body.jobs === true ? { endedJobs: null } : {}) });
+          // Undo of Restore Bot ends the Bot again, as End Bot does, for whoever may change the schedule.
+          const endAgain = standingBot(task) && body.status === 'archived' && was.status !== 'archived' && !!task.workflow?.jobs.length && (can(ctx, task, 'schedule') || isAdmin(ctx));
+          updateTask(task.id, { status, pending, remindAt, remindThen, ...(body.jobs === true ? keptJobsBack(task, Date.now()) : {}), ...(endAgain ? { workflow: null, endedJobs: task.workflow?.jobs } : {}) });
+          if (pending === 'done' && standingBot(task)) reopenDone(task.id);
+          if (standingBot(task) && was.status !== 'archived' && status !== 'archived') undoBackToBots(task.id);
           if (body.status === 'archived' && was.status !== 'archived') archiveSideChats(task);
           if (was.status === 'archived' && body.status !== 'archived') activity(task.id, 'unarchive', 'Unarchived (undo)', { by: byOf(ctx, task.id) });
           else if (body.status === 'archived' && was.status !== 'archived') activity(task.id, 'archive', 'Archived again (undo)', { by: byOf(ctx, task.id) });
@@ -2274,7 +2315,9 @@ export function register(router: Router) {
           return json(res, 200, { ok: true });
         }
         if (action === 'rename') {
-          const title = clip(String(body.title ?? task.title), 90);
+          // No title, or a blank one, keeps the name: a blank title would stay as the chat's name.
+          const given = String(body.title ?? task.title);
+          const title = given.trim() ? clip(given, 90) : task.title;
           if (title !== task.title) activity(task.id, 'rename', `Renamed to “${title}”`, { by: byOf(ctx, task.id) });
           updateTask(task.id, { title });
           return json(res, 200, { ok: true });

@@ -181,6 +181,18 @@ fun ServerWizard(joining: Boolean, joinError: String?, onPair: (String) -> Boole
     // A code from the camera app or a link: the invite screen; the new server's join offer: its progress.
     LaunchedEffect(joining, joinError) { if ((joining || joinError != null) && at != "invite" && at != "progress") jump("invite") }
     LaunchedEffect(ask) { if (ask != null && at != "progress") jump("progress") }
+    // A server Dreamshift created (Create my server) joins without asking: the person picked it and paid for it, and a
+    // Not now there would leave a server nobody reaches. On its own once; after a failure the button connects. A setup
+    // from a link or by hand still asks.
+    var autoJoined by rememberSaveable { mutableStateOf(false) }
+    var autoConnecting by remember { mutableStateOf(false) }
+    LaunchedEffect(ask) {
+        val a = ask ?: return@LaunchedEffect
+        if (!a.auto || autoConnecting || (autoJoined && !a.fromButton)) return@LaunchedEffect
+        autoJoined = true
+        autoConnecting = true
+        onConnect(a.code) { ok -> autoConnecting = false; if (ok) PhoneSetup.forget(joined = true) else PhoneSetup.dismissJoin() }
+    }
 
     // S6–S9 need the watcher started (one token for all of them); never on the rent path.
     val needsSetup = at == "host-other" || at == "manual" || at == "command" || at == "agent"
@@ -223,7 +235,7 @@ fun ServerWizard(joining: Boolean, joinError: String?, onPair: (String) -> Boole
         "host-other" -> tr("Plenty of choice out there.")
         "manual" -> tr("Take your time, I’ll wait here.")
         "command" -> tr("One line, and the server does the rest.")
-        "agent" -> tr("Your coding agent can handle this.")
+        "agent" -> tr("Your AI agent can handle this.")
         "progress" -> {
             val step = model?.str("step").orEmpty()
             val createFailed = model != null && watch == null && PhoneSetupRules.rentFailed(model!!)
@@ -273,7 +285,7 @@ fun ServerWizard(joining: Boolean, joinError: String?, onPair: (String) -> Boole
             }
         }
     }
-    ask?.let { a ->
+    ask?.takeIf { !it.auto }?.let { a ->
         var connecting by remember(a) { mutableStateOf(false) }
         AlertDialog(
             onDismissRequest = { if (!connecting) PhoneSetup.dismissJoin() },
@@ -625,7 +637,7 @@ private fun HostScreen(flow: SetupFlow.Flow, onGo: (String) -> Unit) {
             val note = if (h.id == "hetzner" && !SetupFlow.inEurope(tz)) tr("Lowest price in Europe, but much more expensive outside Europe.") else tr(h.note)
             Choice(pick == h.id, h.name, note, badge = if (h.id == rec) tr("Recommended") else null, monogram = hostMonogram(h.id)) { pick = h.id }
         }
-        Choice(pick == "other", tr("Another hosting company"), tr("AWS, Hostinger, OVHcloud and more, or let a coding agent do it."), monogram = "…") { pick = "other" } // i18n-ignore: symbol
+        Choice(pick == "other", tr("Another hosting company"), tr("AWS, Hostinger, OVHcloud and more, or let an AI agent do it."), monogram = "…") { pick = "other" } // i18n-ignore: symbol
     }
     Primary(tr("Continue")) { onGo(pick) }
 }
@@ -776,14 +788,14 @@ private fun HostOtherScreen(providers: List<JsonObject>, loaded: Boolean, flow: 
     var pick by rememberSaveable { mutableStateOf(flow.answers.other ?: "lightsail") }
     val list = others.map { it.str("id") } + "agent"
     val chosen = if (pick in list) pick else list.first()
-    WizardTitle(tr(SetupFlow.screen("host-other").title), tr("You create the server there yourself, with a short setup text from Dreamshift. Or a coding agent does it for you."))
+    WizardTitle(tr(SetupFlow.screen("host-other").title), tr("You create the server there yourself, with a short setup text from Dreamshift. Or an AI agent does it for you."))
     if (!loaded) Busy(tr("One moment…"))
     Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         others.forEach { o ->
             val other = o.str("id") == "other"
             Choice(chosen == o.str("id"), if (other) tr("Any other hosting company") else o.str("name"), if (other) tr("Any server with Ubuntu 24.04.") else tr(o.str("where"))) { pick = o.str("id") }
         }
-        Choice(chosen == "agent", tr("Let my coding agent do it"), tr("Claude Code, Codex or another coding agent creates the server for you.")) { pick = "agent" }
+        Choice(chosen == "agent", tr("Let my AI agent do it"), tr("Claude Code, Codex or another AI agent creates the server for you.")) { pick = "agent" }
     }
     Primary(tr("Continue"), enabled = others.isNotEmpty() || chosen == "agent") { onGo(chosen) }
 }
@@ -840,7 +852,7 @@ private fun CommandScreen(texts: JsonObject?, onGo: () -> Unit) {
 @Composable
 private fun AgentScreen(texts: JsonObject?, onGo: () -> Unit) {
     val prompt = texts?.str("prompt").orEmpty()
-    WizardTitle(tr(SetupFlow.screen("agent").title), tr("Paste this into Claude Code, Codex or another coding agent. It creates a server or uses one you have, and installs Dreamshift on it."))
+    WizardTitle(tr(SetupFlow.screen("agent").title), tr("Paste this into Claude Code, Codex or another AI agent. It creates a server or uses one you have, and installs Dreamshift on it."))
     if (prompt.isEmpty()) Busy(tr("One moment…")) else CodeBox(tr("The prompt"), prompt, tr("Copy"))
     Primary(tr(SetupFlow.screen("agent").primary), enabled = prompt.isNotEmpty(), onClick = onGo)
 }
@@ -887,7 +899,7 @@ private fun ProgressScreen(model: JsonObject?, v: JsonObject?, end: JsonObject?,
         ended -> (endView ?: v)?.str("body")?.takeIf { it.isNotEmpty() }?.let { tr(it) }
         failed -> tr("Below is where it stopped and what helps.")
         canConnect -> null
-        else -> tr("This takes about 10 minutes. You can close the app: it goes on when you open it again.")
+        else -> tr("This takes 10 to 15 minutes. You can close the app: it goes on when you open it again.")
     }
     WizardTitle(title, lede)
     if (v != null && !ended) LinearProgressIndicator(progress = { PhoneSetupRules.progress(v) }, modifier = Modifier.fillMaxWidth())

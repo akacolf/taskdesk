@@ -186,6 +186,9 @@ struct TaskItem: Codable, Identifiable, Equatable {
     var previews: [TaskPreview]?
     /// All local browser pages of this task, preferring `localBrowserPages` and falling back to legacy `previews`.
     var effectiveLocalBrowserPages: [TaskPreview] { localBrowserPages ?? previews ?? [] }
+    /// The newest of Dreamshift's own Settings pages the agent opened for this chat: it opens over the chat once
+    /// (SettingsAsk.swift). Older servers leave it out.
+    var settingsAsk: SettingsAsk.Ask?
     /// Waiting for room (server/placement.ts): neither the server nor the person's computer has room; Start now
     /// (POST /api/tasks/:id/start-now) starts it on the server.
     var placeWait: PlaceWait?
@@ -336,6 +339,10 @@ struct Issue: Codable, Hashable, Identifiable {
     var activity: [IssueActivity]? = nil
     var ext: IssueSource? = nil
     var remind: [Int]? = nil
+    /// Waits for (docs/todos.md): the ids of the to-dos it waits for.
+    var blockedBy: [String]? = nil
+    /// Let an agent do it once every blocker is done (the server starts its chat).
+    var agentWhenReady: Bool? = nil
 }
 struct IssueGroup: Codable, Hashable, Identifiable { var id: String; var name: String; var color: String; var key: String; var shared: Bool? }
 struct IssueLabel: Codable, Hashable { var name: String; var color: String }
@@ -1273,7 +1280,7 @@ struct Pairing: Equatable {
         return URL(string: "http://\(host):\(port)")
     }
     /// Where the phone is paired, for texts (the network's host).
-    var label: String { mesh.map { "\($0.controlHost) (Dreamshift network)" } ?? "\(host):\(port)" }
+    var label: String { mesh.map { "\($0.controlHost) (\(tr("Dreamshift network")))" } ?? "\(host):\(port)" }
     /// The demo ("Try the demo"): `DemoURLProtocol` answers every call from Demo.swift, nothing leaves the phone.
     var isDemo: Bool { host == Demo.host }
     /// A pairing of an older build that went straight to host:port (over Tailscale, which Dreamshift no longer uses):

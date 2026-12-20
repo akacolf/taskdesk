@@ -433,8 +433,8 @@ function textAround(section: string, cur: string | undefined): [string, string] 
 
 /** The text a format section shows without its number: quoted and escaped text, plain characters, the currency of
  *  `[$€-407]`. `_x` pads with a space, `*x` fills with one x, `?` is a space; colours and conditions are dropped.
- *  Null for a broken section (an unclosed quote or bracket): the cell then shows its number. */
-function sectionText(section: string): string | null {
+ *  `@` stands for the original text when formatting a text cell. Null for a broken section. */
+function sectionText(section: string, value?: string): string | null {
   let out = '';
   for (let i = 0; i < section.length; i++) {
     const ch = section[i]!;
@@ -453,16 +453,29 @@ function sectionText(section: string): string | null {
       out += ' ';
       i++;
     } else if (ch === '?') out += ' ';
-    else if (ch !== '@') out += ch;
+    else out += ch === '@' ? value ?? '' : ch;
   }
-  return out.trim();
+  return value === undefined ? out.trim() : out;
 }
 
-/** A cell's number as Excel would show it with that format (the common cases: dates, times, decimals, thousands,
- *  percent, a currency sign; anything else falls back to the plain number). Pure. */
-export function formatNumber(v: number, code: string | undefined, date1904 = false): string {
-  const general = () => (Number.isInteger(v) ? String(v) : String(Number(v.toPrecision(11))));
-  if (!code || /^general$/i.test(code) || code === '@') return general();
+/** A comparison in the leading format tags, alongside tags such as colours and locales. */
+function numberFormatCondition(section: string, value: number): boolean | undefined {
+  const tags = /^\s*(?:\[[^\][]*\])+/.exec(section)?.[0];
+  const condition = tags && /\[(<=|>=|<>|[<>=])\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?)\s*\]/i.exec(tags);
+  if (!condition) return undefined;
+  const limit = Number(condition[2]);
+  if (!Number.isFinite(limit)) return undefined;
+  switch (condition[1]) {
+    case '<': return value < limit;
+    case '<=': return value <= limit;
+    case '>': return value > limit;
+    case '>=': return value >= limit;
+    case '=': return value === limit;
+    case '<>': return value !== limit;
+  }
+}
+
+function splitFormatSections(code: string): string[] {
   const sec: string[] = [];
   let start = 0;
   let quoted = false;
@@ -476,10 +489,49 @@ export function formatNumber(v: number, code: string | undefined, date1904 = fal
     }
   }
   sec.push(code.slice(start));
+  return sec;
+}
+
+function textFormatSection(sections: string[]): string | undefined {
+  const last = sections.at(-1)!;
+  return sections.length === 4 || last.replace(/"[^"]*"|\[[^\]]*\]|[\\_*]./g, '').includes('@') ? last : undefined;
+}
+
+function formatCellText(value: string, code: string | undefined): string {
+  if (!value || !code || code === '@') return value;
+  const section = textFormatSection(splitFormatSections(code));
+  return section === undefined || /^general$/i.test(section.trim()) ? value : sectionText(section, value) ?? value;
+}
+
+/** A cell's number as Excel would show it with that format (the common cases: dates, times, decimals, thousands,
+ *  percent, a currency sign; anything else falls back to the plain number). Pure. */
+export function formatNumber(v: number, code: string | undefined, date1904 = false): string {
+  const general = () => (Number.isInteger(v) ? String(v) : String(Number(v.toPrecision(11))));
+  if (!code || /^general$/i.test(code) || code === '@') return general();
+  const sec = splitFormatSections(code);
+  if (textFormatSection(sec) !== undefined) sec.pop();
+  if (!sec.length) return general();
   // The section goes by how many there are, an empty one too: it shows nothing, so `0;-0;;@` (Microsoft's way to hide
   // zero values) hides a zero and `0;` a negative number.
-  const pick = v < 0 && sec.length > 1 ? sec[1] : v === 0 && sec.length > 2 ? sec[2] : sec[0]!;
+  let pick = v < 0 && sec.length > 1 ? sec[1] : v === 0 && sec.length > 2 ? sec[2] : sec[0]!;
+  let negativeSection: string | undefined = sec[1];
+  const firstMatches = numberFormatCondition(sec[0]!, v);
+  const secondMatches = numberFormatCondition(sec[1] ?? '', v);
+  if (firstMatches !== undefined || secondMatches !== undefined) {
+    // Excel tests conditions in order. The remaining numeric section handles values outside the conditions.
+    const numericCount = sec.length;
+    let index: number;
+    if (firstMatches) index = 0;
+    else if (secondMatches) index = 1;
+    else if (firstMatches === undefined) index = 0;
+    else if (secondMatches === undefined) index = 1;
+    else index = 2;
+    if (index >= numericCount) return general();
+    pick = sec[index]!;
+    negativeSection = numericCount > 1 ? pick.replace(BRACKETS, '') : undefined;
+  }
   const bare = pick.replace(/"[^"]*"/g, '').replace(/\\./g, '').replace(BRACKETS, '');
+  if (/^general$/i.test(bare.trim())) return general();
   // An elapsed time counts on past a day: `[h]:mm` (also `[hh]`, or after `[Red]` or `[$-409]`) is 36:00 for 1.5 days,
   // `[mm]:ss` 2160:00, `[ss]` 129600; the unit in brackets has no limit, the ones after it wrap as on a clock.
   const elapsed = /\[(h+|m+|s+)\]/i.exec(pick.replace(/"[^"]*"/g, '').replace(/\\./g, ''))?.[1];
@@ -496,12 +548,18 @@ export function formatNumber(v: number, code: string | undefined, date1904 = fal
     const fracDigits = Math.min(3, /s\.(0+)/i.exec(bare)?.[1]?.length ?? 0);
     const step = 10 ** (3 - fracDigits);
     const ms = Math.round(Math.round(((date1904 ? v + 1462 : v) - 25569) * 86400000) / step) * step;
-    const d = new Date(ms);
+    // Excel reserves serial 60 for February 29, 1900. Before it, the two calendars differ by one day.
+    // Use the rounded instant so a time that rounds into the next day uses that day's calendar date.
+    const serialDay = Math.floor(ms / 86400000) + 25569;
+    const earlyDate = !date1904 && serialDay >= 1 && serialDay < 60;
+    const d = new Date(earlyDate ? ms + 86400000 : ms);
     if (Number.isNaN(d.getTime())) return general();
     const hasDate = /[dy]/i.test(bare) || (/m/i.test(bare) && !/[hs]/i.test(bare));
     const hasTime = /[hs]/i.test(bare);
-    const date = `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}`;
+    const date = !date1904 && serialDay === 60 ? '1900-02-29' : `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}`;
     const hour = d.getUTCHours();
+    const hourOnly = /^\s*(hh?)\s*$/i.exec(bare);
+    if (hourOnly) return pad(hour, hourOnly[1]!.length);
     const amPm = /(\s*)AM\/PM/i.exec(bare);
     // A clock without hours ("mm:ss", built-in 45 and 47) starts at the minutes: 65 seconds is 01:05, not 00:01:05.
     const hasHour = /h/i.test(bare);
@@ -563,9 +621,9 @@ export function formatNumber(v: number, code: string | undefined, date1904 = fal
   const [before, after] = textAround(pick, cur);
   s = before + s + after;
   if (cur && !(before + after).includes(cur)) s = pick.indexOf(cur) < pick.search(/[#0]/) ? `${cur}${s}` : `${s} ${cur}`;
-  const neg = v < 0 && !sec[1];
-  const paren = v < 0 && sec[1] && /\(/.test(sec[1]);
-  return paren ? `(${s})` : neg || (v < 0 && sec[1] && !paren && /-/.test(sec[1])) ? `-${s}` : s;
+  const neg = v < 0 && !negativeSection;
+  const paren = v < 0 && negativeSection && /\(/.test(negativeSection);
+  return paren ? `(${s})` : neg || (v < 0 && negativeSection && !paren && /-/.test(negativeSection)) ? `-${s}` : s;
 }
 
 type XfStyle = { fmt?: string; css: string; date?: boolean; align?: string; wrap?: boolean };
@@ -700,27 +758,28 @@ function sheetHtml(t: XmlNode, shared: string[], styles: XfStyle[], date1904: bo
       const style = styles[Number(c.attrs.s ?? 0)];
       let text = '';
       let num = false;
-      if (type === 's') text = shared[Number(v)] ?? '';
-      else if (type === 'inlineStr') text = textOf(child(c, 'is') ?? c);
+      if (type === 's') text = formatCellText(shared[Number(v)] ?? '', style?.fmt);
+      else if (type === 'inlineStr') text = formatCellText(textOf(child(c, 'is') ?? c), style?.fmt);
       else if (type === 'b') text = v === '1' ? 'TRUE' : 'FALSE';
-      else if (type === 'e' || type === 'str') text = v;
+      else if (type === 'str') text = formatCellText(v, style?.fmt);
+      else if (type === 'e') text = v;
       else if (type === 'd') text = v.replace('T', ' ').replace(/(\.000)?Z?$/, '');
       else if (v !== '') {
         const n = Number(v);
         num = Number.isFinite(n);
         text = num ? formatNumber(n, style?.fmt ?? (style?.date ? 'yyyy-mm-dd' : undefined), date1904) : v;
       }
-      if (!text && !style?.css) continue;
+      // A formula is selectable in the formula bar even when the workbook has no cached result.
+      if (text || formula) {
+        nCols = Math.max(nCols, colIdx + 1);
+        nRows = Math.max(nRows, rowIdx + 1);
+      } else if (!style?.css) continue;
       const cls = style?.align === 'center' || style?.align === 'centerContinuous' ? 'c' : style?.align === 'right' ? 'r' : style?.align === 'left' ? 'l' : '';
       const fmt = style?.fmt ?? '';
       const isDate = !!style?.date || (/[dmyhs]/i.test(fmt.replace(/"[^"]*"|\[[^\][]*\]/g, '')) && !/^[#0.,%\sE+-]*$/.test(fmt));
       m.set(colIdx, { v: text, num: num && !cls, loc: num && !isDate, f: formula, style: style?.css || undefined, cls: [cls, style?.wrap ? 'w' : ''].filter(Boolean).join(' ') || undefined });
-      if (text) nCols = Math.max(nCols, colIdx + 1);
     }
-    if (m.size) {
-      rows.set(rowIdx, m);
-      if ([...m.values()].some((x) => x.v)) nRows = Math.max(nRows, rowIdx + 1);
-    }
+    if (m.size) rows.set(rowIdx, m);
   }
   // One budget of cell writes for all merges and column widths together: repeated or overlapping ranges cannot add up.
   let budget = MAX_ROWS * MAX_COLS;
