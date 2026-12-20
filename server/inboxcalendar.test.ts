@@ -107,3 +107,29 @@ test('calendarSources: Gmail channels with a connector, one per connector', () =
   const s = (id: string, channel: string, connector?: string) => ({ id, channel, account: id, connector }) as never;
   assert.deepEqual(calendarSources([s('a', 'email', 'g1'), s('b', 'email', 'g1'), s('c', 'slack', 's1'), s('d', 'email'), s('e', 'email', 'g2')]).map((x: { id: string }) => x.id), ['a', 'e']);
 });
+
+test('overlapping ordinary reads share one request per account and can retry a failed read', async () => {
+  await api('POST', '/api/inbox/sources', { channel: 'email', account: 'overlap@example.com', connector: 'google-overlap' });
+  let reads = 0;
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  setAgendaReader(async (_person, source) => {
+    if (source.connector !== 'google-overlap') return { ok: true, events: [] };
+    const read = ++reads;
+    await gate;
+    return { ok: read > 1, events: [] };
+  });
+  try {
+    const first = agendaFor(null, '2026-12-13', 'Europe/Berlin');
+    const second = agendaFor(null, '2026-12-13', 'Europe/Berlin');
+    release();
+    const results = await Promise.all([first, second]);
+    assert.equal(reads, 1);
+    for (const result of results) assert.equal(result.accounts.find((a) => a.account === 'overlap@example.com')?.ok, false);
+    const retry = await agendaFor(null, '2026-12-13', 'Europe/Berlin');
+    assert.equal(reads, 2);
+    assert.equal(retry.accounts.find((a) => a.account === 'overlap@example.com')?.ok, true);
+  } finally {
+    setAgendaReader(null);
+  }
+});
