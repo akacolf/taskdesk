@@ -92,3 +92,10 @@ test('a failed import can retry, but concurrent imports create only one task', a
   assert.deepEqual(results.flatMap((r) => r.failed), [{ id, error: 'already in Dreamshift' }]);
   assert.equal(store.listTasks().filter((t) => t.sessionId === id).length, 1);
 });
+
+test('null and other non-object picks get a validation error before any import', () => {
+  const valid = { from: 'here', engine: 'codex', id: 'aaaaaaaa-1' };
+  for (const invalid of [null, false, 1, 'here', []]) {
+    assert.equal(typeof readPicks({ picks: [valid, invalid] }), 'string');
+  }
+});

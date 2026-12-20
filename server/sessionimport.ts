@@ -198,6 +198,7 @@ export function readPicks(body: unknown): Pick[] | string {
   if (!Array.isArray(list) || !list.length) return 'picks: a list of { from, engine, id }';
   const out: Pick[] = [];
   for (const x of list) {
+    if (!x || typeof x !== 'object' || Array.isArray(x)) return 'Each pick needs a source, engine and session id.';
     const p = x as Partial<Pick>;
     if (typeof p.from !== 'string' || !/^[\w.:-]{1,80}$/.test(p.from)) return 'from: "here" or a computer id';
     if (p.engine !== 'claude' && p.engine !== 'codex' && p.engine !== 'antigravity') return 'engine: claude, codex or antigravity';
