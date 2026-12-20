@@ -357,3 +357,18 @@ test('a dictated send keeps asText on the chat row through the transcript', asyn
   assert.equal(ev.text, 'Mach weiter.');
   assert.equal(ev.voice?.asText, true);
 });
+
+test('a WAV with no usable format has unknown duration instead of a guessed duration', () => {
+  const missingFormat = wav(1);
+  missingFormat.write('JUNK', 12);
+  const shortFormat = wav(1);
+  shortFormat.writeUInt32LE(14, 16);
+  const zeroRate = wav(1);
+  zeroRate.writeUInt32LE(0, 24);
+  const otherContainer = wav(1);
+  otherContainer.write('FORM', 0);
+  for (const audio of [missingFormat, shortFormat, zeroRate, otherContainer]) assert.equal(voice.wavSeconds(audio), 0);
+  const streaming = wav(1);
+  streaming.writeUInt32LE(0, 40);
+  assert.equal(voice.wavSeconds(streaming), 1);
+});

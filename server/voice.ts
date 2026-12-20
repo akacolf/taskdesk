@@ -39,21 +39,23 @@ const metaPath = (id: string) => path.join(DIR, `${id}.json`);
 
 /** Seconds of audio in a PCM WAV (0 when the header cannot be read). */
 export function wavSeconds(wav: Buffer): number {
+  if (wav.length < 12 || wav.toString('ascii', 0, 4) !== 'RIFF' || wav.toString('ascii', 8, 12) !== 'WAVE') return 0;
   let i = 12;
-  let rate = 16000;
-  let bits = 16;
-  let channels = 1;
+  let bytesPerSecond = 0;
   while (i + 8 <= wav.length) {
     const id = wav.toString('ascii', i, i + 4);
     const size = wav.readUInt32LE(i + 4);
-    if (id === 'fmt ' && i + 24 <= wav.length) {
-      channels = wav.readUInt16LE(i + 10) || 1;
-      rate = wav.readUInt32LE(i + 12) || 16000;
-      bits = wav.readUInt16LE(i + 22) || 16;
+    if (id === 'fmt ') {
+      if (size < 16 || i + 8 + size > wav.length) return 0;
+      const channels = wav.readUInt16LE(i + 10);
+      const rate = wav.readUInt32LE(i + 12);
+      const bits = wav.readUInt16LE(i + 22);
+      bytesPerSecond = rate * channels * (bits / 8);
     } else if (id === 'data') {
+      if (!bytesPerSecond) return 0;
       // A header written before the end (size 0 or too big): the rest of the file is the audio.
       const bytes = size > 0 && size <= wav.length - i - 8 ? size : wav.length - i - 8;
-      return Math.round((bytes / (rate * channels * (bits / 8))) * 10) / 10;
+      return Math.round((bytes / bytesPerSecond) * 10) / 10;
     }
     i += 8 + size + (size % 2);
   }
