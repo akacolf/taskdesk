@@ -196,7 +196,11 @@ fun PasswordVaultScreen(vm: VaultModel, slug: String, onBack: () -> Unit) {
         item { NoteRow(note) }
         item {
             Panel {
-                Text(PwLevel.label(v.level), fontWeight = FontWeight.SemiBold)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    // The level's icon from the vault list's column, so the list reads.
+                    Icon(LineIcons.level(v.level), null, Modifier.size(16.dp), tint = p.inkMuted)
+                    Text(PwLevel.label(v.level), fontWeight = FontWeight.SemiBold)
+                }
                 Text(PwLevel.about(v.level), style = MaterialTheme.typography.bodySmall, color = p.inkMuted)
                 Text(counts(v) + (v.from?.let { f -> " · " + (if (f.sync) tr("copied from a connected vault, kept in sync") else tr("copied from a connected vault")) } ?: ""), style = MaterialTheme.typography.bodySmall, color = p.inkFaint)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -221,7 +225,7 @@ fun PasswordVaultScreen(vm: VaultModel, slug: String, onBack: () -> Unit) {
                     }
                 }
                 if (v.level == "free" && suggestions.isNotEmpty()) {
-                    Text(tr("{n} items look like banking, shopping or cards.", "n" to suggestions.size), style = MaterialTheme.typography.bodySmall, color = p.inkMuted)
+                    Text(if (suggestions.size == 1) tr("1 item looks like banking, shopping or cards.") else tr("{n} items look like banking, shopping or cards.", "n" to suggestions.size), style = MaterialTheme.typography.bodySmall, color = p.inkMuted)
                     OutlinedButton(onClick = { splitting = true }, enabled = busy == null) { Text(tr("Move to a protected vault…")) }
                 }
                 if (inArchive.isNotEmpty() || archive) TextButton(onClick = { archive = !archive; query = "" }) {
@@ -379,8 +383,13 @@ private fun ItemEditor(vm: VaultModel, v: PwVault, item: PwItem?, busy: Boolean,
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (item == null) Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    listOf("login" to tr("Login"), "card" to tr("Card"), "note" to tr("Note")).forEach { (k, label) ->
-                        Row(Modifier.clickable { kind = k }, verticalAlignment = Alignment.CenterVertically) { RadioButton(kind == k, { kind = k }); Text(label) }
+                    // The kinds with the icons of the vault list's count columns (key, card, note).
+                    listOf(Triple("login", tr("Login"), LineIcons.Key), Triple("card", tr("Card"), LineIcons.Card), Triple("note", tr("Note"), LineIcons.Note)).forEach { (k, label, icon) ->
+                        Row(Modifier.clickable { kind = k }, verticalAlignment = Alignment.CenterVertically) {
+                            RadioButton(kind == k, { kind = k })
+                            Icon(icon, null, Modifier.padding(end = 4.dp).size(16.dp), tint = p.inkMuted)
+                            Text(label)
+                        }
                     }
                 }
                 OutlinedTextField(title, { title = it }, label = { Text(tr("Title")) }, singleLine = true, modifier = Modifier.fillMaxWidth())
@@ -478,7 +487,7 @@ internal fun SplitDialog(vm: VaultModel, from: String, fromName: String, suggest
         title = { Text(tr("Protect banking, shopping and cards?")) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(tr("These {n} items are in {vault} (agents fill without asking). Uncheck any you want to keep there, then move the rest in one step.", "n" to suggestions.size, "vault" to fromName), style = MaterialTheme.typography.bodySmall, color = p.inkMuted)
+                Text(if (suggestions.size == 1) tr("This item is in {vault} (agents fill without asking). Uncheck it to keep it there, or move it in one step.", "vault" to fromName) else tr("These {n} items are in {vault} (agents fill without asking). Uncheck any you want to keep there, then move the rest in one step.", "n" to suggestions.size, "vault" to fromName), style = MaterialTheme.typography.bodySmall, color = p.inkMuted)
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     TextButton(onClick = { picked = suggestions.map { it.id }.toSet() }) { Text(tr("Select all")) }
                     TextButton(onClick = { picked = emptySet() }) { Text(tr("Select none")) }
@@ -505,7 +514,9 @@ internal fun SplitDialog(vm: VaultModel, from: String, fromName: String, suggest
                     OutlinedTextField(newName, { newName = it }, singleLine = true, label = { Text(tr("Vault name")) }, modifier = Modifier.fillMaxWidth())
                     listOf("approval", "never").forEach { l ->
                         Row(Modifier.fillMaxWidth().clickable { newLevel = l }, verticalAlignment = Alignment.CenterVertically) {
-                            RadioButton(newLevel == l, { newLevel = l }); Text(PwLevel.label(l))
+                            RadioButton(newLevel == l, { newLevel = l })
+                            Icon(LineIcons.level(l), null, Modifier.padding(end = 6.dp).size(16.dp), tint = p.inkMuted)
+                            Text(PwLevel.label(l))
                         }
                     }
                 }
@@ -514,7 +525,7 @@ internal fun SplitDialog(vm: VaultModel, from: String, fromName: String, suggest
         confirmButton = {
             TextButton(enabled = busy == null && picked.isNotEmpty() && (dest != null || newName.isNotBlank()), onClick = {
                 vm.moveMany(from, suggestions.map { it.id }.filter { it in picked }, dest, newName, newLevel) { ok -> if (ok) onDone(true) }
-            }) { Text(tr("Move {n} items", "n" to picked.size), modifier = Modifier.busy(busy == "pwmovemany:" + from)) }
+            }) { Text(if (picked.size == 1) tr("Move 1 item") else tr("Move {n} items", "n" to picked.size), modifier = Modifier.busy(busy == "pwmovemany:" + from)) }
         },
         dismissButton = { TextButton(onClick = { onDone(false) }) { Text(tr("Not now")) } },
     )
@@ -627,7 +638,10 @@ private fun LevelDialog(v: PwVault, current: String, onDismiss: () -> Unit, onPi
                     Row(Modifier.fillMaxWidth().clickable { pick = l }.padding(vertical = 4.dp), verticalAlignment = Alignment.Top) {
                         RadioButton(pick == l, { pick = l })
                         Column(Modifier.padding(top = 10.dp)) {
-                            Text(PwLevel.label(l), fontWeight = FontWeight.SemiBold)
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Icon(LineIcons.level(l), null, Modifier.size(16.dp), tint = p.inkMuted)
+                                Text(PwLevel.label(l), fontWeight = FontWeight.SemiBold)
+                            }
                             Text(PwLevel.about(l), style = MaterialTheme.typography.bodySmall, color = p.inkMuted)
                         }
                     }

@@ -371,7 +371,13 @@ struct PwDevicesSection: View {
             if let overview {
                 // The phone first, then each computer (web PasswordVaults.tsx `DeviceRow`): the platform's icon, the name,
                 // under it only what is missing; on the right linked · online · how it keeps its key, as icons.
-                deviceRow(icon: "iphone", kind: tr("Phone"), name: tr(P.phone), sub: overview.phone == true ? nil : tr("Not set up: open Passwords in the phone app")) {
+                // Not set up yet: this phone is where it happens, so the row sets it up itself (one Face ID).
+                deviceRow(icon: "iphone", kind: tr("Phone"), name: tr(P.phone), sub: overview.phone == true ? nil : tr("Not set up yet"), actions: overview.phone == true ? nil : AnyView(
+                    Button { Task { await setUpPhone() } } label: {
+                        if busy == "phone" { Text(tr("Setting up…")).shimmer() } else { Text(tr("Set up")) }
+                    }
+                    .disabled(busy != nil)
+                )) {
                     IconCell(symbol: nil); IconCell(symbol: nil)
                     IconCell(symbol: overview.phone == true ? "touchid" : nil, tip: tr("Set up: opens your vaults with Face ID and approves"))
                 }
@@ -417,7 +423,7 @@ struct PwDevicesSection: View {
                 Button { Task { await share(c) } } label: {
                     if busy == "share-" + c.publicKey {
                         Text(tr("Waiting for {host}…", ["host": c.shown])).shimmer()
-                    } else { Text(tr("Give phone {n} vaults", ["n": c.toShare])) }
+                    } else { Text(c.toShare == 1 ? tr("Give phone 1 vault") : tr("Give phone {n} vaults", ["n": c.toShare])) }
                 }
                 .disabled(busy != nil || !c.online)
         }), cells: {
@@ -462,6 +468,21 @@ struct PwDevicesSection: View {
             let host = try await api.computerSetUp(mac: t.mac)
             note = (true, tr("{host} is set up for your vaults.", ["host": host.isEmpty ? t.name : host]))
             await reload()
+        } catch { note = (false, error.localizedDescription) }
+    }
+
+    /// This phone's key for the vaults that ask you and website logins (LoginsKey.publish, the same as Website logins › Set up).
+    private func setUpPhone() async {
+        guard let api = store.api else { return }
+        busy = "phone"
+        note = nil
+        defer { busy = nil }
+        do {
+            let pub = try await LoginsKey.publish(api: api, replace: false)
+            note = (true, tr("This phone is set up (key {code}).", ["code": LoginsKey.code(pub)]))
+            await reload()
+        } catch MacGuardKey.Failure.cancelled {
+            return
         } catch { note = (false, error.localizedDescription) }
     }
 

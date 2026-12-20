@@ -64,7 +64,10 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.DisposableEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.flow.drop
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -279,6 +282,7 @@ fun ChatScreen(
     deleteChat: () -> Unit,
     navigate: (String) -> Unit,
 ) {
+    androidx.compose.runtime.SideEffect { dev.taskdesk.mobile.ChatPerf.composed(dev.taskdesk.mobile.ChatPerf.Scope.CHAT) }
     val ctx = LocalContext.current
     val p = LocalPalette.current
     // Hoist nullable properties into plain locals so remember/LaunchedEffect varargs stay flat for Kotlin K2 DFA.
@@ -291,20 +295,33 @@ fun ChatScreen(
     val archived = task?.status == "archived"
     val loadState = dev.taskdesk.mobile.ChatLoad.state(chatLoaded, events.isNotEmpty(), loadError)
     // The open card (web/dock.ts): drawn whole as the last thing in the chat, right above the reply box.
-    val dock = Cards.dockOf(events, task != null && !archived, me)
+    // Each of these walks the whole chat: worked out again only when the events change, never on a recomposition for
+    // something else (a keystroke in the reply box, the task list's refresh while the agent works, a scroll that flips
+    // `follow`). New sets and maps on every pass also made every visible row recompose (strong skipping compares them
+    // by instance).
+    val dockLive = task != null && !archived
+    val dock = remember(events, dockLive, me) { Cards.dockOf(events, dockLive, me) }
     val dockCard = dock.card
     val dockCardId = dockCard?.id
-    val answers = Cards.cardAnswers(events)
-    val doneAnswers = Cards.doneAnswers(events)
+    val answers = remember(events) { Cards.cardAnswers(events) }
+    val doneAnswers = remember(events) { Cards.doneAnswers(events) }
     // A message that only picked an option or a step is not shown again as a bubble: its card shows the pick.
-    val picks = answers.values.filter { it.picked.isNotEmpty() }.map { it.evId }.toSet() + doneAnswers.values.map { it.evId }
+    val picks = remember(answers, doneAnswers) { answers.values.filter { it.picked.isNotEmpty() }.map { it.evId }.toSet() + doneAnswers.values.map { it.evId } }
     var cancelled by remember(taskId) { mutableStateOf(emptySet<String>()) }
     // A Bot takeover card is only for the person it is offered to (Cards.proposalShown); for everyone else it is not shown.
-    val rowsAll = orderPastCards(shownEvents(events).filter { it.id != dockCardId && it.id !in picks && it.hidden == null && it.id !in cancelled && (it.kind != "ask" || Cards.proposalShown(it.proposal, me)) })
+    val rowsAll = remember(events, dockCardId, picks, cancelled, me) {
+        dev.taskdesk.mobile.ChatPerf.derive {
+            orderPastCards(shownEvents(events).filter { it.id != dockCardId && it.id !in picks && it.hidden == null && it.id !in cancelled && (it.kind != "ask" || Cards.proposalShown(it.proposal, me)) })
+        }
+    }
     // Tool calls and commands in a row show as one group (ToolGroups.kt, ui/ToolSteps.kt): the run's first row stands for it.
     val toolRuns = remember(rowsAll) { ToolGroups.runs(rowsAll) }
     val rows = remember(rowsAll, toolRuns) { ToolGroups.collapse(rowsAll, toolRuns) }
-    val archiveUnder = if (task == null) null else Cards.replyArchive(events, dock, task.busy, task.status)
+    val taskBusy = task?.busy
+    val taskStatus = task?.status
+    val archiveUnder = remember(events, dock, taskBusy, taskStatus) {
+        if (taskBusy == null || taskStatus == null) null else Cards.replyArchive(events, dock, taskBusy, taskStatus)
+    }
     val archiveLabel = when {
         task?.bot != null && task.channel == null -> tr("Back to Bots")
         task?.hasWorkflow == true -> tr("Back to Scheduled")
@@ -326,8 +343,14 @@ fun ChatScreen(
     // The draft and its quote are kept per task on this phone (Drafts.kt): leaving the task or the app keeps them.
     // A fork's draft lists the message's files (Store `branch`): they show as tiles.
     val opened = remember(taskId) { Attachments.restore(if (taskId != null) Drafts.get(ctx, taskId) else "") }
-    var draft by remember(taskId) { mutableStateOf(opened.first) }
-    LaunchedEffect(taskId, draft) { if (taskId != null) Drafts.set(ctx, taskId, draft) }
+    // Held here, read only by the reply box and in callbacks (DraftBox): typing never recomposes the chat itself.
+    val draftBox = remember(taskId) { DraftBox(opened.first) }
+    var draft by draftBox::text
+    LaunchedEffect(draftBox) {
+        if (taskId != null) snapshotFlow { draftBox.text }.drop(1).collect { Drafts.set(ctx, taskId, it) }
+    }
+    // The last keystroke before the chat closes, in case its frame never reached the flow above.
+    DisposableEffect(draftBox) { onDispose { if (taskId != null) Drafts.set(ctx, taskId, draftBox.text) } }
     var menu by remember { mutableStateOf(false) }
     var details by remember(boxId) { mutableStateOf(false) }
     var terminal by remember(boxId) { mutableStateOf<Map<String, Any?>?>(null) }
@@ -390,7 +413,7 @@ fun ChatScreen(
     var remindAt by remember { mutableStateOf(false) }
     var sendingNow by remember(taskId) { mutableStateOf(emptySet<String>()) }
     var voiceBusy by remember(taskId) { mutableStateOf(emptySet<String>()) }
-    val outbox by VoiceOutbox.items.collectAsState()
+    val outbox by VoiceOutbox.items.collectAsStateWithLifecycle()
     val unsent = if (taskId != null) outbox.filter { it.taskId == taskId && it.newTask == null && !it.sent } else emptyList()
     val scope = rememberCoroutineScope()
     val boxFocus = remember { FocusRequester() }
@@ -400,24 +423,37 @@ fun ChatScreen(
     // A decision card's target for the reply box (StackCards.kt CardTarget, web/cardtarget.ts): a chip above the text,
     // and Send hands the text to the card instead of sending a message. In memory only; another chat starts without one.
     var cardTarget by remember(taskId) { mutableStateOf<CardTarget?>(null) }
-    val composerLink = ComposerLink(
-        target = { cardTarget },
-        set = { t -> cardTarget = t; if (t != null) focusAsk++ },
-        takeDraft = { if (cardTarget == null) "" else draft.trim().also { if (it.isNotEmpty()) draft = "" } },
-        restoreDraft = { text -> if (text.isNotEmpty()) draft = if (draft.isBlank()) text else "$text\n$draft" },
-    )
-    // The target goes with its stack: another card at the end of the chat (or none) takes it away.
+    // Made once per chat (its lambdas read the state when called): a new one on every recomposition (each keystroke,
+    // each refresh while the agent works) recomposed the open decision card with it.
+    val composerLink = remember(taskId) {
+        ComposerLink(
+            target = { cardTarget },
+            set = { t -> cardTarget = t; if (t != null) focusAsk++ },
+            takeDraft = { if (cardTarget == null) "" else draft.trim().also { if (it.isNotEmpty()) draft = "" } },
+            restoreDraft = { text -> if (text.isNotEmpty()) draft = if (draft.isBlank()) text else "$text\n$draft" },
+            point = { t -> cardTarget = t },
+            putDraft = { text -> draft = text },
+            typing = { draft.isNotBlank() },
+        )
+    }
+    // The target goes with its card (a stack, a question card): another card at the end of the chat (or none) takes it away.
     LaunchedEffect(dockCard?.id, dockCard?.kind) {
         val t = cardTarget ?: return@LaunchedEffect
-        if (dockCard == null || dockCard.kind != "stack" || !t.card.startsWith(dockCard.id + ":")) cardTarget = null
+        if (dockCard == null || !t.card.startsWith(dockCard.id + ":")) cardTarget = null
     }
     var menuByKey by remember { mutableStateOf(false) }
     LaunchedEffect(keyLater) { if (keyLater > 0 && taskId != null && !archived) { menuByKey = true; menu = true } }
     LaunchedEffect(keyPick) {
         val i = (keyPick ?: return@LaunchedEffect).second - 1
         dock.ask?.let { a ->
+            // The order on the card (Cards.kt AskCard): the commands, the passkey page, then the options.
+            val cmds = a.commands.orEmpty()
+            if (i < cmds.size) { if (cmds[i].secret != true && cmds[i].where != "mac") cards.run(a, i); return@LaunchedEffect }
+            val ap = a.approval
+            if (ap != null && i == cmds.size) { if (!ap.gone()) cards.openApproval(a); return@LaunchedEffect }
             val opts = a.options.orEmpty()
-            opts.indices.filter { !opts[it].isRemind }.getOrNull(i)?.let { cards.pick(a, listOf(it)) }
+            val k = i - cmds.size - (if (ap != null) 1 else 0)
+            if (!dev.taskdesk.mobile.MultiAsk.paged(a)) opts.indices.filter { !opts[it].isRemind }.getOrNull(k)?.let { cards.pick(a, listOf(it)) }
             return@LaunchedEffect
         }
         dock.proposal?.let { pr -> if (i in pr.options.orEmpty().indices) cards.pick(pr, listOf(i)); return@LaunchedEffect }
@@ -435,7 +471,8 @@ fun ChatScreen(
     var rewind by remember(boxId) { mutableStateOf<ChatEvent?>(null) }
     var choosing by remember(boxId) { mutableStateOf(false) }
     val checkpoints = remember(events, taskProvider) { if (task == null) emptyList() else events.filter { ChatHistory.checkpoint(task, it) }.asReversed() }
-    val slash = editable && quote == null && files.isEmpty() && draft.startsWith("/")
+    // Follows the text only through this one answer: the chat recomposes when it flips, not on each keystroke.
+    val slash by remember(editable) { derivedStateOf { editable && quoteWho == null && files.isEmpty() && draftBox.text.startsWith("/") } }
     var commands by remember(boxId) { mutableStateOf<List<ChatHistory.Command>?>(null) }
     var slashError by remember(boxId) { mutableStateOf<String?>(null) }
     LaunchedEffect(slash, boxId) {
@@ -537,7 +574,8 @@ fun ChatScreen(
             }
         }
     }
-    val newest = taskPages.firstOrNull()
+    // The agent's newest page only: a file the person opened from a path in the chat is no news (`byPerson`).
+    val newest = PreviewSeen.newest(taskPages)
     val newestAt = newest?.at
     var openedAt by remember(taskId) { mutableStateOf(if (taskId != null) PreviewSeen.seen(ctx, taskId) else null) }
     val previewSince = remember { PreviewSeen.since(ctx) }
@@ -558,6 +596,22 @@ fun ChatScreen(
     }
     val outerLinks = LocalUriHandler.current
     fun openLink(url: String) {
+        // A file path in the chat's inline code (Markdown's ChatPath link): POST /api/tasks/<id>/open-path, then the file
+        // shows in the local browser like a page the agent opened; when the server cannot find or show it, a toast says so.
+        dev.taskdesk.mobile.ChatPath.pathOf(url)?.let { path ->
+            val api = previewApi
+            val tid = taskId
+            if (api == null || tid == null || openPreview == null) {
+                android.widget.Toast.makeText(ctx, tr("File not found on this server"), android.widget.Toast.LENGTH_SHORT).show()
+                return
+            }
+            scope.launch {
+                val page = runCatching { api.openPath(tid, path) }.getOrNull()
+                if (page != null) showPreview(page)
+                else android.widget.Toast.makeText(ctx, tr("File not found on this server"), android.widget.Toast.LENGTH_SHORT).show()
+            }
+            return
+        }
         val r = PreviewTap.of(url, taskPages)
         if (r !is PreviewTap.Result.Open && dev.taskdesk.mobile.LinkOpening.openInApp(url)) return
         when (r) {
@@ -572,7 +626,7 @@ fun ChatScreen(
     var cardFold by remember(taskId) { mutableStateOf<String?>(null) }
     var cardOpened by remember(taskId) { mutableStateOf<String?>(null) }
     var cardOpenedAt by remember(taskId) { mutableStateOf(0) }
-    val sentAfter = dockCardId?.let { Cards.sentAfterCard(events, it) } ?: 0
+    val sentAfter = remember(events, dockCardId) { dockCardId?.let { Cards.sentAfterCard(events, it) } ?: 0 }
     // A decision stack stays open across chat messages (docs/cards.md "Decision stack") and never auto-folds into a blank bar.
     val folded = dockCardId?.takeIf { dockCard?.kind != "stack" }?.let { Cards.cardFolded(it, sent = sentAfter, fold = cardFold, opened = cardOpened, openedAt = cardOpenedAt) } ?: false
     val openCards = remember(cards, chatLinks) {
@@ -580,11 +634,16 @@ fun ChatScreen(
             { c, i -> dev.taskdesk.mobile.KeyHints.tapped(ctx, "option"); cards.pick(c, i) },
             cards.explain, cards.remindOption, cards.remindStep, cards.run, cards.next, cards.todo,
             { dev.taskdesk.mobile.KeyHints.tapped(ctx, "archive"); cards.archive() },
-            { url -> if (PreviewTap.of(url, taskPages) == PreviewTap.Result.Other) cards.openUrl(url) else chatLinks.openUri(url) },
+            { url -> if (PreviewTap.of(url, taskPages) == PreviewTap.Result.Other && dev.taskdesk.mobile.ChatPath.pathOf(url) == null) cards.openUrl(url) else chatLinks.openUri(url) },
             cards.openBrowser, cards.answer, cards.stackPick, cards.stackUndo, cards.stackAsk, cards.stackFlush, cards.stackClose, cards.tick, cards.openApproval,
             cards.stackToast,
+            pickNote = { c, i, note -> dev.taskdesk.mobile.KeyHints.tapped(ctx, "option"); cards.pickNote(c, i, note) },
+            skip = cards.skip,
+            dictate = { wav, done -> reply.dictate(wav, done) },
         )
     }
+    // One instance for as long as openCards stays: a new one on each recomposition made StackDockCard recompose with it.
+    val stackActions = remember(openCards) { StackActions(openCards.stackPick, openCards.stackUndo, openCards.openUrl, openCards.stackAsk, openCards.stackFlush, openCards.stackClose, openCards.stackToast) }
     val total = shown.size + (if (dockCard != null) 1 else 0) + (if (archiveUnder != null && !archiveInline) 1 else 0)
     var follow by remember(taskId) { mutableStateOf(true) }
     var leftAt by remember(taskId) { mutableStateOf<Int?>(null) }
@@ -618,13 +677,16 @@ fun ChatScreen(
             ev.id in activeNoticeIds && (ev.item as? dev.taskdesk.mobile.gen.NoticeItem)?.action?.key == dev.taskdesk.mobile.gen.ActionKey.PRIORITIZE
         }
     }
+    // Reads the task when tapped, not when made: captured directly, a new TaskItem (every refresh while the agent works)
+    // made a new lambda, and every visible row it is handed to recomposed.
+    val taskForNotice by rememberUpdatedState(task)
     val handleNoticeAction: (dev.taskdesk.mobile.gen.Action) -> Unit = { a ->
         when (a.key) {
             dev.taskdesk.mobile.gen.ActionKey.RETRY -> if (!a.arg.isNullOrEmpty()) reply.send(a.arg, null, emptyList(), null) { _, _ -> }
             dev.taskdesk.mobile.gen.ActionKey.SWITCH_ACCOUNT -> onAccounts?.invoke(false)
             dev.taskdesk.mobile.gen.ActionKey.SIGN_IN -> onAccounts?.invoke(true)
             dev.taskdesk.mobile.gen.ActionKey.MOVE -> {
-                val target = places.firstOrNull { !it.isAuto && it.id != (task?.place ?: "mac") }
+                val target = places.firstOrNull { !it.isAuto && it.id != (taskForNotice?.place ?: "mac") }
                 if (target != null) actions.act("place", mapOf("place" to target.id)) {}
             }
             dev.taskdesk.mobile.gen.ActionKey.PRIORITIZE -> actions.startNow()
@@ -639,9 +701,13 @@ fun ChatScreen(
         ?: providers.firstOrNull { it.id == (task?.provider ?: "claude") }?.caps?.liveMessages
         ?: (task?.provider == null || task?.provider == "claude")
     val lastRowId = rows.lastOrNull()?.id
+    // The rows read only these fields of the task (ChatEventItem). The task list's refresh hands over a new TaskItem on
+    // every step of a working agent (its Now line, updatedAt, usage): passed as it is, every visible row recomposed each
+    // time, also while the person scrolled. A new field a row reads goes into these keys.
+    val rowTask = remember(taskId, task == null, task?.incognito, task?.provider, task?.workflow, task?.busy) { task }
     val renderEvent: @Composable (ChatEvent) -> Unit = { ev ->
         ChatEventItem(
-            e = ev, task = task, archived = archived, offline = offline, editable = editable, live = live,
+            e = ev, task = rowTask, archived = archived, offline = offline, editable = editable, live = live,
             liveQueue = liveQueue, developer = developer,
             lastRowId = lastRowId, me = me, nameOf = nameOf, picks = picks, answers = answers, doneAnswers = doneAnswers,
             toolRuns = toolRuns, activeNoticeIds = activeNoticeIds, cites = cites, replies = replies,
@@ -766,7 +832,7 @@ fun ChatScreen(
                     commands = commands,
                     onPickCommand = ::pick,
                     dock = dock,
-                    draft = draft,
+                    draft = draftBox,
                     onDraft = { next ->
                         val grew = next.length == draft.length + 1
                         draft = next
@@ -790,10 +856,14 @@ fun ChatScreen(
                         // A card's target: the text goes to the card, not as a message; a refusal puts it back in the box.
                         cardTarget?.let { t ->
                             val text = draft.trim()
-                            if (text.isNotEmpty()) {
+                            // The card takes nothing this time: the text goes on below as a plain message.
+                            if (text.isNotEmpty() && t.asMessage()) cardTarget = null
+                            else if (text.isNotEmpty()) {
                                 draft = ""
                                 t.send(text) { ok ->
-                                    if (ok) { if (cardTarget?.card == t.card) cardTarget = null }
+                                    // A card may point the box somewhere new while it takes the text (a form moves on to its
+                                    // next field): keep that one.
+                                    if (ok) { if (cardTarget === t) cardTarget = null }
                                     else draft = if (draft.isBlank()) text else "$text\n$draft"
                                 }
                                 return@send
@@ -868,7 +938,15 @@ fun ChatScreen(
                         }
                         dev.taskdesk.mobile.ChatLoad.State.CONTENT -> Unit
                     }
-                    items(shown, key = { it.id }) { r ->
+                    // contentType: a scrolled-in row reuses the composition of a row of its own kind (a tool group, a
+                    // message, a folded turn), not of any row, so less is built from scratch while live rows come in.
+                    items(shown, key = { it.id }, contentType = { r ->
+                        when (r) {
+                            is dev.taskdesk.mobile.TurnFold.Shown.One -> r.e.kind
+                            is dev.taskdesk.mobile.TurnFold.Shown.FileOverlaps -> "overlaps"
+                            is dev.taskdesk.mobile.TurnFold.Shown.Turn -> "turn"
+                        }
+                    }) { r ->
                         val isFindHit = activeFindRowId == r.id
                         Column(
                             Modifier
@@ -992,16 +1070,16 @@ fun ChatScreen(
                     approvals?.let { a -> item(key = "approvals") { a() } }
                     dockCard?.let { c ->
                         item(key = "open-" + c.id) {
-                            if (folded) FoldedOpenCard(Cards.foldLineText(c)) { cardFold = null; cardOpened = c.id; cardOpenedAt = sentAfter }
+                            if (folded) FoldedOpenCard(c) { cardFold = null; cardOpened = c.id; cardOpenedAt = sentAfter }
                             else Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 MediaList(Media.of(c))
                                 when (c.kind) {
-                                    "done" -> OpenDoneCard(c, openCards)
-                                    "stack" -> StackDockCard(c, StackActions(openCards.stackPick, openCards.stackUndo, openCards.openUrl, openCards.stackAsk, openCards.stackFlush, openCards.stackClose, openCards.stackToast), composerLink)
+                                    "done" -> OpenDoneCard(c, openCards, composerLink)
+                                    "stack" -> StackDockCard(c, stackActions, composerLink)
                                     else -> OpenAskCard(c, openCards, if (canRun) { index ->
                                         val cmd = c.commands.orEmpty()[index]
                                         terminal = mapOf("kind" to "secret", "askId" to c.id, "index" to index, "command" to cmd.command)
-                                    } else null)
+                                    } else null, composerLink, events.filter { it.kind == "command" && it.askId == c.id })
                                 }
                             }
                         }
@@ -1367,7 +1445,8 @@ private fun ChatOverflowMenu(
                 val here = pl.id == ChatMenu.current(task)
                 DropdownMenuItem(
                     text = { Text(pl.name) },
-                    leadingIcon = { if (here) Icon(Icons.Filled.Check, tr("Current")) else Spacer(Modifier.size(24.dp)) },
+                    leadingIcon = { PlaceIcon(pl) },
+                    trailingIcon = if (here) ({ Icon(Icons.Filled.Check, tr("Current"), Modifier.size(IconSize.row)) }) else null,
                     enabled = !offline,
                     onClick = { onDismiss(); if (!here) actions.act("place", mapOf("place" to pl.id)) {} },
                 )
@@ -1405,7 +1484,7 @@ private fun ChatBottomBar(
     commands: List<ChatHistory.Command>?,
     onPickCommand: (ChatHistory.Command) -> Unit,
     dock: dev.taskdesk.mobile.Dock,
-    draft: String,
+    draft: DraftBox,
     onDraft: (String) -> Unit,
     files: List<android.net.Uri>,
     onFiles: (List<android.net.Uri>) -> Unit,
@@ -1425,7 +1504,7 @@ private fun ChatBottomBar(
         if (error != null && !(loadState == dev.taskdesk.mobile.ChatLoad.State.FAILED && error == loadError)) {
             Text(error, color = p.danger, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 16.dp))
         }
-        if (offline) Text(tr("Offline · view only"), color = p.inkFaint, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+        if (offline) OfflineLine()
         if (unseen != null && openPreview != null) PreviewPending(unseen, Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) { showPreview(unseen) }
         if (task != null && (task.busy || task.status == "working") && PlanRules.shows(steps)) StepStrip(steps!!, Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
         cardTarget?.let { t ->
@@ -1436,12 +1515,12 @@ private fun ChatBottomBar(
         }
         if (slash) {
             slashError?.let { Text(it, color = p.danger, modifier = Modifier.padding(horizontal = 16.dp)) }
-            ChatCommandMenu(ChatHistory.matches(draft, commands.orEmpty()), onPickCommand)
+            ChatCommandMenu(ChatHistory.matches(draft.text, commands.orEmpty()), onPickCommand)
         }
-        ReplyBox(
+        ChatReplyBox(draft) { text -> ReplyBox(
             placeholder = if (cardTarget != null) tr("Your question or instructions for the card…")
             else dock.ask?.let { a -> a.input?.placeholder ?: tr("Answer") } ?: tr("Reply"),
-            text = draft,
+            text = text,
             onText = onDraft,
             files = files,
             onFiles = onFiles,
@@ -1456,9 +1535,13 @@ private fun ChatBottomBar(
             onInsertRef = onInsertRef,
             onRemoveImage = onRemoveImage,
             modelTrigger = modelTrigger,
-        )
+        ) }
     }
 }
+
+/** The one place the chat's reply box reads its text: a keystroke recomposes this scope and the box, nothing above. */
+@Composable
+private fun ChatReplyBox(draft: DraftBox, content: @Composable (String) -> Unit) = content(draft.text)
 
 @Composable
 private fun ChatEventItem(

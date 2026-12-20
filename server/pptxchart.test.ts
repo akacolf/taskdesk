@@ -20,6 +20,13 @@ test('readChart: series names, categories, values, kinds, colours and the legend
   assert.equal(readChart(parseXml(`<c:chartSpace ${C}><c:chart><c:plotArea/></c:chart></c:chartSpace>`), noColor), undefined);
 });
 
+test('a chart title linked to a cell uses its cached text', () => {
+  const tree = parseXml(`<c:chartSpace ${C}><c:chart><c:title><c:tx><c:strRef><c:f>Sheet1!$A$1</c:f><c:strCache><c:ptCount val="1"/><c:pt idx="0"><c:v>Revenue &amp; costs</c:v></c:pt></c:strCache></c:strRef></c:tx></c:title><c:plotArea><c:barChart>${ser('Revenue', [10])}${ser('Costs', [6])}</c:barChart></c:plotArea></c:chart></c:chartSpace>`);
+  const chart = readChart(tree, noColor)!;
+  assert.equal(chart.title, 'Revenue & costs');
+  assert.match(chartSvg(chart, 16, 9, []), />Revenue &amp; costs<\/text>/);
+});
+
 test('chartSvg: columns, a pie, and the file’s text only escaped', () => {
   const tree = parseXml(`<c:chartSpace ${C}><c:chart><c:title><c:tx><c:rich><a:p><a:r><a:t>&lt;script&gt;x</a:t></a:r></a:p></c:rich></c:tx></c:title><c:plotArea><c:barChart><c:barDir val="col"/>${ser('A', [1, 2, 3])}</c:barChart></c:plotArea></c:chart></c:chartSpace>`);
   const svg = chartSvg(readChart(tree, noColor)!, 16, 9, ['#112233']);
@@ -51,4 +58,31 @@ test('niceTicks and shortNum', () => {
   assert.equal(shortNum(25000), '25k');
   assert.equal(shortNum(3.2e6), '3.2M');
   assert.equal(shortNum(40, true), '40%');
+});
+
+test('shortNum: a rounded 1000 reads in the next unit, and the sign does not change the decimals', () => {
+  assert.equal(shortNum(999500), '1M');
+  assert.equal(shortNum(999999999), '1B');
+  assert.equal(shortNum(12345), '12.3k');
+  assert.equal(shortNum(-12345), '-12.3k');
+});
+
+test('chartSvg: a line chart’s axis labels keep the tick step, so each label is its gridline', () => {
+  const labels = (vals: number[]) => {
+    const svg = chartSvg({ groups: [{ kind: 'line', horizontal: false, grouping: 'standard', series: [{ name: 'S', cats: vals.map((_, i) => `Q${i + 1}`), vals, points: new Map() }] }] }, 16, 9, []);
+    return [...svg.matchAll(/text-anchor="end"[^>]*>([^<]+)</g)].map((m) => m[1]);
+  };
+  assert.deepEqual(labels([120500, 124000, 128000, 132000]), ['120k', '122.5k', '125k', '127.5k', '130k', '132.5k']);
+  assert.deepEqual(labels([12100, 12600, 12900, 13200]), ['12k', '12.25k', '12.5k', '12.75k', '13k', '13.25k']);
+  assert.deepEqual(labels([998100, 998600, 999000, 999200]), ['998k', '998.25k', '998.5k', '998.75k', '999k', '999.25k']);
+});
+
+test('scatter charts do not invent an x coordinate for an uncached point', () => {
+  const tree = parseXml('<c:chartSpace><c:chart><c:plotArea><c:scatterChart><c:ser>'
+    + '<c:xVal><c:numLit><c:ptCount val="3"/><c:pt idx="0"><c:v>10</c:v></c:pt><c:pt idx="2"><c:v>30</c:v></c:pt></c:numLit></c:xVal>'
+    + '<c:yVal><c:numLit><c:ptCount val="3"/><c:pt idx="0"><c:v>1</c:v></c:pt><c:pt idx="1"><c:v>2</c:v></c:pt><c:pt idx="2"><c:v>3</c:v></c:pt></c:numLit></c:yVal>'
+    + '</c:ser></c:scatterChart></c:plotArea></c:chart></c:chartSpace>');
+  const chart = readChart(tree, noColor)!;
+  assert.deepEqual(chart.groups[0]?.series[0]?.xs, [10, null, 30]);
+  assert.equal([...chartSvg(chart, 16, 9, []).matchAll(/<circle /g)].length, 2);
 });

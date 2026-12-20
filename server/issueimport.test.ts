@@ -312,3 +312,11 @@ test('GitHub: the repository picker lists every page, not only the first 100', a
   assert.equal(repos[149].name, 'acme/r150');
   assert.ok(fs.readFileSync(asked, 'utf8').split('\n').includes('--paginate'));
 });
+
+test('CSV: a label or a group name cut at its limit is kept whole, never half an emoji', () => {
+  const { items } = fromCsv(parseCsv(`Title,Labels,Project\nShip it,"${'a'.repeat(29)}🚀x","${'g'.repeat(59)}🚀x"\n`), 'x.csv');
+  assert.deepEqual(items[0].labels, ['a'.repeat(29)]);
+  assert.equal(items[0].group.name, 'g'.repeat(59));
+  const { items: named } = fromCsv(parseCsv('Title\nShip it\n'), `${'f'.repeat(59)}🚀x.csv`);
+  assert.equal(named[0].group.name, 'f'.repeat(59));
+});

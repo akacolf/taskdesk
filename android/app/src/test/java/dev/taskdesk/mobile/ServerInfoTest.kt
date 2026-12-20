@@ -54,6 +54,29 @@ class ServerInfoTest {
     }
 
     @Test
+    fun badgeCases() {
+        val list = cases["badge"]!!.jsonArray
+        assertTrue(list.size >= 6)
+        for (c in list) {
+            val o = c.jsonObject
+            val i = o["in"]!!.jsonObject
+            val want = obj(o["out"])?.let { ServerInfo.Label(str(it["text"])!!, str(it["tone"])!!) }
+            assertEquals(str(o["name"]), want, ServerInfo.updateBadge(update(i["update"]), behind(i["behind"])?.commits))
+        }
+    }
+
+    @Test
+    fun updateNowCases() {
+        val list = cases["updateNow"]!!.jsonArray
+        assertTrue(list.size >= 10)
+        for (c in list) {
+            val o = c.jsonObject
+            val i = o["in"]!!.jsonObject
+            assertEquals(str(o["name"]), str(o["out"]), ServerInfo.updateNowLabel(update(i["update"]), behind(i["behind"])?.commits))
+        }
+    }
+
+    @Test
     fun summaryCases() {
         for (c in cases["summary"]!!.jsonArray) {
             val o = c.jsonObject

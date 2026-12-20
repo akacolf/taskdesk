@@ -408,3 +408,42 @@ test('parent and child chats (createdBy, parentTaskId, linkPeers) can always coo
   store.updateTask(parent.id, { incognito: true });
   assert.match(out(await tool(child.id, 'tell_chat').handler({ taskId: parent.id, text: 'blocked' }) as never), /^Not sent/);
 });
+
+test('read_chat and tell_chat reach every chat of the same person, named or not; a teammate\'s only when named', async () => {
+  archiveAll();
+  o.resetOverlap();
+  // A teammate's chat that falls off the bounded start list (older than the rest).
+  const anns = chat('Ann unrelated', 'ann');
+  store.updateTask(anns.id, { updatedAt: Date.now() - 60_000 });
+  const me = chat('Check the done card', 'bob');
+  // More of Bob's own chats than the start list shows.
+  const own = Array.from({ length: o.START_LIMIT + 3 }, (_, i) => chat(`Bob topic ${i}`, 'bob'));
+  const mine = own[0];
+  store.addEvent(mine.id, { kind: 'assistant', text: 'The done card keeps no text field after PR 3.' });
+  assert.doesNotMatch(o.startNoteFor(store.getTask(me.id)!), new RegExp(anns.id));
+    store.updateTask(mine.id, { updatedAt: Date.now() - o.START_WINDOW - 1000 });
+  // Bob's own chat: readable and reachable, also when idle for over a day and not on the start list.
+  assert.match(out(await tool(me.id, 'read_chat').handler({ taskId: mine.id }) as never), /no text field after PR 3/);
+  assert.match(out(await tool(me.id, 'tell_chat').handler({ taskId: mine.id, text: 'Does PR 3 remove the field everywhere?' }) as never), /^Sent\./);
+  assert.match(rows(mine.id)[0].text, /^Note from another chat: Does PR 3 remove/);
+  // The per-pair limit still holds for own chats.
+  for (let i = 0; i < 2; i++) await tool(me.id, 'tell_chat').handler({ taskId: mine.id, text: `more ${i}` });
+  assert.match(out(await tool(me.id, 'tell_chat').handler({ taskId: mine.id, text: 'too many' }) as never), /at most 3 notes/);
+  // A teammate's chat Dreamshift did not name stays closed, and the error says what can be reached.
+  const refused = out(await tool(me.id, 'read_chat').handler({ taskId: anns.id }) as never);
+  assert.match(refused, /not available/);
+  assert.match(refused, /your person's own chats/);
+  assert.match(out(await tool(me.id, 'tell_chat').handler({ taskId: anns.id, text: 'hi' }) as never), /^Not sent: not a chat you can reach/);
+  assert.ok(!o.reachableFrom(me.id).some((t) => t.id === anns.id));
+  // Archived, incognito and messenger chats of the same person stay closed.
+  const [arch, inc, inbox] = own.slice(1, 4);
+  store.updateTask(arch.id, { status: 'archived' });
+  store.updateTask(inc.id, { incognito: true });
+  store.updateTask(inbox.id, { channel: 'inbox' });
+  for (const t of [arch, inc, inbox]) assert.match(out(await tool(me.id, 'read_chat').handler({ taskId: t.id }) as never), /not available/);
+  // An incognito chat reaches nobody.
+  assert.deepEqual(o.ownChatsOf(inc.id), []);
+  process.env.TASKDESK_OVERLAP = 'off';
+  assert.deepEqual(o.reachableFrom(me.id), []);
+  delete process.env.TASKDESK_OVERLAP;
+});

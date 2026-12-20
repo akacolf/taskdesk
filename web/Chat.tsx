@@ -7,11 +7,11 @@ import { ChatGraph, useChatGraph } from "./BotGoal.tsx";
 import { botAlertOf, BotFace, followBotPointer, stopBotPointer } from "./BotFace.tsx";
 import { deferSend, keptKey, RefChips, useAttachments } from "./Attach.tsx";
 import { splitForRestore } from "./restore.ts";
-import { dropRef, goneRefs, imageRef, insertRef, keepMessage, refParts, splitAttachments } from "./imagerefs.ts";
+import { clip, dropRef, goneRefs, imageRef, insertRef, keepMessage, refParts, splitAttachments } from "./imagerefs.ts";
 import { DictationState, HoldBar, useDictationBox, useHoldMark, useVoice, VoiceBar, VoiceError, VoiceHead, VoiceLive, VoiceMic, VOICE_CANCEL, VOICE_RETRY, isVoiceCancelKey, isVoiceRetryKey } from "./Voice.tsx";
 import { around, dictate, takeWorking, type Dictated } from "./voicetext.ts";
 import { cancelableVoice, retryableVoice, type Recording } from "./voice.ts";
-import { Fragment, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { Fragment, memo, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { newMarkIndex, readSeen, saveSeen, seenNow } from "./newmark.ts";
 import { workingText } from "./working.ts";
 import { automationSummary, errorSummary, jobNameFromPrompt, tidyJobTitle } from "../shared/items/originsummary.ts";
@@ -35,16 +35,18 @@ import { pickName, splitPicks, type PickedShown } from "./picker.ts";
 import { ArtifactCards, artifactsIn, isArtifact, PICK_NOTE_EVENT, PICKED_EVENT, type PickedDetail, type PickNoteDetail } from "./Artifact.tsx";
 import { SHOT_EVENT, type ShotDetail } from "./shot.ts";
 import { I } from "./icons.tsx";
+import { SetupRing } from "./SetupChecklist.tsx";
 import { Badge, Button, Chip, Dialog, Dot, IconButton, Kbd, Select, StatusMark } from "./ui.tsx";
 import { ChatSkeleton } from "./skeletons.tsx";
 import { Button as UiButton } from "./components/ui/button.tsx";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "./components/ui/collapsible.tsx";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "./components/ui/dropdown-menu.tsx";
+import { HeadMenu } from "./HeadMenu.tsx";
 import { Checkbox } from "./components/ui/checkbox.tsx";
 import { ChatComposer } from "./ChatComposer.tsx";
 import { Input } from "./components/ui/input.tsx";
 import { record } from "./undo.ts";
-import { isServerMode } from "./mode.ts";
+import { isServerMode, useServerMode } from "./mode.ts";
 import { WidgetCard } from "./Widget.tsx";
 import { widgetVersions } from "./widget.ts";
 import { appPage, linkChoice, openExternal, openLink, openLinkAs, previewLink, safeHref } from "./links.ts";
@@ -54,18 +56,19 @@ import { useRetrySrc } from "./mediaretry.ts";
 import { useModels } from "./Models.tsx";
 import { providerOf } from "./provideraccount.ts";
 import { creditBalance, isCreditOffer, limitOffers } from "./defaultModel.ts";
-import { Md, ago, duration, kTok, tildify } from "./md.tsx";
+import { Md, StreamMd, ago, duration, kTok, tildify } from "./md.tsx";
 import { dayMonth } from "./ago.ts";
 import { MacCmd, NotRun, SiteLoginRequests } from "./Mac.tsx";
 import { HANDOVER_EVENT, handoverShown, proposalShown } from "./takeover.ts";
 import { stickToEnd } from "./stickend.ts";
 import { JumpDownButton, NewMessagesPill, useChatScroll } from "./ChatScroll.tsx";
-import { answeredBy, authorOf, canDo, getMe, isMine, isMultiplayer, myId, nameOrYou, onlyText, personName, type OwnerAction } from "./team.ts";
+import { answeredBy, authorOf, canDo, getMe, isMine, isMultiplayer, myId, nameOrYou, onlyText, personName, useMe, type OwnerAction } from "./team.ts";
 import { AddAccount, Avatar } from "./Team.tsx";
-import { askIsOpen, letGoOfBox, cardAnswers, cardFolded, foldLineText, NO_FOLD, openCardOf, sentAfterCard, type CardFold, dockOf, doneAnswers, replyArchiveOf, answeredBelow, wantsText, type CardAnswer, type DoneAnswer } from "./dock.ts";
+import { askIsOpen, letGoOfBox, cardAnswers, cardFolded, foldLine, NO_FOLD, openCardOf, sentAfterCard, type CardFold, dockOf, doneAnswers, replyArchiveOf, answeredBelow, wantsText, type CardAnswer, type DoneAnswer } from "./dock.ts";
 import { archiveKey, needsYou, viewOf } from "./view.ts";
 import { rowMark, rowMarkText } from "./rowstatus.ts";
 import { DOCK_KEY, FoldedOpenCard, OpenCards } from "./Dock.tsx";
+import { FoldRow, foldAnswerText } from "./DecisionLook.tsx";
 import { closeAnswered } from "./approval.ts";
 import { ChatFind } from "./ChatFind.tsx";
 import { showPlan } from "./plan.ts";
@@ -79,7 +82,7 @@ import { getLang, serverText, uiLocale, translate, useT, useTN, whenAt } from ".
 import { citedEvent, repliesTo, splitCite } from "./cite.ts";
 import { SLASH_RUN, SlashMenu, type SlashRunDetail } from "./SlashMenu.tsx";
 import { isAgentCommand, matchSlash, slashAction, slashList, slashQuery, type Slash } from "./slash.ts";
-import { clearCardTarget, registerDraft, useCardTarget } from "./cardtarget.ts";
+import { cardTarget, clearCardTarget, registerDraft, useCardTarget } from "./cardtarget.ts";
 import { DROP_QUOTE, QUOTE_MSG, QUOTE_SELECTION, excerptOf, isQuotable, sourceOf, splitQuote, whoOf, withQuote, type Quote } from "./quote.ts";
 
 /** Tooltip for an owner-only button: its own text, or (a teammate's task) who may use it. */
@@ -507,6 +510,7 @@ export function MediaList({ paths, tiles, picked, captions }: { paths: string[];
 
 export function LinkChips({ links: all }: { links: Link[] }) {
   const tr = useT();
+  const server = useServerMode();
   // Artifacts get their own card above; unsafe URL schemes (javascript:, data:, …) are dropped.
   const links = all.flatMap((l) => {
     const url = safeHref(l.url);
@@ -534,7 +538,7 @@ export function LinkChips({ links: all }: { links: Link[] }) {
   }
   // Server mode: a click asks where to open the link (the server browser, the browser on this device or, in the
   // desktop app, the preview), unless the person told it to remember. ⌥-click or a right click always asks.
-  if (isServerMode()) return <ChoiceChips links={links} />;
+  if (server) return <ChoiceChips links={links} />;
   return (
     <div className="links" data-tip={tr("All links of this chat · L")}>
       {links.map((l) => (
@@ -741,25 +745,29 @@ export function AskCard({
   const tr = useT();
   const [open, setOpen] = useState(false);
   const ran = runs.filter((r) => r?.exitCode === 0).length;
-  // Answered (a written answer, an option) while some of its commands never ran: say so, it is not done.
-  const notRun = ev.answered && !ev.closed ? ev.commands.filter((_, i) => !runs[i] && !ev.mac?.[i]).length : 0;
-  if (!open)
+  // Answered (a written answer, an option) while some of its commands never ran: say so, it is not done. A card its
+  // watch answered is done: the step worked, however it ran (#5735).
+  const notRun = ev.answered && !ev.closed && !ev.watch?.done ? ev.commands.filter((_, i) => !runs[i] && !ev.mac?.[i]).length : 0;
+  if (!open) {
+    const line = foldLine(ev, answer);
+    const answered = foldAnswerText(line, tr);
     return (
-      <Collapsible open={false} onOpenChange={setOpen} className="card ask faded folded">
-        <CollapsibleTrigger className="fold-head" data-tip={tr("Show the whole card")}>
-          <span className="card-icon">
-            <I.question />
-          </span>
-          <span className="fold-q">{plainLine(ev.question)}</span>
-          {!ev.closed && by && <span className="card-by">{tr("Answered by {name}", { name: nameOrYou(by) })}</span>}
-          {notRun > 0 && <Badge tone="warn" size="sm" className="not-run">{notRun === 1 && ev.commands.length === 1 ? tr("Command not run") : tr("{n} of {count} commands not run", { n: notRun, count: ev.commands.length })}</Badge>}
-          <span className="chev">
-            <I.chevron />
-          </span>
-        </CollapsibleTrigger>
-        <AnsweredWith ev={ev} answer={answer} />
-      </Collapsible>
+      <div className="card-fold" data-ev={ev.id}>
+        <FoldRow
+          icon={line.icon}
+          title={line.title}
+          answer={answered}
+          onOpen={() => setOpen(true)}
+          extra={
+            <>
+              {!ev.closed && by && <span className="card-by">{tr("Answered by {name}", { name: nameOrYou(by) })}</span>}
+              {notRun > 0 && <Badge tone="warn" size="sm" className="not-run">{notRun === 1 && ev.commands.length === 1 ? tr("Command not run") : tr("{n} of {count} commands not run", { n: notRun, count: ev.commands.length })}</Badge>}
+            </>
+          }
+        />
+      </div>
     );
+  }
   return (
     <Collapsible open onOpenChange={setOpen} className="card ask faded unfolded">
       <CollapsibleTrigger className="card-head fold-toggle" data-tip={tr("Fold the card")}>
@@ -878,31 +886,14 @@ export function DoneCard({ ev, answer }: { ev: Ev<"done">; answer?: DoneAnswer }
   const openTodos = todos.filter((t) => !t.done).length;
   const picked = ev.chosenMany?.length ? ev.chosenMany : ev.chosen !== undefined ? [ev.chosen] : [];
   const chosenAll = picked.map((i) => steps[i]).filter(Boolean);
-  if (!open)
+  if (!open) {
+    const line = foldLine(ev, answer);
     return (
-      <Collapsible open={false} onOpenChange={setOpen} className="card done faded folded" data-ev={ev.id}>
-        <CollapsibleTrigger className="fold-head" data-tip={tr("Show the whole card")}>
-          <span className="card-icon ok">
-            <I.check />
-          </span>
-          <span className="fold-q">{headline(ev.summary) || tr("Done")}</span>
-          <span className="chev">
-            <I.chevron />
-          </span>
-        </CollapsibleTrigger>
-        {(chosenAll.length > 0 || openTodos > 0) && (
-          <div className="fold-answer">
-            {chosenAll.length > 0 && (
-              <span className="fold-pick">
-                <I.check /> {chosenAll.map((c) => (c.kind === "new" ? tr("{label} (new chat)", { label: c.label }) : c.label)).join(" · ")}
-              </span>
-            )}
-            {answer?.note && <span className="fold-note">{answer.note}</span>}
-            {!chosenAll.length && openTodos > 0 && <span className="fold-note">{openTodos === 1 ? tr("1 to-do open") : tr("{n} to-dos open", { n: openTodos })}</span>}
-          </div>
-        )}
-      </Collapsible>
+      <div className="card-fold" data-ev={ev.id}>
+        <FoldRow icon={line.icon} title={line.title || tr("Done")} answer={foldAnswerText(line, tr)} onOpen={() => setOpen(true)} />
+      </div>
     );
+  }
   return (
     <Collapsible open onOpenChange={setOpen} className="card done faded unfolded" data-ev={ev.id}>
       <CollapsibleTrigger className="card-head fold-toggle" data-tip={tr("Fold the card")}>
@@ -1766,7 +1757,19 @@ function SignInAgain({ account }: { account?: string | null }) {
   );
 }
 
-export function Chat(props: {
+/** The minute now (Date.now() / 60 000), and a draw when the next one starts. */
+function useMinute(): number {
+  const [minute, setMinute] = useState(() => Math.floor(Date.now() / 60_000));
+  useEffect(() => {
+    const t = setTimeout(() => setMinute(Math.floor(Date.now() / 60_000)), (minute + 1) * 60_000 - Date.now() + 50);
+    return () => clearTimeout(t);
+  }, [minute]);
+  return minute;
+}
+
+// A memo component: App.tsx gives it handlers that never change (stable.ts) and values that change only with this
+// chat, so a live update of another chat does not draw it again (desktop-smooth.md, "Task list and sidebar rows").
+export const Chat = memo(function Chat(props: {
   task: Task;
   events: ChatEvent[] | undefined;
   /** The chat's load failed and it has no events yet: the error with Try again instead of placeholders (#1322). */
@@ -1834,6 +1837,11 @@ export function Chat(props: {
   onToggleSidePanel?: () => void;
   /** Server mode: a button for the server browser's live view (⇧B), like on the iPhone; the globe (Chrome next to Dreamshift) stays. */
   onServerBrowser?: () => void;
+  /** The setup chat with its checklist hidden (or on a phone-width window): a "Setup 3/13" button with a progress ring
+   *  in the top bar brings it back (⇧S), like the phone apps' Setup button (SetupChecklist.tsx). */
+  onShowSetup?: () => void;
+  setupDone?: number;
+  setupTotal?: number;
   onSwitchAccount: () => void;
   /** Multiplayer: the task whose agent (or workflow) started this one. */
   parent?: { id: string; title: string };
@@ -1850,6 +1858,8 @@ export function Chat(props: {
   embedded?: boolean;
 }) {
   const tr = useT();
+  // Who I am and the people (team.ts) decide what this chat offers: draw again when they change.
+  const { person } = useMe();
   const { task, events, composerRef } = props;
   // The side chat in the side panel (`embedded`) and the main chat can both be on screen: the app's chat keys and
   // events reach the one that has the input now (chatowner.ts).
@@ -1957,10 +1967,8 @@ export function Chat(props: {
   const turnFiles = useMemo(() => turnFilesOf(rawItems, items, { live: liveTurn, liveSince: task.turnStartedAt }), [rawItems, items, liveTurn, task.turnStartedAt]);
   // The "New" divider (web/newmark.ts): fixed at what was new when the chat opened; the time is saved on leaving.
   const [seenAtOpen] = useState(() => readSeen(task.id));
-  const markKey = useMemo(() => {
-    const i = newMarkIndex(items, seenAtOpen);
-    return i < 0 ? null : itemKey(items[i]);
-  }, [items, seenAtOpen]);
+  const markIndex = useMemo(() => newMarkIndex(items, seenAtOpen, (e) => !person || authorOf(e as Parameters<typeof authorOf>[0], { owner: task.owner }) === person), [items, seenAtOpen, person, task.owner]);
+  const markKey = markIndex < 0 ? null : itemKey(items[markIndex]);
   const eventsRef = useRef(events);
   eventsRef.current = events;
   useEffect(() => {
@@ -2129,6 +2137,7 @@ export function Chat(props: {
         get: () => draftRef.current,
         clear: () => setDraft(""),
         put: (text: string) => setDraft((d) => (d.trim() ? `${text}\n${d}` : text)),
+        set: (text: string) => setDraft(text),
         focus: () => {
           composerRef.current?.focus();
           if (!composingRef.current) openComposerRef.current();
@@ -2224,7 +2233,7 @@ export function Chat(props: {
       () =>
         (t = window.setTimeout(() => {
           opened.current = true;
-          setCount((c) => Math.max(c, openCount(items.length, newMarkIndex(items, seenAtOpen))));
+          setCount((c) => Math.max(c, openCount(items.length, markIndex)));
         }, 30)),
     );
     return () => {
@@ -2629,9 +2638,15 @@ export function Chat(props: {
     if (target && draft.trim()) {
       const text = draft.trim();
       setDraft("");
-      if (await target.send(text)) clearCardTarget(task.id, target.card);
-      else setDraft((d) => (d ? `${text}\n${d}` : text));
-      return;
+      // A card may point the box somewhere new while it takes the text (a form moves on to its next field): keep that one.
+      const took = await target.send(text);
+      if (took && cardTarget(task.id) === target) clearCardTarget(task.id, target.card);
+      if (!took) {
+        setDraft((d) => (d ? `${text}\n${d}` : text));
+        return;
+      }
+      // "message": the card took nothing, the text goes on below as a plain message (`draft` still holds it here).
+      if (took !== "message") return;
     }
     const own = slashAction(draft.trim(), slashes);
     if (own) return runSlash(own.slash, own.args);
@@ -3151,8 +3166,9 @@ export function Chat(props: {
       return null;
   }
   };
-  // The minute: relative times ("2m") under the messages move on once a minute.
-  const minute = Math.floor(Date.now() / 60_000);
+  // The minute: relative times ("2m") under the messages move on once a minute. Chat is a memo component (App's own
+  // clock no longer draws it), so it keeps this clock itself.
+  const minute = useMinute();
   // Every event, task update or minute used to build every row again: on a long chat (1500 events, 30k nodes) that was
   // 80–95 ms of script per update, and the burst after a Send (the message, the task's state, the echo, "Starting…",
   // the first events) froze the window for seconds. An older row that shows the same item under the same settings is
@@ -3312,6 +3328,19 @@ export function Chat(props: {
           )}
         </div>
         <div className="chat-actions">
+          {props.onShowSetup && props.setupTotal !== undefined && (
+            <Button
+              size="sm"
+              className="setup-head-btn"
+              onClick={props.onShowSetup}
+              tip={tr("Show setup checklist · ⇧S")}
+              aria-label={tr("Show setup checklist")}
+            >
+              <SetupRing done={props.setupDone ?? 0} total={props.setupTotal} />
+              <span className="setup-head-label">{tr("Setup")}</span>
+              <span className="setup-head-count">{props.setupDone ?? 0}/{props.setupTotal}</span>
+            </Button>
+          )}
           {props.onServerBrowser && (
             <IconButton className="phone-only" onClick={props.onServerBrowser} label={tr("Server browser")}>
               <I.server />
@@ -3750,7 +3779,7 @@ export function Chat(props: {
                 <I.clip />
               </IconButton>
               <Button variant="ghost" className="reply-stub-field" data-hint="reply" onClick={onOpenComposer} tip={tr("Write · ↵")} kbd="↵">
-                <span className="reply-stub-text">{draft.trim() ? draft.trim().split("\n")[0] : dock?.done ? tr("Reply to keep going") : task.status === "archived" ? tr("Reply to reopen this chat") : tr("Reply")}</span>
+                <span className="reply-stub-text">{draft.trim() ? draft.trim().split("\n")[0] : target ? target.label : dock?.done ? tr("Reply to keep going") : task.status === "archived" ? tr("Reply to reopen this chat") : tr("Reply")}</span>
               </Button>
               {/* One click on the mic opens the box and dictates (#24). */}
               {!dictation.working && <VoiceMic voice={voice} onStart={onOpenComposer} />}
@@ -3765,7 +3794,7 @@ export function Chat(props: {
     </div>
     </EmbeddedChat.Provider>
   );
-}
+});
 
 function TaskHandoverDialog({ task, onClose }: { task: Task; onClose: () => void }) {
   const tr = useT();
@@ -3807,43 +3836,14 @@ function TaskHandoverDialog({ task, onClose }: { task: Task; onClose: () => void
   );
 }
 
-/** The task header's ⋯ menu: the rare actions (terminal, Claude Code, server browser, tiling, rename), each with its key. */
-function HeadMenu({ items }: { items: { icon?: () => ReactNode; label: string; keys?: string; hint?: string; off?: boolean; run: () => void }[] }) {
-  const tr = useT();
-  const [open, setOpen] = useState(false);
-  return (
-    <span className="rowmenu head-menu">
-      <DropdownMenu open={open} onOpenChange={setOpen}>
-        <DropdownMenuTrigger asChild>
-          <IconButton className={open ? "on" : undefined} label={tr("More actions")} tip={open ? "" : tr("More")}>
-            <I.more />
-          </IconButton>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent className="head-menu-list">
-          {items.map((it) => (
-            <DropdownMenuItem key={it.label} disabled={it.off} title={it.hint} onSelect={() => it.run()} aria-keyshortcuts={ariaKeys(it.keys)}>
-              {it.icon && (
-                <span className="head-menu-ico" aria-hidden>
-                  <it.icon />
-                </span>
-              )}
-              <span className="head-menu-label">{it.label}</span>
-              {it.keys && <Kbd hint>{it.keys}</Kbd>}
-            </DropdownMenuItem>
-          ))}
-        </DropdownMenuContent>
-      </DropdownMenu>
-    </span>
-  );
-}
-
 /** What a next step does, under its label: its description, or (older cards without one) the message it sends or the
  *  start of the new task's prompt, so a button never shows only a label. */
 export function stepText(s: { description?: string; kind: string; reply?: string; prompt?: string; label: string }): string {
   if (s.description?.trim()) return s.description.trim();
   const text = (s.kind === 'new' ? s.prompt : s.reply)?.trim() ?? '';
   if (!text || text === s.label) return '';
-  return text.length > 220 ? `${text.slice(0, 217).trimEnd()}…` : text;
+  // clip, not slice: the line under a step never ends in half an emoji.
+  return text.length > 220 ? `${clip(text, 217).trimEnd()}…` : text;
 }
 
 /** The agent's streamed text while it writes: the only part of the app that draws on each delta (streamstore.ts). It
@@ -3851,7 +3851,7 @@ export function stepText(s: { description?: string; kind: string; reply?: string
 function StreamBubble({ taskId, scrollRef, stick }: { taskId: string; scrollRef: React.RefObject<HTMLDivElement | null>; stick: React.RefObject<boolean> }) {
   const text = useStream(taskId);
   useEffect(() => stickToEnd(scrollRef.current, () => !!stick.current), [text, scrollRef, stick]);
-  return text ? <Md text={text} className="msg-agent streaming" /> : null;
+  return text ? <StreamMd text={text} className="msg-agent streaming" /> : null;
 }
 
 /** "Start now" on a task that waits for room: it shimmers until the server took it, and a refusal shows as a toast. */

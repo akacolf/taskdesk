@@ -61,8 +61,10 @@
 .stack-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
 .stack-nav { display: flex; align-items: center; justify-content: center; gap: 8px; max-width: 100%; min-width: 0; }
 .stack-nav > .icon-btn, .stack-nav > button:not(.stack-tile) { flex: none; }
-.stack-tiles { display: flex; gap: 4px; min-width: 0; overflow-x: auto; padding: 3px; scrollbar-width: none; mask-image: linear-gradient(90deg, transparent, #000 10px, #000 calc(100% - 10px), transparent); } /* design-lint: allow mask colour: only its alpha counts */
-.stack-tiles::-webkit-scrollbar { display: none; }
+.stack-tiles { display: flex; gap: 4px; min-width: 0; overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain; touch-action: pan-x; -webkit-overflow-scrolling: touch; padding: 3px 3px 8px; mask-image: linear-gradient(90deg, transparent, #000 10px, #000 calc(100% - 10px), transparent); } /* design-lint: allow mask colour: only its alpha counts */
+.stack-tiles::-webkit-scrollbar { height: 6px; }
+.stack-tiles::-webkit-scrollbar-thumb { background: var(--line); border-radius: var(--radius-full); }
+.stack-tiles::-webkit-scrollbar-track { background: transparent; }
 .stack-tile { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 0; border: 1px solid var(--line-soft); border-radius: var(--radius-sm); background: var(--surface); color: var(--ink-muted); font: 500 var(--fs-xs)/1 var(--font-mono); cursor: pointer; }
 .stack-tile:hover { background: var(--surface-hover); color: var(--ink); }
 .stack-tile.decided { background: var(--surface-strong); border-color: transparent; }
@@ -73,7 +75,11 @@
 .stack-tile.withdrawn { opacity: 0.4; }
 .stack-tile.cur { border: 2px solid var(--ink); color: var(--ink); }
 .stack-tile:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
-.stack-status { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 0 4px; color: var(--ink-faint); font-size: var(--fs-xs); text-align: center; }
 /* The chip above the reply box while it writes to a card (cardtarget.ts). */
 .msg-quote.card-target { border-left-color: var(--action); }
 .msg-quote.card-target .quote-who { display: inline-flex; align-items: center; gap: 6px; color: var(--ink); }
+/* Where the person is, in the card's top right corner ("4 / 14", "2 / 3", or Sends in 5 s · Send now). */
+.stack-count { flex: none; display: inline-flex; align-items: center; gap: 4px; color: var(--ink-faint); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ask-page-head { display: flex; align-items: flex-start; gap: 12px; }
+.ask-page-head .dock-q { flex: 1; min-width: 0; }
+.ask-page-head .stack-count { padding-top: 3px; }

@@ -56,6 +56,12 @@ export const DMG_FORMAT = 'ULMO';
  */
 export const DMG_VOLUME = 'Dreamshift';
 export const DMG_VOLUME_ICON = 'assets/Dreamshift.icns';
+/**
+ * The mounted image must not look like the app: its volume icon is macOS's own drive icon with the Dreamshift icon on
+ * it as a sticker (scripts/dmg-volume-icon.swift, drawn on the Mac that builds the image, mac-sign.mjs volumeIcon), so
+ * people see a disk to eject. DMG_VOLUME_ICON alone is the fallback when that cannot be drawn.
+ */
+export const DMG_DRIVE_ICON = '/System/Library/Extensions/IOStorageFamily.kext/Contents/Resources/Removable.icns';
 
 /** Mach-O (thin or fat, either byte order) by its first four bytes. Pure. */
 export function isMachO(head) {
@@ -117,22 +123,27 @@ export const LOCAL_NETWORK_TEXT = 'Dreamshift connects this computer to your Dre
  * The name a person reads (Dock, Finder, the menu bar, the permission lists): "Dreamshift" (formerly Taskdesk). The
  * bundle keeps the name Taskdesk inside: the file Taskdesk.app (Squirrel.Mac replaces it in place), CFBundleExecutable
  * and CFBundleName, which Electron reads unlocalized to find its helpers ("Taskdesk Helper (Renderer).app"; another
- * name stops the app at start). So CFBundleDisplayName says Dreamshift, and each .lproj's InfoPlist.strings
- * (localizedNames) gives CFBundleName and CFBundleDisplayName the shown name; LSHasLocalizedDisplayName makes Finder
- * and the Dock use it.
+ * name stops the app at start). The shown name comes only from each .lproj's InfoPlist.strings (localizedNames:
+ * CFBundleName and CFBundleDisplayName), which LSHasLocalizedDisplayName makes Finder and the Dock use. The unlocalized
+ * CFBundleDisplayName must stay BUNDLE_NAME, the file's name: Finder uses the localized name only when the file name
+ * matches it, else it takes the app for one the person renamed and shows the file name, "Taskdesk" (#5341).
  */
 export const SHOWN_NAME = 'Dreamshift';
+/** The bundle's own name: the file Taskdesk.app, CFBundleExecutable, the unlocalized CFBundleName and CFBundleDisplayName. */
+export const BUNDLE_NAME = 'Taskdesk';
 
 export function infoPlistEdits(version) {
   return [
-    ['CFBundleExecutable', 'string', 'Taskdesk'],
-    ['CFBundleName', 'string', 'Taskdesk'],
-    ['CFBundleDisplayName', 'string', SHOWN_NAME],
+    ['CFBundleExecutable', 'string', BUNDLE_NAME],
+    ['CFBundleName', 'string', BUNDLE_NAME],
+    ['CFBundleDisplayName', 'string', BUNDLE_NAME], // the file's name, never SHOWN_NAME (#5341, above)
     ['LSHasLocalizedDisplayName', 'bool', 'YES'],
     ['CFBundleIdentifier', 'string', APP_ID],
     ['CFBundleShortVersionString', 'string', version],
     ['CFBundleVersion', 'string', version],
-    ['CFBundleIconFile', 'string', 'Taskdesk.icns'],
+    // The bundle's icon (Finder, Launchpad, the DMG window, the Dock while the app is not running) is Dreamshift's, as
+    // on Windows and Linux; only the running app's Dock icon follows the in-app reveal (electron/brand.cjs, dock.setIcon).
+    ['CFBundleIconFile', 'string', 'Dreamshift.icns'],
     ['LSMinimumSystemVersion', 'string', MIN_MACOS],
     ['LSApplicationCategoryType', 'string', 'public.app-category.productivity'],
     ['CFBundleURLTypes', 'json', JSON.stringify([{ CFBundleURLName: 'Taskdesk', CFBundleURLSchemes: ['taskdesk', 'dreamshift'] }])], // both names (electron/deeplink.cjs)
@@ -296,7 +307,7 @@ export async function buildMac({ root, electronDir, outRoot, version, arch = hos
   if (process.platform !== 'darwin') throw new Error('The Mac app is built on a Mac (lipo, ditto, plutil, swiftc).');
   const cpus = cpusOf(arch);
   const out = path.join(outRoot, outName(arch));
-  const app = path.join(out, 'Taskdesk.app');
+  const app = path.join(out, `${BUNDLE_NAME}.app`);
   const work = fs.mkdtempSync(path.join(os.tmpdir(), 'td-mac-'));
   try {
     // 1. Electron for the arch (universal: both, merged).
@@ -321,7 +332,7 @@ export async function buildMac({ root, electronDir, outRoot, version, arch = hos
     plist(path.join(C, 'Info.plist'), infoPlistEdits(version));
     writeLocalizedNames(path.join(C, 'Resources'));
     fs.rmSync(path.join(C, 'Resources', 'electron.icns'), { force: true });
-    fs.copyFileSync(path.join(root, 'assets', 'Taskdesk.icns'), path.join(C, 'Resources', 'Taskdesk.icns'));
+    fs.copyFileSync(path.join(root, 'assets', 'Dreamshift.icns'), path.join(C, 'Resources', 'Dreamshift.icns'));
     fs.rmSync(path.join(C, 'Resources', 'default_app.asar'), { force: true });
 
     // 3. Our app files, the Dreamshift network's helper, the fn key helper (dictation) and the permissions' drag helper.

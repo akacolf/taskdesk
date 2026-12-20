@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import { spawn } from 'node:child_process';
 import { until } from './testuntil.ts';
-import { Acp, BRIDGE, Updates, agySupportsSteer, isAcpSteerBusy, isAcpSteerDeclined, allowPermission, guardedPermission, isReadOnlyPermission, permissionCall, readOnlyPermission, rejectPermission, bridgeServer, parseAgyWarning, parseModels, parseUsage, toolEvent, type AcpPromptResult, type ToolEv } from './antigravity.ts';
+import { Acp, BRIDGE, acpErrorMessage, unwrapJsonError, Updates, agySupportsSteer, isAcpSteerBusy, isAcpSteerDeclined, allowPermission, guardedPermission, isReadOnlyPermission, permissionCall, readOnlyPermission, rejectPermission, bridgeServer, parseAgyWarning, parseModels, parseUsage, toolEvent, stoppedLastTurn, isPiPrelude, type AcpPromptResult, type ToolEv } from './antigravity.ts';
 
 test('parseModels reads the id and label lines of agy models', () => {
   const out = 'Fetching available models...\ngemini-4-neon-high\tGemini 4 Neon (High)\ngemini-4-hydrogen-low\tGemini 4 Hydrogen (Low)\n';
@@ -61,6 +61,9 @@ test('toolEvent maps shell, edits, the plan and MCP tools; the taskdesk tools ar
   // The summary is cut at 160: never through an emoji.
   const longShell = toolEvent({ name: 'run_command', kind: 'execute', rawInput: { CommandLine: `${'a'.repeat(159)}📅tail` } });
   assert.ok(!/[\uD800-\uDBFF]/.test(longShell?.summary ?? ''), 'no half of a surrogate pair');
+  // The result keeps its last 4,000 by character: it never starts on half an emoji.
+  const longResult = toolEvent({ name: 'run_command', kind: 'execute', status: 'completed', rawInput: { CommandLine: 'ls' }, rawOutput: { output: '📅' + 'y'.repeat(3999), exit_code: 0 } });
+  assert.ok(!/^[\uDC00-\uDFFF]/.test(longResult?.result ?? ''), 'the kept tail starts on a whole character');
   const failed = toolEvent({ name: 'run_command', kind: 'execute', status: 'completed', rawInput: { CommandLine: 'false' }, rawOutput: { output: '', exit_code: 1 } });
   assert.equal(failed?.isError, true);
   const running = toolEvent({ name: 'run_command', kind: 'execute', status: 'in_progress', rawInput: { CommandLine: 'sleep 1' } });
@@ -80,6 +83,15 @@ test('toolEvent maps shell, edits, the plan and MCP tools; the taskdesk tools ar
 
   assert.equal(toolEvent({ name: 'mcp_taskdesk_ask_user', status: 'in_progress', rawInput: { question: '?' } }), null);
   assert.equal(toolEvent({ name: 'mcp_linear_list_issues', status: 'in_progress', rawInput: { query: 'x' } })?.name, 'mcp__linear__list_issues');
+});
+
+test('toolEvent reads an MCP tool from the title of Gemini CLI and Qwen Code', () => {
+  const qwen = toolEvent({ toolCallId: 'q', kind: 'other', status: 'completed', title: 'report_done (taskdesk MCP Server): {"summary":"PONG"}', rawInput: { summary: 'PONG' } });
+  assert.equal(qwen?.name, 'mcp__taskdesk__report_done');
+  assert.ok(!qwen?.summary.includes('MCP Server'), qwen?.summary);
+  assert.equal(toolEvent({ kind: 'other', status: 'in_progress', title: 'list_issues (linear MCP Server)', rawInput: { query: 'x' } })?.name, 'mcp__linear__list_issues');
+  // A plain title stays the row's name.
+  assert.equal(toolEvent({ kind: 'other', status: 'in_progress', title: 'Fetching https://example.com (server)', rawInput: {} })?.name, 'Fetching https://example.com (server)');
 });
 
 test('toolEvent: Grok Build todo_write is left to the plan, search_tool is short, use_tool reads the MCP tool', () => {
@@ -195,7 +207,7 @@ test('the bridge forwards MCP lines to the Dreamshift endpoint with the token, a
       seen.push({ headers: req.headers, body });
       const m = JSON.parse(body);
       if (m.id === undefined) return void res.writeHead(202).end();
-      if (m.method === 'fail') return void res.writeHead(403).end('{"error":"Forbidden"}');
+      if (m.method === 'fail') return void res.writeHead(403).end(`${'a'.repeat(199)}📅tail`);
       res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ jsonrpc: '2.0', id: m.id, result: { tools: [{ name: 'ask_user' }], echo: m.method } }, null, 2));
     });
   });
@@ -230,6 +242,8 @@ test('the bridge forwards MCP lines to the Dreamshift endpoint with the token, a
   const byId = Object.fromEntries(lines.map((l) => [String(l.id), l]));
   assert.equal((byId['1'].result as { echo: string }).echo, 'tools/list');
   assert.match((byId['2'].error as { message: string }).message, /Dreamshift: HTTP 403/);
+  // The upstream answer is cut at 200 for the message: a whole emoji, never half of one.
+  assert.ok(!/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test((byId['2'].error as { message: string }).message), 'no half of a surrogate pair');
   assert.equal(lines.length, 2);
 });
 
@@ -300,6 +314,9 @@ test('Acp.adopt: a reattach waits for the answer to the prompt an earlier client
   assert.equal(JSON.parse(sent[0]).id, 7);
   child.emit('stderr', 'warn from the relay');
   assert.match(acp.stderr, /warn from the relay/);
+  // The stderr tail keeps its last 4,000 units: a cut must not start on half an emoji.
+  child.emit('stderr', 'a📅' + 'x'.repeat(3999));
+  assert.ok(!/^[\uDC00-\uDFFF]/.test(acp.stderr), 'the kept tail starts on a whole character');
   child.stdout.write('{"jsonrpc":"2.0","id":5,"result":{"stopReason":"end_turn","usage":{"totalTokens":42}}}\n');
   assert.deepEqual(await prompt, { stopReason: 'end_turn', usage: { totalTokens: 42 } });
   const u = new Updates({ text: () => {}, tool: () => {}, context: () => {} });
@@ -464,7 +481,10 @@ test('isAcpSteerDeclined separates steer-busy rejections from auth, quota, and p
   assert.equal(isAcpSteerDeclined(new Error('Concurrent session/prompt not supported')), true);
   assert.equal(isAcpSteerDeclined(new Error('Not logged in: authentication required')), false);
   assert.equal(isAcpSteerDeclined(new Error('RESOURCE_EXHAUSTED: quota exceeded')), false);
-  assert.equal(isAcpSteerDeclined(new Error('Antigravity ended (exit 1)')), false);
+  // The process's end: Acp marks it `exited` (its words alone say nothing).
+  assert.equal(isAcpSteerDeclined(Object.assign(new Error('Antigravity ended (exit 1)'), { exited: true })), false);
+  // A sign-in refused by its JSON-RPC code, without words.
+  assert.equal(isAcpSteerDeclined(Object.assign(new Error('Request failed'), { code: -32000 })), false);
 });
 
 test("isAcpSteerBusy: agy's refusal while it waits for our answer to a permission or question (agy 1.5.21)", () => {
@@ -474,25 +494,44 @@ test("isAcpSteerBusy: agy's refusal while it waits for our answer to a permissio
   assert.equal(isAcpSteerBusy(new Error('RESOURCE_EXHAUSTED: quota exceeded')), false);
 });
 
-test('Acp.answering: counts the agent requests not answered yet; onAnswered after each answer', async () => {
+test('Acp.session: prompts, the agent\'s permission requests and questions until answered, cancel and exit', async () => {
   const { PassThrough } = await import('node:stream');
   const { EventEmitter } = await import('node:events');
   const child = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough(), stderr: null });
   const sent: string[] = [];
   child.stdin.on('data', (d: Buffer) => sent.push(d.toString()));
-  let release = () => {};
-  const acp = new Acp(child, () => {}, () => new Promise((r) => (release = () => r({ outcome: { outcome: 'selected', optionId: 'once' } }))));
-  let answered = 0;
-  acp.onAnswered = () => answered++;
-  child.stdout.write('{"jsonrpc":"2.0","id":900,"method":"session/request_permission","params":{"options":[]}}\n');
-  await new Promise((r) => setImmediate(r));
-  assert.equal(acp.answering, 1);
-  assert.equal(answered, 0);
-  release();
-  await new Promise((r) => setImmediate(r));
-  assert.equal(acp.answering, 0);
-  assert.equal(answered, 1);
+  const release: (() => void)[] = [];
+  const acp = new Acp(child, () => {}, () => new Promise((r) => release.push(() => r({ outcome: { outcome: 'selected', optionId: 'once' } }))));
+  const tick = () => new Promise((r) => setImmediate(r));
+  assert.equal(acp.session.state, 'idle');
+  const prompt = acp.request<AcpPromptResult>('session/prompt', { sessionId: 's1', prompt: [{ type: 'text', text: 'hi' }] });
+  assert.equal(acp.session.state, 'prompting');
+  // agy 1.5.21's permission request (the shape of agysteerbusy.test.ts), then a question (ACP elicitation).
+  child.stdout.write('{"jsonrpc":"2.0","id":900,"method":"session/request_permission","params":{"sessionId":"s1","toolCall":{"toolCallId":"c1","name":"run_command","kind":"execute"},"options":[{"optionId":"once","kind":"allow_once","name":"Allow"}]}}\n');
+  await tick();
+  assert.equal(acp.session.state, 'awaitingPermission');
+  release.shift()!();
+  await tick();
+  assert.equal(acp.session.state, 'prompting');
   assert.equal(JSON.parse(sent.at(-1)!).id, 900);
+  child.stdout.write('{"jsonrpc":"2.0","id":901,"method":"elicitation/create","params":{"sessionId":"s1","message":"Which branch?","requestedSchema":{"type":"object","properties":{}}}}\n');
+  await tick();
+  assert.equal(acp.session.state, 'awaitingQuestion');
+  release.shift()!();
+  await tick();
+  assert.equal(acp.session.state, 'prompting');
+  // A steer is one more prompt: the turn ends once every prompt is answered.
+  const steer = acp.request<AcpPromptResult>('session/prompt', { sessionId: 's1', prompt: [{ type: 'text', text: 'also' }] });
+  child.stdout.write(`{"jsonrpc":"2.0","id":${acp.lastId},"result":{"stopReason":"end_turn"}}\n`);
+  await steer;
+  assert.equal(acp.session.state, 'prompting');
+  acp.notify('session/cancel', { sessionId: 's1' });
+  assert.equal(acp.session.state, 'cancelling');
+  child.stdout.write('{"jsonrpc":"2.0","id":1,"result":{"stopReason":"cancelled"}}\n');
+  await prompt;
+  assert.equal(acp.session.state, 'idle');
+  child.emit('exit', 0, null);
+  assert.equal(acp.session.state, 'ended');
 });
 
 test('Updates tracks active tools and fires onStepBoundary when the last tool finishes', () => {
@@ -596,4 +635,63 @@ test('Updates.replaceHeld strips a trailing warning before flush without emittin
   u.flush();
   assert.deepEqual(seen, ['Checked the diff.']);
   assert.equal(u.last, 'Checked the diff.');
+});
+
+test('acpErrorMessage adds the agent\'s own words to a bare internal error', () => {
+  // Qwen Code: the API's answer only in data.details.
+  assert.equal(
+    acpErrorMessage({ message: 'Internal error', data: { details: '404 This model is unavailable for free.' } }),
+    'Internal error: 404 This model is unavailable for free.',
+  );
+  // Copilot: data.message repeats the message, nothing to add.
+  assert.equal(acpErrorMessage({ message: '403 "unauthorized"', data: { message: '403 "unauthorized"', status: 403 } }), '403 "unauthorized"');
+  // A plain string as data, control characters and newlines flattened.
+  assert.equal(acpErrorMessage({ message: 'Internal error', data: 'quota\nexceeded' }), 'Internal error: quota exceeded');
+  // No message, no data.
+  assert.equal(acpErrorMessage({}), 'ACP error');
+  assert.equal(acpErrorMessage(null), 'ACP error');
+  // Details that already hold the message are the whole text.
+  assert.equal(acpErrorMessage({ message: 'Bad request', data: { details: 'Bad request: model not found' } }), 'Bad request: model not found');
+  // Bounded.
+  assert.equal(acpErrorMessage({ message: 'Internal error', data: { details: 'x'.repeat(2000) } }).length, 500);
+});
+
+test('acpErrorMessage reads the message out of an API error passed on as JSON (Gemini CLI)', () => {
+  const google = JSON.stringify({ error: { code: 403, message: 'Permission denied on the service.', status: 'PERMISSION_DENIED', details: [{ reason: 'ACCESS_DENIED' }] } }, null, 1);
+  assert.equal(acpErrorMessage({ message: JSON.stringify({ error: { message: google } }) }), '403 Permission denied on the service.');
+  assert.equal(acpErrorMessage({ message: 'Internal error', data: { details: google } }), 'Internal error: 403 Permission denied on the service.');
+  assert.equal(unwrapJsonError('{"message":"quota exceeded"}'), 'quota exceeded');
+  assert.equal(unwrapJsonError('{"error":{"code":429,"message":"429 Too many requests"}}'), '429 Too many requests');
+  // Not JSON, broken JSON or JSON without a message: unchanged.
+  assert.equal(unwrapJsonError('Rate limited'), 'Rate limited');
+  assert.equal(unwrapJsonError('{"error": {"code": 403, "mess'), '{"error": {"code": 403, "mess');
+  assert.equal(unwrapJsonError('{"error":{"code":500}}'), '{"error":{"code":500}}');
+});
+
+test('stoppedLastTurn: the turn before the current message ended with Stop', () => {
+  const u = { kind: 'user' };
+  const a = { kind: 'assistant' };
+  const stop = { kind: 'activity', act: 'stop' };
+  assert.equal(stoppedLastTurn([u, a, stop, u]), true);
+  assert.equal(stoppedLastTurn([u, a, stop, u, u]), true);
+  assert.equal(stoppedLastTurn([u, a, u]), false);
+  // A stop two turns back no longer counts.
+  assert.equal(stoppedLastTurn([u, stop, u, a, u]), false);
+  assert.equal(stoppedLastTurn([u]), false);
+  assert.equal(stoppedLastTurn([]), false);
+});
+
+test("pi-acp's start banner is no part of the answer", () => {
+  assert.equal(isPiPrelude('pi v1.8.0\n---\n\n---\nNew version available: v1.10.0 (installed v1.8.0). Run: `npm i -g @earendil-works/pi-coding-agent`\n'), true);
+  assert.equal(isPiPrelude('pi v1.8.0\n---\n\n## Context\n- /w/AGENTS.md\n'), true);
+  assert.equal(isPiPrelude('New version available: v1.10.0 (installed v1.8.0). Run: `npm i -g @earendil-works/pi-coding-agent`\n'), true);
+  assert.equal(isPiPrelude('PONG'), false);
+  assert.equal(isPiPrelude('pi v1.8.0 is installed.'), false);
+  const said: string[] = [];
+  const u = new Updates({ text: (t) => said.push(t), tool: () => {}, context: () => {} });
+  u.on({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'pi v1.8.0\n---\n\n' } });
+  u.on({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'PONG' } });
+  u.flush();
+  assert.deepEqual(said, ['PONG']);
+  assert.ok(!said.join('').includes('pi v1.8.0'), said.join(''));
 });

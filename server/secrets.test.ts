@@ -260,6 +260,19 @@ test('messengers: a bot token moves into the vaults at its first read; new token
   assert.equal(s.serverSecret('ann', 'MESSENGER_TELEGRAM_TOKEN'), null);
 });
 
+test('messengers: withKeys returns null when a vault key is removed or missing while secret.json stays', () => {
+  const tg = channels.store<{ allow: string[] }, { token: string }>('telegram', () => ({ allow: [] }));
+  tg.setSecret('ann', { token: '123456:AAkept' });
+  s.removeSecret('ann', 'MESSENGER_TELEGRAM_TOKEN');
+  assert.equal(tg.secret('ann'), null, 'deleted key must not return {}');
+  const sl = channels.store<{ allow: string[] }, { bot: string; app: string }>('slack', () => ({ allow: [] }));
+  sl.setSecret('ann', { bot: 'xoxb-1', app: 'xapp-1' });
+  s.removeSecret('ann', 'MESSENGER_SLACK_APP_TOKEN');
+  assert.equal(sl.secret('ann'), null, 'partial slack keys must return null');
+  sl.setSecret('ann', null);
+  tg.setSecret('ann', null);
+});
+
 test('used by: connectors, model providers, voice, messengers and agents name their secret', () => {
   const map = usage.usedByMap({
     connectors: [{ name: 'linear', keys: ['taskdesk/LINEAR_API_KEY'] }],

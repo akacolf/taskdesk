@@ -16,6 +16,9 @@ test("initials and a steady colour", () => {
   assert.equal(initials("Jane Weber"), "JW");
   assert.equal(initials("support@example.com"), "SU");
   assert.equal(initials("Search Console Team <no-reply@example.com>"), "ST");
+  // An astral letter (here Deseret) stays whole, in one word and as a first letter.
+  assert.equal(initials("A\u{10400}lex"), "A\u{10400}");
+  assert.equal(initials("\u{10400}va Weber"), "\u{10400}W");
   assert.equal(initials(""), "?");
   assert.equal(avatarHue("Mara"), avatarHue("mara"));
 });

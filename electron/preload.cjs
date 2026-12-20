@@ -82,6 +82,10 @@ const calls = {
   // The welcome tour: start at login from now on (the Mac adds its login item here, right after the tour said macOS
   // will show a notice; Windows and Linux have it already and answer false).
   startAtLogin: () => ipcRenderer.invoke('app:start-at-login'),
+  // Settings › App › Start at sign-in (#5582, startatlogin.cjs): { on }, or null where this copy cannot start at
+  // sign-in; the switch answers what is true afterwards.
+  loginItem: () => ipcRenderer.invoke('app:login-item'),
+  setLoginItem: (on) => ipcRenderer.invoke('app:set-login-item', on === true),
   ...updateProgress,
   // The app's own update, downloaded in the background and applied at the next start: { version } or null, and every
   // change (main.cjs 'update:app-state'). The page shows it is ready; Update Now (⇧U) restarts into it.

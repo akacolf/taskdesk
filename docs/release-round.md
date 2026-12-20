@@ -38,7 +38,8 @@ has room for one VM at a time next to one emulator.
 1. **Cut-off and freeze.** Decide what goes in. Then tell every agent and teammate that `master` is frozen, and name
    what breaks a release round: merging to `master` (moves the beta commit), running `promote.yml`, a manual Play
    release (restarts the store review), changing the release holds. Set the holds
-   `STABLE_PROMOTE=off` / `PLAY_PROMOTE=off` while nothing should go out.
+   `STABLE_PROMOTE=off` / `PLAY_PROMOTE=off` while nothing should go out. A running Google review needs no hold of its
+   own: `promote.yml` stops with "Android held" before tagging instead of cancelling it (RELEASING.md, "Hold Android").
 2. **The candidate beta.** Merge all fix PRs, then run the [release notes review](RELEASING.md#review-the-github-release-notes-before-publishing)
    and `promote.yml` (standing OK, no card unless it selects a phone). A beta needs the commit's own complete
    desktop build; when only server code changed after the last desktop build, `-f older_desktop=true`.

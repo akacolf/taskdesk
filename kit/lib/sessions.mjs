@@ -38,6 +38,17 @@ const OWN_PREFIX = /^\s*(You are the (?:Dreamshift|Taskdesk)|\[(?:Dreamshift|Tas
 /** A Codex user message that is context the CLI adds, not what the person typed. */
 const CODEX_CONTEXT = /^\s*(<environment_context>|<user_instructions>|<permissions|<user_shell_command>|<turn_aborted>|# AGENTS\.md|<INSTRUCTIONS>)/
 
+// Codex Apps can send a page event with no page selected. Keep the whole message
+// if it contains a request, a populated field or an unrecognised payload.
+function codexContext(text) {
+  if (CODEX_CONTEXT.test(text)) return true
+  const wrapper = /^<(external_codex_apps_(?:open_page|selected_page_part_1_of_1))>([\s\S]*)<\/\1>$/.exec(text)
+  if (!wrapper) return false
+  const [, tag, body] = wrapper
+  const payload = parse(tag === 'external_codex_apps_open_page' ? body : body.replace(/^\s*Companion Page snapshot part 1 of 1:/, ''))
+  return payload?.page_id === null && Object.values(payload).every(value => value === null)
+}
+
 /** A Claude Code user line that is not the person's own words (command output, reminders, interrupt notes). */
 const CLAUDE_NOISE = /^\s*(<command-name>|<command-message>|<local-command-stdout>|<local-command-caveat>|<system-reminder>|\[Request interrupted)/
 
@@ -51,7 +62,7 @@ const MAX_HEAD = 32 * 1024 * 1024
 const hasWords = (e) => {
   const m = e?.type === 'user' && !e.isSidechain && !e.isMeta && !e.isCompactSummary ? e.message : e?.payload?.role === 'user' ? e.payload : null
   const text = textOf(m?.content).trim()
-  return !!text && !CLAUDE_NOISE.test(text) && !CODEX_CONTEXT.test(text)
+  return !!text && !CLAUDE_NOISE.test(text) && !codexContext(text)
 }
 
 /** The first and last `n` bytes of a file as lines (a transcript can be hundreds of MB; the list needs only its
@@ -216,7 +227,7 @@ export function readCodex(lines) {
     if (e.type !== 'response_item' || p?.type !== 'message') continue
     if (p.role !== 'user' && p.role !== 'assistant') continue
     const text = textOf(p.content).trim()
-    if (!text || (p.role === 'user' && CODEX_CONTEXT.test(text))) continue
+    if (!text || (p.role === 'user' && codexContext(text))) continue
     const prev = messages[messages.length - 1]
     if (p.role === 'assistant' && prev?.role === 'assistant') prev.text += `\n\n${text}`
     else messages.push({ role: p.role, text, at })

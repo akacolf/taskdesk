@@ -154,7 +154,9 @@ A beta takes the newest `master` commit with green checks and a desktop build of
 
 A promotion ships server and desktop. A phone build goes out only when the maintainer's go for that phone release names it (`platforms=ios|android|all`). If Apple is still reviewing another build, retry that beta's iPhone job after review ends.
 
-- **Hold Android only:** set `PLAY_PROMOTE` to `off` while a Play submission is in review. The planner refuses releases that selected Android while the hold is active. Promotions that omit Android can continue. A new Play submission can restart the running review.
+- **Hold Android (automatic):** a promotion never interrupts a Google review. Play's commit defaults to cancelling whatever is in review and sending everything again, so `scripts/play-promote.mjs` commits with `changesInReviewBehavior=ERROR_IF_IN_REVIEW`: while earlier changes are in review (the app's first review, a store listing, another release), Play refuses, the script deletes its edit, changes nothing and exits 3 ("Android held"). `promote.yml` runs the Android job before the tag, so a held promotion stops before anything is tagged; promote again once the review has ended, or without Android (server and desktop then go out alone). The hourly internal uploads (`play-upload.mjs`) use the same flag and skip instead. `PLAY_PROMOTE=off` stays as an extra manual stop: the planner then refuses every release that selects Android.
+- **Play Console by hand only for what the API cannot do:** sending a new track or release to Google from the Console (or pausing and resuming a track there) restarts a running review just the same and leaves no trace in the repository. Releases go through `promote.yml`; when something must be done in the Console, write it into the release round (docs/release-round.md) with the time.
+- **Live on Google Play** means `scripts/play-public.mjs` says so (the store page answers 200 for everyone, checked every 3 hours by `.github/workflows/play-public.yml`), never a Console status: the Console shows "Published" for a submission whose track can still be paused, and the opt-in page cannot be checked without a Google sign-in. The check turns red when the store page and `PLAY_PUBLIC` in `web/phoneapp.ts` disagree; flip `PLAY_PUBLIC` and the website's Google Play badges (`dreamshiftdev/website`: `site.js`, `mobile.html`, `download.html`) in the same round.
 - **Try it:** `gh workflow run promote.yml -f to=beta -f dry_run=true` only prints the plan; it goes with the report (or the card, when one is needed).
 
 **The release train.** The rules, decided by the maintainer on 14.12.2026:
@@ -216,7 +218,7 @@ jq -n --rawfile notes approved-notes.md --arg tag "$reviewed_tag" --arg sha "$re
   gh workflow run promote.yml --json
 ```
 
-- `beta`: tags `v<version>-beta.<N>` (version: `package.json`'s at the commit; refused while that version is already released, above; N counts up per version) with a GitHub pre-release using the approved notes and Beta, Stable and Edge download instructions; with `platforms=ios` or `all`, puts the newest iPhone build whose `ios-b*` tag is on or before the commit into "Public Beta" and submits it to Apple's beta review (`scripts/testflight-public.mjs <build>`); with `platforms=android` or `all`, makes the newest Android build on or before it the Play `beta` track's release (`scripts/play-promote.mjs`, Play Developer API edits, the same keyless sign-in as `android-release.yml`). Play keeps a build only while a track holds it: when a newer upload replaced that build on internal, the job fails and asks for a candidate with a build Play still holds. The desktop build of that commit (`desktop-v*`) goes on the desktop's beta channel (`desktop-channel.yml`, below); the plan refuses a desktop build older than the commit (the app carries the service, so an older build is an older app: v0.3.1 went out with the app from before its last fixes, tagged while its own build still ran) and one without its macOS files (a cancelled macOS job). `-f older_desktop=true` allows an older build when nothing after it changed the app.
+- `beta`: tags `v<version>-beta.<N>` (version: `package.json`'s at the commit; refused while that version is already released, above; N counts up per version) with a GitHub pre-release using the approved notes and Beta, Stable and Edge download instructions; with `platforms=ios` or `all`, puts the newest iPhone build whose `ios-b*` tag is on or before the commit into "Public Beta" and submits it to Apple's beta review (`scripts/testflight-public.mjs <build>`); with `platforms=android` or `all`, makes the newest Android build on or before it the Play `beta` track's release (`scripts/play-promote.mjs`, Play Developer API edits, the same keyless sign-in as `android-release.yml`; it runs before the tag and never cancels a running Google review, "Hold Android" above). Play keeps a build only while a track holds it: when a newer upload replaced that build on internal, the job fails and asks for a candidate with a build Play still holds. The desktop build of that commit (`desktop-v*`) goes on the desktop's beta channel (`desktop-channel.yml`, below); the plan refuses a desktop build older than the commit (the app carries the service, so an older build is an older app: v0.3.1 went out with the app from before its last fixes, tagged while its own build still ran) and one without its macOS files (a cancelled macOS job). `-f older_desktop=true` allows an older build when nothing after it changed the app.
 - `stable`: only a commit that was a beta. Tags `vX.Y.Z` on the beta's commit with a GitHub release (Latest) using the approved notes. If the source beta selected iPhone: the App Store (`scripts/appstore-release.mjs`), which says "not on the App Store yet" and skips until the first App Store release was made by hand. Desktop app: its build goes on the stable channel, and the download links and the apt/dnf repositories get it (`desktop-channel.yml`, below). If the source beta selected Android: Play production; the Play service account may only release to testing tracks unless it was given "Release to production", and the step then says which right is missing. Last, the job pushes a branch `changelog-v<version>` that moves those entries into `## X.Y.Z (date)` and sets `package.json`, `ios/project.yml` and `android/VERSION` to the next patch (never back: a minor set by hand on `master`, or `master` after a hotfix of an older minor, stays); the agent opens its pull request with `queue:hotfix` (one opened by the workflow would get no CI) and gets it merged right away (no beta can be made until it is in, "Version names").
 - The tag: the workflow's `GITHUB_TOKEN` may not make a tag on a commit whose `.github/workflows` differ from `master`'s (a commit behind `master` after a workflow change). A release token ("Release token" below: the release app's, else the secret `RELEASE_TOKEN`) is used instead; without one the step fails and prints the command that makes the tag with your own `gh` login (`node scripts/promote.mjs release --plan <the run's plan artifact>`). The step skips a tag that exists already, so a re-run is safe.
 - The build tags (`ios-b<build>` from `testflight.yml`, `android-b<versionCode>` from `android-release.yml`; `android-v<versionName>` before #1008) hit the same rule when `master` gets a workflow change during the build. Both then make the tag with the release token. Android tries `GITHUB_TOKEN` first: unlike `GITHUB_TOKEN`, a release token (the app's as well as `RELEASE_TOKEN`) starts workflow runs, and a run of `android-release.yml` started from its tag must not upload again, so that tag is annotated with the marker "android-release: tag of an uploaded build" and the run it starts stops at "Anything new" instead of uploading the build again. A hand-made build tag needs the same marker (the step prints the command); a plain `android-v*` tag still builds and uploads that version.
@@ -395,26 +397,45 @@ The test seeds a chat and done card, a to-do, a Bot, and a free vault with a syn
 
 The desktop app for macOS, Windows and Linux is built by CI without a person and moves through the same channels as
 everything else. `.github/workflows/desktop-release.yml` builds whenever the app changed on `master` (electron/, the
-icons, the build and packaging scripts, the Electron version, the service the Mac and Linux apps carry). A build is
+icons, the build and packaging scripts, the Electron version, the service the Mac and Linux apps carry). A push of the
+app's own files starts it at once; the service (server/, web/, kit/, …) changes with nearly every merge, so an hourly
+schedule builds those changes (at most one build an hour for them; its first job ends at once when the fingerprint did
+not change). A build is
 **not a release**: it is the annotated git tag `desktop-v<major.minor of package.json>.<run number>`, whose message
 names the commit, the run, the fingerprint, whether the macOS files are there and the hotfix branch
 (`scripts/desktop-files.mjs`, `tagMessage`/`parseInfo`), and its files are the run's artifact `desktop-build` (90
-days). One build carries every platform: the macOS `Taskdesk-arm64.dmg` and `Taskdesk-x64.dmg` with each one's zip
-(`Taskdesk-darwin-<arch>.zip`), and until 2026-12-20 the bridge `Taskdesk-darwin-universal.zip` (below); the Windows
-installer, zip, RELEASES and .nupkg; the Linux AppImages (x86_64, aarch64), .deb and .rpm (amd64/x86_64,
+days). One build carries every platform: the macOS `Taskdesk-arm64.dmg` with its zip (`Taskdesk-darwin-arm64.zip`;
+the Intel app comes with a promotion, below); the Windows installer, zip, RELEASES and .nupkg; the Linux AppImages (x86_64, aarch64), .deb and .rpm (amd64/x86_64,
 arm64/aarch64); and `SHA256SUMS` of every file. The macOS update feeds (`RELEASES-darwin-<arch>.json`, `RELEASES.json`)
 name their zip's address, so they are made for each release the files go to (`feedsFor`) and are not in `SHA256SUMS`.
-A run by hand (Actions › Desktop release › Run workflow, `force`) builds even without a change.
+A run by hand (Actions › Desktop release › Run workflow, `force`) builds even without a change; `intel` adds the Intel
+app to that build.
+
+**The Intel Mac app only on beta and stable** (since 2026-12-20). Edge builds carry the Apple silicon app only: the
+Intel app needs GitHub's own `macos-15-intel` runner, where macOS minutes count ten times (about 125 a build), while
+every other job runs on Depot. The tag says which Mac apps a build has (`Mac architectures: arm64`; a tag without the
+line has both, the builds from before). When a promotion puts a build on beta or stable, `desktop-channel.yml` first
+adds `Taskdesk-x64.dmg` and `Taskdesk-darwin-x64.zip` (and the logins helper's x64 zip): from a release that already
+has them for that build (the beta a stable is promoted from, the build's bridge; `desktop-files.mjs holder`, checked
+against that release's `SHA256SUMS`), else built, signed, notarized and checked at the build's commit with the build's
+version (the job "Intel app", `.github/workflows/desktop-mac.yml` with `arch: x64`, about 15 minutes). Their lines join
+`SHA256SUMS`, which is signed again, and the channel refuses a build that still lacks either Mac app. So every beta and
+stable carries both dmgs and both update feeds (`RELEASES-darwin-arm64.json`, `RELEASES-darwin-x64.json`). The Intel
+build runs the workflow of `master` against the scripts of the build's commit: keep `build-desktop.mjs --mac --mac-arch`
+and `mac-sign.mjs --arch --version` working for the builds a promotion may still take. An Intel app on edge has no
+edge build to update to, so it takes the newest beta (or release) instead (`macFallbackChannel` in
+`electron/updater.cjs`).
 
 **Channels.**
 
-- `edge`: every build on `master` replaces the files of the one rolling pre-release `desktop-edge` (big files first,
-  then `SHA256SUMS`, `RELEASES` and the macOS feeds; stale .nupkg files go), and its notes name the build
+- `edge`: every build on `master` replaces the files of the one rolling pre-release `desktop-edge` (the big files
+  first, four at a time, then `SHA256SUMS`, `RELEASES` and the macOS feeds one by one; stale files go, so edge has no
+  Intel app), and its notes name the build
   (`<!-- desktop: desktop-v<version> -->`). Then the previous edge build, installed, updates itself to it on Windows
   and as an AppImage (the jobs "Update from the previous build").
 - `beta` and `stable`: a promotion (`promote.yml`, above) takes the desktop build of the promoted commit itself (an
   older one only with `older_desktop`) and runs `.github/workflows/desktop-channel.yml`, which fetches its files
-  (`desktop-files.mjs fetch`: the artifact, checked against `SHA256SUMS`) and puts them onto the service release
+  (`desktop-files.mjs fetch`: the artifact, checked against `SHA256SUMS`), adds the Intel app (above) and puts them onto the service release
   itself, `vX.Y.Z-beta.N` or `vX.Y.Z`, with the line `<!-- desktop: desktop-v<version> -->` in its notes. The release
   people see is the one with the files: one version everywhere.
   Its release calls (the bridge, the pointers, `desktop-beta`, `desktop`) run with the release app's token, as the
@@ -533,8 +554,10 @@ once: `gh workflow run desktop-release.yml -f force=true`. Without `AZURE_CLIENT
 signs every build's second version with a throwaway self-signed certificate, so the signing path is tested on each
 change.
 
-**Code signing on macOS** (Developer ID, notarized; the job "Build, sign and notarize macOS" per architecture: arm64 on
-Depot's macOS 15 runner, x64 on GitHub's `macos-15-intel`, so each smoke test runs the very binary people get). `scripts/mac-sign.mjs` (tested: `scripts/mac-sign.test.mjs`) takes the unsigned `Taskdesk.app` of
+**Code signing on macOS** (Developer ID, notarized; `.github/workflows/desktop-mac.yml`, "Build, sign and notarize
+macOS" per architecture: arm64 on Depot's macOS 26 runner for every build, x64 on GitHub's `macos-15-intel` when a
+promotion needs it, so each smoke test runs the very binary people get; it also checks that the app's
+`CFBundleVersion` is the build's). `scripts/mac-sign.mjs` (tested: `scripts/mac-sign.test.mjs`) takes the unsigned `Taskdesk.app` of
 `build-desktop.mjs --mac --mac-arch <arch>` (`--arch` says which), imports the certificate into a temporary keychain (deleted at the end), signs every piece of
 code deepest first with the hardened runtime, `electron/entitlements.mac.plist` and a secure timestamp, notarizes the
 app with `xcrun notarytool` and staples it, makes `Taskdesk-<arch>.dmg` around it (hdiutil, a link to /Applications), signs,
@@ -549,12 +572,11 @@ inside). No unsigned or unnotarized Mac release goes out.
 **One build per architecture** (since 2026-12-09). The universal app was 956 MB installed (390 MB as dmg): Electron and
 Node twice. Each architecture now has its own dmg (about 220 MB, installed about 530 MB) and its own update feed; the
 website and README link both (Apple silicon, Intel). The app picks its feed by `process.arch` (`macAssets` in
-`electron/updater.cjs`). **The bridge:** apps installed from the earlier universal releases look for exactly
-`Taskdesk-darwin-universal.zip` and `RELEASES.json` in the newest release and would never update without them, so
-`desktop-release.yml` keeps building a universal app (zip and feed only, no dmg) until **2026-12-20**
-(`LEGACY_UNIVERSAL_UNTIL` in `scripts/mac-sign.mjs`, tested). That app already updates into its own architecture's
-zip. On that date delete the `universal` entry of the workflow's matrix, its two names in the publish step and
-`MAC_ZIP`/`MAC_FEED` in `electron/updater.cjs`. The old fixed link `Taskdesk.dmg` keeps working until
+`electron/updater.cjs`). **The bridge** (ended): apps installed from the earlier universal releases looked for exactly
+`Taskdesk-darwin-universal.zip` and `RELEASES.json` in the newest release, so `desktop-release.yml` built a universal
+app (zip and feed only, no dmg) until **2026-12-20** (`LEGACY_UNIVERSAL_UNTIL` in `scripts/mac-sign.mjs`, tested); that
+app already updates into its own architecture's zip. The workflows no longer build it (`scripts/mac-sign.test.mjs`);
+`MAC_ZIP`/`MAC_FEED` in `electron/updater.cjs` and `universal` in `mac-sign.mjs` can go too. The old fixed link `Taskdesk.dmg` keeps working until
 2027-03-31: the channel workflow puts a copy of `Taskdesk-arm64.dmg` under that name on `desktop` and `desktop-beta`
 (the website, `app.sh` and saved links still use it). After that date, and once the website links the two new names,
 remove that copy step.
@@ -610,6 +632,8 @@ Secrets the workflows need live in the environment `testflight` (deployments fro
 - `@anthropic-ai/claude-agent-sdk`: proprietary (Anthropic's Commercial Terms); each user installs it from npm.
 - `@img/sharp-libvips-*`: LGPL-3.0, a dynamically loaded prebuilt binary (through Baileys).
 - `libsignal`: **GPL-3.0**, through Baileys (the WhatsApp chat). Each user installs it from npm and Dreamshift ships no binary that contains it, and the owner decided to keep it; the README says so under License.
+
+Data the service downloads at run time (never in the repository): the connector catalog's domain ranks come from the [Majestic Million](https://majestic.com/reports/majestic-million) (Majestic-12 Ltd, CC BY 3.0); the attribution is in the README under License and in [connectors-catalog.md](connectors-catalog.md#popularity). Keep it there while the catalog uses the list.
 
 Baileys is an unofficial WhatsApp client. Using it breaks WhatsApp's terms and a linked number can be banned; [security-model.md](security-model.md) tells users so. The Geist fonts are under the SIL Open Font License (OFL-1.1), which allows bundling them.
 

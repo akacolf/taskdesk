@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import { appVersionLabel, behindLabel, meshNotice, serverSummary, serverVersionLabel, updateLabel } from "./serverinfo.ts";
+import { appVersionLabel, behindLabel, meshNotice, serverSummary, serverVersionLabel, updateBadge, updateLabel, updateNowLabel } from "./serverinfo.ts";
 
 const cases = JSON.parse(fs.readFileSync(new URL("./serverinfo.cases.json", import.meta.url), "utf8"));
 
@@ -11,3 +11,5 @@ for (const c of cases.summary) test(`serverSummary: ${c.name}`, () => assert.equ
 for (const c of cases.appVersion) test(`appVersionLabel: ${c.name}`, () => assert.equal(appVersionLabel(c.in.version, c.in.build), c.out));
 for (const c of cases.serverVersion) test(`serverVersionLabel: ${c.name}`, () => assert.equal(serverVersionLabel(c.in.version, c.in.commit), c.out));
 for (const c of cases.meshNotice) test(`meshNotice: ${c.name}`, () => assert.deepEqual(meshNotice(c.in), c.out));
+for (const c of cases.badge) test(`updateBadge: ${c.name}`, () => assert.deepEqual(updateBadge(c.in), c.out));
+for (const c of cases.updateNow) test(`updateNowLabel: ${c.name}`, () => assert.equal(updateNowLabel(c.in), c.out));

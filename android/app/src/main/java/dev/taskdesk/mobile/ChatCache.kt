@@ -17,14 +17,20 @@ class ChatCache(ctx: Context) {
     private val dir = File(ctx.filesDir, "cache").apply { mkdirs() }
 
     fun tasks(): List<TaskItem> = read("tasks.json") { json.decodeFromString(ListSerializer(TaskItem.serializer()), it) }.orEmpty()
-    fun saveTasks(list: List<TaskItem>) = write("tasks.json", json.encodeToString(ListSerializer(TaskItem.serializer()), list))
+    fun saveTasks(list: List<TaskItem>) = saveTasksText(encodeTasks(list))
+    /** The list as saved, worked out off the main thread (Store: a long list took a frame or more to encode). */
+    fun encodeTasks(list: List<TaskItem>): String = json.encodeToString(ListSerializer(TaskItem.serializer()), list)
+    fun saveTasksText(text: String) = write("tasks.json", text)
     /** Who the phone acted as when the list was saved: the next start filters Mine before GET /api/me answers. */
     fun me(): Me? = read("me.json") { json.decodeFromString(Me.serializer(), it) }
     fun saveMe(me: Me) = write("me.json", json.encodeToString(Me.serializer(), me))
 
     fun events(id: String): List<ChatEvent> = read(name(id)) { json.decodeFromString(ListSerializer(ChatEvent.serializer()), it) }.orEmpty()
-    fun saveEvents(id: String, list: List<ChatEvent>) {
-        write(name(id), json.encodeToString(ListSerializer(ChatEvent.serializer()), list.takeLast(KEEP_EVENTS)))
+    fun saveEvents(id: String, list: List<ChatEvent>) = saveEventsText(id, encodeEvents(list))
+    /** A chat as saved (its newest KEEP_EVENTS), worked out off the main thread (Store). */
+    fun encodeEvents(list: List<ChatEvent>): String = json.encodeToString(ListSerializer(ChatEvent.serializer()), list.takeLast(KEEP_EVENTS))
+    fun saveEventsText(id: String, text: String) {
+        write(name(id), text)
         // Only the newest chats stay.
         dir.listFiles { f -> f.name.startsWith("chat-") }?.sortedByDescending { it.lastModified() }?.drop(KEEP_CHATS)?.forEach { it.delete() }
     }

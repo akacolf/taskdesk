@@ -18,6 +18,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { createRequire } from 'node:module';
 import type { Router } from './router.ts';
 import { DEMO, json, readBody, route } from './router.ts';
 import { byAgent, type Ctx } from '../ctx.ts';
@@ -34,6 +35,7 @@ import { macGuardShown, macStatus } from '../macchannel.ts';
 import { computerLabel } from '../../web/device.ts';
 import { phoneSeen, phonesOf } from '../push.ts';
 import { summary, whatsappAvailable } from '../whatsapp.ts';
+import { channelStates } from './channels.ts';
 import { vaultsOf } from '../sitelogins.ts';
 import { accountsOf } from '../vault.ts';
 import { isMultiplayer } from '../people.ts';
@@ -48,6 +50,7 @@ import { INSTALL_IDS, demoStatus, installStatus, startInstall, type InstallId } 
 import { claudeBin } from '../runner.ts';
 import { isAdmin } from '../authz.ts';
 import { featuresOf } from '../../web/features.ts';
+import { picksReady } from '../connectorpicks.ts';
 import { setupAgentPrompt } from '../setupPrompt.ts';
 import { origin } from './tasks.ts';
 import { send } from '../runner.ts';
@@ -56,17 +59,19 @@ import { dictationStatus } from '../dictate.ts';
 import { cuaPermissions, startCuaGrant } from '../macperms.ts';
 import { GH_LOGIN_CARD, forgetGithubLogin, ghLoginCommand, githubApp, githubAppProblem, githubLoginSettled, githubLogout, setGithubApp } from '../github.ts';
 import { openTerminal, terminalOutput } from '../terminal.ts';
-import { ACTIONS, applyAction, isItemId, sessionItems, isMailConnector, itemsFor, loadStored, loginsState, openItems, phoneState, resolve, saveStored, serverCuaState, serverAwakeState, type Action, type Detected, type ItemId, type Platform } from '../setupitems.ts';
+import { ACTIONS, applyAction, isItemId, sessionItems, isMailConnector, itemsFor, loadStored, localCuaState, loginsState, openItems, phoneState, resolve, saveStored, serverCuaState, messengerState, type Action, type Detected, type ItemId, type Platform } from '../setupitems.ts';
 import { createServerPreset, desktopOpen } from '../desktopwindows.ts';
 import { kitLink } from '../kitcmd.ts';
 
-/** WhatsApp: the cheap summary of `GET /api/whatsapp` (available, linked, state, masked number, allowed count). */
-function whatsappState(person: string | null): Detected {
-  if (!whatsappAvailable()) return { ok: false, na: 'Turned off on this server' };
-  const s = summary(person);
-  if (!s.linked) return { ok: false };
-  const bits = [s.number ?? 'Linked', s.state !== 'connected' ? 'offline now' : '', !s.allowed ? 'no number allowed yet' : ''].filter(Boolean);
-  return { ok: true, detail: bits.join(', ') };
+/** The messenger item (id 'whatsapp'): WhatsApp's cheap summary of `GET /api/whatsapp` and every other messenger's
+ *  `GET /api/channels/<id>`; done once any of them is linked with someone allowed. */
+const MESSENGER_LABELS: Record<string, string> = { telegram: 'Telegram', slack: 'Slack', discord: 'Discord', email: 'Email' };
+function messengersState(person: string | null): Detected {
+  const wa = whatsappAvailable() ? summary(person) : null;
+  return messengerState([
+    { label: 'WhatsApp', available: !!wa, linked: !!wa?.linked, allowed: wa?.allowed ?? 0, connected: wa?.state === 'connected' },
+    ...channelStates(person).map((c) => ({ ...c, label: MESSENGER_LABELS[c.id] ?? c.id })),
+  ]);
 }
 
 const platform: Platform = MODE === 'server' ? 'server' : 'mac';
@@ -103,7 +108,7 @@ async function detect(ctx: Ctx): Promise<Partial<Record<ItemId, Detected>>> {
     : { ok: false };
   const places = listPlaces(person).filter((p) => p.id !== 'mac');
   const conns = s.connections.filter((c) => !/^taskdesk$/i.test(c));
-  const wa = whatsappState(person);
+  const wa = messengersState(person);
   const phones = phonesOf(person);
   const ui = s.caps;
   const stored = loadStored(person);
@@ -134,14 +139,11 @@ async function detect(ctx: Ctx): Promise<Partial<Record<ItemId, Detected>>> {
     // A Mac reports Cua Driver and its two switches (info.cua); a ready one counts first.
     const cuaMacs = mac.macs.flatMap((m) => (m.online && m.info?.cua ? [m.info.cua] : []));
     out.cua = serverCuaState({ allowed: getSettings(ctx.person ?? null).features.computerUse === true, computer: mac.macs.length > 0, cua: mac.macs.some((m) => m.online && !!m.info?.caps.includes('cua')), mac: cuaMacs.find((c) => c.accessibility && c.screenRecording) ?? cuaMacs[0] ?? null });
-    // Keep awake on the person's computer (info.awake from a Mac's service; a Windows or Linux app holds itself awake).
-    out.awake = serverAwakeState({ paired: mac.macs.length > 0, computers: mac.macs.filter((m) => m.online).map((m) => ({ platform: m.platform ?? 'mac', awake: m.info?.awake ?? null })) });
   } else {
-    out.chrome = s.chrome ? (s.connections.some((c) => /chrome-devtools/i.test(c)) ? { ok: true, detail: 'Chrome and its connector' } : { ok: false, detail: 'Connector not added (taskdesk add chrome-devtools)' }) : { ok: false, detail: 'Google Chrome is not installed' };
+    out.chrome = s.chrome ? (s.connections.some((c) => /chrome-devtools/i.test(c)) ? { ok: true, detail: 'Chrome and its connector' } : { ok: false, detail: 'Connector not added (Settings › Connectors: Chrome DevTools)' }) : { ok: false, detail: 'Google Chrome is not installed' };
     // Cua Driver is not touched before the person's yes to computer use: running it (even its read-only status) makes
     // macOS attribute app access to Dreamshift, and its notice came in the middle of the first-start tour.
     out.cua = getSettings(ctx.person ?? null).features.computerUse === true ? await cuaState(s.connections.some((c) => /cua/i.test(c))) : { ok: false, detail: 'Waiting for your yes to computer use' };
-    out.awake = getSettings().keepAwake ? { ok: true, detail: 'On' } : { ok: false };
   }
   return out;
 }
@@ -170,14 +172,20 @@ const homeOf = (ctx: Ctx) => {
   return p ? personHome(p) : os.homedir();
 };
 
-/** Computer use is done when Cua Driver is installed, its connector is added and both permissions are on. */
+/** Cua Driver as the desktop app finds it (electron/cuadriver.cjs): on Windows the one the app keeps, on Linux one on the PATH. */
+const cuaDriver = createRequire(import.meta.url)('../../electron/cuadriver.cjs') as { find(o: { platform: string }): string | null };
+
+/** Computer use is done when Cua Driver is installed and its connector is added; on a Mac also both permissions are on. */
 async function cuaState(connector: boolean): Promise<Detected> {
-  const p = await cuaPermissions();
-  if (!p.installed) return { ok: false, detail: 'Cua Driver is not installed' };
-  const missing = [p.accessibility ? '' : 'Accessibility', p.screenRecording ? '' : 'Screen Recording'].filter(Boolean);
-  if (missing.length) return { ok: false, detail: `Allow ${missing.join(' and ')}` };
-  return connector ? { ok: true, detail: 'Ready' } : { ok: false, detail: 'Connector not added (taskdesk add cua-driver)' };
+  if (process.platform === 'darwin') {
+    const p = await cuaPermissions();
+    return localCuaState({ installed: p.installed, connector, perms: p });
+  }
+  return localCuaState({ installed: !!cuaDriver.find({ platform: process.platform === 'win32' ? 'windows' : process.platform }), connector, perms: null });
 }
+
+/** The answer of a setup start while no model is ready: the web matches it (`openSetupTask`) and translates it. */
+export const NO_MODEL_YET = 'Connect a model first: then your agent finishes the setup with you.';
 
 /** Each person's setup start still on its way (the checks take a moment). */
 const setupStarts = new Map<string, Promise<unknown>>();
@@ -201,6 +209,9 @@ async function startSetupNow(ctx: Ctx, want: string[] | null): Promise<{ task: T
   const states = resolve(items, await detect(ctx), loadStored(ctx.person));
   const left = want ? items.filter((i) => want.includes(i.id) && states.find((s) => s.id === i.id)?.state !== 'na') : openItems(items, states);
   if (!left.length) return { error: 'Nothing open on the checklist.' };
+  // No model yet (a fresh install, "Connect later" in the tour): an agent cannot start, so no chat that fails at once
+  // (#5763). The app opens the model accounts with this sentence instead; the tour's finish checks the same.
+  if (!DEMO && !(await modelsReady(ctx.person, claudeBin())).ready) return { error: NO_MODEL_YET };
   // The whole setup: only what the session asks, in its order; the rest goes into "Set up the rest" at its end.
   const { ask: todo, later } = want ? { ask: left, later: [] } : sessionItems(left, { platform, developer: getSettings(ctx.person ?? null).features.developer });
   // The person's default model (⇧A), else Claude when signed in, else the first provider that is ready.
@@ -209,6 +220,8 @@ async function startSetupNow(ctx: Ctx, want: string[] | null): Promise<{ task: T
   const model = await modelFor(getProvider(provider), use.model);
   if (model === null) return { error: `Pick a model for ${getProvider(provider).name} first.` };
   const name = ctxPerson(ctx)?.name ?? userName();
+  // The brief lists the most used services once: wait briefly for their popularity (never by stars alone).
+  if (todo.some((i) => i.id === 'connectors')) await picksReady(8_000);
   const task = createTask({
     prompt: setupAgentPrompt({ platform, items: todo, later, name, only: !!want, language: getSettings(ctx.person ?? null).language }),
     cwd: homeOf(ctx), provider, model, place: 'mac',
@@ -234,6 +247,7 @@ export async function startMovedSetup(ctx: Ctx, o: { title: string; lead: string
   const use = defaultProvider(ctx.person);
   const model = (await modelFor(getProvider(use.provider), use.model)) ?? '';
   const name = ctxPerson(ctx)?.name ?? userName();
+  if (todo.some((i) => i.id === 'connectors')) await picksReady(8_000);
   const task = createTask({
     prompt: setupAgentPrompt({ platform, items: todo, later, name, language: getSettings(ctx.person ?? null).language }),
     cwd: homeOf(ctx), provider: use.provider, model, place: 'mac',
@@ -555,4 +569,4 @@ export function register(router: Router) {
 }
 
 const NO_DESKTOP =
-  'Create my server is a page of the Dreamshift desktop app, and no desktop app window is open here. Ask the person to open the desktop app (Mac, Windows or Linux) and call this again; or, without it, walk them through docs/deploy.md: Make a setup token at taskdesk.dev/setup/ and paste the user data it shows into a new Ubuntu 24.04 machine at their provider.';
+  'Create my server is a page of the Dreamshift desktop app, and no desktop app window is open here. Ask the person to open the desktop app (Mac, Windows or Linux) and call this again; or, without it, walk them through docs/deploy.md: Make a setup token at dreamshift.dev/setup/ and paste the user data it shows into a new Ubuntu 24.04 machine at their provider.';

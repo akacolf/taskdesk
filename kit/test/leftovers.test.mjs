@@ -285,6 +285,33 @@ test('--clean: a reused PID (other command line now) is skipped', () => {
   assert.match(gone.join('\n'), /already gone/)
 })
 
+test('--clean: keeps a worktree when an orphan process inside it fails to stop or had its PID reused', () => {
+  const list = items()
+  const calls = []
+  const lines = clean(list, {
+    config: CONFIG,
+    sh: fakeSh(calls),
+    stop: pid => (pid === 200 ? 'failed' : 'stopped'),
+  })
+  const acts = calls.filter(c => c.includes('worktree'))
+  assert.ok(!acts.includes('git -C /w/app worktree remove /w/app-wt-merged'), acts.join('\n'))
+  assert.ok(acts.includes('git -C /w/app worktree remove /w/app-wt-closed'), acts.join('\n'))
+  assert.ok(acts.includes('git -C /w/app worktree prune'), acts.join('\n'))
+  assert.match(lines.join('\n'), /worktree \/w\/app-wt-merged: skipped, process 200 was not stopped/)
+
+  const reusedCalls = []
+  const reusedLines = clean(list, {
+    config: CONFIG,
+    sh: fakeSh(reusedCalls),
+    stop: () => 'stopped',
+    currentCmd: pid => (pid === 199 ? 'something else' : list.find(i => i.kind === 'process' && i.pids.includes(pid))?.cmds?.[pid] ?? ''),
+  })
+  const reusedActs = reusedCalls.filter(c => c.includes('worktree'))
+  assert.ok(!reusedActs.includes('git -C /w/app worktree remove /w/app-wt-merged'), reusedActs.join('\n'))
+  assert.ok(reusedActs.includes('git -C /w/app worktree remove /w/app-wt-closed'), reusedActs.join('\n'))
+  assert.match(reusedLines.join('\n'), /worktree \/w\/app-wt-merged: skipped, process 199 was not stopped/)
+})
+
 test('stopPid: SIGTERM first, SIGKILL only after the timeout', () => {
   const sent = []
   let up = true

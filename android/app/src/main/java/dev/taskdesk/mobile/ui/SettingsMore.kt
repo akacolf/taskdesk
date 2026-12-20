@@ -31,6 +31,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -382,19 +383,24 @@ internal fun DreamshiftChromeRows(call: SettingsCall, offline: Boolean) {
             if (site.isEmpty()) sites.take(8).forEach { x ->
                 Row(Modifier.fillMaxWidth().clickable { site = x.site }.padding(vertical = 6.dp)) {
                     Text(x.site, color = p.ink, modifier = Modifier.weight(1f))
-                    Text(tr("{n} cookies", "n" to x.cookies), style = MaterialTheme.typography.bodySmall, color = p.inkMuted)
+                    Text(cookiesText(x.cookies), style = MaterialTheme.typography.bodySmall, color = p.inkMuted)
                 }
             }
             if (blocked != null) Text(blocked, style = MaterialTheme.typography.bodySmall, color = p.danger)
             val n = names
             if (n != null && blocked == null && site.isNotBlank()) {
-                val head = if (n.isEmpty()) tr("No cookies for this site in the Dreamshift Chrome.") else tr("{n} cookies", "n" to n.size) + ": " + n.take(12).joinToString(", ") + (if (n.size > 12) ", …" else "") // i18n-ignore: parts go through tr()
+                val head = if (n.isEmpty()) tr("No cookies for this site in the Dreamshift Chrome.") else cookiesText(n.size) + ": " + n.take(12).joinToString(", ") + (if (n.size > 12) ", …" else "") // i18n-ignore: parts go through tr()
                 Text(head + " " + tr("Values are never shown or logged."), style = MaterialTheme.typography.bodySmall, color = p.inkMuted)
             }
             OutlinedButton(onClick = {
                 act {
                     val r = json.decodeFromString<MacBrowserSent>(call("/api/macbrowser/send", "POST", mapOf("site" to site.trim())))
-                    note = Note(true, tr(if (r.check?.signedOut == true) "Sent {n} cookies for {site} to the server, but the site still shows a sign-in page there." else "Sent {n} cookies for {site} to the server.", "n" to r.cookies, "site" to r.site))
+                    val out = if (r.check?.signedOut == true) {
+                        if (r.cookies == 1) tr("Sent 1 cookie for {site} to the server, but the site still shows a sign-in page there.", "site" to r.site)
+                        else tr("Sent {n} cookies for {site} to the server, but the site still shows a sign-in page there.", "n" to r.cookies, "site" to r.site)
+                    } else if (r.cookies == 1) tr("Sent 1 cookie for {site} to the server.", "site" to r.site)
+                    else tr("Sent {n} cookies for {site} to the server.", "n" to r.cookies, "site" to r.site)
+                    note = Note(true, out)
                 }
             }, enabled = !busy && !offline && site.isNotBlank() && blocked == null) { Text(tr("Send login to server")) }
         }
@@ -594,6 +600,7 @@ internal fun VaultActions(vm: VaultModel, web: PwWeb?, reload: () -> Unit) {
                     LEVELS.forEach { (id, label) ->
                         Row(Modifier.fillMaxWidth().clickable { level = id }, verticalAlignment = Alignment.CenterVertically) {
                             RadioButton(level == id, { level = id })
+                            Icon(LineIcons.level(id), null, Modifier.padding(end = 6.dp).size(16.dp), tint = p.inkMuted)
                             Text(tr(label))
                         }
                     }
@@ -679,10 +686,19 @@ internal fun LazyListScope.devicesBlock(web: PwWeb?, vm: VaultModel, reload: () 
             // linked · online · its key (the words on a long press), Remove at the end; text under the name only when
             // something is missing.
             Panel {
-                CellRow(tr(P.PHONE), sub = if (web.phone) null else tr("Not set up: open Passwords in the phone app"), lead = { Icon(LineIcons.Phone, tr("Phone"), Modifier.size(18.dp), tint = p.inkMuted) }) {
+                CellRow(tr(P.PHONE), sub = if (web.phone) null else tr("Not set up yet"), lead = { Icon(LineIcons.Phone, tr("Phone"), Modifier.size(18.dp), tint = p.inkMuted) }) {
                     IconCell(null, null); IconCell(null, null)
                     if (web.phone) IconCell(tr("Set up: opens your vaults with Face ID and approves"), LineIcons.Fingerprint) else IconCell(null, null)
                     Spacer(Modifier.width(40.dp))
+                }
+                // Not set up yet: this phone is where it happens, so the row sets it up itself (the same as Website logins › Set up).
+                if (!web.phone) {
+                    val busy by vm.busy.collectAsState()
+                    Row(Modifier.padding(start = 32.dp)) {
+                        TextButton(enabled = busy == null, onClick = { vm.setUpLogins(false) }) {
+                            if (busy == "key") ShimmerText(tr("Setting up…")) else Text(tr("Set up"))
+                        }
+                    }
                 }
                 if (web.computers.isEmpty() && web.toSetUp.isEmpty()) { HorizontalDivider(color = p.line); Text(tr("No computer yet"), style = MaterialTheme.typography.bodySmall, color = p.inkFaint) }
                 web.computers.forEach { c -> HorizontalDivider(color = p.line); ComputerActions(vm, c, reload) }
@@ -851,7 +867,7 @@ private fun ComputerActions(vm: VaultModel, c: PwWeb.Computer, reload: () -> Uni
             }) {
                 if (busy == "share") {
                     Text(tr("Waiting for {host}…", "host" to c.shown), Modifier.busy(true))
-                } else Text(tr("Give phone {n} vaults", "n" to c.toShare))
+                } else Text(if (c.toShare == 1) tr("Give phone 1 vault") else tr("Give phone {n} vaults", "n" to c.toShare))
             }
         }
     }
@@ -910,3 +926,6 @@ private fun SetUpComputer(vm: VaultModel, t: PwWeb.ToSetUp, reload: () -> Unit) 
         }
     }
 }
+
+/** "1 cookie" or "{n} cookies" (Send login to server: a site in the list, its cookie names). */
+internal fun cookiesText(n: Int): String = if (n == 1) tr("1 cookie") else tr("{n} cookies", "n" to n)

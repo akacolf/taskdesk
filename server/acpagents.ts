@@ -31,7 +31,9 @@ export type AcpAgentSpec = {
   system: string;
   /** Arguments that start its ACP server on stdio. */
   args: string[];
-  /** Fixed environment it needs (the wrapper sets the same for its mode). */
+  /** Fixed environment it needs (the wrapper sets the same for its mode, the sign-in terminal gets it too). Every agent
+   *  with an updater of its own turns it off here, so it stays on the version pinned in deploy/acp-agents.json (#5800;
+   *  acpagents.test.ts `UPDATE_SWITCHES`). */
   env?: Record<string, string>;
   /** Folders before the PATH (an adapter that starts another CLI: pi-acp runs `pi`). The wrapper sets the same. */
   path?: string[];
@@ -47,6 +49,8 @@ export type AcpAgentSpec = {
    *  read-only one-shots (the orchestrator, summaries); those fail and the caller goes on without them. */
   oneShot?: false;
   hint: string;
+  /** One short line for the welcome tour's AI account picker. */
+  short: string;
   /** The agent's own docs (the registry's website), the wizard's "Open docs". */
   docs?: string;
   /** An API key the agent reads from this environment variable instead of a sign-in (KIRO_API_KEY, CURSOR_API_KEY, …). */
@@ -103,11 +107,14 @@ export const AGENTS: AcpAgentSpec[] = [
     system: sys('kiro', 'kirocli/bin/kiro-cli'),
     // V3 speaks ACP with session config options; `--auth-method=cli` keeps its tokens inside Kiro (T3 Code's Kiro driver).
     args: ['acp', '--agent-engine=v3', '--auth-method=cli'],
+    // Else an ACP session downloads the newest kiro-cli in the background and swaps it in for its own file.
+    env: { KIRO_NO_AUTO_UPDATE: '1' },
     login: ['login'],
     status: ['whoami', '--format', 'json'],
     // Autopilot: no review of a turn's changes before it ends (Supervised asks).
     fullAccess: { autopilot: 'on' },
     hint: 'Amazon\'s Kiro agent: sign in with kiro-cli login (AWS Builder ID or your company login).',
+    short: 'Sign in with your Kiro account.',
     docs: 'https://kiro.dev/docs/cli/acp/',
     keyEnv: 'KIRO_API_KEY',
     // Not seen yet how it ends a turn at a limit.
@@ -120,8 +127,11 @@ export const AGENTS: AcpAgentSpec[] = [
     bin: 'opencode',
     system: sys('opencode', 'opencode'),
     args: ['acp'],
+    // Its update check (and upgrade) at the start of its own terminal app.
+    env: { OPENCODE_DISABLE_AUTOUPDATE: '1' },
     login: ['auth', 'login'],
     hint: 'The open-source OpenCode agent with the providers you connect in it (opencode auth login).',
+    short: 'Bring any model.',
     docs: 'https://opencode.ai/docs/',
     limitMark: 'none',
     authFiles: ['.local/share/opencode/auth.json'],
@@ -132,10 +142,12 @@ export const AGENTS: AcpAgentSpec[] = [
     vendor: 'cursor',
     bin: 'cursor-agent',
     system: sys('cursor', 'dist-package/cursor-agent'),
+    // No env switch needed: its updater runs only in its own chat app, never in `acp`, `login` or `status`.
     args: ['acp'],
     login: ['login'],
     status: ['status'],
-    hint: 'Cursor\'s coding agent with your Cursor plan (cursor-agent login).',
+    hint: 'Cursor\'s agent with your Cursor plan (cursor-agent login).',
+    short: 'Sign in with your Cursor plan.',
     docs: 'https://cursor.com/docs/cli/acp',
     keyEnv: 'CURSOR_API_KEY',
     limitMark: 'Error: ',
@@ -147,10 +159,15 @@ export const AGENTS: AcpAgentSpec[] = [
     bin: 'gemini',
     system: sys('gemini', 'node_modules/.bin/gemini'),
     args: ['--acp'],
+    // Its updater only reads settings (no env switch): the sign-in terminal would run `npm install -g` a newer one.
+    // install-acp-agent.sh writes this root-owned defaults file from the pin's `settings` (auto update and its check
+    // off); the lowest settings level, so a computer without the file keeps everything else as it was.
+    env: { GEMINI_CLI_SYSTEM_DEFAULTS_PATH: `${AGENTS_ROOT}/gemini/system-defaults.json` },
     // A plain start signs in (a Google link, then a code) and stays open: the person types /quit after.
     login: [],
     fullAccessModes: ['yolo'],
     hint: 'Google\'s Gemini CLI: sign in with your Google account or a Gemini API key.',
+    short: 'Use a Gemini API key.',
     docs: 'https://geminicli.com',
     keyEnv: 'GEMINI_API_KEY',
     limitMark: 'none',
@@ -163,8 +180,11 @@ export const AGENTS: AcpAgentSpec[] = [
     bin: 'copilot',
     system: sys('github-copilot-cli', 'node_modules/.bin/copilot'),
     args: ['--acp'],
+    // Else a session downloads a newer package into ~/.cache/copilot (and its own binary) and the next start runs it.
+    env: { COPILOT_AUTO_UPDATE: 'false' },
     login: [],
     hint: 'GitHub Copilot\'s agent with your Copilot plan (start copilot and type /login).',
+    short: 'Sign in with your Copilot plan.',
     docs: 'https://github.com/features/copilot/cli/',
     limitMark: 'Error: ',
   },
@@ -184,6 +204,7 @@ export const AGENTS: AcpAgentSpec[] = [
     turnMeta: { yoloMode: true },
     plan: { method: '_x.ai/billing', format: 'xai-billing' },
     hint: 'xAI\'s Grok Build agent with your SuperGrok or X Premium plan (grok login), or an xAI API key.',
+    short: 'Sign in with your xAI account.',
     docs: 'https://x.ai/cli',
     keyEnv: 'XAI_API_KEY',
     limitMark: 'none',
@@ -196,12 +217,15 @@ export const AGENTS: AcpAgentSpec[] = [
     bin: 'pi-acp',
     system: sys('pi-acp', 'node_modules/.bin/pi-acp'),
     args: [],
-    // pi-acp starts `pi` itself; the pinned one sits next to it. No update check on every new session.
+    // pi-acp starts `pi` itself; the pinned one sits next to it. No update check on every new session. pi-acp's own
+    // update notice (`npm view …` at each session/new) has no switch; it only reads the version, never installs.
     env: { PI_SKIP_VERSION_CHECK: '1' },
     // Only `pi` (install-acp-agent.sh makes this folder from the pin's pathBins), never all of node_modules/.bin.
     path: [`${AGENTS_ROOT}/pi-acp/path`],
-    login: [],
-    hint: 'The Pi coding agent through its ACP adapter (start pi and type /login).',
+    // pi-acp without arguments is the ACP server itself (a terminal would only wait): --terminal-login starts pi.
+    login: ['--terminal-login'],
+    hint: 'The Pi agent through its ACP adapter (start pi and type /login).',
+    short: 'Bring any model.',
     docs: 'https://github.com/svkozak/pi-acp',
     // pi-acp drops the error: the turn ends without a word of it.
     limitMark: 'none',
@@ -216,6 +240,7 @@ export const AGENTS: AcpAgentSpec[] = [
     env: { MUSE_EXPERIMENTAL_ACP: 'on', MUSE_NO_AUTO_UPDATE: '1' },
     login: ['login'],
     hint: 'Meta\'s Muse Code agent (muse login).',
+    short: 'Sign in with your Meta account.',
     docs: 'https://dev.meta.ai/docs/muse-code',
     // Not seen yet how it ends a turn at a limit.
     limitMark: 'unmarked',
@@ -227,11 +252,12 @@ export const AGENTS: AcpAgentSpec[] = [
     bin: 'goose',
     system: sys('goose', 'goose'),
     args: ['acp'],
-    // Auto: goose runs its tools without asking.
+    // Auto: goose runs its tools without asking. It updates only through `goose update`, never by itself.
     env: { GOOSE_MODE: 'auto' },
     login: ['configure'],
     oneShot: false,
     hint: 'Block\'s open-source goose agent with the provider you set up in it (goose configure).',
+    short: 'Bring any model.',
     docs: 'https://block.github.io/goose/',
     limitMark: 'none',
   },
@@ -242,9 +268,14 @@ export const AGENTS: AcpAgentSpec[] = [
     bin: 'qwen',
     system: sys('qwen-code', 'node_modules/.bin/qwen'),
     args: ['--acp', '--experimental-skills'],
+    // Its start-up update check (the sign-in terminal's) installs a newer version into ~/.qwen/updates, which every
+    // later start runs instead of this one. The wrapper also pins the launcher to its own file
+    // (QWEN_CODE_MANAGED_NPM_PIN), so an update fetched before stays unused.
+    env: { QWEN_CODE_SKIP_UPDATE_CHECK_ONCE: 'true' },
     login: [],
     fullAccessModes: ['yolo'],
     hint: 'Alibaba\'s Qwen Code agent: sign in with Qwen OAuth or an API key (start qwen).',
+    short: 'Bring a key from OpenRouter or another provider.',
     docs: 'https://qwenlm.github.io/qwen-code-docs/en/users/overview',
     limitMark: 'none',
     authFiles: ['.qwen/oauth_creds.json'],
@@ -467,9 +498,6 @@ export function resumeWay(init: unknown): 'resume' | 'load' | null {
   if (caps?.loadSession === true) return 'load';
   return null;
 }
-
-/** An agent's answer that means it has no sign-in (initialize/session/new errors, its status command). */
-export const ACP_SIGNED_OUT = /auth(entication)? required|not (logged|signed) in|sign in|log ?in (first|required|to)|unauthori[sz]ed|no credentials|-32000/i;
 
 /** The instructions for an agent without a system prompt of its own: the first message of a new session carries them. */
 export const withInstructions = (instructions: string, message: string) => `<taskdesk_instructions>\n${instructions.trim()}\n</taskdesk_instructions>\n\n${message}`;

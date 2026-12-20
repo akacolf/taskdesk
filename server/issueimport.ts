@@ -515,20 +515,20 @@ export function fromCsv(rows: string[][], name: string, personOf: (cell: string)
   const dayFirst = (f: CsvField) => dayFirstDates(body.map((r) => cell(r, f)));
   const dueDayFirst = dayFirst('due');
   const createdDayFirst = dayFirst('created');
-  const fileGroup = name.replace(/\.(csv|tsv|txt)$/i, '').replace(/[_-]+/g, ' ').trim().slice(0, 60) || 'Imported';
+  const fileGroup = clip(name.replace(/\.(csv|tsv|txt)$/i, '').replace(/[_-]+/g, ' ').trim(), 60) || 'Imported';
   const items: ImportedIssue[] = [];
   for (const r of body) {
     const text = cell(r, 'title');
     if (!text) continue;
     const id = cell(r, 'id');
     const key = KEY_LIKE.test(id) ? id.toUpperCase() : '';
-    const groupName = cell(r, 'group').split(/[,;]/)[0].trim().slice(0, 60) || fileGroup;
+    const groupName = clip(cell(r, 'group').split(/[,;]/)[0].trim(), 60) || fileGroup;
     const completed = cell(r, 'completed');
     let status = csvStatus(cell(r, 'status'));
     if (completed && !/^(false|no|0)$/i.test(completed) && status !== 'canceled') status = 'done';
     const assignee = personOf(listCell(cell(r, 'assignee')));
     if (status === 'todo' && !assignee) status = 'backlog';
-    const labels = [...new Set((col.labels ?? []).flatMap((i) => listCell(r[i] ?? '').split(/[,;|]/).map((l) => l.trim().slice(0, 30)).filter(Boolean)))];
+    const labels = [...new Set((col.labels ?? []).flatMap((i) => listCell(r[i] ?? '').split(/[,;|]/).map((l) => clip(l.trim(), 30)).filter(Boolean)))];
     const due = csvDate(cell(r, 'due'), dueDayFirst, tz);
     const created = csvDate(cell(r, 'created'), createdDayFirst, tz);
     const notes = cell(r, 'notes');

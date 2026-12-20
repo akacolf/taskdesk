@@ -76,6 +76,11 @@ test('isAuto and the activity rows (with and without effort)', () => {
   assert.ok(isAuto({ provider: 'auto' }));
   assert.ok(isAuto({ model: 'auto' }));
   assert.ok(!isAuto({ provider: 'claude', model: 'opus' }));
+  // An agent's own model named auto (Kiro, Cursor) stays on that agent.
+  assert.ok(!isAuto({ provider: 'kiro', model: 'auto' }));
+  assert.ok(!isAuto({ provider: 'cursor', model: 'auto' }));
+  assert.ok(isAuto({ provider: 'claude', model: 'auto' }));
+  assert.ok(isAuto({ provider: 'auto', model: 'auto' }));
   assert.ok(!isAuto(null));
   assert.equal(pickText('Claude', 'sonnet', 'A UI tweak'), 'Automatic: Claude · Sonnet 5.5 · A UI tweak.');
   assert.equal(pickText('Claude', 'sonnet', 'A UI tweak', 'low'), 'Automatic: Claude · Sonnet 5.5 · Low · A UI tweak.');

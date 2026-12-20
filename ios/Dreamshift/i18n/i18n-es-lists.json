@@ -612,6 +612,7 @@
   "Jira, Asana, Trello, ClickUp, Notion": "Jira, Asana, Trello, ClickUp, Notion",
   "Remove the group “{name}”?": "¿Eliminar el grupo “{name}”?",
   "{open} open of {rows} rows, into {groups}.": "{open} abiertas de {rows} filas, en {groups}.",
+  "{open} open of 1 row, into {groups}.": "{open} abierta de 1 fila, en {groups}.",
   "Show in the sidebar": "Mostrar en la barra lateral",
   "Sort and filter chats": "Ordenar y filtrar chats",
   "Sort into": "Ordenar en",
@@ -814,5 +815,8 @@
   "Add AI usage limit": "Añadir límite de uso de IA",
   "Edit AI usage limit": "Editar límite de uso de IA",
   "AI usage limit": "Límite de uso de IA",
-  "When the limit is reached, scheduled runs pause. You can still message the Bot.": "Cuando se alcanza el límite, las ejecuciones programadas se pausan. Aún puedes escribir al Bot."
+  "When the limit is reached, scheduled runs pause. You can still message the Bot.": "Cuando se alcanza el límite, las ejecuciones programadas se pausan. Aún puedes escribir al Bot.",
+  "Updating your server…": "Actualizando tu servidor…",
+  "Dreamshift is restarting…": "Dreamshift se está reiniciando…",
+  "It is back in a moment; nothing is lost.": "Vuelve en un momento; no se pierde nada."
 }

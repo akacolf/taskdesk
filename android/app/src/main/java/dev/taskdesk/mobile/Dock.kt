@@ -38,7 +38,7 @@ object Cards {
         for (e in events.asReversed()) {
             if (e.hidden != null) continue
             if (movesOn(e)) return null
-            if (e.kind == "done") return if (e.chosen == null && e.chosenMany.isNullOrEmpty()) e else null
+            if (e.kind == "done") return if (e.chosen == null && e.chosenMany.isNullOrEmpty() && e.closed == null) e else null
         }
         return null
     }
@@ -95,6 +95,9 @@ object Cards {
     /** A question card that wants a written answer: it has `input`, or nothing to click. */
     fun wantsText(a: ChatEvent): Boolean =
         a.proposal == null && (a.input != null || (a.options.orEmpty().all { it.isRemind } && a.commands.isNullOrEmpty() && a.browser == null))
+
+    /** The reply of Skip on a question card (web Dock.tsx): the agent goes on without an answer. */
+    const val SKIPPED = "(skipped)"
 
     /** One answer for several picked options (combineReplies in web/Chat.tsx, Picks.combine on the iPhone). */
     fun combine(replies: List<String>): String =
@@ -254,6 +257,55 @@ object Cards {
             card.proposal != null -> "Dreamshift suggests · " + first(card.question)
             else -> first(card.question)
         }
+    }
+
+    /** The person's answer to a folded card: the picked options (or none) and their note. */
+    data class FoldAnswer(val picked: List<Int>, val note: String)
+
+    /** What a card folded in the chat shows (web/dock.ts `foldLine`, docs/cards.md "Folded cards"): its kind's icon
+     *  (question | done | suggest | warn | approval), the question (or the done card's first line) and, on the right,
+     *  what came of it. `answer` is the person's own text (shown as is); `answerKey` a status to translate (`n` fills
+     *  "{n}"). Shared with the web and the iPhone: web/cardfold.cases.json "line". */
+    data class FoldLine(val icon: String, val title: String, val answer: String? = null, val answerKey: String? = null, val n: Int? = null)
+
+    private val FOLD_WARNS = setOf("risky-login", "hard-site", "site-blocked")
+    private val SPACES = Regex("\\s+")
+
+    fun foldLine(card: ChatEvent, answer: FoldAnswer? = null): FoldLine {
+        fun first(t: String?) = t.orEmpty().lineSequence().map { unmark(it.replace(LINE_MARK, "")).trim() }.firstOrNull { it.isNotEmpty() }.orEmpty()
+        fun withNote(labels: List<String>, note: String?) = listOf(labels.joinToString(" · "), note.orEmpty().trim().replace(SPACES, " ")).filter { it.isNotEmpty() }.joinToString(" · ")
+        if (card.kind == "done") {
+            val steps = card.nextSteps.orEmpty()
+            val idx = if (!card.chosenMany.isNullOrEmpty()) card.chosenMany else listOfNotNull(card.chosen)
+            val picked = idx.mapNotNull { steps.getOrNull(it)?.label?.takeIf { l -> l.isNotEmpty() } }
+            val base = FoldLine("done", first(card.summary))
+            if (picked.isNotEmpty()) return base.copy(answer = withNote(picked, answer?.note))
+            val open = card.todos.orEmpty().count { it.done != true }
+            if (open == 1) return base.copy(answerKey = "1 to-do open")
+            if (open > 1) return base.copy(answerKey = "{n} to-dos open", n = open)
+            return base
+        }
+        val kind = card.proposal?.kind
+        val icon = when {
+            card.approval != null -> "approval"
+            kind != null && kind in FOLD_WARNS -> "warn"
+            card.proposal != null -> "suggest"
+            else -> "question"
+        }
+        val base = FoldLine(icon, first(card.question))
+        if (!card.closed.isNullOrEmpty()) return base.copy(answerKey = "No longer needed")
+        if (card.approval?.done.let { it != null && it != 0.0 }) return base.copy(answerKey = "Approved")
+        if (card.byOrchestrator == true) return base.copy(answerKey = "Answered by Dreamshift")
+        // Its watch saw the step work and answered it (server/cardwatch.ts, #5735).
+        if (card.watch?.done != null) return base.copy(answerKey = "Done by itself")
+        // A proposal keeps the option the person picked (#5734).
+        val chosen = if (card.proposal != null) card.chosen?.let { card.options.orEmpty().getOrNull(it)?.label?.takeIf { l -> l.isNotEmpty() } } else null
+        if (chosen != null) return base.copy(answer = chosen)
+        if (answer == null) return base
+        val opts = card.options.orEmpty()
+        val labels = answer.picked.mapNotNull { opts.getOrNull(it)?.label?.takeIf { l -> l.isNotEmpty() } }
+        if (labels.isNotEmpty()) return base.copy(answer = withNote(labels, answer.note))
+        return base.copy(answerKey = "You replied below")
     }
 
     private val CODE = Regex("`[^`\n]*`")

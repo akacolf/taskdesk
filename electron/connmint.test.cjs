@@ -2,7 +2,7 @@
 // provider's blip is tried again, a refused sign-in is not, and the words say which it was.
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { refresh } = require('./connmint.cjs');
+const { readMint, refresh } = require('./connmint.cjs');
 
 const mint = { kind: 'oauth', tokenUrl: 'https://oauth2.example.com/token', clientId: 'cid', refreshToken: 'RT-1' };
 const answer = (status, body, headers = {}) => new Response(JSON.stringify(body), { status, headers });
@@ -52,4 +52,10 @@ test('a Retry-After the person would not wait for ends the tries at once', async
   const p = provider(() => answer(429, {}, { 'retry-after': '60' }));
   await assert.rejects(refresh(mint, { fetch: p.fetch, sleep: p.sleep }), /temporary problem \(429\)/);
   assert.equal(p.calls, 1);
+});
+
+test('a mint request name cut at 120 keeps a whole emoji', () => {
+  const box = { v: 2, epk: 'epk', box: 'sealed' };
+  const got = readMint({ vault: 'work', item: 'a'.repeat(26), box, keep: box, name: `${'n'.repeat(119)}📅tail` });
+  assert.equal(got.name, `${'n'.repeat(119)}📅`);
 });

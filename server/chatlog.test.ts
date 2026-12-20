@@ -105,6 +105,15 @@ test('context of a new session: threads (cut), last two days, hint to the tools'
   assert.match(c, /keep threads.md under 3000/);
 });
 
+test('threads.md cut at 3,000 keeps a whole emoji', () => {
+  const d = fs.mkdtempSync(path.join(dir, 'threads-'));
+  const head = '- hotel: waiting for dates\n';
+  fs.writeFileSync(path.join(d, 'threads.md'), `${head}${'x'.repeat(2999 - head.length)}📅tail`);
+  const t = log.readThreads(d);
+  assert.match(t, /keep threads.md under 3000/);
+  assert.ok(!/[\uD800-\uDBFF]/.test(t), 'no half of a surrogate pair');
+});
+
 test('threads.md is read only from inside the home on a shared server', () => {
   const home = path.join(dir, 'home-dan');
   const wa = path.join(home, '.claude', 'wa');

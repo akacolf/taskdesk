@@ -620,6 +620,7 @@ export const FR_TODOS: Record<string, string> = {
   "Your GitHub login sees no repositories with issues.": "Votre compte GitHub ne voit aucun dépôt avec des issues.",
   "private": "privé",
   "{open} open of {rows} rows, into {groups}.": "{open} ouvertes sur {rows} lignes, dans {groups}.",
+  "{open} open of 1 row, into {groups}.": "{open} ouverte sur 1 ligne, dans {groups}.",
   "{n} new to-do": "{n} nouvelle tâche",
   "{n} new to-dos": "{n} nouvelles tâches",
   "{n} took the status from {from}": "{n} a repris le statut de {from}",

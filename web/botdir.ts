@@ -13,9 +13,16 @@ export const slugOf = (name: string) =>
     .replace(/^-+|-+$/g, '')
     .slice(0, 40) || 'bot';
 
+/** The data folder a new Bot's folder goes under: `.dreamshift` once that home's data folder moved to the name
+ *  Dreamshift (`~/.taskdesk` is then a link to it), else `.taskdesk`, the name that works in every state
+ *  (docs/dreamshift-paths.md). The server decides per home (`botDataDirFor` in server/botdatadir.ts). */
+export type BotDataDir = '.dreamshift' | '.taskdesk';
+
 /** The folder a new Bot gets, under the person's home ("~/..."). It stays when the Bot is renamed. The name is cut
- *  like botFrom cuts it, so Hire a Bot names the same folder before the Bot is saved. */
-export const botDirOf = (name: string, taskId: string) => `~/.taskdesk/bots/${slugOf(name.trim().slice(0, 40))}-${taskId.slice(0, 6)}`;
+ *  like botFrom cuts it, so Hire a Bot names the same folder before the Bot is saved. Without `data`: the old name,
+ *  which is right before and after the move (never makes a `~/.dreamshift` that would stop the move). */
+export const botDirOf = (name: string, taskId: string, data: BotDataDir = '.taskdesk') =>
+  `~/${data}/bots/${slugOf(name.trim().slice(0, 40))}-${taskId.slice(0, 6)}`;
 
 /** The setup steps after the Bot has its name: bot.md, wake-ups, one look around, one card. */
 const setupSteps = (id: string, dir: string, wake: string, first: number) => [

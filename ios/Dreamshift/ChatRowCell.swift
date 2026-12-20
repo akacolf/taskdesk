@@ -75,6 +75,120 @@ struct ChatRowContext {
     var canFork: (ChatEvent) -> Bool
     var canRewind: (ChatEvent) -> Bool
     var jobName: (String?) -> String?
+    /// What `canFork`, `canRewind` and `jobName` read (closures cannot be compared): `ChatRowInputsMemo` makes every
+    /// row again when it changes.
+    var rules = Rules()
+
+    struct Rules: Equatable {
+        var editable = false
+        var incognito = false
+        var provider: String?
+        var workflow: TaskItem.Workflow?
+    }
+
+    /// Everything `ChatRowInputs.make` reads that is the same for every row. When it changes, every row is made again.
+    struct Shared: Equatable {
+        var taskId: String
+        var isWorking: Bool
+        var developer: Bool
+        var offline: Bool
+        var archived: Bool
+        var multiplayer: Bool
+        var mePerson: String?
+        var teammateName: String?
+        var liveQueue: Bool
+        var busy: Bool
+        var hasSchedule: Bool
+        var canRunHere: Bool
+        var unfolded: Set<String>
+        var sendingNow: Set<String>
+        var editingQueued: Set<String>
+        var voiceBusy: Set<String>
+        var activeNoticeIds: Set<String>
+        var speakingId: String?
+        var pendingReacts: [String: [Reactions.Pending]]
+        var loadedFolds: [String: [ChatRow]]
+        var loadingFolds: Set<String>
+        var rules: Rules
+    }
+
+    var shared: Shared {
+        Shared(taskId: taskId, isWorking: isWorking, developer: developer, offline: offline, archived: archived,
+               multiplayer: multiplayer, mePerson: mePerson, teammateName: teammateName, liveQueue: liveQueue, busy: busy,
+               hasSchedule: hasSchedule, canRunHere: canRunHere, unfolded: unfolded, sendingNow: sendingNow,
+               editingQueued: editingQueued, voiceBusy: voiceBusy, activeNoticeIds: activeNoticeIds, speakingId: speakingId,
+               pendingReacts: pendingReacts, loadedFolds: loadedFolds, loadingFolds: loadingFolds, rules: rules)
+    }
+
+    /// What `ChatRowInputs.make` reads for one row besides `Shared`: the row itself and its own entries of the derived
+    /// values. Same slice, same shared context: same inputs.
+    struct Slice: Equatable {
+        var row: ChatRow
+        var last: Bool
+        var findHit: Bool
+        var turnFiles: [String]?
+        var answeredBy: String?
+        var askAnswer: PastAnswer?
+        var doneAnswer: PastAnswer?
+        var voiceItem: VoiceOutbox.Item?
+        var author: String?
+        var cite: Cites.Resolved?
+        var replies: [String]?
+        var quotable: Bool
+    }
+
+    func slice(for row: ChatRow) -> Slice {
+        let id = row.id
+        // Only a tools row reads whether it is the last one (its live spinner): a new row keeps the others as they are.
+        var tools = false
+        if case .tools = row { tools = true }
+        return Slice(row: row, last: tools && id == lastRowId, findHit: id == activeFindId, turnFiles: derived.turnFiles[id],
+                     answeredBy: derived.answeredBy[id], askAnswer: derived.askAnswers[id], doneAnswer: derived.doneAnswers[id],
+                     voiceItem: derived.voiceItems[id], author: derived.authors[id], cite: derived.cites[id],
+                     replies: derived.replies[id], quotable: derived.quotable.contains(id))
+    }
+}
+
+/// The rows' inputs of the last build, kept per row: a build makes them again only for the rows whose row, own
+/// derived values or the shared context changed (a live event: the new and changed rows; before, every row of the
+/// chat on every build). Unchanged rows keep the very same value, so the list reconfigures only the changed cells
+/// (ChatList, `ChatListItems.changedRows`). One per open chat (TaskChat); pure apart from what it keeps. Tested.
+final class ChatRowInputsMemo {
+    private var shared: ChatRowContext.Shared?
+    private var kept: [String: (slice: ChatRowContext.Slice, inputs: ChatRowInputs)] = [:]
+    /// How many rows the last call made again (ChatRowInputsTests; the numbers in the PR text).
+    private(set) var made = 0
+
+    func inputs(for rows: [ChatRow], in ctx: ChatRowContext) -> [String: ChatRowInputs] {
+        let sh = ctx.shared
+        let sameShared = sh == shared
+        shared = sh
+        made = 0
+        var next: [String: (slice: ChatRowContext.Slice, inputs: ChatRowInputs)] = [:]
+        next.reserveCapacity(rows.count)
+        var out: [String: ChatRowInputs] = [:]
+        out.reserveCapacity(rows.count)
+        for row in rows {
+            let slice = ctx.slice(for: row)
+            // An open turn's inner rows read their own derived values: made every time (it is one row).
+            if sameShared, !Self.openTurn(row, ctx), let k = kept[row.id], k.slice == slice {
+                next[row.id] = k
+                out[row.id] = k.inputs
+                continue
+            }
+            let inputs = ChatRowInputs.make(for: row, in: ctx)
+            made += 1
+            next[row.id] = (slice, inputs)
+            out[row.id] = inputs
+        }
+        kept = next
+        return out
+    }
+
+    private static func openTurn(_ row: ChatRow, _ ctx: ChatRowContext) -> Bool {
+        if case let .turn(id, _, _, _, _) = row { return ctx.unfolded.contains(id) }
+        return false
+    }
 }
 
 /// Normalized, `Equatable` inputs for one `ChatRowCell`. Every field is scoped to what that row actually displays so

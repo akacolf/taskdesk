@@ -78,9 +78,11 @@ test('the agent tools and project page endpoint enforce membership', async () =>
   assert.ok(roster.includes(sibling.id));
   assert.ok(!roster.includes(outside.id) && !roster.includes(secret.id));
   assert.match(JSON.stringify((await tools.read_chat({ taskId: sibling.id, query: 'checklist' })).content), /Ship the release checklist/);
-  for (const taskId of [source.id, secret.id, outside.id]) {
+  for (const taskId of [source.id, secret.id]) {
     assert.equal((await tools.read_chat({ taskId })).isError, true);
   }
+  // Outside the project, but the same person's chat: read_chat reaches it (overlap.ts ownChatsOf).
+  assert.notEqual((await tools.read_chat({ taskId: outside.id })).isError, true);
   const url = `/api/tasks?project=${sidebar.projects[0].id}`;
   const page = await callApi(LOCAL_CTX, 'GET', url);
   assert.equal(page.status, 200);

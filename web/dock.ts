@@ -41,7 +41,7 @@ export function openDoneOf(events: ChatEvent[]): DoneEv | null {
     const e = events[i];
     if (e.hidden) continue;
     if (movesOn(e)) return null;
-    if (e.kind === 'done') return e.chosen === undefined && !e.chosenMany?.length ? e : null;
+    if (e.kind === 'done') return e.chosen === undefined && !e.chosenMany?.length && !e.closed ? e : null;
   }
   return null;
 }
@@ -145,10 +145,52 @@ export function cardFolded(cardId: string, sent: number, f: CardFold): boolean {
 }
 
 /** What the folded line of the open card says. `t`: the app's translator (Dock.tsx passes useT's). */
+/** Tab and Shift+Tab in a card's form field go to the next or the previous field (#5733): the field's mic sits between
+ *  them in the page, and a letter typed after Tab landed on the mic ran the chat's one-key shortcuts (E archived the
+ *  chat). Null at the ends: there the browser's own Tab order goes on (to Send, or before the form). */
+export function fieldTabTarget(index: number, count: number, back: boolean): number | null {
+  const to = back ? index - 1 : index + 1;
+  return to >= 0 && to < count ? to : null;
+}
+
 export function foldLineText(card: AskEv | DoneEv, t: (k: string, v?: Record<string, string>) => string = (k, v) => k.replace(/\{(\w+)\}/g, (_, n) => v?.[n] ?? '')): string {
   if (card.kind === 'done') return t('Done · {text}', { text: firstLine(card.summary) });
   if (card.proposal?.kind === 'risky-login' || card.proposal?.kind === 'hard-site' || card.proposal?.kind === 'site-blocked') return t('Dreamshift warns · {text}', { text: firstLine(card.question) });
   return card.proposal ? t('Dreamshift suggests · {text}', { text: firstLine(card.question) }) : firstLine(card.question);
+}
+/** What a card folded in the chat shows (docs/cards.md "Folded cards"): its kind's icon, the question (or the done
+ *  card's first line) and, on the right, what came of it. `answer` is the person's own text (picked labels, their
+ *  note); `answerKey` a status to translate (`n` fills "{n}"). Shared with the phones: cardfold.cases.json "line". */
+export type FoldIcon = 'question' | 'done' | 'suggest' | 'warn' | 'approval';
+export type FoldLine = { icon: FoldIcon; title: string; answer?: string; answerKey?: string; n?: number };
+const WARNS = ['risky-login', 'hard-site', 'site-blocked'];
+export function foldLine(card: AskEv | DoneEv, answer?: { picked?: number[]; note: string } | null): FoldLine {
+  const withNote = (labels: string[], note: string | undefined): string => [labels.join(' · '), (note ?? '').trim().replace(/\s+/g, ' ')].filter(Boolean).join(' · ');
+  if (card.kind === 'done') {
+    const steps = card.nextSteps ?? [];
+    const picked = (card.chosenMany?.length ? card.chosenMany : card.chosen !== undefined ? [card.chosen] : []).map((i) => steps[i]?.label).filter((l): l is string => !!l);
+    const title = firstLine(card.summary);
+    const base = { icon: 'done' as const, title };
+    if (picked.length) return { ...base, answer: withNote(picked, answer?.note) };
+    const open = (card.todos ?? []).filter((t) => !t.done).length;
+    if (open) return open === 1 ? { ...base, answerKey: '1 to-do open' } : { ...base, answerKey: '{n} to-dos open', n: open };
+    return base;
+  }
+  const kind = card.proposal?.kind;
+  const icon: FoldIcon = card.approval ? 'approval' : kind && WARNS.includes(kind) ? 'warn' : card.proposal ? 'suggest' : 'question';
+  const base = { icon, title: firstLine(card.question) };
+  if (card.closed) return { ...base, answerKey: 'No longer needed' };
+  if (card.approval?.done) return { ...base, answerKey: 'Approved' };
+  if (card.byOrchestrator) return { ...base, answerKey: 'Answered by Dreamshift' };
+  // Its watch saw the step work and answered it (server/cardwatch.ts, #5735).
+  if (card.watch?.done) return { ...base, answerKey: 'Done by itself' };
+  // A proposal keeps the option the person picked (#5734).
+  const chosen = card.proposal && card.chosen !== undefined ? card.options[card.chosen]?.label : undefined;
+  if (chosen) return { ...base, answer: chosen };
+  if (!answer) return base;
+  const labels = (answer.picked ?? []).map((i) => card.options[i]?.label).filter((l): l is string => !!l);
+  if (labels.length) return { ...base, answer: withNote(labels, answer.note) };
+  return { ...base, answerKey: 'You replied below' };
 }
 // The first line with text, without Markdown marks: `_` only as emphasis, so `parse_date` keeps it (`noMarks`, as the
 // done card's headline), and `#`/`>` only where they start a heading or a quote, so "#4512" and "a > b" keep theirs.

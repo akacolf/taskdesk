@@ -24,10 +24,48 @@ enum Demo {
     }()
     private static let dir = sample?["dir"] as? String ?? "/home/alice/Source/"
     private static let workMs = num(sample?["workMs"]) ?? 6_000
+    /// demo.json in the person's language (`localize`), made each time the demo opens.
+    nonisolated(unsafe) private static var words: Obj = [:]
     /// The card every piece of demo work comes back with (`done`), and the Now lines of a working task.
-    private static let doneCard = sample?["done"] as? Obj ?? [:]
-    private static let workingNow = sample?["workingNow"] as? String ?? ""
-    private static let newTaskNow = sample?["newTaskNow"] as? String ?? ""
+    private static var doneCard: Obj { words["done"] as? Obj ?? [:] }
+    private static var workingNow: String { words["workingNow"] as? String ?? "" }
+    private static var newTaskNow: String { words["newTaskNow"] as? String ?? "" }
+
+    /// demo.json in the person's language, by its own rule (`i18n`; the same as `localize` in web/demo.ts and Demo.kt):
+    /// the strings under its `text` keys, in its `lists` arrays, the `name` of each item under its `named` keys and the
+    /// `text` keys inside the JSON strings under its `json` keys go through tr(); ids, times, commands and a tool's JSON
+    /// answer stay.
+    static func localize(_ d: [String: Any], say: (String) -> String = { tr($0) }) -> [String: Any] {
+        let rule = d["i18n"] as? [String: Any] ?? [:]
+        func keys(_ k: String) -> Set<String> { Set(rule[k] as? [String] ?? []) }
+        let text = keys("text"), lists = keys("lists"), named = keys("named"), json = keys("json")
+        func walk(_ v: Any, _ key: String) -> Any {
+            if let s = v as? String {
+                if text.contains(key) { return s.hasPrefix("{") ? s : say(s) }
+                if json.contains(key), let o = (try? JSONSerialization.jsonObject(with: Data(s.utf8))) as? [String: Any],
+                   let out = try? JSONSerialization.data(withJSONObject: walk(o, ""), options: [.withoutEscapingSlashes]),
+                   let back = String(data: out, encoding: .utf8) { return back }
+                return s
+            }
+            if let a = v as? [Any] {
+                return a.map { x -> Any in
+                    if lists.contains(key), let s = x as? String { return say(s) }
+                    if named.contains(key), var o = walk(x, "") as? [String: Any], let n = (x as? [String: Any])?["name"] as? String {
+                        o["name"] = say(n)
+                        return o
+                    }
+                    return walk(x, "")
+                }
+            }
+            if let o = v as? [String: Any] {
+                var out: [String: Any] = [:]
+                for (k, x) in o { out[k] = k == "_about" || k == "i18n" ? x : walk(x, k) }
+                return out
+            }
+            return v
+        }
+        return walk(d, "") as? [String: Any] ?? d
+    }
     /// The keys of demo.json that only say a time or a folder relative to now; they never reach an answer.
     static let relativeKeys: Set<String> = ["ago", "remindInDays", "pinnedAgo", "dueInDays", "dueTime", "doneAgo", "folder"]
     private static let lock = NSLock()
@@ -74,7 +112,8 @@ enum Demo {
         var projectArchive: [Obj] = []
 
         init(now: Double) {
-            let d = Demo.sample ?? [:]
+            Demo.words = Demo.localize(Demo.sample ?? [:])
+            let d = Demo.words
             let day0 = (now / 86_400_000).rounded(.down) * 86_400_000
             // `remindInDays`: 08:00 UTC that many days from today.
             func at9(_ d: Double) -> Double { day0 + d * 86_400_000 + 8 * 3_600_000 }
@@ -321,6 +360,7 @@ enum Demo {
         let url = String(path.split(separator: "?", maxSplits: 1).first ?? "")
         let p = url.split(separator: "/").map(String.init)
         func q(_ name: String) -> String? { URLComponents(string: path)?.queryItems?.first { $0.name == name }?.value }
+        if method == "GET", url.hasPrefix("/connectors/"), let svg = Self.icons[String(url.dropFirst("/connectors/".count))] { return Data(svg.utf8) }
         if method == "GET" {
             switch url {
             case "/api/tasks/demo-pa" where UserDefaults.standard.bool(forKey: "demoAssistant"): return encode(s.assistant)
@@ -371,8 +411,12 @@ enum Demo {
             case "/api/vault/passwords" where Self.lists: return encode(["person": "demo", "vaults": Self.ownVaults()])
             case "/api/logins/summary": return encode(["broken": 0])
             case "/api/connectors/prompt":
-                let title = (Self.catalog.first { $0["id"] as? String == q("id") }?["title"] as? String) ?? "it"
+                let title = (Self.catalogEntries.first { $0["id"] as? String == q("id") }?["title"] as? String) ?? "it"
                 return encode(["prompt": "Connect \(title) as a connector for all my agents."])
+            // The one catalog (server/routes/connectorcatalog.ts): made-up entries of every source, filtered and counted
+            // like the server does it.
+            case "/api/connectors/catalog":
+                return encode(Self.catalogPage(q: q("q") ?? "", source: q("source") ?? "", kind: q("kind") ?? "", category: q("category") ?? "", cursor: q("cursor")))
             default:
                 if p.count == 4, p[1] == "tasks", p[3] == "events" { return encode(s.events[p[2]] ?? []) }
                 throw Failure(code: 404, message: tr("Not in the demo"))
@@ -381,6 +425,13 @@ enum Demo {
         let b = (body.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? Obj) ?? [:]
         switch url {
         case "/api/push", "/api/push/remove": return ok
+        // Connect in the demo: added at once, nothing signs in (as the server's demo); a Dreamshift for one person
+        // (`-demoSingleUser 1`) answers a sign-in with the kit's command.
+        case "/api/connectors/connect":
+            let id = b["id"] as? String ?? "connector"
+            let name = id.split(separator: "/").last.map(String.init) ?? id
+            if Self.singleUser { return encode(["name": name, "next": "signin", "command": "taskdesk login \(name)"]) } // i18n-ignore: a command
+            return encode(["name": name, "next": "done"])
         case "/api/profile-picture":
             s.profilePicture["mode"] = "upload"
             return encode(s.profilePicture)
@@ -520,7 +571,7 @@ enum Demo {
             let i = b["index"] as? Int ?? 0
             s.n += 1
             list.append(["id": "x\(s.n)", "at": now, "kind": "assistant", "explain": true,
-                         "text": (sample?["explain"] as? String ?? "").replacingOccurrences(of: "{n}", with: "\(i + 1)")])
+                         "text": (words["explain"] as? String ?? "").replacingOccurrences(of: "{n}", with: "\(i + 1)")])
         case "archive": s.tasks[ti].merge(["status": "archived", "pending": NSNull(), "busy": false, "archivedAt": now]) { _, x in x }
         case "unarchive": s.tasks[ti].merge(["status": "input", "pending": "done", "archivedAt": NSNull()]) { _, x in x }
         case "remind": s.tasks[ti]["remindAt"] = (b["until"] as? Double) ?? now + 86_400_000
@@ -662,9 +713,81 @@ enum Demo {
     }
 
     private static let ok = Data(#"{"ok":true}"#.utf8)
-    private static let catalog: [Obj] = [["id": "google", "title": "Google Workspace", "about": "Gmail, Calendar, Drive, Docs, Sheets", "how": "account", "connected": "google-work"], ["id": "ms365", "title": "Microsoft 365", "about": "Outlook mail and calendar, OneDrive, To Do", "how": "account", "connected": NSNull()], ["id": "slack", "title": "Slack", "about": "Read, search and post messages as you", "how": "login", "connected": NSNull()], ["id": "notion", "title": "Notion", "about": "Search, read and edit pages and databases", "how": "login", "connected": NSNull()], ["id": "github", "title": "GitHub", "about": "Repos, issues, pull requests and Actions", "how": "app", "connected": "github"], ["id": "linear", "title": "Linear", "about": "Issues, projects and cycles", "how": "login", "connected": "linear"], ["id": "hubspot", "title": "HubSpot", "about": "Contacts, deals and companies", "how": "key", "connected": NSNull()]]
+    /// The catalog's made-up entries in the server's order (by popularity): set up by Dreamshift, a team one, entries of
+    /// GitHub's MCP Registry with their stars, and two of the official MCP Registry (they show only with a search).
+    /// Icons for some, a letter for the rest.
+    private static let catalogEntries: [Obj] = [
+        catalogEntry("linear", "Linear", "Issues, projects and cycles", publisher: ["name": "Linear", "domain": "linear.app"], icon: "/connectors/linear.svg", category: "tasks", source: "dreamshift", kind: "oauth", tools: 23, connected: ["linear"]),
+        catalogEntry("notion", "Notion", "Pages and databases", publisher: ["name": "Notion", "domain": "notion.so"], icon: "/connectors/notion.svg", category: "work", source: "dreamshift", kind: "oauth", tools: 14),
+        catalogEntry("github", "GitHub", "Repositories, issues and pull requests", publisher: ["name": "GitHub", "domain": "github.com"], icon: "/connectors/github.svg", category: "code", source: "dreamshift", kind: "account", tools: 41, connected: ["github"]),
+        catalogEntry("slack", "Slack", "Channels and messages", publisher: ["name": "Slack", "domain": "slack.com"], icon: "/connectors/slack.svg", category: "work", source: "dreamshift", kind: "oauth", tools: 12),
+        catalogEntry("sentry", "Sentry", "Errors and performance", publisher: ["name": "Sentry", "domain": "sentry.io"], icon: "/connectors/sentry.svg", category: "code", source: "dreamshift", kind: "key", tools: 9,
+                     keys: [["name": "SENTRY_TOKEN", "label": "Auth token", "help": "Sentry › Settings › Account › Auth tokens", "url": "https://sentry.io/settings/account/api/auth-tokens/"]]),
+        catalogEntry("crm", "Example CRM", "The team’s customer records", publisher: ["name": "Example Inc.", "domain": "example.com"], category: "sales", source: "team", kind: "key", tools: 6,
+                     keys: [["name": "CRM_API_KEY", "label": "API key", "help": "Example CRM › Settings › API"]], vars: [["name": "REGION", "label": "Region", "help": "eu or us", "required": true, "default": "eu"]], accounts: true),
+        catalogEntry("io.github.example/browser", "Browser", "Drive a web browser: open pages, click, fill forms", publisher: ["name": "Example Labs", "domain": "example.org"], category: "web", source: "github", kind: "none", tools: 21, stars: 21_400),
+        catalogEntry("com.example.weather/weather", "Weather", "Forecasts for any place", publisher: ["name": "Example Weather", "domain": "weather.example.com"], category: "data", source: "github", kind: "none", tools: 3, stars: 3_412,
+                     runs: ["where": "remote", "host": "mcp.weather.example.com"]),
+        catalogEntry("com.example.maps/maps", "Maps", "Places and routes", publisher: ["name": "Example Maps", "domain": "maps.example.com"], category: "data", source: "github", kind: "key", tools: 7, stars: 1_180,
+                     keys: [["name": "MAPS_KEY", "label": "API key", "help": "Example Maps › Developer › Keys", "url": "https://maps.example.com/keys"]],
+                     runs: ["where": "local", "package": "npm @example/maps-mcp@1.2.0"]),
+        catalogEntry("io.github.someone/notes", "Notes", "Notes from many apps", publisher: ["name": "someone"], category: "work", source: "registry", kind: "oauth", tools: 5),
+        catalogEntry("io.example.relay/mail", "Mail relay", "Mail of many providers through one server", publisher: ["name": "Example Relay", "domain": "relay.example.net"], category: "work", source: "registry", kind: "oauth", tools: 11),
+    ] // i18n-ignore: demo data
+
+    private static func catalogEntry(_ id: String, _ title: String, _ about: String, publisher: Obj, icon: String? = nil, category: String, source: String, kind: String,
+                                     tools: Int, stars: Int? = nil, keys: [Obj] = [], vars: [Obj] = [], accounts: Bool = false, connected: [String] = [],
+                                     runs: Obj? = nil) -> Obj {
+        var e: Obj = ["id": id, "name": id.split(separator: "/").last.map(String.init) ?? id, "title": title, "about": about, "publisher": publisher, "icon": icon.map { $0 as Any } ?? NSNull(),
+                      "category": category, "source": source, "auth": ["kind": kind, "keys": keys], "vars": vars, "accounts": accounts, "tools": tools, "connected": connected]
+        if let stars { e["stars"] = stars }
+        e["runs"] = runs ?? NSNull()
+        if source == "github" || source == "registry" { e["registryName"] = id }
+        return e
+    }
+
+    /// One catalog page as the server makes it (server/connectorcatalog.ts `catalogPage`): the official MCP Registry's
+    /// entries only with a search or when picked, after the others; facets over the search and the two other filters.
+    private static func catalogPage(q: String, source: String, kind: String, category: String, cursor: String?) -> Obj {
+        func list(_ s: String) -> Set<String> { Set(s.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces).lowercased() }.filter { !$0.isEmpty }) }
+        let sources = list(source), kinds = list(kind), categories = list(category)
+        let text = q.trimmingCharacters(in: .whitespaces).lowercased()
+        func facet(_ e: Obj) -> String { e["source"] as? String ?? "dreamshift" }
+        func kindOf(_ e: Obj) -> String { (e["auth"] as? Obj)?["kind"] as? String ?? "none" }
+        func found(_ e: Obj) -> Bool {
+            text.isEmpty || [e["title"], e["about"], (e["publisher"] as? Obj)?["name"]].compactMap { $0 as? String }.contains { $0.lowercased().contains(text) }
+        }
+        func shown(_ e: Obj) -> Bool { facet(e) != "registry" || !text.isEmpty || sources.contains("registry") }
+        func passes(_ e: Obj, skip: String) -> Bool {
+            (skip == "source" || sources.isEmpty || sources.contains(facet(e))) && (skip == "kind" || kinds.isEmpty || kinds.contains(kindOf(e)))
+                && (skip == "category" || categories.isEmpty || categories.contains(e["category"] as? String ?? ""))
+        }
+        let all = catalogEntries.filter { found($0) && passes($0, skip: "") && shown($0) }
+        let hits = all.filter { facet($0) != "registry" } + all.filter { facet($0) == "registry" }
+        // The source counts name every source (so the official MCP Registry can be picked); the others count what shows.
+        func count(_ dim: String, _ value: (Obj) -> String) -> [String: Int] {
+            var out: [String: Int] = [:]
+            for e in catalogEntries where found(e) && passes(e, skip: dim) && (dim == "source" || shown(e)) {
+                out[value(e), default: 0] += 1
+            }
+            return out
+        }
+        let first = (cursor ?? "").isEmpty
+        return ["total": hits.count, "facets": ["source": count("source", facet), "kind": count("kind", kindOf), "category": count("category") { $0["category"] as? String ?? "other" }],
+                "entries": first ? hits : [Obj](), "next": NSNull(), "indexing": false]
+    }
+
+    /// Built-in icons of the demo's catalog (copies of web/public/connectors/; Slack is left out: its row shows a letter).
+    private static let icons: [String: String] = [
+        "linear.svg": ##"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="200" fill="none" viewBox="0 0 100 100"><path fill="#5E6AD2" d="M1.225 61.523c-.222-.949.908-1.546 1.597-.857l36.512 36.512c.69.69.092 1.82-.857 1.597-18.425-4.323-32.93-18.827-37.252-37.252ZM.002 46.889a.99.99 0 0 0 .29.76L52.35 99.71c.201.2.478.307.76.29 2.37-.149 4.695-.46 6.963-.927.765-.157 1.03-1.096.478-1.648L2.576 39.448c-.552-.551-1.491-.286-1.648.479a50.067 50.067 0 0 0-.926 6.962ZM4.21 29.705a.988.988 0 0 0 .208 1.1l64.776 64.776c.289.29.726.375 1.1.208a49.908 49.908 0 0 0 5.185-2.684.981.981 0 0 0 .183-1.54L8.436 24.336a.981.981 0 0 0-1.541.183 49.896 49.896 0 0 0-2.684 5.185Zm8.448-11.631a.986.986 0 0 1-.045-1.354C21.78 6.46 35.111 0 49.952 0 77.592 0 100 22.407 100 50.048c0 14.84-6.46 28.172-16.72 37.338a.986.986 0 0 1-1.354-.045L12.659 18.074Z"/></svg>"##,
+        "github.svg": ##"<svg viewBox="0 0 1024 1024" xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" fill="none"><path fill="#1b1f23" fill-rule="evenodd" d="M512 0C229.12 0 0 229.12 0 512c0 226.56 146.56 417.92 350.08 485.76 25.6 4.48 35.2-10.88 35.2-24.32 0-12.16-.64-52.48-.64-95.36-128.64 23.68-161.92-31.36-172.16-60.16-5.76-14.72-30.72-60.16-52.48-72.32-17.92-9.6-43.52-33.28-.64-33.92 40.32-.64 69.12 37.12 78.72 52.48 46.08 77.44 119.68 55.68 149.12 42.24 4.48-33.28 17.92-55.68 32.64-68.48-113.92-12.8-232.96-56.96-232.96-252.8 0-55.68 19.84-101.76 52.48-137.6-5.12-12.8-23.04-65.28 5.12-135.68 0 0 42.88-13.44 140.8 52.48 40.96-11.52 84.48-17.28 128-17.28s87.04 5.76 128 17.28c97.92-66.56 140.8-52.48 140.8-52.48 28.16 70.4 10.24 122.88 5.12 135.68 32.64 35.84 52.48 81.28 52.48 137.6 0 196.48-119.68 240-233.6 252.8 18.56 16 34.56 46.72 34.56 94.72 0 68.48-.64 123.52-.64 140.8 0 13.44 9.6 29.44 35.2 24.32C877.44 929.92 1024 737.92 1024 512 1024 229.12 794.88 0 512 0" clip-rule="evenodd"/></svg>"##,
+        "sentry.svg": ##"<svg xmlns="http://www.w3.org/2000/svg" width="256" height="227" preserveAspectRatio="xMidYMid" viewBox="0 0 256 227"><path fill="#362D59" d="M148.368 12.403a23.935 23.935 0 0 0-41.003 0L73.64 70.165c52.426 26.174 87.05 78.177 90.975 136.642h-23.679c-3.918-50.113-34.061-94.41-79.238-116.448l-31.213 53.97a81.595 81.595 0 0 1 47.307 62.375h-54.38a3.895 3.895 0 0 1-3.178-5.69l15.069-25.626a55.046 55.046 0 0 0-17.221-9.738L3.167 191.277a23.269 23.269 0 0 0 8.662 31.982 23.884 23.884 0 0 0 11.583 3.075h74.471a99.432 99.432 0 0 0-41.003-88.72l11.84-20.5c35.679 24.504 55.754 66.038 52.79 109.22h63.094c2.99-65.43-29.047-127.512-84.107-162.986l23.935-41.002a3.947 3.947 0 0 1 5.382-1.384c2.716 1.486 103.993 178.208 105.89 180.258a3.895 3.895 0 0 1-3.486 5.792h-24.396c.307 6.526.307 13.035 0 19.528h24.499A23.528 23.528 0 0 0 256 202.91a23.015 23.015 0 0 0-3.178-11.685L148.368 12.403Z"/></svg>"##,
+        "notion.svg": ##"<svg xmlns="http://www.w3.org/2000/svg" width="256" height="268" preserveAspectRatio="xMidYMid" viewBox="0 0 256 268"><path fill="#FFF" d="M16.092 11.538 164.09.608c18.179-1.56 22.85-.508 34.28 7.801l47.243 33.282C253.406 47.414 256 48.975 256 55.207v182.527c0 11.439-4.155 18.205-18.696 19.24L65.44 267.378c-10.913.517-16.11-1.043-21.825-8.327L8.826 213.814C2.586 205.487 0 199.254 0 191.97V29.726c0-9.352 4.155-17.153 16.092-18.188Z"/><path d="M164.09.608 16.092 11.538C4.155 12.573 0 20.374 0 29.726v162.245c0 7.284 2.585 13.516 8.826 21.843l34.789 45.237c5.715 7.284 10.912 8.844 21.825 8.327l171.864-10.404c14.532-1.035 18.696-7.801 18.696-19.24V55.207c0-5.911-2.336-7.614-9.21-12.66l-1.185-.856L198.37 8.409C186.94.1 182.27-.952 164.09.608ZM69.327 52.22c-14.033.945-17.216 1.159-25.186-5.323L23.876 30.778c-2.06-2.086-1.026-4.69 4.163-5.207l142.274-10.395c11.947-1.043 18.17 3.12 22.842 6.758l24.401 17.68c1.043.525 3.638 3.637.517 3.637L71.146 52.095l-1.819.125Zm-16.36 183.954V81.222c0-6.767 2.077-9.887 8.3-10.413L230.02 60.93c5.724-.517 8.31 3.12 8.31 9.879v153.917c0 6.767-1.044 12.49-10.387 13.008l-161.487 9.361c-9.343.517-13.489-2.594-13.489-10.921ZM212.377 89.53c1.034 4.681 0 9.362-4.681 9.897l-7.783 1.542v114.404c-6.758 3.637-12.981 5.715-18.18 5.715-8.308 0-10.386-2.604-16.609-10.396l-50.898-80.079v77.476l16.1 3.646s0 9.362-12.989 9.362l-35.814 2.077c-1.043-2.086 0-7.284 3.63-8.318l9.351-2.595V109.823l-12.98-1.052c-1.044-4.68 1.55-11.439 8.826-11.965l38.426-2.585 52.958 81.113v-71.76l-13.498-1.552c-1.043-5.733 3.111-9.896 8.3-10.404l35.84-2.087Z"/></svg>"##,
+    ] // i18n-ignore: demo data
     /// The settings lists' shots (`-demoPage`): the connectors, keys, computers and vaults of a person who set them up.
     static var lists: Bool { UserDefaults.standard.string(forKey: "demoPage") != nil }
+    /// `-demoSingleUser 1`: the Connectors page of a Dreamshift for one person (no per-person connectors).
+    static var singleUser: Bool { UserDefaults.standard.bool(forKey: "demoSingleUser") }
 
     private static func logins(_ now: Double) -> Obj {
         func iso(_ ago: Double) -> String { ISO8601DateFormatter().string(from: Date(timeIntervalSince1970: (now - ago) / 1000)) }
@@ -684,7 +807,7 @@ enum Demo {
                        ["service": "taskdesk", "name": "SENTRY_TOKEN", "level": "approval", "updatedAt": iso(30 * 86_400_000)]]
             broken = [["kind": "connector", "id": "connector:notion", "name": "notion", "reason": "Sign-in broken: the refresh token was revoked"]]
         }
-        return ["available": true, "connectors": connectors, "secrets": secrets, "broken": broken, "catalog": catalog]
+        return ["available": !singleUser, "connectors": connectors, "secrets": secrets, "broken": broken]
     }
     private static func secrets(_ now: Double) -> Obj {
         func row(_ name: String, _ title: String, _ part: String, level: String, used: [Obj], check: Obj?, checkable: Bool = true, missing: Bool = false) -> Obj {

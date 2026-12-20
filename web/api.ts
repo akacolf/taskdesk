@@ -13,6 +13,7 @@ import type { ChatItem } from '../shared/contracts/chatitem.gen.ts';
 import type { DevServerList, DevServerStart } from './devservers.ts';
 import type { OptionDescriptor, Traits } from './modeloptions.ts';
 import { serverText, t as tr } from './i18n.ts';
+import { GATEWAY_GAP_MS, GATEWAY_WAIT_MS, gatewayDown } from './restartnotice.ts';
 // Client side of the Dreamshift service.
 import type { FeatureSettings } from './features.ts';
 import { withUndo } from './undoapi.ts';
@@ -83,8 +84,8 @@ export type Task = {
   brief?: string;
   /** Pages the agent opened in the local browser (server store.ts `localBrowserPages`), newest first.
    *  `rev` grows when the agent opens the same page again or its file changes (server/previewwatch.ts): an open local browser
-   *  of it loads again. */
-  localBrowserPages?: { url: string; label: string; at: number; rev?: number }[];
+   *  of it loads again. `byPerson`: the person opened it (a path clicked in the chat), not the agent. */
+  localBrowserPages?: { url: string; label: string; at: number; rev?: number; byPerson?: boolean }[];
   cwd: string;
   model: string;
   /** Provider id; missing = Claude. */
@@ -261,7 +262,7 @@ export type MacGuardState = { on: boolean; paired: boolean; live?: boolean; setO
 export type MacAuto = { on: boolean };
 /** One of several paired Macs (server mode). */
 /** `info`: the Mac's own CPU, memory and disk (sent every minute while it is connected), null while offline. */
-export type PairedMacRow = MacNode & { pairedAt: number; primary: boolean; online: boolean; host: string | null; since: number | null; info?: { /** when its numbers last came (server macchannel.ts) */ statsAt?: number; memTotalMb?: number; memAvailableMb?: number; cpus?: number; cpuPct?: number; diskFree?: number; diskTotal?: number; caps?: string[]; /** Keep awake on that computer (server/macagent.ts `awakeHere`, electron/computeragent.cjs `awakeFields`). */ awake?: { on: boolean; ready: boolean }; /** Its own install's update channel (a Mac's service, the desktop app on Windows and Linux). */ channel?: UpdateChannel; /** An update of its own install that runs or just ended (server/computerupdate.ts). */ update?: UpdateFeed | null; /** A newer version of its channel is out; missing when it cannot say. */ available?: boolean } | null };
+export type PairedMacRow = MacNode & { pairedAt: number; primary: boolean; online: boolean; host: string | null; since: number | null; /** Its Dreamshift version, while it is online. */ version?: string; info?: { /** when its numbers last came (server macchannel.ts) */ statsAt?: number; memTotalMb?: number; memAvailableMb?: number; cpus?: number; cpuPct?: number; diskFree?: number; diskTotal?: number; caps?: string[]; /** Keep awake on that computer (server/macagent.ts `awakeHere`, electron/computeragent.cjs `awakeFields`). */ awake?: { on: boolean; ready: boolean }; /** Its own install's update channel (a Mac's service, the desktop app on Windows and Linux). */ channel?: UpdateChannel; /** An update of its own install that runs or just ended (server/computerupdate.ts). */ update?: UpdateFeed | null; /** A newer version of its channel is out; missing when it cannot say. */ available?: boolean } | null };
 export type MacPage =
   | { side: 'server'; paired: (MacNode & { pairedAt: number }) | null; online: boolean; host: string | null; label?: string | null; since: number | null; pending: (MacNode & { at: number }) | null; guard?: MacGuardState | null; auto: MacAuto; log: MacLogEntry[]; macs?: PairedMacRow[]; pendingList?: (MacNode & { at: number })[]; refused?: (MacNode & { at: number })[]; primaryId?: string | null; actions: { name: string; about: string; args: string[]; writes: boolean }[] }
   | { side: 'mac'; agent: { state: string; server: string | null; error: string | null; since: number | null; runs: number } };
@@ -368,7 +369,7 @@ export type ProviderStub = { id: string; kind: ProviderKind; name: string; agent
  *  (device), a command the person runs in the app terminal (terminal), or an API key typed into a field (key). */
 export type LoginMethod = { id: string; label: string; kind: 'terminal' | 'key' | 'browser' | 'device'; command?: string; keyName?: string; hint?: string; link?: string; /** The link came from the agent itself (ACP authMethods). */ linkFromAgent?: boolean };
 /** One entry of the add-provider wizard's list (server/providers.ts providerCatalog). */
-export type CatalogEntry = { kind: ProviderKind; agent?: string; label: string; hint: string; vendor?: string; docs?: string; installed?: boolean; install?: string; multi: boolean; account?: boolean };
+export type CatalogEntry = { kind: ProviderKind; agent?: string; label: string; hint: string; short?: string; installable?: boolean; vendor?: string; docs?: string; installed?: boolean; install?: string; multi: boolean; account?: boolean };
 /** `existing`: the providers already added, without their live status. */
 export type ProviderCatalog = { entries: CatalogEntry[]; existing: ProviderStub[]; admin: boolean; canEdit: boolean; server: boolean; shared: boolean };
 /** The provider signs in with an account of its own (Codex: ChatGPT, Antigravity: Google). */
@@ -447,8 +448,8 @@ export type ChatEvent = { id: string; at: number; hidden?: 'rewound' | 'cancelle
   | ({ kind: 'tool'; name: string; summary: string; input: string; result?: string; isError?: boolean; file?: string; added?: number; removed?: number; /** a subagent's step: its progress (web/stepsub.ts) */ sub?: StepSub } & Partial<ToolItem>)
   /** A decision stack (server/stack.ts, web/stack.ts): many prepared decisions, one after the other. */
   | ({ kind: 'stack' } & StackData)
-  | { kind: 'ask'; question: string; context?: string; options: Option[]; /** the person may tick several options (else one choice) */ multi?: boolean; /** more questions on the same card, one page each (multiask.ts) */ more?: { question: string; options: Option[]; multi?: boolean }[]; /** a small next-step box: one action and Not now (ask_user `offer`) */ offer?: boolean; /** the card asks for a written answer: a text field first, options below */ input?: { placeholder?: string }; /** a small form in the card: values only the person has (ask_user `fields`) */ fields?: CardField[]; links: Link[]; commands: Command[]; media?: string[]; /** questions on the options and their answers (server/cardqa.ts) */ qa?: CardQuestion[]; answered?: boolean; /** the orchestrator answered it, not the person: shows "Answered by Dreamshift" */ byOrchestrator?: boolean; /** server mode: a sign-in page for the server browser */ browser?: string; /** a passkey OK on a page of another site (server/approval.ts): opens in-app, closes by itself */ approval?: { url: string; label?: string; check?: string; done?: number; /** when the site's request ends (ms) */ expires?: number; /** when Dreamshift saw it end: the page has nothing to approve any more */ expired?: number }; /** a merge or split card: only its buttons answer it */ proposal?: { kind: 'merge' | 'split' | 'move' | 'mac' | 'budget' | 'level' | 'bug' | 'takeover' | 'risky-login' | 'hard-site' | 'site-blocked' | 'security-mode'; report?: string; /** split: the new task's title and brief */ title?: string; brief?: string; /** takeover: the person the Bot is offered to, and its owner (web/takeover.ts) */ to?: string; from?: string }; /** a tickbox under the options (a blocked-site card's Report to Dreamshift, server/siteblock.ts) */ tick?: { label: string; on: boolean; hint?: string }; /** the agent closed it (close_question, a done report): why */ closed?: string; /** Mac commands approved but not done yet (by index) */ mac?: Record<number, { state: 'queued' | 'running'; by: string }> }
-  | { kind: 'done'; summary: string; links: Link[]; media?: string[]; qa?: CardQuestion[]; nextSteps?: NextStep[]; todos?: Todo[]; chosen?: number; reminded?: number[]; chosenMany?: number[]; newTaskIds?: string[]; newTaskId?: string }
+  | { kind: 'ask'; question: string; context?: string; options: Option[]; /** the person may tick several options (else one choice) */ multi?: boolean; /** more questions on the same card, one page each (multiask.ts) */ more?: { question: string; options: Option[]; multi?: boolean }[]; /** a small next-step box: one action and Not now (ask_user `offer`) */ offer?: boolean; /** the card asks for a written answer: a text field first, options below */ input?: { placeholder?: string }; /** a small form in the card: values only the person has (ask_user `fields`) */ fields?: CardField[]; links: Link[]; commands: Command[]; media?: string[]; /** questions on the options and their answers (server/cardqa.ts) */ qa?: CardQuestion[]; answered?: boolean; /** the orchestrator answered it, not the person: shows "Answered by Dreamshift" */ byOrchestrator?: boolean; /** server mode: a sign-in page for the server browser */ browser?: string; /** a passkey OK on a page of another site (server/approval.ts): opens in-app, closes by itself */ approval?: { url: string; label?: string; check?: string; done?: number; /** when the site's request ends (ms) */ expires?: number; /** when Dreamshift saw it end: the page has nothing to approve any more */ expired?: number }; /** a merge or split card: only its buttons answer it */ proposal?: { kind: 'merge' | 'split' | 'move' | 'mac' | 'budget' | 'level' | 'bug' | 'takeover' | 'risky-login' | 'hard-site' | 'site-blocked' | 'security-mode'; report?: string; /** split: the new task's title and brief */ title?: string; brief?: string; /** takeover: the person the Bot is offered to, and its owner (web/takeover.ts) */ to?: string; from?: string }; /** a tickbox under the options (a blocked-site card's Report to Dreamshift, server/siteblock.ts) */ tick?: { label: string; on: boolean; hint?: string }; /** a proposal's option the person picked (its index): the fold line shows it */ chosen?: number; /** Dreamshift watches whether the step worked (server/cardwatch.ts): `done` when it saw it work and answered the card */ watch?: { done?: number }; /** the agent closed it (close_question, a done report): why */ closed?: string; /** Mac commands approved but not done yet (by index) */ mac?: Record<number, { state: 'queued' | 'running'; by: string }> }
+  | { kind: 'done'; summary: string; links: Link[]; media?: string[]; qa?: CardQuestion[]; nextSteps?: NextStep[]; todos?: Todo[]; chosen?: number; reminded?: number[]; chosenMany?: number[]; newTaskIds?: string[]; newTaskId?: string; /** Back to Bots without picking a step: the card is no longer open (why) */ closed?: string }
   | ({ kind: 'orchestrator'; action: 'continue' | 'answer' | 'escalate'; text: string; reason?: string } & Partial<StepNote>)
   | ({ kind: 'command'; label: string; command: string; exitCode: number | null; secret?: boolean; output?: string; askId?: string; index?: number; where?: 'mac'; approvedBy?: string } & Partial<StepNote>)
   | ({ kind: 'status'; text: string } & Partial<NoteItem>)
@@ -513,7 +514,9 @@ export type StackPickReply = { ok: true; card: StackCard; stack?: StackSnapshot 
 export type StackUndoReply = { ok: true; kind: 'silent' | 'reopened' | 'ask'; card?: StackCard; stack?: StackSnapshot };
 export type StackFlushReply = { ok: true; flushed: number; stack?: StackSnapshot };
 export type StackCloseReply = { ok: true; already?: boolean; reopened?: boolean; stack?: StackSnapshot };
-export type StackAskReply = { ok: true; question?: CardQuestion; stack?: StackSnapshot };
+/** `decided`: the server read the text as a decision or instructions (not a question) and decided the card with it
+ *  (Skip with the text as its note), so the client goes on like after a pick. */
+export type StackAskReply = { ok: true; question?: CardQuestion; decided?: true; card?: StackCard; stack?: StackSnapshot };
 
 async function call<T>(method: string, url: string, body?: unknown, timeoutMs?: number, key?: string): Promise<T> {
   if (method !== 'GET' && viewOnly) throw new Error(VIEW_ONLY);
@@ -524,18 +527,30 @@ async function call<T>(method: string, url: string, body?: unknown, timeoutMs?: 
     if (existing) return existing as Promise<T>;
   }
   const run = (async () => {
-    const res = await fetch(url, {
-      method,
-      headers: { 'x-taskdesk': '1', ...(body ? { 'content-type': 'application/json' } : {}), ...(key ? { 'idempotency-key': key } : {}) },
-      body: body ? JSON.stringify(body) : undefined,
-      ...(timeoutMs ? { signal: AbortSignal.timeout(timeoutMs) } : {}),
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      const payload = data && typeof data === 'object' ? (data as Record<string, unknown>) : {};
-      throw new ApiError(res.status, typeof payload.error === 'string' ? payload.error : `HTTP ${res.status}`, payload);
+    const started = Date.now();
+    for (;;) {
+      const res = await fetch(url, {
+        method,
+        headers: { 'x-taskdesk': '1', ...(body ? { 'content-type': 'application/json' } : {}), ...(key ? { 'idempotency-key': key } : {}) },
+        body: body ? JSON.stringify(body) : undefined,
+        ...(timeoutMs ? { signal: AbortSignal.timeout(timeoutMs) } : {}),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        const payload = data && typeof data === 'object' ? (data as Record<string, unknown>) : {};
+        if (gatewayDown(res.status, payload)) {
+          // The proxy answers for the service while it restarts (an update): a read waits for it a while, its
+          // loading state still on, instead of failing with "HTTP 502" (restartnotice.ts).
+          if (method === 'GET' && !timeoutMs && Date.now() - started < GATEWAY_WAIT_MS) {
+            await new Promise((r) => setTimeout(r, GATEWAY_GAP_MS));
+            continue;
+          }
+          throw new ApiError(res.status, tr('The server is restarting or not answering (HTTP {status}). Try again in a moment.', { status: res.status }), payload);
+        }
+        throw new ApiError(res.status, typeof payload.error === 'string' ? payload.error : `HTTP ${res.status}`, payload);
+      }
+      return data as T;
     }
-    return data as T;
   })();
   if (method === 'GET' && !body && !timeoutMs) {
     inFlightGets.set(url, run);
@@ -691,7 +706,7 @@ async function upload(file: File): Promise<Upload> {
   if (viewOnly) throw new Error(VIEW_ONLY);
   const res = await fetch(`/api/upload?name=${encodeURIComponent(file.name || 'pasted.png')}`, { method: 'POST', headers: { 'x-taskdesk': '1' }, body: file });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error((data as { error?: string }).error ?? `HTTP ${res.status}`);
+  if (!res.ok) throw new ApiError(res.status, data?.error ?? `HTTP ${res.status}`);
   return data as Upload;
 }
 
@@ -882,6 +897,9 @@ const rawApi = {
   devServerStop: (id: string, name: string) => call<{ ok: boolean }>('POST', `/api/tasks/${id}/devservers/${encodeURIComponent(name)}/stop`, {}),
   devServerLogs: (id: string, name: string) => call<{ name: string; log: string }>('GET', `/api/tasks/${id}/devservers/${encodeURIComponent(name)}/logs`),
   // The side pane (SidePane.tsx): the task folder's files and git changes, read and saved as the task's owner.
+  /** A file path clicked in the chat (web/chatpath.ts): the server checks and serves it in the local browser
+   *  (server/openpath.ts) and keeps it in the chat's page list; 404 when it cannot. */
+  openPath: (id: string, path: string) => call<{ page: { url: string; label: string; at: number; rev?: number; path?: string; byPerson?: boolean } }>('POST', `/api/tasks/${id}/open-path`, { path }),
   files: (id: string, path: string) => call<FileList | FileText>('GET', `/api/tasks/${id}/files?path=${encodeURIComponent(path)}`),
   allFiles: (id: string) => call<AllFiles>('GET', `/api/tasks/${id}/files?all=1`),
   grepFiles: (id: string, q: string) => call<{ hits: FileHit[]; more: boolean }>('GET', `/api/tasks/${id}/files?grep=${encodeURIComponent(q)}`),
@@ -1379,6 +1397,16 @@ const rawApi = {
   kitConnectors: () => call<{ connectors: KitConnector[] }>('GET', '/api/connectors/list'),
   kitSearch: (q: string) => call<{ results: KitSearchHit[] }>('GET', `/api/connectors/search?q=${encodeURIComponent(q)}`),
   kitAdd: (input: string, name?: string) => call<{ ok: boolean; output: string; connectors: KitConnector[] }>('POST', '/api/connectors/add', { input, ...(name ? { name } : {}) }),
+  /** The one connector catalog (docs/connectors-catalog.md): `url` from connectorBrowse.ts `catalogUrl`. */
+  connectorCatalog: (url: string) => call<import('./connectorBrowse.ts').CatalogAnswer>('GET', url),
+  /** The brief of the task that connects one service (server/connectprompt.ts); `id` is the catalog's id. */
+  connectPrompt: (id: string, failed?: string) =>
+    call<{ prompt: string }>('GET', `/api/connectors/prompt?id=${encodeURIComponent(id)}${failed ? `&failed=${encodeURIComponent(failed.slice(0, 500))}` : ''}`),
+  /** Connect a catalog entry or a pasted address without an agent (POST /api/connectors/connect); a 400 (ApiError) names
+   *  what is missing in its `data.missing`. */
+  connectConnector: (body: Record<string, unknown>) => call<ConnectAnswer>('POST', '/api/connectors/connect', body),
+  /** Where a sign-in of this connector comes back to: the redirect address an OAuth app of the person's own names. */
+  loginRedirect: (name: string) => call<{ redirect: string }>('GET', `/api/logins/redirect?name=${encodeURIComponent(name)}`),
   kitRemove: (name: string) => call<{ ok: boolean; connectors: KitConnector[] }>('POST', '/api/connectors/remove', { name }),
   kitLogin: (name: string, redirect?: string) => call<{ url: string; expiresAt?: string; loopback?: boolean }>('POST', '/api/connectors/login', { name, ...(redirect ? { redirect } : {}) }),
   keys: () => call<KitKeys>('GET', '/api/connectors/keys'),
@@ -1469,7 +1497,11 @@ export type KitConnector = {
   renews?: boolean;
   refreshedAt?: string;
 };
-export type KitSearchHit = { id: string; trust: string; how: string; title: string; description: string };
+/** POST /api/connectors/connect: added; `signin` with the sign-in's start (a link, a device sign-in, the kit's command, or why it could not start). */
+export type ConnectAnswer = { name: string; next: 'done' | 'signin'; url?: string; loopback?: boolean; device?: 'microsoft' | 'github'; command?: string; error?: string };
+/** `taskdesk search`'s hit (server/kit.ts `parseSearch`): where it comes from (dreamshift, team, github, registry) and
+ *  how it signs in (setup, local, key, login). */
+export type KitSearchHit = { id: string; source: string; how: string; title: string; description: string };
 export type KitKeys = { backend: string; names: string[] };
 export type LoginState = 'ok' | 'error' | 'expired' | 'needs-login';
 export type LoginConnector = { name: string; kind: string; state: LoginState; error?: string; errorAt?: string; expiresAt?: string; refreshedAt?: string; canLogin: boolean; group?: LoginGroup; keys?: string[]; email?: string; maxAgeDays?: number; provider?: string; /** "Sign in again on the server" goes with a code (a Microsoft account) */ codeLogin?: boolean; level?: ConnectorLevel; levels?: ConnectorLevel[]; /** why a level is not offered (no device for “Asks you”) */ levelWhy?: string; /** its sign-in is sealed to your devices (server/connseal.ts) */ sealed?: boolean; /** back to “Fills at once” waits for your approval on a device */ unsealing?: boolean };

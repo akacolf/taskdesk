@@ -109,7 +109,7 @@ export const isProse = (line: string) => {
  *  (signature, footer) behind "···". Lines like `[cid:image007.png@…]` (an inline image the text cannot show) go. */
 export function trimText(text: string): { body: string; rest: string } {
   const lines = String(text ?? "")
-    .split("\n")
+    .split(/\r?\n/)
     .filter((l) => !/^\s*\[cid:[^\]]*\]\s*$/.test(l));
   const content = (ls: string[]) => ls.join("\n").replace(/\n{3,}/g, "\n\n").trim();
   let cut = -1;

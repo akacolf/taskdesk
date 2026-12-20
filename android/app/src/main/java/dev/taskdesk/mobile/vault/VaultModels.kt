@@ -150,14 +150,14 @@ data class MacPage(
         val since: Double? = null,
         /** Its display name (`label` on the wire): the only name shown. */
         @SerialName("label") val displayName: String? = null,
+        /** Its Dreamshift version, while it is online (Settings › Maintenance › Your computers). */
+        val version: String? = null,
     ) {
         @Serializable data class Awake(val on: Boolean = true, val ready: Boolean = true)
         /** `update`: the step of an update of its own install that runs there (server/computerupdate.ts); `available`: a
          *  newer version of its channel is out (null: it cannot say). */
         @Serializable data class Info(val caps: List<String>? = null, val channel: String? = null, val update: dev.taskdesk.mobile.UpdateFeed? = null, val available: Boolean? = null, val cpuPct: Double? = null, val awake: Awake? = null)
         val label: String get() = dev.taskdesk.mobile.ComputerName.label(displayName, host, hostName, name)
-        /** Update settings › Your computers: only a connected computer whose Dreamshift knows the call. */
-        val canSwitchChannel: Boolean get() = online == true && info?.caps?.contains("update-channel") == true
         /** Your computer › Keep awake: only a connected computer whose Dreamshift knows the call. */
         val canSwitchAwake: Boolean get() = online == true && info?.caps?.contains("awake") == true
         /** Your computers › Update now: a connected computer whose Dreamshift updates itself from here. */

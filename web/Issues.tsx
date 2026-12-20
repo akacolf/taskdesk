@@ -33,6 +33,7 @@ import { LANES, STATUS_NAMES, whoShown, todoStyleOf, dueSections, othersShown, t
 import { GROUP_COLORS, REMIND_STEPS, dueLabel, hasTime, remindLabel } from "./todos.ts";
 import { NEW_TODO, TODOS_EVENT } from "./Todos.tsx";
 import { record, undoable } from "./undo.ts";
+import { clip } from "./imagerefs.ts";
 import { serverText, t, useT } from "./i18n.ts";
 import { isTyping, inField, inOverlay } from "./typing.ts";
 import "./css/todos-simple.css";
@@ -68,6 +69,7 @@ const DAY = 86_400_000;
 /** The service says the person's settings changed (web/App.tsx sends it). */
 const SETTINGS_EVENT = "taskdesk:settings";
 
+const PROP_ICON: Record<string, ReactNode> = { priority: <PriorityIcon p={2} />, status: <StatusIcon s="progress" />, labels: <I.tag />, due: <I.calendar />, group: <I.folder />, assignee: <I.user />, task: <I.message /> };
 export function StatusIcon({ s, size = 14 }: { s: IssueStatus; size?: number }) {
   const tr = useT();
   const c = { backlog: "var(--ink-faint)", todo: "var(--ink-muted)", progress: "var(--st-progress)", review: "var(--st-review)", done: "var(--st-done)", canceled: "var(--ink-faint)" }[s];
@@ -408,8 +410,8 @@ export function IssuesPage({ tasks, tasksLoaded = true, multi, onOpenTask, flash
     (i: Issue) => {
       setData((d) => (d ? { ...d, issues: d.issues.filter((x) => x.id !== i.id) } : d));
       if (open === i.id) setOpen(null);
-      undoable(tr("Deleted “{text}”", { text: i.text.slice(0, 40) }), () => api.deleteIssue(i.id), () => api.restoreIssue(i).then(reloadTodos)).then(
-        () => flash(tr("Deleted “{text}”", { text: i.text.slice(0, 40) }), { undo: true }),
+      undoable(tr("Deleted “{text}”", { text: clip(i.text, 40) }), () => api.deleteIssue(i.id), () => api.restoreIssue(i).then(reloadTodos)).then(
+        () => flash(tr("Deleted “{text}”", { text: clip(i.text, 40) }), { undo: true }),
         (e: Error) => {
           flash(e.message);
           load();
@@ -427,7 +429,7 @@ export function IssuesPage({ tasks, tasksLoaded = true, multi, onOpenTask, flash
       if (handing) return;
       setHanding(i.id);
       undoable(
-        tr("Handed “{text}” to an agent", { text: i.text.slice(0, 40) }),
+        tr("Handed “{text}” to an agent", { text: clip(i.text, 40) }),
         () => api.todoTask({ id: i.id }),
         async (t) => {
           await api.action(t.id, "stop").catch(() => {});
@@ -563,11 +565,11 @@ export function IssuesPage({ tasks, tasksLoaded = true, multi, onOpenTask, flash
     if (!title) return;
     const g = group !== "all" && group !== "none" ? group : undefined;
     const fields: IssueFields & { title: string } = { title, tidy: true, ...(g ? { group: g } : {}), assignee: how === "me" ? me : null, status: how === "me" ? "todo" : "backlog" };
-    undoable(tr("Added “{text}”", { text: title.slice(0, 40) }), () => api.addIssue(fields), (i) => api.deleteIssue(i.id).then(reloadTodos)).then(
+    undoable(tr("Added “{text}”", { text: clip(title, 40) }), () => api.addIssue(fields), (i) => api.deleteIssue(i.id).then(reloadTodos)).then(
       (i) => {
         setData((d) => (d ? { ...d, issues: [...d.issues.filter((x) => x.id !== i.id), i] } : d));
         setSel(i.id);
-        flash(simple ? tr("Added “{text}”", { text: title.slice(0, 40) }) : how === "me" ? tr("Added to your to-dos. We sort and tag it for you.") : tr("Added to the inbox. We sort and tag it for you."), { undo: true });
+        flash(simple ? tr("Added “{text}”", { text: clip(title, 40) }) : how === "me" ? tr("Added to your to-dos. We sort and tag it for you.") : tr("Added to the inbox. We sort and tag it for you."), { undo: true });
       },
       (e: Error) => flash(e.message),
     );
@@ -578,7 +580,7 @@ export function IssuesPage({ tasks, tasksLoaded = true, multi, onOpenTask, flash
     const title = raw.trim();
     if (!title) return;
     const fields = addBodyFor(title, target, me, group);
-    undoable(tr("Added “{text}”", { text: title.slice(0, 40) }), () => api.addIssue(fields), (i) => api.deleteIssue(i.id).then(reloadTodos)).then(
+    undoable(tr("Added “{text}”", { text: clip(title, 40) }), () => api.addIssue(fields), (i) => api.deleteIssue(i.id).then(reloadTodos)).then(
       (i) => {
         setData((d) => (d ? { ...d, issues: [...d.issues.filter((x) => x.id !== i.id), i] } : d));
         setSel(i.id);
@@ -1397,7 +1399,7 @@ function DisplayPop(p: {
             const on = !p.hidden.includes(x.id);
             return (
               <Chip key={x.id} size="sm" on={on} className="is-disp-chip" onClick={() => p.setHidden(on ? [...p.hidden, x.id] : p.hidden.filter((h) => h !== x.id))}>
-                {tr(x.name)}
+                <span className="seg-ico">{PROP_ICON[x.id]}{tr(x.name)}</span>
               </Chip>
             );
           })}

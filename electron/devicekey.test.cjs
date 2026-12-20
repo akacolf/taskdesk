@@ -83,6 +83,10 @@ test('the request and its words: the Mac\'s own checks and texts', async () => {
   const k = key();
   const m = { ...askMsg(k.pub, 'alice', 'taxes'), vaultNames: { taxes: 'Holiday photos' } };
   assert.deepEqual(dk.readAsk(m), mac.readAsk(m));
+  // A field cut at its limit keeps a whole emoji, the same on both sides.
+  const long = { ...m, taskTitle: `${'t'.repeat(119)}📅tail` };
+  assert.deepEqual(dk.readAsk(long), mac.readAsk(long), 'the same at the limit');
+  assert.equal(dk.readAsk(long).taskTitle, 't'.repeat(119), 'no half of a surrogate pair');
   assert.deepEqual(dk.askText(dk.readAsk(m)), mac.askText(mac.readAsk(m)));
   const card = { ...m, kind: 'card', amount: '12 EUR', submit: true };
   assert.deepEqual(dk.askText(dk.readAsk(card)), mac.askText(mac.readAsk(card)));

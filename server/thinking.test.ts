@@ -104,6 +104,13 @@ test('Codex: a file change step runs until its item completes, then completes or
   assert.deepEqual([row(second.id).status, row(second.id).isError], ['completed', false]);
 });
 
+test('Codex: a command summary cut at 160 never ends in half an emoji', () => {
+  const t = store.createTask({ prompt: 'x', cwd: '/tmp', model: 'm' });
+  const item = { id: 'c1', type: 'command_execution', command: `${'a'.repeat(159)}📅tail`, aggregated_output: 'ok', status: 'completed', exit_code: 0 };
+  runner.handleCodexEvent(t.id, { id: 'codex' } as never, { type: 'item.completed', item } as never, {} as never, new Map());
+  assert.equal((store.getEvents(t.id).find((e) => e.kind === 'tool') as Extract<ChatEvent, { kind: 'tool' }>).summary, 'a'.repeat(159));
+});
+
 test("Codex: a thinking step that showed before a restart gets its text when its reasoning item completes", () => {
   const t = store.createTask({ prompt: 'x', cwd: '/tmp', model: 'm' });
   const ev = (type: string, item: unknown) => ({ type, item }) as never;

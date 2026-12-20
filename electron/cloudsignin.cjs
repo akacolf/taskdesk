@@ -127,7 +127,8 @@ async function exchange({ base, fetchImpl = fetch, code, state, verifier, name =
   const r = await call(fetchImpl, `${base}/api/desktop/token`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ code, state, code_verifier: verifier, name: String(name).slice(0, 80) }),
+    // A cut at 80 never ends on the first half of an emoji (web/imagerefs.ts `clip` is the same rule).
+    body: JSON.stringify({ code, state, code_verifier: verifier, name: String(name).slice(0, 80).replace(/[\uD800-\uDBFF]$/, '') }),
   });
   if (!r.ok) throw new CloudError('exchange', r.status >= 500 ? 'Dreamshift Cloud has a problem right now. Try again in a minute.' : 'The sign-in did not work (the code ran out or was used). Sign in again.', r.status);
   const token = r.body && r.body.token;

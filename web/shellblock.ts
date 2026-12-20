@@ -53,7 +53,9 @@ export function shellTokens(line: string): ShellTok[] {
   const out: ShellTok[] = [];
   // A `#` starts a comment only at the start of a word (line start, after whitespace or an operator), not after a
   // variable (`$DIR#frag`) or a closing quote (`"a"#b`), where the shell keeps it as part of the word.
-  const re = /(\s+)|((?<![^\s|;&<>])#.*$)|('(?:[^'\\]|\\.)*'?|"(?:[^"\\]|\\.)*"?)|(\|\||&&|[|;&]|>>?|<)|(\$\{?\w+\}?)|([^\s|;&<>'"]+)/g;
+  // Single quotes take everything up to the next quote as it is, a backslash too (`tr '\' '/'`); only `$'…'` and double
+  // quotes have escapes.
+  const re = /(\s+)|((?<![^\s|;&<>])#.*$)|((?<=\$)'(?:[^'\\]|\\.)*'?|'[^']*'?|"(?:[^"\\]|\\.)*"?)|(\|\||&&|[|;&]|>>?|<)|(\$\{?\w+\}?)|([^\s|;&<>'"]+)/g;
   let start = true;
   for (let m = re.exec(line); m; m = re.exec(line)) {
     const [s, ws, com, str, op, v, word] = m;

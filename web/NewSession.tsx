@@ -16,7 +16,7 @@ import { DictationState, useDictationBox, useVoice, VoiceBar, VoiceError, VoiceL
 import { around, dictate, joinSaid, takeWorking } from './voicetext.ts';
 import type { Recording } from './voice.ts';
 import { folderName, tildify } from './md.tsx';
-import { PlacePicker, placeName, usePlaces } from './Places.tsx';
+import { PlacePicker, placeIcon, placeName, usePlaces } from './Places.tsx';
 import { myId } from './team.ts';
 import { FolderRefPicker } from './FolderRef.tsx';
 import { atTrigger, insertFolder } from './folderrefs.ts';
@@ -799,7 +799,7 @@ export function NewSession({ onCancel, onStart, waiting, voiceOutbox = [], disca
                       returnFocus={false}
                       trigger={
                         <Button variant="ghost" size="sm" className={`pill ${picker === 'place' ? 'on' : ''} ${places.find((p) => p.id === placeId)?.status.ok === false ? 'bad' : ''}`} tip={tr('Where the agent runs · ⇧⌘P')}>
-                          <I.server />
+                          {placeIcon(places.find((p) => p.id === (placeId || 'mac')))}
                           <span className="pill-text">{placeName(places, placeId)}</span>
                           <span className="caret" />
                         </Button>

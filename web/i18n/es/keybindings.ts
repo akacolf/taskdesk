@@ -112,4 +112,7 @@ export const ES_KEYBINDINGS: Record<string, string> = {
   "Add an account (Claude, Codex, Antigravity): in ⇧A to the section under the keyboard": "Añadir una cuenta (Claude, Codex, Antigravity): en ⇧A, a la sección bajo el teclado",
   "Hand over to…: offer the chat to another person; it moves once they accept": "Pasar a…: ofrecer el chat a otra persona; cambia de manos cuando lo acepte",
   "Rename the open chat": "Renombrar el chat abierto",
+  "A card: question or instructions in the reply box": "Una tarjeta: pregunta o instrucciones en el campo de texto",
+  "A card: skip it (the agent goes on without an answer)": "Una tarjeta: saltarla (el agente sigue sin respuesta)",
+  "A card with several questions: previous or next question": "Una tarjeta con varias preguntas: pregunta anterior o siguiente",
 };

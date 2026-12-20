@@ -102,4 +102,41 @@ final class ChatRowInputsTests: XCTestCase {
         XCTAssertTrue(toolsIn.open)
         XCTAssertEqual(toolsIn.openSteps, ["s2"])
     }
+
+    /// A live event (one new row at the end, the agent still working): the memo makes only that row again (and the
+    /// last tools row, whose live flag moved); every other row keeps the very same inputs.
+    func testMemoMakesOnlyChangedRows() {
+        let rows = (0..<200).map { ChatRow.event(ChatEvent(id: "a\($0)", at: Double($0), kind: "assistant", text: "Text \($0)")) }
+        let memo = ChatRowInputsMemo()
+        let first = memo.inputs(for: rows, in: makeContext(lastRowId: rows.last?.id))
+        XCTAssertEqual(memo.made, 200, "the first build makes every row")
+        let again = memo.inputs(for: rows, in: makeContext(lastRowId: rows.last?.id))
+        XCTAssertEqual(memo.made, 0, "nothing changed: no row is made again")
+        XCTAssertEqual(first, again)
+        let grown = rows + [ChatRow.event(ChatEvent(id: "new", at: 999, kind: "assistant", text: "Live"))]
+        _ = memo.inputs(for: grown, in: makeContext(lastRowId: "new"))
+        XCTAssertEqual(memo.made, 1, "a live event: only the new row")
+        var edited = grown
+        edited[10] = .event(ChatEvent(id: "a10", at: 10, kind: "assistant", text: "Edited"))
+        _ = memo.inputs(for: edited, in: makeContext(lastRowId: "new"))
+        XCTAssertEqual(memo.made, 1, "a changed row: only that row")
+        _ = memo.inputs(for: edited, in: makeContext(lastRowId: "new", busy: true))
+        XCTAssertEqual(memo.made, 201, "a change of the shared context makes every row again")
+    }
+
+    /// The memo gives the same inputs as making every row, whatever changed (the find hit, the last row).
+    func testMemoMatchesMake() {
+        let rows: [ChatRow] = [
+            .event(ChatEvent(id: "u1", at: 1, kind: "user", text: "Hi")),
+            .tools([ChatEvent(id: "s1", at: 2, kind: "tool")]),
+            .event(ChatEvent(id: "a1", at: 3, kind: "assistant", text: "Hello")),
+            .tools([ChatEvent(id: "s2", at: 4, kind: "tool")]),
+        ]
+        let memo = ChatRowInputsMemo()
+        for ctx in [makeContext(lastRowId: rows.first?.id), makeContext(lastRowId: rows.last?.id, isWorking: true),
+                    makeContext(lastRowId: rows.last?.id, activeFindId: "a1", isWorking: true), makeContext(activeFindId: "u1")] {
+            let got = memo.inputs(for: rows, in: ctx)
+            for r in rows { XCTAssertEqual(got[r.id], ChatRowInputs.make(for: r, in: ctx), r.id) }
+        }
+    }
 }

@@ -90,8 +90,8 @@ data class TaskItem(
     /** All local browser pages of this task, preferring `localBrowserPages` and falling back to legacy `previews`. */
     val effectiveLocalBrowserPages: List<PreviewRef> get() = localBrowserPages ?: previews.orEmpty()
 
-    /** One page of the local browser: a task's file (`/local-browser/…` or legacy `/preview/…`) or a web address, the agent's label, when (ms); `path`: a file's path on the server (server/tools.ts `sourcePath`; older servers leave it out). */
-    @Serializable data class PreviewRef(val url: String = "", val label: String = "", val at: Double = 0.0, val path: String? = null)
+    /** One page of the local browser: a task's file (`/local-browser/…` or legacy `/preview/…`) or a web address, the agent's label, when (ms); `path`: a file's path on the server (server/tools.ts `sourcePath`; older servers leave it out); `byPerson`: the person opened it (a path tapped or clicked in the chat, server/openpath.ts), not the agent, so it is never the agent's new page (`PreviewSeen.unseen`). */
+    @Serializable data class PreviewRef(val url: String = "", val label: String = "", val at: Double = 0.0, val path: String? = null, val byPerson: Boolean = false)
     @Serializable data class PlaceWait(val since: Double = 0.0, val reason: String = "")
     /** One item of a Bot's work list. `status`: backlog | doing | done. */
     @Serializable data class WorkItem(val id: String = "", val title: String = "", val status: String = "backlog", val note: String? = null, val from: String? = null, val url: String? = null, val createdAt: Double = 0.0, val updatedAt: Double = 0.0, val doneAt: Double? = null)
@@ -119,6 +119,8 @@ data class TaskItem(
 
     override val hasWorkflow: Boolean get() = !workflow?.jobs.isNullOrEmpty()
     override val isBot: Boolean get() = bot != null
+    /** A Bot of its own (not a messenger chat): Archive on it is Back to Bots and never ends it (server bots.ts backToBots). */
+    val isStandingBot: Boolean get() = bot != null && channel == null
     override val botTeam: List<String>? get() = bot?.team
     override val botManager: String? get() = bot?.manager
     override val botNotify: String? get() = bot?.notify
@@ -165,13 +167,16 @@ data class TaskItem(
 @Serializable data class Command(val label: String = "", val command: String = "", val cwd: String? = null, val secret: Boolean? = null, val where: String? = null)
 @Serializable data class Todo(val text: String = "", val done: Boolean? = null)
 /** An approval card's page; `expires` when the site's request ends, `expired` when Dreamshift saw it end (web/approval.ts). */
-@Serializable data class Approval(val url: String = "", val label: String? = null, val done: Double? = null, val expires: Double? = null, val expired: Double? = null) {
+@Serializable data class Approval(val url: String = "", val label: String? = null, val done: Double? = null, val expires: Double? = null, val expired: Double? = null, /** an address Dreamshift asks till the site says approved: the card closes by itself */ val check: String? = null) {
     /** The site's request ended: its page has nothing to approve any more (web `approvalGone`). */
     fun gone(nowMs: Double = System.currentTimeMillis().toDouble()): Boolean = done == null && (expired != null || (expires != null && expires <= nowMs))
 }
 /** "Dreamshift suggests" (merge, split, move, mac, budget, bug, …): any kind parses; the rest of its fields are read only
  *  where the app needs them. `report`: a bug offer's report id (proposal kind "bug"). */
 /** A card's tickbox: its label and whether it is ticked (the person's own tap, `card-tick`). */
+/** A card's watch (server/cardwatch.ts): when Dreamshift saw the step work and answered the card. */
+@Serializable data class CardWatch(val done: Double? = null)
+
 @Serializable data class CardTick(val label: String = "", val on: Boolean = true, val hint: String? = null)
 
 @Serializable data class Proposal(
@@ -244,7 +249,10 @@ data class ChatEvent(
     val tick: CardTick? = null,
     val nextSteps: List<NextStep>? = null,
     val todos: List<Todo>? = null,
+    /** A done card's picked next step, or a proposal's picked option (its folded line shows it, web/dock.ts foldLine). */
     val chosen: Int? = null,
+    /** Dreamshift watches whether the card's step worked (server/cardwatch.ts): `done` once it saw it work. */
+    val watch: CardWatch? = null,
     val chosenMany: List<Int>? = null,
     @Serializable(with = LossyStringSerializer::class)
     val action: String? = null,
@@ -253,6 +261,9 @@ data class ChatEvent(
     val label: String? = null,
     val command: String? = null,
     val exitCode: Int? = null,
+    /** A card's command run (kind "command"): the card and the command's place on it (web cardRuns), for its ✓/✗ on the card. */
+    val askId: String? = null,
+    val index: Int? = null,
     val queued: Boolean? = null,
     val sendingNow: Boolean? = null,
     val uuid: String? = null,
@@ -394,7 +405,8 @@ data class ChatEvent(
 )
 
 @Serializable data class StackSnapshot(val id: String? = null, val title: String? = null, val cards: List<StackCard> = emptyList(), val closed: String? = null)
-@Serializable data class StackActionReply(val ok: Boolean? = null, val error: String? = null, val kind: String? = null, val card: StackCard? = null, val stack: StackSnapshot? = null)
+/** `decided` (`stack-ask`): the server read the text as a decision or instructions and decided the card with it. */
+@Serializable data class StackActionReply(val ok: Boolean? = null, val error: String? = null, val kind: String? = null, val card: StackCard? = null, val stack: StackSnapshot? = null, val decided: Boolean? = null)
 
 /** A folder for a new task (GET /api/folders). */
 @Serializable data class Folder(val path: String = "", val recent: Boolean = false) {
@@ -498,6 +510,8 @@ data class ChatEvent(
     /** v0.6.0 rebrand reveal completion (BrandReveal.kt). */
     val brandRevealed: Boolean? = null,
     /** Admins: the server's automatic switch to the Dreamshift network (server/meshswitch.ts, ServerInfo.meshNotice). */
+    /** This server's own name ("Janik's server", server/servername.ts): the saved server's name in the switcher; null off a server or from an older one. */
+    val hub: String? = null,
     val meshSwitch: MeshSwitchFacts? = null,
 ) {
     /** `dictation`: speech to text works on the server (whisper.cpp or a cloud key); false: no mic anywhere. `team`:
@@ -647,9 +661,13 @@ data class ChatEvent(
     val agent: String? = null,
     val label: String = "",
     val hint: String = "",
+    /** One short line for the welcome tour's AI account picker (setup/TourModel.kt). */
+    val short: String? = null,
     val vendor: String? = null,
     val docs: String? = null,
     val installed: Boolean? = null,
+    /** An agent on this machine or one Dreamshift can install; the tour lists only these. */
+    val installable: Boolean? = null,
     val install: String? = null,
     val multi: Boolean = false,
     val account: Boolean? = null,

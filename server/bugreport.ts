@@ -101,11 +101,11 @@ const AUTH_SCHEME = /\b((?:[Bb]earer|Basic)\s+)(?!\[secret\])([^\s"',;]{8,})/g;
 // A quoted value, here and below, ends at the quote it began with, backslashes included: \"…\" is JSON in JSON. A line
 // that was cut may have none. A name that ends in _PWD / -PWD (MYSQL_PWD) is a password; a plain PWD or OLDPWD is the
 // shell's folder.
-const KEY_VALUE = /\b([A-Za-z0-9_-]*?(?:api[_-]?key|token|secret|password|passwd|pass|[_-]pwd|authorization|cookie|session)(?:\\*["'])?\s*[:=]\s*(?:[^\s\w"',;]*(?:Bearer|Basic)\s+)?)(?:(\\*["'])(?!\2).+?(?:(?<!\\)\2|$)|(?!\\+["'])[^\s"',;]{6,})/gim;
+const KEY_VALUE = /\b([A-Za-z0-9_-]*?(?:api[_-]?key|secret[_-]?key|private[_-]?key|passphrase|token|secret|password|passwd|pass|[_-]pwd|authorization|cookie|session)(?:\\*["'])?\s*[:=]\s*(?:[^\s\w"',;]*(?:Bearer|Basic|Token|Digest|ApiKey|Api-Key|Negotiate|NTLM)\s+)?)(?:(\\*["'])(?!\2).+?(?:(?<!\\)\2|$)|(?!\\+["'])[^\s"',;]{6,})/gim;
 // A secret flag with a space before its value, as command lines write it ("--password hunter2"; the `=` form is
 // KEY_VALUE's). The flag's name ends in the secret word ("--admin-password", "--github-token"), so "--max-tokens 4096"
 // and "--token-count 5" stay; a next flag is no value. keytool writes one dash ("-storepass", "-srckeypass").
-const SECRET_FLAG = /(?<![\w-])(--(?:[a-z0-9]+-)*(?:password|passwd|secret|token|api-?key|apikey)(?![\w-])\s+|-(?:src|dest)?(?:store|key)pass\s+)(?:(\\*["'])(?!\2).+?(?:(?<!\\)\2|$)|(?!\[secret\]|-|\\+["'])[^\s"',;]+)/gim;
+const SECRET_FLAG = /(?<![\w-])(--(?:[a-z0-9]+-)*(?:password|passwd|passphrase|(?:secret|private)-?key|secret|token|api-?key|apikey)(?![\w-])\s+|-(?:src|dest)?(?:store|key)pass\s+)(?:(\\*["'])(?!\2).+?(?:(?<!\\)\2|$)|(?!\[secret\]|-|\\+["'])[^\s"',;]+)/gim;
 // "gh secret set NAME --body X" (or -b X, --body=X): the secret's value.
 const GH_SECRET = /(\bgh\s+secret\s+set\b[^\r\n]*?\s(?:--body|-b)(?:\s+|=))(?:(\\*["'])(?!\2).+?(?:(?<!\\)\2|$)|(?!\[secret\]|-|\\+["'])[^\s"',;]+)/gm;
 // A .netrc entry, on one line or several: "machine host login name password X" (also "default …").

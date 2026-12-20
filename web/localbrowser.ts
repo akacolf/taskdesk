@@ -161,8 +161,10 @@ export function localBrowserDetail(url: string): string {
  *  (server/previewwatch.ts), so a changed page comes back once more. The same rule as the phone apps' "unseen" page
  *  (ios/Dreamshift/LocalBrowser.swift `unseen`), so a page shows wherever the person comes to its task: also after another
  *  task, a reload or another device. */
-export function pageToOpen<P extends { url: string; at: number }>(pages: P[] | undefined, seen: number | undefined, since: number): P | null {
-  const p = pages?.[0];
+/** A page the person opened themselves (`byPerson`: a path clicked in the chat, server/openpath.ts) never opens by
+ *  itself on another device: the newest page the agent opened counts. */
+export function pageToOpen<P extends { url: string; at: number; byPerson?: boolean }>(pages: P[] | undefined, seen: number | undefined, since: number): P | null {
+  const p = pages?.find((x) => !x.byPerson);
   if (!p) return null;
   return p.at > Math.max(seen ?? 0, since) ? p : null;
 }

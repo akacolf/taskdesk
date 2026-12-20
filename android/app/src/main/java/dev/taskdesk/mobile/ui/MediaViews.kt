@@ -123,12 +123,26 @@ class MediaLoader(private val api: Api?, private val cacheDir: File) {
             runCatching {
                 Api.http.newCall(a.mediaRequest(query, value)).execute().use { r ->
                     if (!r.isSuccessful) return@use null
-                    val tmp = File(dir, "$name.part")
-                    r.body?.byteStream()?.use { input -> tmp.outputStream().use { input.copyTo(it) } }
-                    tmp.renameTo(f)
-                    f
+                    val body = r.body ?: return@use null
+                    saveDownload(f) { out -> body.byteStream().use { it.copyTo(out) } }
                 }
             }.getOrNull()
+        }
+    }
+
+    companion object {
+        /** Writes a download to `target` through a temp file of its own, so two loads of the same media at once never
+         *  write into one file (#5619), and moves it into place only once it is whole. A failed or empty download
+         *  leaves nothing behind. Null when nothing landed. */
+        fun saveDownload(target: File, write: (java.io.OutputStream) -> Unit): File? {
+            val tmp = File.createTempFile("${target.nameWithoutExtension}.", ".part", target.parentFile)
+            try {
+                tmp.outputStream().use(write)
+                if (tmp.length() == 0L) return null
+                return if (tmp.renameTo(target) || (target.exists() && target.length() > 0)) target else null
+            } finally {
+                tmp.delete()
+            }
         }
     }
 }

@@ -41,6 +41,14 @@ test('pageToOpen: a page shown once on this device does not open again', () => {
   assert.equal(pageToOpen([{ ...pages[0], at: 200 }], seen.task, 50)?.at, 200);
 });
 
+test('pageToOpen: a page the person opened from a path in the chat never opens by itself', () => {
+  const agent = { url: '/local-browser/t/a.html', at: 100 };
+  const mine = { url: '/local-browser/t/b.md', at: 300, byPerson: true };
+  assert.equal(pageToOpen([mine], undefined, 50), null);
+  assert.equal(pageToOpen([mine, agent], undefined, 50)?.url, agent.url);
+  assert.equal(pageToOpen([mine, agent], 100, 50), null);
+});
+
 test('localBrowserMoved treats a share deep link and its client share origin as the same page', () => {
   const origin = 'http://127.0.0.1:38649';
   assert.equal(localBrowserMoved('taskdesk://netshare/0123456789abcdef', 'http://0123456789abcdef.share.localhost:38649/', origin), '');

@@ -29,10 +29,12 @@ object SettingsRules {
     }
 
     /** Live text's language for Android's recognizer (one language at a time): "auto" is the phone's language when it is
-     *  German or English, else English. */
+     *  one the app speaks (I18n.kt), else English. */
     fun liveLocale(setting: String, phoneLanguage: String): String = when {
         setting != "auto" -> setting
         phoneLanguage.lowercase(Locale.ROOT).startsWith("de") -> "de-DE"
+        phoneLanguage.lowercase(Locale.ROOT).startsWith("es") -> "es-ES"
+        phoneLanguage.lowercase(Locale.ROOT).startsWith("fr") -> "fr-FR"
         else -> "en-US"
     }
 

@@ -3,8 +3,21 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { audit, parseSs, parseUfw, statusOf, updatesOn } from './server/secure.mjs';
+import { audit, listenerName, parseSs, parseUfw, statusOf, updatesOn } from './server/secure.mjs';
 import { parseSecurity } from '../server/serversecurity.ts';
+
+// On Windows the stubs and folders must reach bash as POSIX paths, and plain 'bash' there is WSL's: Git Bash runs them.
+const win = process.platform === 'win32';
+const bash = win ? (['C:\\Program Files\\Git\\bin\\bash.exe', 'C:\\Program Files\\Git\\usr\\bin\\bash.exe'].find((p) => fs.existsSync(p)) ?? 'bash') : 'bash';
+const posix = (p) => {
+  if (!win) return p;
+  const s = String(p).replace(/\\/g, '/');
+  const m = /^([A-Za-z]):\//.exec(s);
+  return m ? `/${m[1].toLowerCase()}${s.slice(2)}` : s;
+};
+const posixPath = (p) => (win ? String(p ?? '').split(';').filter(Boolean).map(posix).join(':') : String(p ?? ''));
+// The real one is a Linux tool; the lock it guards is not what these tests are about.
+const flock = win ? { flock: 'exit 0' } : {};
 
 const SS = `tcp   LISTEN 0      4096         0.0.0.0:22         0.0.0.0:*    users:(("sshd",pid=812,fd=3))
 tcp   LISTEN 0      4096            [::]:22            [::]:*    users:(("sshd",pid=812,fd=4))
@@ -163,9 +176,9 @@ test('harden.sh and secure.sh: the Dreamshift network is the only way in, a runn
       'have() { command -v "$1" >/dev/null 2>&1; }',
       fn(harden, 'mesh_up'), fn(harden, 'mesh_way_in'), fn(secure, 'network'),
       'if mesh_way_in; then echo harden=mesh; else echo harden=none; fi; echo secure=$(network)',
-    ].join('\n').replaceAll('/etc/taskdesk', etc);
+    ].join('\n').replaceAll('/etc/taskdesk', posix(etc));
     try {
-      return execFileSync('bash', ['--norc', '-c', body], { env: { PATH: `${path.join(dir, 'bin')}:/usr/bin:/bin` }, encoding: 'utf8' }).trim().split('\n');
+      return execFileSync(bash, ['--norc', '-c', body], { env: { PATH: `${posix(path.join(dir, 'bin'))}:/usr/bin:/bin` }, encoding: 'utf8' }).trim().split('\n');
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
@@ -189,9 +202,10 @@ test('secure.sh apply: with SSH passwords still on, the app is not told "keys on
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'td-secure-'));
   try {
     for (const f of ['secure.sh', 'secure.mjs', 'lib.sh']) fs.copyFileSync(new URL(`./server/${f}`, import.meta.url), path.join(dir, f));
-    const fakes = { 'harden.sh': 'exit 0', id: 'echo 0', sshd: 'echo passwordauthentication yes', ss: 'echo LISTEN', ufw: 'exit 0', tailscale: 'exit 1' };
+    const fakes = { 'harden.sh': 'exit 0', id: 'echo 0', sshd: 'echo passwordauthentication yes', ss: 'echo LISTEN', ufw: 'exit 0', tailscale: 'exit 1', ...flock };
     for (const [name, body] of Object.entries(fakes)) fs.writeFileSync(path.join(dir, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
-    execFileSync('bash', [path.join(dir, 'secure.sh'), 'apply'], { env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, TASKDESK_SECURITY_DIR: dir }, stdio: 'ignore' });
+    // The script on stdin ($0 stays its path, which its dirname needs) and cwd its folder, so lib.sh is found.
+    execFileSync(bash, ['--norc', '-c', `PATH='${posix(dir)}:/usr/bin:/bin:${posixPath(process.env.PATH)}'; bash -s apply < '${posix(path.join(dir, 'secure.sh'))}'`], { cwd: dir, env: { ...process.env, TASKDESK_SECURITY_DIR: dir }, stdio: 'ignore' });
     const { message } = JSON.parse(fs.readFileSync(path.join(dir, 'status.json'), 'utf8'));
     assert.match(message, /SSH still takes passwords/);
     assert.doesNotMatch(message, /keys only/);
@@ -223,11 +237,13 @@ test('secure.sh: reports private SSH when locked-down exists without undefined c
       ss: 'tcp LISTEN 0 4096 0.0.0.0:22 0.0.0.0:* users:(("sshd",pid=10,fd=3))\necho "tcp LISTEN 0 4096 0.0.0.0:22 0.0.0.0:* users:((\\"sshd\\",pid=10,fd=3))"',
       ufw: 'echo "Status: active"',
       tailscale: 'exit 1',
+      ...flock,
     };
     fakes.ss = 'echo \'tcp LISTEN 0 4096 0.0.0.0:22 0.0.0.0:* users:(("sshd",pid=10,fd=3))\'';
     for (const [name, body] of Object.entries(fakes)) fs.writeFileSync(path.join(dir, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
-    const res = spawnSync('bash', [path.join(dir, 'secure.sh'), 'apply'], {
-      env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, TASKDESK_SECURITY_DIR: dir, TASKDESK_LOCKED_FILE: lockedFile },
+    const res = spawnSync(bash, ['--norc', '-c', `PATH='${posix(dir)}:/usr/bin:/bin:${posixPath(process.env.PATH)}'; bash -s apply < '${posix(path.join(dir, 'secure.sh'))}'`], {
+      cwd: dir,
+      env: { ...process.env, TASKDESK_SECURITY_DIR: dir, TASKDESK_LOCKED_FILE: lockedFile },
       encoding: 'utf8',
     });
     assert.equal(res.status, 0, res.stderr);
@@ -245,7 +261,8 @@ test('secure.sh: reports private SSH when locked-down exists without undefined c
 test('harden.sh ssh_already_locked_down: keeps public 22/tcp closed only when ufw already denies incoming, 22 is closed publicly and a private SSH way in works', async () => {
   const { execFileSync } = await import('node:child_process');
   const fsMod = await import('node:fs');
-  const harden = fsMod.readFileSync(new URL('./server/harden.sh', import.meta.url), 'utf8');
+  // LF: a checkout with CRLF line endings (Windows) would put a \r at the end of every line bash reads.
+  const harden = fsMod.readFileSync(new URL('./server/harden.sh', import.meta.url), 'utf8').replace(/\r/g, '');
   const fn = (src, name) => {
     const m = new RegExp(`^${name}\\(\\) \\{[\\s\\S]*?^\\}$|^${name}\\(\\) \\{.*\\}$`, 'm').exec(src);
     assert.ok(m, name);
@@ -268,7 +285,7 @@ test('harden.sh ssh_already_locked_down: keeps public 22/tcp closed only when uf
       extracted,
       'if ssh_already_locked_down; then echo yes; else echo no; fi',
     ].join('\n');
-    return execFileSync('bash', ['--norc', '-c', script], { encoding: 'utf8' }).trim();
+    return execFileSync(bash, ['--norc', '-c', script], { encoding: 'utf8' }).trim();
   };
 
   const closedMeshOnly = [
@@ -299,3 +316,12 @@ test('harden.sh ssh_already_locked_down: keeps public 22/tcp closed only when uf
   assert.equal(check({ ufwOut: closedMeshOnly, meshReady: true, sshd: false }), 'no');
   assert.equal(check({ ufwOut: closedMeshOnly, meshReady: true, keys: false }), 'no');
 });
+
+test('the server\'s own Dreamshift network node is named so, not "tailscaled" alone', () => {
+  assert.equal(listenerName('tailscaled', 'udp', 41642), 'Dreamshift network (tailscaled)');
+  assert.equal(listenerName('tailscaled', 'udp', 41641), 'tailscaled'); // a system Tailscale of the machine stays as it is
+  assert.equal(listenerName('sshd', 'tcp', 22), 'sshd');
+  const [row] = parseSs('udp   UNCONN 0      0            0.0.0.0:41642      0.0.0.0:*    users:(("tailscaled",pid=812,fd=9))');
+  assert.equal(row.what, 'Dreamshift network (tailscaled)');
+});
+

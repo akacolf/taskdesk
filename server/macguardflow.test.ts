@@ -209,6 +209,14 @@ test('approveMacGrant does not resurrect a request denied while the Mac roundtri
   mac.endAll();
 });
 
+test('a pending request knows the computer can approve it: the card shows its Touch ID button (g.mac is the guard id, not the node id)', () => {
+  const p = guard.requestMacGrant('ann', t1.id, 'shell', 'echo card-button');
+  assert.notEqual(p.mac, 'nMac', 'the guard id differs from the channel node id');
+  assert.equal(guard.macGrantCanAsk('ann', p), true);
+  guard.denyMacGrant('ann', p.id);
+  mac.endAll();
+});
+
 test('the Mac refuses what the phone did not sign: a reused one-job grant, a grant longer than a day', async () => {
   const p = guard.requestMacGrant('ann', t2.id, 'shell', 'x');
   const long = JSON.stringify({ v: 1, kind: 'grant', id: p.id, mac: p.mac, task: '*', scopes: ['shell'], notAfter: Date.now() + 25 * 3600_000, reason: 'x' });

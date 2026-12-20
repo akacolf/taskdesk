@@ -201,3 +201,21 @@ test('parallel metrics keep distinct schedules, permissions, history and approva
   assert.equal(bot().moreGoals, undefined);
   assert.deepEqual(store.getTask(task.id)!.workflow!.jobs.map(j => j.id), [id]);
 });
+
+test('once the home moved to the name Dreamshift, a new Bot gets its folder under ~/.dreamshift; older Bots keep theirs', async () => {
+  const { movePerson } = await import('../kit/lib/dreamshift-paths.cjs');
+  const before = store.createTask({ prompt: 'old', cwd: dir, model: 'opus' });
+  assert.equal((await callApi(LOCAL_CTX, 'POST', `/api/tasks/${before.id}/bot`, { name: 'Old Bot', job: 'x' })).status, 200);
+  const oldDir = store.getTask(before.id)!.bot!.dir;
+  assert.equal(oldDir, `~/.taskdesk/bots/old-bot-${before.id.slice(0, 6)}`, 'not moved yet: the old name');
+  movePerson(dir, { env: {} });
+  assert.ok(fs.lstatSync(path.join(dir, '.taskdesk')).isSymbolicLink(), 'moved: the old name is the link');
+  const t = store.createTask({ prompt: 'new', cwd: dir, model: 'opus' });
+  assert.equal((await callApi(LOCAL_CTX, 'POST', `/api/tasks/${t.id}/bot`, { name: 'New Bot', job: 'x' })).status, 200);
+  const want = `~/.dreamshift/bots/new-bot-${t.id.slice(0, 6)}`;
+  assert.equal(store.getTask(t.id)!.bot!.dir, want);
+  assert.ok(fs.statSync(path.join(dir, want.slice(2))).isDirectory(), 'made in the moved folder');
+  assert.equal((await callApi(LOCAL_CTX, 'POST', `/api/tasks/${before.id}/bot`, { name: 'Old Bot renamed' })).status, 200);
+  assert.equal(store.getTask(before.id)!.bot!.dir, oldDir, 'an existing Bot keeps its folder');
+  assert.ok(fs.statSync(path.join(dir, oldDir.slice(2))).isDirectory(), 'and it is still there through the link');
+});

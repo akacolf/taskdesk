@@ -18,7 +18,7 @@ import { StreamableHTTPClientTransport, StreamableHTTPError } from '@modelcontex
 import { SSEClientTransport } from '@modelcontextprotocol/sdk/client/sse.js';
 import type { OAuthClientProvider } from '@modelcontextprotocol/sdk/client/auth.js';
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
-import { ResultSchema, type JSONRPCMessage } from '@modelcontextprotocol/sdk/types.js';
+import { PromptListChangedNotificationSchema, ResourceListChangedNotificationSchema, ResultSchema, ToolListChangedNotificationSchema, type JSONRPCMessage } from '@modelcontextprotocol/sdk/types.js';
 import type { McpServerConfig, McpSdkServerConfigWithInstance } from '@anthropic-ai/claude-agent-sdk';
 import { cleanEnv } from './env.ts';
 import { isServer } from './mode.ts';
@@ -225,7 +225,11 @@ function saveCache() {
  * all, only the default (GHSA-hxfr-74cj-rc9j).
  */
 export function expandVars(s: string, env: Record<string, string> | null): string {
-  return s.replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}/g, (_, k: string, d?: string) => (env && Object.hasOwn(env, k) ? env[k] : undefined) ?? d ?? '');
+  return s.replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}/g, (_, k: string, d?: string) => {
+    const v = env && Object.hasOwn(env, k) ? env[k] : undefined;
+    // ${A:-d}: the default also for an empty value, as the shell does; ${A} keeps an empty one empty.
+    return v === undefined || (d !== undefined && v === '') ? (d ?? '') : v;
+  });
 }
 
 /** A header name (RFC 9110 token) and the names a connector must not set: they belong to the connection itself. */
@@ -293,7 +297,8 @@ function oauthKey(item: Record<string, unknown> | null, name: string, url: strin
   return Object.keys(all).find((k) => k.split('|')[0] === name && norm(all[k].serverUrl) === norm(url)) ?? null;
 }
 
-/** OAuth for an HTTP connector with this Mac's login. A refresh is written back, so Claude Code here keeps working. */
+/** OAuth for an HTTP connector with this computer's Claude Code login (the Keychain on a Mac, ~/.claude/.credentials.json
+ *  elsewhere: readLive). A refresh is written back, so Claude Code here keeps working. */
 export function keychainAuth(name: string, url: string): OAuthClientProvider {
   let kept: OAuthEntry | null = null; // a refresh the Keychain did not take
   // The SDK reads redirectUrl and clientMetadata sync, after it awaited clientInformation(): the last read's value.
@@ -307,6 +312,9 @@ export function keychainAuth(name: string, url: string): OAuthClientProvider {
     return e;
   };
   const redirect = () => redirectUri ?? 'http://localhost/callback';
+  // A refresh token the provider refused for good (invalid_grant): the SDK drops it (invalidateCredentials) and tries
+  // again, which then ends in redirectToAuthorization: the call says to sign in again. A new sign-in brings another.
+  let refused: string | null = null;
   return {
     get redirectUrl() {
       return redirect();
@@ -324,7 +332,7 @@ export function keychainAuth(name: string, url: string): OAuthClientProvider {
       return {
         access_token: e.accessToken,
         token_type: 'Bearer',
-        ...(e.refreshToken ? { refresh_token: e.refreshToken } : {}),
+        ...(e.refreshToken && e.refreshToken !== refused ? { refresh_token: e.refreshToken } : {}),
         ...(e.expiresAt ? { expires_in: Math.max(0, Math.round((e.expiresAt - Date.now()) / 1000)) } : {}),
       };
     },
@@ -344,11 +352,14 @@ export function keychainAuth(name: string, url: string): OAuthClientProvider {
       }
     },
     redirectToAuthorization() {
-      throw new Error(isServer() ? `${name} needs a new login on the server: in Dreamshift ⇧M → Sign in to a connector, pick ${name}.` : `${name} needs a new login on the Mac: open Claude Code there, run /mcp and pick ${name}.`);
+      throw new Error(isServer() ? `${name} needs a new login on the server: in Dreamshift ⇧M → Sign in to a connector, pick ${name}.` : `${name} needs a new login on this computer: open Claude Code on it, run /mcp and pick ${name}.`);
+    },
+    async invalidateCredentials(scope) {
+      if (scope === 'all' || scope === 'tokens') refused = (await entry())?.refreshToken ?? null;
     },
     saveCodeVerifier() {},
     codeVerifier() {
-      throw new Error(`${name} needs a new login on ${isServer() ? 'the server' : 'the Mac'}.`);
+      throw new Error(`${name} needs a new login on ${isServer() ? 'the server' : 'this computer'}.`);
     },
   };
 }
@@ -445,6 +456,29 @@ type Up = { client: Promise<Client>; last: number; timer: NodeJS.Timeout | null;
 const ups = new Map<string, Up>();
 /** The processes of the shared local connectors, stopped when the service exits. */
 const pids = new Set<number>();
+/** The sessions attached to each connector (by its proxy name), to hear that one of its lists changed. */
+const watchers = new Map<string, Set<Transport>>();
+
+/** The lists each list_changed notification makes stale. */
+const CHANGED: [typeof ToolListChangedNotificationSchema | typeof PromptListChangedNotificationSchema | typeof ResourceListChangedNotificationSchema, string[]][] = [
+  [ToolListChangedNotificationSchema, ['tools/list']],
+  [PromptListChangedNotificationSchema, ['prompts/list']],
+  [ResourceListChangedNotificationSchema, ['resources/list', 'resources/templates/list']],
+];
+
+/**
+ * A connector said one of its lists changed (a person's local connector through the gateway's GET stream, or a remote
+ * one on its own): the cached list goes, so the next list call asks the server, and every session attached hears it too.
+ */
+export async function listChanged(name: string, cacheKey: string, lists: string[], method: string) {
+  const entries = await ensureCache();
+  const entry = entries[cacheKey];
+  if (entry && lists.some((l) => l in entry.lists)) {
+    for (const l of lists) delete entry.lists[l];
+    saveCache();
+  }
+  for (const t of watchers.get(name) ?? []) void t.send({ jsonrpc: '2.0', method } as JSONRPCMessage).catch(() => {});
+}
 process.on('exit', () => {
   for (const pid of pids) {
     try {
@@ -469,6 +503,7 @@ function upstream(key: string, cacheKey: string, name: string, cfg: Cfg, cwd: st
   if (!u) {
     const client = (async () => {
       const c = new Client({ name: 'taskdesk', version: '1' }, { capabilities: {} });
+      for (const [schema, lists] of CHANGED) c.setNotificationHandler(schema, (n) => listChanged(name, cacheKey, lists, n.method));
       const t = await openTransport(name, cfg, cwd);
       await c.connect(t);
       const pid = t instanceof StdioClientTransport ? t.pid : null;
@@ -695,6 +730,7 @@ export function proxyServer(name: string, config: McpServerConfig, cwd = os.home
   const cacheKeyNow = () => `${name}:${crypto.createHash('sha256').update(stableCfg + (cfg.type && cfg.type !== 'stdio' ? '' : cwd) + kitCacheStamp(name)).digest('hex').slice(0, 12)}`;
   let page: number | null = null; // this session's page
   const inflight = new Map<string | number, AbortController>();
+  const unwatchers = new Set<() => void>();
   const cancelOne = (id: string | number, reason: string) => {
     const ac = inflight.get(id);
     if (!ac) return;
@@ -710,7 +746,16 @@ export function proxyServer(name: string, config: McpServerConfig, cwd = os.home
   const instance = {
     async connect(t: Transport) {
       const prevOnClose = t.onclose;
+      let mine = watchers.get(name);
+      if (!mine) watchers.set(name, (mine = new Set()));
+      mine.add(t);
+      const unwatch = () => {
+        mine.delete(t);
+        if (!mine.size && watchers.get(name) === mine) watchers.delete(name);
+      };
+      unwatchers.add(unwatch);
       t.onclose = () => {
+        unwatch();
         cancelAll('Session closed');
         prevOnClose?.();
       };
@@ -801,6 +846,8 @@ export function proxyServer(name: string, config: McpServerConfig, cwd = os.home
       await t.start();
     },
     async close() {
+      for (const u of unwatchers) u();
+      unwatchers.clear();
       cancelAll('Proxy closed');
     },
   };

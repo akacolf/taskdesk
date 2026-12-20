@@ -179,7 +179,7 @@ test('a card goes out by email with its choices once', async () => {
   const box = path.join(DATA_DIR, 'channels', 'email', 'local');
   fs.mkdirSync(box, { recursive: true });
   fs.writeFileSync(path.join(box, 'config.json'), JSON.stringify({ address: 'agent@example.com', allow: ['ada@example.com'], to: 'ada@example.com', thread: null, uidValidity: null, lastUid: 0 }));
-  fs.writeFileSync(path.join(box, 'secret.json'), JSON.stringify({ user: 'agent@example.com', imap: { host: 'imap.example.com', port: 993, secure: true }, smtp: { host: 'smtp.example.com', port: 465, secure: true }, authserv: ['example.com'] }));
+  fs.writeFileSync(path.join(box, 'secret.json'), JSON.stringify({ user: 'agent@example.com', password: 'app-password', imap: { host: 'imap.example.com', port: 993, secure: true }, smtp: { host: 'smtp.example.com', port: 465, secure: true }, authserv: ['example.com'] }));
   const mails: { text: string }[] = [];
   const createTransport = nodemailer.createTransport;
   nodemailer.createTransport = (() => ({ sendMail: async (m: { text: string }) => (mails.push(m), { messageId: `<m${mails.length}@example.com>` }) })) as never;

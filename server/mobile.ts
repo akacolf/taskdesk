@@ -26,7 +26,9 @@ import { mobileCtx } from './localctx.ts';
 import { getPerson, isMultiplayer, listPeople } from './people.ts';
 import { isLocalBrowserPath, LEGACY_PREVIEW_PREFIX, localBrowserAccess, serveLocalBrowser } from './localbrowser.ts';
 import { AVATAR_PATH, serveAvatar } from './avatars.ts';
+import { ICON_PREFIX, serveBuiltinIcon, serveIcon } from './connectoricons.ts';
 import { isServer } from './mode.ts';
+import { RESTART_HEADER, restartHeader } from './serverupdate.ts';
 import { meshConfig } from './mesh.ts';
 import { SHARE_PREFIX, servePhoneShare } from './meshshare.ts';
 import { failed, jsonCached, jsonListBy, jsonVersioned, requestUrl } from './routes/router.ts';
@@ -342,6 +344,8 @@ const TASK_ACTIONS = new Set(['reply', 'react', 'send-now', 'cancel-queued', 'ex
   // Take a Bot over that its owner offered to the person, or say no (handover.ts checks it is their own click; the
   // phone's bearer token is the person's, never an agent's).
   'take-bot',
+  // A file path tapped in the chat (openpath.ts): opens in the local browser; the route checks the owner's right, like Files.
+  'open-path',
   // The model of a task (the phone apps' model picker; the route checks the provider, as on the web), and its options
   // (reasoning, speed, …; the route checks them with parseTraits).
   'model', 'traits', 'route-mode',
@@ -544,13 +548,15 @@ export function allowed(method: string, parts: string[]): boolean {
   // catalog name or a URL) and remove one, and the connectors per folder (read, save). The route refuses agents for
   // every change (server/routes/connectors.ts).
   if (parts[1] === 'connectors' && parts.length === 2) return method === 'GET' || method === 'POST';
-  if (parts[1] === 'connectors' && parts.length === 3) return ['prompt', 'list', 'search'].includes(parts[2]) ? method === 'GET' : ['add', 'remove'].includes(parts[2]) && method === 'POST';
+  // The catalog (read) and Connect (docs/connectors-catalog.md, routes/connectorcatalog.ts).
+  if (parts[1] === 'connectors' && parts.length === 3) return ['prompt', 'list', 'search', 'catalog'].includes(parts[2]) ? method === 'GET' : ['add', 'remove', 'connect'].includes(parts[2]) && method === 'POST';
   // Logins: the person's connector logins and keys (names only), log in again, replace or check a key, a connector's
   // level (the route refuses agents; the phone asks for Face ID before loosening it), and a Microsoft
-  // account's sign-in with a code (start it, read its code; the route refuses agents and answers only its person).
+  // account's sign-in with a code (start it, read its code; the route refuses agents and answers only its person), and
+  // the redirect address an OAuth app of the person's own must name (Connect's form; the same choice the sign-in makes).
   if (parts[1] === 'logins') {
     if (parts.length === 4) return parts[2] === 'device' && method === 'GET';
-    return (parts.length === 2 && method === 'GET') || (parts.length === 3 && (parts[2] === 'summary' ? method === 'GET' : ['login', 'check', 'secret', 'device', 'level'].includes(parts[2]) && method === 'POST'));
+    return (parts.length === 2 && method === 'GET') || (parts.length === 3 && (['summary', 'redirect'].includes(parts[2]) ? method === 'GET' : ['login', 'check', 'secret', 'device', 'level'].includes(parts[2]) && method === 'POST'));
   }
   // Attachments for a new task or a reply (photos, files): saved like the Mac's, the message names their paths.
   if (parts[1] === 'upload' && parts.length === 2) return method === 'POST';
@@ -913,6 +919,9 @@ export function mobileHandler(api: ApiHandler, media: Handler, localCtx = mobile
         if (!ctx) return json(res, 401, { error: 'Unauthorized' });
         // Tells the phone this server dedups repeated sends (idempotency.ts), so it may send a lost one again.
         res.setHeader(IDEMPOTENT_SERVER_HEADER, '1');
+        // The service restarts in a moment (an update installs, or it stops): the app says so calmly while it is away.
+        const restart = restartHeader(isServer());
+        if (restart) res.setHeader(RESTART_HEADER, restart);
         if (!(url.pathname.startsWith('/api/push/remove'))) notePhoneSeen(ctx.person);
         // The phone app is open right now: clipboard_set sends its text there (clipboard.ts).
         notePhoneOpen(ctx.person);
@@ -923,6 +932,10 @@ export function mobileHandler(api: ApiHandler, media: Handler, localCtx = mobile
         // token, which the app's own loader adds, so the page shows on an origin of the app's own, never here.
         if (url.pathname.startsWith(SHARE_PREFIX)) return void servePhoneShare(req, res, url, ctx.person, isMultiplayer());
         if (url.pathname === '/media' && method === 'GET') return void media(req, res, url, ctx);
+        // A catalog entry's icon from outside Dreamshift (connectoricons.ts), the same address the web loads.
+        if (url.pathname.startsWith(ICON_PREFIX) && method === 'GET') return void serveIcon(res, url.pathname).catch(() => res.headersSent || res.writeHead(500).end());
+        // A built-in connector's icon (web/public/connectors/), the address the catalog names for it.
+        if (url.pathname.startsWith('/connectors/') && method === 'GET') return serveBuiltinIcon(res, url.pathname);
         // A person's profile picture (avatars.ts): with the phone's bearer token, for the people of a shared server.
         if (url.pathname.startsWith(AVATAR_PATH) && method === 'GET') {
           if (!isMultiplayer()) return json(res, 404, { error: 'Not found' });

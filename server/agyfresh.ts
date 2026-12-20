@@ -9,7 +9,7 @@
 //     concurrent turns wait on that single renewal and then launch against the newly refreshed token file.
 //   - Short 30 s cache of fresh expiry timestamps keeps normal turns at zero overhead.
 //   - Records `renewed`, `renew_failed`, and terminal `signed_out` in `authevents.ts`.
-import { NOT_SIGNED_IN } from './antigravity.ts';
+import { AGENT_SIGNED_OUT } from './turnfailure.ts';
 import { clip } from '../web/imagerefs.ts';
 import { listPeople } from './people.ts';
 import type { Provider } from './providers.ts';
@@ -107,7 +107,7 @@ export function agyRenewal(deps: AgyFreshDeps): RenewAdapter<boolean> {
           (afterExp !== null && afterExp > now) ||
           (typeof after.mtime === 'number' && after.mtime !== before.mtime));
       if (!fresh) {
-        const terminal = NOT_SIGNED_IN.test(r.out) || /invalid_grant|token has been expired or revoked/i.test(r.out);
+        const terminal = AGENT_SIGNED_OUT.test(r.out) || /invalid_grant|token has been expired or revoked/i.test(r.out);
         // clip, not slice: the reason kept for the sign-in log never ends in half an emoji.
         const hint = !r.ok || terminal ? clip(r.out.trim().split('\n').pop() ?? '', 160) : '';
         throw new RenewError(hint || (r.ok ? 'Antigravity answered, but the token file did not renew' : 'Antigravity did not renew the login'), { terminal });

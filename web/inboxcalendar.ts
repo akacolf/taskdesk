@@ -2,6 +2,8 @@
 // Inbox reads, merged and labelled by account. Pure rules shared by the service (server/inboxcalendar.ts) and the page
 // (web/InboxCalendar.tsx): the day's bounds in the person's time zone, one event's shape, the join link of a meeting,
 // the merge and sort. Tests web/inboxcalendar.test.ts.
+import { instantOf, wallOf } from './wallclock.ts';
+import { clip } from './imagerefs.ts';
 
 /** One event as the kit reads it from the Calendar API (kit/lib/inboxsync.mjs `readAgenda`), trimmed. */
 export type RawEvent = {
@@ -70,6 +72,9 @@ export function zoneOffset(at: number, tz: string): number {
 /** The instant of a wall-clock midnight in a zone (also on days that switch to or from summer time). */
 function midnight(y: number, m: number, d: number, tz: string): number {
   const guess = Date.UTC(y, m - 1, d);
+  // If midnight occurs twice, the first occurrence starts the day.
+  const first = instantOf(guess, -Infinity, tz);
+  if (first !== null && wallOf(first, tz) === guess) return first;
   let t = guess - zoneOffset(guess, tz);
   t = guess - zoneOffset(t, tz);
   // Where the clocks jump at midnight (Chile, Cuba, the Azores) that day has no 00:00: it starts at the jump, so step
@@ -166,14 +171,14 @@ export function toEvent(r: RawEvent, source: string, account: string, tz: string
     if (!Number.isFinite(start)) return null;
     if (!Number.isFinite(end) || end < start) end = start;
   }
-  const loc = typeof r.location === "string" ? r.location.replace(/\s+/g, " ").trim().slice(0, 300) : "";
+  const loc = typeof r.location === "string" ? clip(r.location.replace(/\s+/g, " ").trim(), 300) : "";
   const join = joinLink(r);
   return {
     id: `${source}:${r.id}`,
     ...(typeof r.iCalUID === "string" && r.iCalUID ? { iCalUID: r.iCalUID } : {}),
     source,
     account,
-    title: (typeof r.summary === "string" && r.summary.trim().slice(0, 300)) || "",
+    title: (typeof r.summary === "string" && clip(r.summary.trim(), 300)) || "",
     start,
     end,
     allDay,
@@ -204,7 +209,8 @@ export function mergeAgenda(lists: CalEvent[][], range: [number, number]): CalEv
       const key = e.iCalUID ? JSON.stringify([e.iCalUID, e.allDay, e.start, e.end]) : `${e.allDay ? "d" : "t"}|${e.start}|${e.end}|${e.title.toLowerCase()}|${e.join?.url ?? ""}`;
       const count = (counts.get(key) ?? 0) + 1;
       counts.set(key, count);
-      if (e.title && count <= (seen.get(key) ?? 0)) continue;
+      // An untitled event is safe to match only when the provider gave it an identity.
+      if ((e.iCalUID || e.title) && count <= (seen.get(key) ?? 0)) continue;
       seen.set(key, count);
       out.push(e);
     }

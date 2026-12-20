@@ -182,10 +182,14 @@ enum Cites {
         return v
     }
 
-    /// The words a quote is found by (nil: too short to find).
-    private static func key(_ quote: Quote) -> String? {
-        let key = String(norm(replace(trailingEllipsis, in: quote.excerpt, with: "")).prefix(60))
-        return key.count >= 3 ? key : nil
+    /// The words a quote is found by, the whole quote first and then its first 60 characters (empty: too short to find).
+    /// Two messages can share their first 60 characters, and the newest of them is not always the one the agent quoted;
+    /// the short key stays as the fallback for an edited message (web/cite.ts citedEvent).
+    private static func needles(_ quote: Quote) -> [String] {
+        let full = norm(replace(trailingEllipsis, in: quote.excerpt, with: ""))
+        let key = String(full.prefix(60))
+        guard key.count >= 3 else { return [] }
+        return full.count > key.count ? [full, key] : [key]
     }
 
     /// A message an agent can quote: the person's (or a coordinator's).
@@ -193,15 +197,17 @@ enum Cites {
         e.kind == "user" && (e.by == nil || e.by == "person" || e.by == "coordinator")
     }
 
-    /// The newest person message before `before` whose normalised text contains the quote's first words (web/cite.ts citedEvent).
+    /// The newest person message before `before` whose normalised text contains the whole quote, else its first words
+    /// (web/cite.ts citedEvent).
     static func citedEvent(_ events: [ChatEvent], quote: Quote, before: Int? = nil) -> ChatEvent? {
-        guard let key = key(quote) else { return nil }
         let limit = min(before ?? events.count, events.count)
         guard limit > 0 else { return nil }
-        for i in stride(from: limit - 1, through: 0, by: -1) {
-            let e = events[i]
-            guard citable(e) else { continue }
-            if norm(e.text ?? "").contains(key) { return e }
+        for needle in needles(quote) {
+            for i in stride(from: limit - 1, through: 0, by: -1) {
+                let e = events[i]
+                guard citable(e) else { continue }
+                if norm(e.text ?? "").contains(needle) { return e }
+            }
         }
         return nil
     }
@@ -229,11 +235,13 @@ enum Cites {
             let s = splitCached(text)
             guard s.on != nil || s.quote != nil else { continue }
             var src: ChatEvent? = nil
-            if let q = s.quote, let key = key(q) {
-                for j in stride(from: people.count - 1, through: 0, by: -1) {
-                    let n = people[j].norm ?? norm(people[j].event.text ?? "")
-                    people[j].norm = n
-                    if n.contains(key) { src = people[j].event; break }
+            if let q = s.quote {
+                search: for needle in needles(q) {
+                    for j in stride(from: people.count - 1, through: 0, by: -1) {
+                        let n = people[j].norm ?? norm(people[j].event.text ?? "")
+                        people[j].norm = n
+                        if n.contains(needle) { src = people[j].event; break search }
+                    }
                 }
             }
             if let src { replies[src.id, default: []].append(e.id) }

@@ -374,3 +374,8 @@ test('heavyEngineEnv: BASH_ENV, the slots and the task on Linux, nothing when of
     else process.env.TASKDESK_HEAVY_SLOTS = old;
   }
 });
+
+test('the heavy-job label is cut at 80: a whole emoji, never half of one', () => {
+  const wrapped = wrapHeavy(`${'a'.repeat(79)}📅tail`, 1, 10, SCRIPT);
+  assert.ok(!/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(wrapped), 'no half of a surrogate pair');
+});

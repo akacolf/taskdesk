@@ -9,6 +9,7 @@ OUT="$ROOT/ios-shots"; DATA="$(mktemp -d)"; IP="${SHOTS_IP:-127.0.0.1}"; PORT="$
 # build's -demoPair (taskdesk://pair?host=127.0.0.1…, Pairing.harnessLink) goes straight to 127.0.0.1 (the only host
 # the app allows plain http to). A quick local run: SHOTS_PORT=5282, and
 # SHOTS_ONLY=remind for only the Remind me shots.
+# SHOTS_ONLY=updating for the list while the server updates itself (and the old-list note).
 # SHOTS_ONLY=dark for only the dark mode shots.
 # SHOTS_ONLY=bugreport for the bug report sheet, light and dark.
 # SHOTS_ONLY=approval or approval-de for only the approval popup shots.
@@ -48,6 +49,25 @@ if [ "${SHOTS_ONLY:-}" = chat-hold ]; then
     -derivedDataPath build -only-testing:DreamshiftUITests/ChatHoldTests -testLanguage en -testRegion US \
     -resultBundlePath "$result" || code=$?
   xcrun xcresulttool export attachments --path "$result" --output-path "$OUT/chat-hold"
+  exit "$code"
+fi
+# SHOTS_ONLY=chat-scroll runs only the scroll tests of ChatListTests (T10 in both lists, T11): a quick check of how
+# the chat moves under the finger. The tests' printed lines (the drag trace) go to the log.
+if [ "${SHOTS_ONLY:-}" = chat-scroll ]; then
+  cd "$ROOT/ios"
+  code=0
+  result="$DATA/chat-scroll.xcresult"
+  rm -rf "$result"
+  xcodebuild test-without-building -project Dreamshift.xcodeproj -scheme Dreamshift \
+    -destination "id=$DEV" -derivedDataPath build \
+    -only-testing:DreamshiftUITests/ChatListTests/testT10ScrollUpMovesWithFinger \
+    -only-testing:DreamshiftUITests/ChatListTests/testT10bScrollUpBesideRows \
+    -only-testing:DreamshiftUITests/ChatListTests/testT10cScrollUpStack \
+    -only-testing:DreamshiftUITests/ChatListTests/testT11SlowDragLeavesBottom \
+    -testLanguage en -testRegion US -resultBundlePath "$result" > "$OUT/chat-scroll.log" 2>&1 || code=$?
+  grep -E "T10 |error:|' (passed|failed) " "$OUT/chat-scroll.log" || tail -60 "$OUT/chat-scroll.log"
+  [ "$code" = 0 ] || node "$ROOT/scripts/ios-test-failures.mjs" "$result" "ChatListTests (scroll)" || true
+  xcrun xcresulttool export attachments --path "$result" --output-path "$OUT/chat-scroll" || true
   exit "$code"
 fi
 # SHOTS_ONLY=chat-list runs ChatHoldTests in both stack and lazy modes plus ChatListTests (lazy mode).
@@ -394,6 +414,8 @@ tasks.extend([
     mk("canary-done-next", "Canary: done next step", "done", 20010),
     mk("canary-media-out", "Canary: media preview", "done", 20011),
     mk("canary-handover", "Canary: model handover", "done", 20012),
+    mk("canary-done-many", "Canary: done two steps", "done", 20013),
+    mk("canary-done-plain", "Canary: done plain message", "done", 20014),
 ])
 json.dump(tasks, open(tasks_path, 'w'))
 def write_ev(tid, rows):
@@ -444,6 +466,14 @@ write_ev("canary-done-next", [
     {"id": "cn1", "at": now - 60000, "kind": "user", "by": "person", "text": "Give me a next step."},
     {"id": "cn2", "at": now - 20000, "kind": "done", "summary": "next step test", "links": [], "nextSteps": [{"label": "Send the code", "kind": "here", "reply": "NEXT-STEP-5521"}]},
 ])
+write_ev("canary-done-many", [
+    {"id": "cdm1", "at": now - 60000, "kind": "user", "by": "person", "text": "Give me two next steps."},
+    {"id": "cdm2", "at": now - 20000, "kind": "done", "summary": "two steps test", "links": [], "nextSteps": [{"label": "Write the notes", "kind": "here", "reply": "STEP-A-7310"}, {"label": "Tag the release", "kind": "here", "reply": "STEP-B-7311"}]},
+])
+write_ev("canary-done-plain", [
+    {"id": "cdp1", "at": now - 60000, "kind": "user", "by": "person", "text": "Give me a next step."},
+    {"id": "cdp2", "at": now - 20000, "kind": "done", "summary": "plain message test", "links": [], "nextSteps": [{"label": "Ship it", "kind": "here", "reply": "SHIP-6620"}]},
+])
 write_ev("canary-media-out", [
     {"id": "cmo1", "at": now - 60000, "kind": "user", "by": "person", "text": "Show the canary image."},
     {"id": "cmo2", "at": now - 20000, "kind": "done", "summary": "media ok", "media": [f"{up}/canary.png"], "links": [], "nextSteps": []},
@@ -475,10 +505,20 @@ process.once('SIGUSR2', async () => {
 JS
   server_args=(--import "$DATA/relink.mjs")
 fi
-env -u TASKDESK_SOCKET -u TASKDESK_ADMIN_SOCKET TASKDESK_MODE=server TASKDESK_BOTS=on TASKDESK_DATA="$DATA" TASKDESK_PORT=5290 TASKDESK_MOBILE_PORT=$PORT \
+env -u TASKDESK_SOCKET -u TASKDESK_ADMIN_SOCKET TASKDESK_MODE=server TASKDESK_BOTS=on TASKDESK_DATA="$DATA" TASKDESK_PORT=5290 TASKDESK_DRAIN_SECONDS=0 TASKDESK_MOBILE_PORT=$PORT \
   TASKDESK_MESH_CONTROL=https://mesh.example.com TASKDESK_MESH_NAME=td-shots \
   TASKDESK_ACCOUNT_USAGE=off TASKDESK_BROWSER_BIN="$CHROME" node ${server_args[@]+"${server_args[@]}"} "$ROOT/server/index.ts" > "$OUT/server.log" 2>&1 &
 server_pid=$!
+# Stop the test server when this run ends, also on a failure, and wait until its ports are free: the next run (the
+# workflow's German shots) starts the same server on 5290. A SIGTERM alone returns at once while the server drains.
+stop_server() {
+  kill "$server_pid" 2>/dev/null || true
+  for _ in $(seq 1 20); do kill -0 "$server_pid" 2>/dev/null || break; sleep 1; done
+  kill -9 "$server_pid" 2>/dev/null || true
+  wait "$server_pid" 2>/dev/null || true
+  for _ in $(seq 1 30); do lsof -nP -iTCP:5290 -iTCP:"$PORT" -sTCP:LISTEN >/dev/null 2>&1 || break; sleep 1; done
+}
+trap stop_server EXIT
 for _ in $(seq 1 60); do grep -q "Chrome .* up\|did not start" "$OUT/server.log" 2>/dev/null && break; sleep 1; done
 cat "$OUT/server.log"
 TOKEN="$(cat "$DATA/mobile-token")"
@@ -502,7 +542,6 @@ shot() { # name, wait seconds, launch args…
 # (Settings' profile card says "Add your name") or with an empty screen.
 shot _warmup 15; rm -f "$OUT/_warmup.png"
 if [ "${SHOTS_ONLY:-}" = chat-diff ]; then
-  trap 'kill "$server_pid" 2>/dev/null || true; wait "$server_pid" 2>/dev/null || true' EXIT
   BAR=1
   for mode in 0 1; do
     label=$([ "$mode" = 1 ] && echo lazy || echo stack)
@@ -520,7 +559,6 @@ if [ "${SHOTS_ONLY:-}" = chat-diff ]; then
   exit 0
 fi
 if [ "${SHOTS_ONLY:-}" = relink ]; then
-  trap 'kill "$server_pid" 2>/dev/null || true' EXIT
   shot relink-before 8 -demoSettings 1
   kill -USR2 "$server_pid"
   sleep 12
@@ -704,6 +742,12 @@ bot_team_shots() {
 }
 if [ "${SHOTS_ONLY:-}" = bots ]; then bot_shots; bot_team_shots; kill %1 2>/dev/null || true; exit 0; fi
 # SHOTS_ONLY=addbutton: New task / New to-do, top right in the Chats and To-dos bars.
+# SHOTS_ONLY=updating: the list's note while the server updates itself (RestartNotice), and the old-list note beside it.
+if [ "${SHOTS_ONLY:-}" = updating ]; then
+  shot 4h-task-list-updating 8 -demoRestart 1
+  shot 4f-task-list-stale 8 -demoStaleList 1
+  kill %1 2>/dev/null || true; exit 0
+fi
 if [ "${SHOTS_ONLY:-}" = addbutton ]; then
   shot 90-add-bar-tasks 8
   shot 91-add-bar-todos 8 -demoSection todos
@@ -818,7 +862,19 @@ if [ "${SHOTS_ONLY:-}" = models ]; then model_shots; kill %1 2>/dev/null || true
 # SHOTS_ONLY=connect: Settings › Connectors with Connect a service (the in-app demo's catalog).
 if [ "${SHOTS_ONLY:-}" = connect ]; then
   shot 91-connect-service 12 -demoApp 1 -demoLogins 1
-  kill %1 2>/dev/null || true
+  # The catalog (ConnectorCatalogView.swift): search, filter chips and results; its outside sources behind
+  # Show N more; an entry's sheet with the key form (from the publisher), and one from an outside source.
+  shot 91b-connect-catalog 14 -demoApp 1 -demoLogins 1 -demoCatalog 1
+  shot 91c-connect-search 14 -demoApp 1 -demoLogins 1 -demoCatalogSearch e
+  shot 91d-connect-detail 14 -demoApp 1 -demoLogins 1 -demoCatalogEntry com.example.maps/maps
+  shot 91e-connect-detail-registry 14 -demoApp 1 -demoLogins 1 -demoCatalogSearch notes -demoCatalogEntry io.github.someone/notes
+  shot 91f-connect-team-form 14 -demoApp 1 -demoLogins 1 -demoCatalogEntry crm
+  # A Dreamshift for one person: the catalog under the per-person line; Connect answers the kit's sign-in command.
+  shot 91g-connect-single-user 14 -demoApp 1 -demoLogins 1 -demoSingleUser 1 -demoConnect notion
+  # Stop the server and wait until it is gone: the German shots start their own on the same port right after.
+  kill "$server_pid" 2>/dev/null || true
+  for _ in $(seq 1 30); do kill -0 "$server_pid" 2>/dev/null || break; sleep 1; done
+  kill -9 "$server_pid" 2>/dev/null || true
   exit 0
 fi
 # SHOTS_ONLY=lists: Settings lists with icon columns (in-app demo).
@@ -913,6 +969,8 @@ if full; then shot 84-preview-new 10 -demoOpen demo-preview -previewSeenSince 0;
 shot 93-environments-map 10 -demoSettings 1 -demoEnvironments 1
 # The list while the app cannot reach Dreamshift yet: the note says from when the list on screen is.
 shot 4f-task-list-stale 8 -demoStaleList 1
+# The server updates itself (it said so on the push stream before it stopped): the calm note instead of "Offline".
+shot 4h-task-list-updating 8 -demoRestart 1
 # Opening on an old list: shadow rows in its place until the new list is in.
 shot 4g-task-list-shadow 8 -demoShadow 1
 if full; then voice_shots; fi

@@ -20,8 +20,19 @@ if (args[0] === 'release' && args[1] === 'create' && process.env.FAKE_GH_PUBLISH
 }
 const f = JSON.parse(fs.readFileSync(process.env.FAKE_GH_FIXTURE, 'utf8'))
 const path = process.argv[process.argv.length - 1]
-if (!(path in f)) { process.stderr.write('gh: Not Found (HTTP 404) ' + path); process.exit(1) }
-const v = f[path]
+let v = f[path]
+// A branch's commits with since/until: the fixture's plain list (per_page=100), filtered by date as GitHub does.
+const parts = path.split('&')
+const when = parts.length === 3 && parts[0].includes('/commits?sha=') && /^(since|until)=/.test(parts[1]) && parts[1].split('=')
+const plain = when && parts[0] + '&per_page=100'
+if (!(path in f) && plain && plain in f) {
+  const t = Date.parse(decodeURIComponent(when[1]))
+  const list = f[plain].filter((c) => (when[0] === 'since' ? Date.parse(c.date) >= t : Date.parse(c.date) <= t))
+  v = when[0] === 'until' ? list.slice(0, Number(parts[2].split('=')[1])) : list
+} else if (!(path in f)) { process.stderr.write('gh: Not Found (HTTP 404) ' + path); process.exit(1) }
+// One page of a branch's commits unless --paginate, as GitHub gives it.
+const per = path.includes('/commits?sha=') && Number(new URLSearchParams(path.split('?')[1]).get('per_page'))
+if (per && Array.isArray(v) && !args.includes('--paginate')) v = v.slice(0, per)
 process.stdout.write(Array.isArray(v) ? v.map((x) => JSON.stringify(x)).join('\\n') + '\\n' : JSON.stringify(v))
 `)
 chmodSync(join(dir, 'gh'), 0o755)
@@ -341,6 +352,18 @@ test('chat canary gate blocks beta and stable unless green within 24 h or explic
   } finally {
     process.env.CHAT_CANARY_REPORT = prevReport
   }
+})
+
+test('the canary gate reads every commit of a busy day: a green run 120 merges back but inside 24 h counts', () => {
+  const commits = Array.from({ length: 150 }, (_, i) => ({ sha: `d${String(i).padStart(39, '0')}`, date: hoursAgo(i * 0.15), subject: `D${i}` }))
+  const fx = {
+    [`${R}/commits?sha=master&per_page=100`]: [...commits, { sha: sha('q'), date: hoursAgo(30), subject: 'Old head' }],
+    [`${R}/commits/${commits[120].sha}/statuses?per_page=30`]: canaryGreen,
+    [`${R}/issues?labels=chat-canary&state=open&per_page=100`]: [],
+  }
+  writeFileSync(fixture, JSON.stringify(fx))
+  const found = canaryStatus({ commitSha: commits[0].sha })
+  assert.equal(found.ok, true, found.reason)
 })
 
 test('the canary gate looks back by time: a green run more than 15 commits back but inside 24 h counts, one before the window\'s first commit not', () => {

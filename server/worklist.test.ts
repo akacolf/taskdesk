@@ -98,3 +98,8 @@ test("a routine's last run: quiet, failed or a report, without the marker", () =
   assert.equal(long.text.length, 160);
   assert.ok(long.text.startsWith('Found 3 new issues. x'));
 });
+
+test('the last words of a run are cut at 160: a whole emoji, never half of one', () => {
+  const last = jobLast(`${'a'.repeat(158)}📅tail`);
+  assert.equal(last.text, `${'a'.repeat(158)}…`);
+});

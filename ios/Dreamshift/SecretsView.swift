@@ -208,10 +208,10 @@ struct SecretsView: View {
                     }
                 }
                 if page.secrets.isEmpty {
-                    Section { Text(tr("No keys yet. Agents store keys here with “taskdesk secret set”, and connectors ask for theirs.")).foregroundStyle(.secondary) }
+                    Section { Text(tr("No keys yet. Agents store keys here with “dreamshift secret set”, and connectors ask for theirs.")).foregroundStyle(.secondary) }
                 } else {
                     Section {
-                        TextField(tr("Filter {n} keys", ["n": page.secrets.count]), text: $q).textInputAutocapitalization(.never).autocorrectionDisabled()
+                        TextField(page.secrets.count == 1 ? tr("Filter 1 key") : tr("Filter {n} keys", ["n": page.secrets.count]), text: $q).textInputAutocapitalization(.never).autocorrectionDisabled()
                             .accessibilityLabel(tr("Filter keys"))
                     }
                     let rows = SecretWords.sorted(page.secrets).filter { SecretWords.matches($0, q) }
@@ -269,7 +269,7 @@ private struct NewSecretForm: View {
             .font(.body.monospaced()).textInputAutocapitalization(.characters).autocorrectionDisabled()
         SecureField(tr("Value"), text: $value)
         Picker(tr("Level"), selection: $level) {
-            ForEach(SecretWords.levels, id: \.id) { l in Text(tr(l.label)).tag(l.id) }
+            ForEach(SecretWords.levels, id: \.id) { l in Label(tr(l.label), systemImage: LevelIcon.of(l.id)).tag(l.id) }
         }
         Text(tr(SecretWords.levels.first { $0.id == level }?.tip ?? "")).font(.caption).foregroundStyle(.secondary)
         if !devices { Text(tr("“Asks you” and “Never for agents” open on your phone or computer: set one up on Passwords first.")).font(.caption).foregroundStyle(.secondary) }
@@ -349,7 +349,7 @@ private struct SecretDetailView: View {
                 Section {
                     Picker(tr("Level"), selection: Binding(get: { r.level ?? "free" }, set: { l in Task { await setLevel(l) } })) { // i18n-ignore: id
                         ForEach(SecretWords.levels, id: \.id) { l in
-                            Text(tr(l.label)).tag(l.id).disabled(!canMove(r.level, l.id))
+                            Label(tr(l.label), systemImage: LevelIcon.of(l.id)).tag(l.id).disabled(!canMove(r.level, l.id))
                         }
                     }
                     .disabled(busy == "level")
@@ -370,9 +370,21 @@ private struct SecretDetailView: View {
                 Section { Text(tr("Dreamshift itself uses this key (a model, voice or a messenger) and opens only keys that fill at once.")).foregroundStyle(.orange) }
             }
             Section {
-                LabeledContent(tr("Used by")) { Text(SecretWords.usedText(r)).multilineTextAlignment(.trailing) }
+                // The same icons as the row's columns (a terminal for agents and scripts, the check's sign), so they read.
+                LabeledContent(tr("Used by")) {
+                    HStack(spacing: 6) {
+                        if r.usedBy.isEmpty { Image(systemName: "terminal").foregroundStyle(.secondary) }
+                        Text(SecretWords.usedText(r)).multilineTextAlignment(.trailing)
+                    }
+                }
                 let c = SecretWords.check(r)
-                LabeledContent(tr("Check")) { Text(c.text).foregroundStyle(c.bad ? Color.red : c.ok ? Palette.live : .secondary).multilineTextAlignment(.trailing) }
+                LabeledContent(tr("Check")) {
+                    HStack(spacing: 6) {
+                        Image(systemName: SecretWords.checkIcon(r).symbol)
+                        Text(c.text).multilineTextAlignment(.trailing)
+                    }
+                    .foregroundStyle(c.bad ? Color.red : c.ok ? Palette.live : .secondary)
+                }
                 if r.checkable && r.missing != true {
                     Button(busy == "check" ? tr("Checking…") : tr("Check")) { Task { await check() } }.disabled(busy != nil).shimmer(busy == "check")
                 }

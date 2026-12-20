@@ -64,6 +64,18 @@ test('Codex: CLI context lines and exec runs left out', () => {
   assert.equal(readCodex([j({ type: 'session_meta', payload: { id: 'x', originator: 'codex_sdk_ts' } }), j({ type: 'response_item', payload: { type: 'message', role: 'user', content: 'hi' } })]), null)
 })
 
+const emptyPage = '<external_codex_apps_open_page>{"page_id":null}</external_codex_apps_open_page>'
+
+test('Codex: only standalone empty page events are context', () => {
+  const meta = j({ type: 'session_meta', payload: { id: 'x' } })
+  const message = text => j({ type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text }] } })
+  const snapshot = '<external_codex_apps_selected_page_part_1_of_1>Companion Page snapshot part 1 of 1: {"page_id":null,"document_view":null}</external_codex_apps_selected_page_part_1_of_1>'
+  const request = emptyPage + ' Fix the proof'
+  const populated = snapshot.replace('"document_view":null', '"document_view":{}')
+  const result = readCodex([meta, ...[emptyPage, snapshot, request, populated].map(message)])
+  assert.deepEqual(result.messages.map(m => m.text), [request, populated])
+})
+
 test('agy steps split by byte offsets (UTF-8) and own calls recognised', () => {
   assert.deepEqual(splitSteps('aöb', j([[0, 0], [2, 3]])), [{ step: 0, text: 'aö' }, { step: 2, text: 'b' }])
   assert.equal(ownAgy('You are the Dreamshift orchestrator.'), true)
@@ -133,6 +145,8 @@ test('a session whose first words come late in the file is listed: a screenshot 
   const content = [{ type: 'input_text', text: '<image name=[Image #1] path="/tmp/a.png">' }, { type: 'input_image', image_url: big }, { type: 'input_text', text: '</image>' }, { type: 'input_text', text: '[Image #1] match that' }]
   fs.writeFileSync(path.join(codex, 'rollout-x-cccccccc-3333.jsonl.zst'), zlib.zstdCompressSync(Buffer.from([
     j({ type: 'session_meta', timestamp: at, payload: { id: 'cccccccc-3333', originator: 'codex-tui' } }),
+    // The empty page must not stop the head scan before the large first request.
+    j({ type: 'response_item', timestamp: at, payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: emptyPage }] } }),
     j({ type: 'response_item', timestamp: at, payload: { type: 'message', role: 'user', content } }),
   ].join('\n') + '\n')))
   assert.deepEqual((await listSessions({ home })).map((s) => s.title).sort(), ['Fix the build', 'Match this', '[Image #1] match that'])

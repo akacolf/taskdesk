@@ -238,17 +238,54 @@ export function limitNote(lastText: string | undefined, mark: LimitMark): string
  */
 export const signedOutError = (error: string | null | undefined): boolean => !!error && / is not signed in for /.test(error);
 
-/** Providers that hit their limit, per person, until when (ms). */
+/** One limit of a LimitBook as it is kept on disk. */
+export type LimitEntry = { person: string | null; provider: string; until: number };
+/** Where a LimitBook keeps its limits across a restart (wakeups.ts `stateFile`). */
+export type LimitStore = { read: () => unknown; write: (entries: LimitEntry[]) => void };
+
+/** Providers that hit their limit, per person, until when (ms). With a store it survives a restart: read at its first
+ *  use (limits that passed meanwhile are left out), written on every change. */
 export class LimitBook {
   private map = new Map<string, number>();
+  private loaded = false;
+  private store?: LimitStore;
+  constructor(store?: LimitStore) {
+    this.store = store;
+  }
   private key = (person: string | null, provider: string) => `${person ?? ''}\u0000${provider}`;
+  private load() {
+    if (this.loaded) return;
+    this.loaded = true;
+    const saved = this.store?.read();
+    const now = Date.now();
+    for (const e of Array.isArray(saved) ? (saved as Partial<LimitEntry>[]) : []) {
+      const person = e?.person === null || typeof e?.person === 'string' ? e.person : undefined;
+      if (person !== undefined && typeof e.provider === 'string' && typeof e.until === 'number' && Number.isFinite(e.until) && e.until > now) this.map.set(this.key(person, e.provider), e.until);
+    }
+  }
+  private save() {
+    if (!this.store) return;
+    const now = Date.now();
+    const entries: LimitEntry[] = [];
+    for (const [k, until] of this.map) {
+      if (until <= now) continue;
+      const i = k.indexOf('\u0000');
+      entries.push({ person: k.slice(0, i) || null, provider: k.slice(i + 1), until });
+    }
+    this.store.write(entries);
+  }
   mark(person: string | null, provider: string, until: number) {
+    this.load();
+    if (this.map.get(this.key(person, provider)) === until) return;
     this.map.set(this.key(person, provider), until);
+    this.save();
   }
   clear(person: string | null, provider: string) {
-    this.map.delete(this.key(person, provider));
+    this.load();
+    if (this.map.delete(this.key(person, provider))) this.save();
   }
   until(person: string | null, provider: string, now = Date.now()): number | null {
+    this.load();
     const u = this.map.get(this.key(person, provider));
     return u !== undefined && u > now ? u : null;
   }

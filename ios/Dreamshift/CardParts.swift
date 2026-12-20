@@ -79,6 +79,33 @@ enum CardParts {
         }.joined(separator: "\n")
     }
 
+    /// The first field without a value (the one that takes the focus when the card comes in), nil when all have one.
+    static func firstEmptyField(_ values: [String]) -> Int? {
+        values.firstIndex { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    }
+
+    /// Where ↵ in field `i` goes (web Dock.tsx `onEnter`): the next empty field after it, else the next one; after the
+    /// last one a card without options sends the form (`send`), one with options leaves the keyboard (`done`).
+    enum AfterField: Equatable { case field(Int), send, done }
+    static func afterField(_ i: Int, values: [String], hasOptions: Bool) -> AfterField {
+        if let next = values.indices.first(where: { $0 > i && values[$0].trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) { return .field(next) }
+        if i + 1 < values.count { return .field(i + 1) }
+        return hasOptions ? .done : .send
+    }
+
+    /// The first empty field takes the keyboard when the card comes in, but never while the person types elsewhere.
+    static func autofocusField(_ values: [String], typing: Bool) -> Int? {
+        typing ? nil : firstEmptyField(values)
+    }
+
+    /// An option's reply with the form's filled values in front (web/cardparts.ts `replyWithFields`): a pick on a card
+    /// with fields sends what was typed in them too.
+    static func replyWithFields(_ labels: [String], _ values: [String], _ reply: String) -> String {
+        let filled = labels.indices.filter { i in !(i < values.count ? values[i] : "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        guard !filled.isEmpty else { return reply }
+        return fieldsReply(filled.map { labels[$0] }, filled.map { values[$0] }) + "\n" + reply
+    }
+
     private static let quotePrefix = try! NSRegularExpression(pattern: "^(?:>\\s*)+")
     private static let listPrefix = try! NSRegularExpression(pattern: "^(?:[-*+•]|\\d{1,3}[.)])\\s+")
 

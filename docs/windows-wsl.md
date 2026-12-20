@@ -31,7 +31,7 @@ Clone the repository itself; no fork needed to run or try Dreamshift. Only to se
 your fork as a second remote (CONTRIBUTING.md).
 
 ```bash
-git clone https://github.com/dreamshiftdev/dreamshift && cd taskdesk
+git clone https://github.com/dreamshiftdev/dreamshift && cd dreamshift
 nvm install        # the Node version in .nvmrc
 node -v            # must be 22.18 or newer
 corepack enable    # pnpm, in the version package.json names

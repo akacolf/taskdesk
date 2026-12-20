@@ -74,6 +74,7 @@
   "Exit for {site}": "Salida para {site}",
   "Filter keys": "Filtrar claves",
   "Filter {n} keys": "Filtrar {n} claves",
+  "Filter 1 key": "Filtrar 1 clave",
   "Folders and branches on New chat, the terminal, code changes, places, the machine list and model details": "Carpetas y ramas en Nuevo chat, el terminal, cambios de código, lugares, la lista de máquinas y detalles de los modelos",
   "Forgot “{name}”.": "Olvidada “{name}”.",
   "Forgotten notes: bring one back with Restore. The trash keeps the last 200 for 180 days.": "Notas olvidadas: recupera cualquiera con Restaurar. La papelera guarda las últimas 200 durante 180 días.",
@@ -133,7 +134,7 @@
   "No automatic check": "Sin comprobación automática",
   "No check is known for {name}.": "No se conoce ninguna comprobación para {name}.",
   "No incoming webhooks yet": "Aún no hay webhooks entrantes",
-  "No keys yet. Agents store keys here with “taskdesk secret set”, and connectors ask for theirs.": "Aún no hay claves. Los agentes guardan claves aquí con «taskdesk secret set» y los conectores piden las suyas.",
+  "No keys yet. Agents store keys here with “dreamshift secret set”, and connectors ask for theirs.": "Aún no hay claves. Los agentes guardan claves aquí con «dreamshift secret set» y los conectores piden las suyas.",
   "No memory: agents start every chat without notes": "Sin memoria: los agentes empiezan cada chat sin notas",
   "No note matches.": "Ninguna nota coincide.",
   "No notes yet. Agents save what you tell them to remember, and the nightly run adds what the day taught.": "Aún no hay notas. Los agentes guardan lo que les pides recordar y la ejecución nocturna añade lo que enseñó el día.",
@@ -170,8 +171,6 @@
   "Only you, on your own devices": "Solo tú, en tus propios dispositivos",
   "Open the {portal} and make a {app} (any name, e.g. Dreamshift).": "Abre el {portal} y crea una {app} (cualquier nombre, p. ej. Dreamshift).",
   "Open {bot} in {name} and send it this code in a direct message:": "Abre {bot} en {name} y envíale este código por mensaje directo:",
-  "Open {bot} in {name} and tap Start, or send it this code:": "Abre {bot} en {name} y toca Iniciar, o envíale este código:",
-  "Open {bot} in {name} or send it this code:": "Abre {bot} en {name} o envíale este código:",
   "Optional features": "Funciones opcionales",
   "Optional folder when the payload does not pass one": "Carpeta opcional cuando la petición no indica ninguna",
   "Optional: imap.example.com": "Opcional: imap.example.com",
@@ -328,6 +327,7 @@
   "{n} site": "{n} sitio",
   "{n} sites": "{n} sitios",
   "{n} sites through {exit}": "{n} sitios por {exit}",
+  "1 site through {exit}": "1 sitio por {exit}",
   "No site matches “{q}”": "Ningún sitio coincide con «{q}»",
   "Search {n} sites": "Buscar en {n} sitios",
   "Find a site": "Buscar un sitio",
@@ -498,6 +498,7 @@
   "Home IP": "IP doméstica",
   "On for every site": "Activada para todos los sitios",
   "On for {n} sites": "Activada para {n} sitios",
+  "On for 1 site": "Activada para 1 sitio",
   "A home internet address for the server browser. Sites that ban accounts or block servers see a home instead of a datacenter, and agents act at a person's pace there.": "Una dirección de internet doméstica para el navegador del servidor. Los sitios que suspenden cuentas o bloquean servidores ven un hogar en lugar de un centro de datos, y los agentes actúan allí al ritmo de una persona.",
   "A site you turn off goes out the server's own way, and Dreamshift does not warn about it again.": "Un sitio que desactives saldrá por la propia dirección del servidor y Dreamshift no volverá a avisarte sobre él.",
   "Home IP removed: sites use the server's own address again": "IP doméstica eliminada: los sitios vuelven a usar la propia dirección del servidor",
@@ -532,5 +533,5 @@
   "Rename {name}": "Renombrar {name}",
   "Set up the Dreamshift network on this server first: people join it with a code.": "Configura primero la red de Dreamshift en este servidor: las personas se unen a ella con un código.",
   "Only you use this server. To work on it as a team, an admin runs these once on the server over SSH:": "Solo tú usas este servidor. Para usarlo en equipo, un admin ejecuta una vez estos comandos en el servidor por SSH:",
-  "Your chats, settings and Claude accounts stay yours. Your agents then run as a Linux user of their own: the second line copies your repos there. Set up connectors and sign-ins again (Settings › Connectors, or `taskdesk export-to` from your computer) and connect your phone again (Settings › Environments › Add › Add phone). Then add people here.": "Tus chats, ajustes y cuentas de Claude siguen siendo tuyos. Tus agentes pasan a ejecutarse como un usuario de Linux propio: la segunda línea copia allí tus repos. Vuelve a configurar los conectores y los inicios de sesión (Ajustes › Conectores, o `taskdesk export-to` desde tu ordenador) y vuelve a conectar tu móvil (Ajustes › Entornos › Añadir › Añadir móvil). Después añade personas aquí."
+  "Your chats, settings and Claude accounts stay yours. Your agents then run as a Linux user of their own: the second line copies your repos there. Set up connectors and sign-ins again (Settings › Connectors, or `dreamshift export-to` from your computer) and connect your phone again (Settings › Environments › Add › Add phone). Then add people here.": "Tus chats, ajustes y cuentas de Claude siguen siendo tuyos. Tus agentes pasan a ejecutarse como un usuario de Linux propio: la segunda línea copia allí tus repos. Vuelve a configurar los conectores y los inicios de sesión (Ajustes › Conectores, o `dreamshift export-to` desde tu ordenador) y vuelve a conectar tu móvil (Ajustes › Entornos › Añadir › Añadir móvil). Después añade personas aquí."
 }

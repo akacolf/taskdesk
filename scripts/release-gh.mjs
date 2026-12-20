@@ -73,6 +73,18 @@ export function commitOf(ref) {
 export const branchCommits = (n = 60, branch = BRANCH) =>
   gh(`repos/${REPO}/commits?sha=${encodeURIComponent(branch)}&per_page=${n}`, { jq: '.[] | {sha, date: .commit.committer.date, subject: (.commit.message | split("\n")[0])}' }) ?? []
 
+/**
+ * The commits of the branch since `since` (ms), newest first, and after them the newest one from before it: every head
+ * a run inside the window can have tested. Paged, so a busy day with more than 100 merges is still read whole.
+ */
+export function branchCommitsSince(since, branch = BRANCH) {
+  const jq = '.[] | {sha, date: .commit.committer.date, subject: (.commit.message | split("\n")[0])}'
+  const iso = new Date(since).toISOString()
+  const inside = gh(`repos/${REPO}/commits?sha=${encodeURIComponent(branch)}&since=${iso}&per_page=100`, { paginate: true, jq }) ?? []
+  const before = gh(`repos/${REPO}/commits?sha=${encodeURIComponent(branch)}&until=${iso}&per_page=1`, { jq }) ?? []
+  return [...inside, ...before.slice(0, 1)]
+}
+
 /** The commits in `head` that are not in `base`, oldest first ({ sha, subject }). Without base: none. */
 export function commitsBetween(base, head) {
   if (!base || base === head) return []
@@ -230,7 +242,7 @@ export function canaryStatus({ branch = BRANCH, commitSha = null, reportPath, ma
     // A run inside the window tested the branch head of its moment: a commit from inside the window,
     // or the newest one from before it (nothing merged since), so the walk stops after that one.
     const since = Date.now() - maxAgeHours * 3600_000
-    for (const c of branchCommits(100, branch)) {
+    for (const c of branchCommitsSince(since, branch)) {
       const older = c.date && Date.parse(c.date) < since
       if (c.sha !== commitSha) {
         commitStatus = canaryCommitStatus(c.sha)

@@ -16,7 +16,9 @@
 # - due: never tried, Update now, a new version at least an hour after the last try, or a day since the last try
 #   (Let's Encrypt allows 5 failed tries per name in an hour).
 # Checked before: nothing else listens on 443/tcp (a web server there is never taken over), a public IPv4 address (or a
-# TASKDESK_MESH_HOST kept in /etc/taskdesk/mesh.conf).
+# TASKDESK_MESH_HOST kept in /etc/taskdesk/mesh.conf). Dreamshift's own `tailscale serve --https=443` from before the
+# network (it passes 443 to the service's socket; its address stopped working with TAS-298) is turned off first, and
+# only when every 443 handler of that serve is Dreamshift's; anything else there stays and counts as taken.
 # The result goes to /var/lib/taskdesk-update/mesh.json, root's, readable by the service (server/meshswitch.ts shows it
 # to the admins): {ok, at, commit, reason, detail}; reason: port443 | noip | firewall | failed. No secrets in it.
 set -euo pipefail
@@ -28,7 +30,7 @@ NOW=0
 case "${1:-}" in
   "") ;;
   --now) NOW=1 ;;
-  -h | --help) sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+  -h | --help) sed -n '2,23p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
   *) echo "unknown option $1 (--now)" >&2; exit 2 ;;
 esac
 
@@ -84,9 +86,27 @@ case "$WHY" in
 esac
 
 echo "$(date '+%F %T') This server has no Dreamshift network yet: setting it up (scripts/server/mesh.sh, docs/mesh.md)."
+# Dreamshift's old `tailscale serve` on 443 (tailnet.sh before TAS-298): every 443 handler passes to the service's socket.
+own_serve_443() {
+  have tailscale || return 1
+  local sock
+  sock="$(env_val TASKDESK_SOCKET "$ENV_FILE")"
+  tailscale serve status --json 2>/dev/null | jq -e --arg p "unix:${sock:-/run/taskdesk/http.sock}" \
+    '[(.Web // {}) | to_entries[] | select(.key | endswith(":443")) | (.value.Handlers // {})[] | .Proxy] | length > 0 and all(. == $p)' >/dev/null 2>&1
+}
+holder_443() { ss -Hltnp 'sport = :443' 2>/dev/null | head -1 || true; }
+
 # 443/tcp: Headscale's. Another program there (a web server, a proxy) is never taken over.
 if have ss; then
-  holder="$(ss -Hltnp 'sport = :443' 2>/dev/null | head -1 || true)"
+  holder="$(holder_443)"
+  if printf '%s' "$holder" | grep -q '"tailscaled"' && own_serve_443 && tailscale serve --https=443 off >/dev/null 2>&1; then
+    ok "turned off Dreamshift's old tailscale serve on 443/tcp (its address stopped working with TAS-298)"
+    for _ in 1 2 3 4 5; do
+      holder="$(holder_443)"
+      [ -z "$holder" ] && break
+      sleep 1
+    done
+  fi
   if [ -n "$holder" ] && ! printf '%s' "$holder" | grep -q headscale; then
     who="$(printf '%s' "$holder" | sed -n 's/.*users:(("\([^"]*\)".*/\1/p')"
     warn "port 443/tcp is used by ${who:-another program}: the Dreamshift network needs it (not set up)"

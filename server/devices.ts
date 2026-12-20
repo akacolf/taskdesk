@@ -9,7 +9,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { DATA_DIR } from './store.ts';
-import { CHANNELS, type Channel } from './serverupdate.ts';
+import { CHANNELS, computerChannel, type Channel } from './serverupdate.ts';
+import { desktopService } from './mode.ts';
 
 import type { DeviceKind, SeenDevice } from '../web/devices.ts';
 
@@ -106,4 +107,19 @@ export function seenDevices(person: string | null, now = Date.now()): SeenDevice
 /** Tests: start from an empty list. */
 export function resetSeenForTests() {
   book = {};
+}
+
+/**
+ * This computer's update channel: its channel file. The desktop app's own service has none until the app's first update
+ * check writes it (a new install, or GitHub not answering then): it follows the channel its desktop app reports (POST
+ * /api/devices/seen), not edge, which the person never picked (#5762). A checkout run by hand follows the trunk: edge.
+ */
+export function thisComputerChannel(person: string | null = null, file?: string): Channel {
+  const own = file ? computerChannel(file) : computerChannel();
+  if (own) return own;
+  if (desktopService()) {
+    const app = seenDevices(person).find((d) => d.kind === 'desktop' && d.channel)?.channel;
+    if (app) return app;
+  }
+  return 'edge';
 }

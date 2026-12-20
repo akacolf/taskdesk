@@ -14,7 +14,11 @@ const KEEP_MS = 15_000;
 
 /** The local change and what an action does on the service (server/index.ts), in one place. */
 export const patches = {
-  archive: (): TaskPatch => ({ status: "archived", pending: null, remindAt: null, remindThen: null, archivedAt: Date.now() }),
+  /** Archive; on a Bot's chat (`t`) it is Back to Bots: idle, not archived (server bots.ts backToBots). Only End Bot ends a Bot. */
+  archive: (t?: Pick<Task, "bot" | "channel" | "status">): TaskPatch =>
+    t?.bot && !t.channel && t.status !== "archived"
+      ? { status: "input", pending: null, remindAt: null, remindThen: null }
+      : { status: "archived", pending: null, remindAt: null, remindThen: null, archivedAt: Date.now() },
   unarchive: (): TaskPatch => ({ status: "input", pending: "reply", remindAt: null }),
   remind: (t: Task, until: number): TaskPatch => ({ remindAt: until, ...(t.status === "archived" ? { status: "input" } : {}) }),
   unremind: (): TaskPatch => ({ remindAt: null, remindThen: null }),

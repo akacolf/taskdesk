@@ -1,7 +1,7 @@
 // Dictation in the reply box and the new-task box: the mic records, the text comes into the box to edit (voicetext.ts),
 // and Send while recording or transcribing sends the text once it is ready. Older voice messages show as a voice bubble
 // ("Transcribing…", then the text). See web/voice.ts, web/voicetext.ts and server/voice.ts.
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { memo, useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { flushSync } from "react-dom";
 import { api, type VoiceMeta } from "./api.ts";
 import { watchDictationEdits } from "./dictlearn.ts";
@@ -290,17 +290,20 @@ export function VoiceBar({ voice }: { voice: Voice }) {
 /** Seconds since `started`, four times a second. */
 function useSeconds(started: number): number {
   const [now, setNow] = useState(Date.now());
+  // Ticks only while a recording runs (`started` 0: none), not four times a second for ever.
   useEffect(() => {
+    if (!started) return;
+    setNow(Date.now());
     const t = setInterval(() => setNow(Date.now()), 250);
     return () => clearInterval(t);
-  }, []);
+  }, [started]);
   return Math.max(0, (now - started) / 1000);
 }
 
 /** The recording in progress while no box shows it (its reply box closed, another task, a page, Settings): at the
  *  top over everything, so it is never out of sight. The name opens its box again (`onOpen`), x deletes it, the check
  *  stops it and its text goes into its box. App renders it once. */
-export function RecordingPill({ onOpen }: { onOpen: (box: string) => void }) {
+export const RecordingPill = memo(function RecordingPill({ onOpen }: { onOpen: (box: string) => void }) {
   const tr = useT();
   const rec = useSyncExternalStore(recorder.subscribe, () => recorder.getSnapshot().rec);
   const pill = useSyncExternalStore(recorder.subscribe, recorder.needsPill);
@@ -322,7 +325,7 @@ export function RecordingPill({ onOpen }: { onOpen: (box: string) => void }) {
       </button>
     </div>
   );
-}
+});
 
 /** The live waveform of a recording (the reply box's recording bar, Settings › Voice › Test). */
 export function Bars({ levels }: { levels: number[] }) {

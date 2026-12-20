@@ -9,12 +9,16 @@ struct SearchField: View {
     /// "Search <things>": "Search to-dos", "Search 214 services".
     let prompt: String
     let onSearch: (() -> Void)?
+    /// A field inside a scrolling list (the connector catalog) leaves the screen while the person scrolls its results:
+    /// there it keeps its text when it disappears (a tab switch still clears it).
+    let keepsText: Bool
     @FocusState private var focused: Bool
     @ObservedObject private var reset = SearchReset.shared
 
-    init(text: Binding<String>, prompt: String, onSearch: (() -> Void)? = nil) {
+    init(text: Binding<String>, prompt: String, keepsText: Bool = false, onSearch: (() -> Void)? = nil) {
         _text = text
         self.prompt = prompt
+        self.keepsText = keepsText
         self.onSearch = onSearch
     }
 
@@ -64,11 +68,21 @@ struct SearchField: View {
             focused = false
             if !text.isEmpty { text = "" }
         }
-        .onDisappear { focused = false; text = "" }
+        .onDisappear {
+            focused = false
+            if !keepsText { text = "" }
+        }
     }
 }
 
 extension View {
+    /// The title of a main tab's page (Chats, Bots, To-dos): bold and at the top left, at the top of the list and while
+    /// it scrolls (`.inlineLarge`), never the big title that turns into a centred one on scroll. A page reached from
+    /// a tile (Later, Scheduled, Archived) keeps the small centred title next to its back button.
+    @ViewBuilder func mainTabTitle(inline: Bool = false) -> some View {
+        if inline { navigationBarTitleDisplayMode(.inline) } else { toolbarTitleDisplayMode(.inlineLarge) }
+    }
+
     /// The page's search field, pinned at the top on the page's background: rows never go under a blur or a dimming,
     /// and a drag on the list puts the keyboard away.
     func pinnedSearch(_ text: Binding<String>, prompt: String, shows: Bool = true, onSearch: (() -> Void)? = nil) -> some View {
@@ -79,7 +93,9 @@ extension View {
                     .padding(.top, 4)
                     .padding(.bottom, 8)
                     .frame(maxWidth: .infinity)
-                    .background(Palette.bg)
+                    // Only behind the field itself, not up under the navigation bar: a background that reached into
+                    // the top safe area covered the page's title (Chats and To-dos showed an empty band instead).
+                    .background(Palette.bg, ignoresSafeAreaEdges: [])
             }
         }
         .scrollDismissesKeyboard(.immediately)

@@ -44,6 +44,17 @@ and its caps, so the UI hides what the engine cannot do.
   connection that drops while the answer streams) and 5xx are tried 3 times; an error the API sends inside the stream is
   not. An SSE stream that ends without a `finish_reason` or `[DONE]` is also retried as an interrupted response.
   Its partial text, usage and tool calls never reach the turn or the saved session.
+- Ollama is the exception (#5783): its OpenAI and Anthropic endpoints ignore `num_ctx`, so a model there runs with the
+  server's default (4096 in many installs) and Ollama cuts Dreamshift's prompt (about 25k tokens) without a word. The loop
+  calls Ollama's native `POST /api/chat` instead (`ollamaContext`: `options.num_ctx` = the window below, `num_predict` =
+  the output limit; `ollamaMessages` turns tool call arguments into objects and names a tool result's call; the NDJSON
+  answer with `thinking`, `tool_calls`, `done_reason`, `prompt_eval_count` and `prompt_eval_cached_count` becomes the
+  same answer). One-shot questions use the same num_ctx, so Ollama never loads the model again for them. Calls to Ollama
+  go through `patientFetch` (node:http, no 5-minute header and body timeouts of Node's fetch: Ollama sends its headers
+  only with the first token, after the load and the whole prompt, which takes longer on a slow computer), and an Ollama
+  5xx is not asked again (#5784): the turn ends at once with an error row in Ollama's words, "Ollama answered 500: …",
+  plus what to do (`loopHttpText`, failure kind `request`: no retries, no move, no bug report offer). A bare JSON error
+  line in an SSE stream (Ollama's OpenAI endpoint after the stream began) is that call's error.
 - An answer without text and tool calls is not saved (APIs refuse an assistant message without content; `repair`
   drops such messages from older sessions). An answer cut at the output limit (`finish_reason: length`) says so in the
   chat. OpenRouter's `reasoning_details` (thought signatures; streamed pieces merged, `mergeDetail`) go back with the
@@ -121,10 +132,10 @@ a cut file says so and names the file to read for the rest.
 
 ## Compaction
 
-- The window: `TASKDESK_LOOP_CONTEXT`, else OpenRouter's model list (`context_length`), else for Ollama the `num_ctx` it
-  runs the model with (`/api/show` parameters; else 8192, `OLLAMA_DEFAULT_WINDOW`; never above the trained length:
-  Ollama's OpenAI endpoint takes no `num_ctx` per request and cuts a longer prompt silently), else 32k for LM Studio and
-  128k for others. A looked-up window is kept 12 h; a fallback after a failed lookup (no answer, an error answer) only a
+- The window: `TASKDESK_LOOP_CONTEXT`, else OpenRouter's model list (`context_length`), else for Ollama the `num_ctx` the
+  loop asks it for (`ollamaWindow`: at least 32k, `OLLAMA_LOOP_WINDOW`, more when the Modelfile's `num_ctx` in
+  `/api/show` says more, never above the trained length), else 32k for LM Studio and 128k for others. A chat's own
+  smaller window (`Task.contextWindow`) wins, also as Ollama's `num_ctx`. A looked-up window is kept 12 h; a fallback after a failed lookup (no answer, an error answer) only a
   minute.
 - Before a step, when the last call used more than 75 % of it and the messages (the call minus the system prompt and
   the tools) are what fills it (over 20 % of the window), at most once per step and again only after the messages grew a

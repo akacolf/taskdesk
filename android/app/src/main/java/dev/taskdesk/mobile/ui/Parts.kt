@@ -328,7 +328,8 @@ object ChipColors {
 /**
  * Chip: the one filter or toggle in a row of choices, 32 high (sm 28). Off: a line border on the surface, muted text;
  * on: ink fill. [leading]: a small Dot for a group or a 16 dp icon. [role]: Checkbox for a toggle (the default), RadioButton
- * when one of the row is picked. [onLongClick]: a second action (remove a group).
+ * when one of the row is picked. [onLongClick]: a second action (remove a group). [trailing]: after the text (the
+ * chevron of a chip that opens a menu).
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -343,6 +344,7 @@ fun Chip(
     leading: (@Composable () -> Unit)? = null,
     onLongClick: (() -> Unit)? = null,
     onLongClickLabel: String? = null,
+    trailing: (@Composable () -> Unit)? = null,
 ) {
     val p = LocalPalette.current
     val fill = p.part(if (on) ChipColors.on.getValue("fill") else ChipColors.off.getValue("fill")) ?: p.surface
@@ -351,7 +353,7 @@ fun Chip(
     val click = if (onLongClick != null) Modifier.combinedClickable(enabled = enabled, role = role, onClick = onClick, onLongClick = onLongClick, onLongClickLabel = onLongClickLabel)
         .semantics { selected = on }
     else Modifier.selectable(selected = on, enabled = enabled, role = role, onClick = onClick)
-    ChipFrame(fill, border, text, size, enabled, modifier.then(click), leading) { label?.let { Text(it, maxLines = 1, overflow = TextOverflow.Ellipsis) } }
+    ChipFrame(fill, border, text, size, enabled, modifier.then(click), leading) { label?.let { Text(it, maxLines = 1, overflow = TextOverflow.Ellipsis) }; trailing?.invoke() }
 }
 
 /** An action chip: the chip's shape and off look with an icon and a text (Remind me …, Use “Acme”). */

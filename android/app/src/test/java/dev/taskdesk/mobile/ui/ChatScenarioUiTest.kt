@@ -6,12 +6,16 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performImeAction
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import dev.taskdesk.mobile.Attachments
 import dev.taskdesk.mobile.Cards
@@ -19,6 +23,7 @@ import dev.taskdesk.mobile.Media
 import dev.taskdesk.mobile.Pairing
 import dev.taskdesk.mobile.Stacks
 import dev.taskdesk.mobile.api.Api
+import dev.taskdesk.mobile.api.AskPage
 import dev.taskdesk.mobile.api.CardFieldItem
 import dev.taskdesk.mobile.api.CardQuestion
 import dev.taskdesk.mobile.api.ChatEvent
@@ -89,6 +94,27 @@ class ChatScenarioUiTest {
         openUrl = {},
         answer = answer,
     )
+
+    /** The chat's reply box as a card sees it, in memory: its target and its text (ChatScreen's ComposerLink). */
+    private class TestBox {
+        var target by mutableStateOf<CardTarget?>(null)
+        var draft = ""
+        val link = ComposerLink(
+            target = { target },
+            set = { target = it },
+            takeDraft = { if (target == null) "" else draft.trim().also { draft = "" } },
+            restoreDraft = { draft = it },
+            point = { target = it },
+            putDraft = { draft = it },
+        )
+        /** Send in the reply box: the text goes to the card the box points at (a form may point it at its next field
+         *  meanwhile: that one stays, like ChatScreen). */
+        fun send(text: String) {
+            val t = target!!
+            draft = ""
+            t.send(text) { ok -> if (ok && target === t) target = null }
+        }
+    }
 
     private fun solidPngBytes(w: Int = 64, h: Int = 64, color: Int = 0xFF1E5ADC.toInt()): ByteArray {
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
@@ -231,12 +257,19 @@ class ChatScenarioUiTest {
             input = InputField(placeholder = "Code"),
             options = emptyList(),
         )
+        var answered: String? = null
+        val box = TestBox()
         compose.setContent {
             DreamshiftTheme {
-                OpenAskCard(askInput, noopActions())
+                OpenAskCard(askInput, noopActions(answer = { _, text -> answered = text }), link = box.link)
             }
         }
-        compose.onNodeWithText("Answer below: Code", substring = true).assertIsDisplayed()
+        // The card wants text: its foot points the chat's reply box at it, no field on the card.
+        compose.onNodeWithText("Write your answer").assertIsDisplayed().performClick()
+        compose.waitForIdle()
+        assertEquals("Your answer · Canary: type the code", box.target?.label)
+        box.send("CODE-77")
+        assertEquals("CODE-77", answered)
     }
 
     @Test
@@ -252,15 +285,33 @@ class ChatScenarioUiTest {
             ),
             options = emptyList(),
         )
+        val box = TestBox()
         compose.setContent {
             DreamshiftTheme {
-                OpenAskCard(askForm, noopActions(answer = { _, text -> sentAnswer = text }))
+                OpenAskCard(askForm, noopActions(answer = { _, text -> sentAnswer = text }), link = box.link)
             }
         }
         compose.onNodeWithText("Canary: fill the form", substring = true).assertIsDisplayed()
-        compose.onNodeWithText("Workspace").performTextInput("ACME-71")
-        compose.onNodeWithText("Code").performTextInput("PIN-4092")
-        compose.onNodeWithText("Send").performClick()
+        // Since #5713 each row holds its own text field (a mic on its right) and the reply box below writes to the same
+        // value. The box points at the first empty field once the card is there.
+        compose.waitForIdle()
+        assertEquals("Field 1 of 2 · Workspace", box.target?.label)
+        // Typed into the first field itself; its Next (Enter) moves the focus on, and the box follows to the second field.
+        val inputs = compose.onAllNodes(hasSetTextAction())
+        inputs[0].performTextInput("ACME-71")
+        inputs[0].performImeAction()
+        compose.waitForIdle()
+        assertEquals("Field 2 of 2 · Code", box.target?.label)
+        compose.onNodeWithText("ACME-71").assertIsDisplayed()
+        // Focusing a filled row points the box back at it.
+        inputs[0].performSemanticsAction(SemanticsActions.RequestFocus)
+        compose.waitForIdle()
+        assertEquals("Field 1 of 2 · Workspace", box.target?.label)
+        inputs[1].performSemanticsAction(SemanticsActions.RequestFocus)
+        compose.waitForIdle()
+        assertEquals("Field 2 of 2 · Code", box.target?.label)
+        // The reply box writes the last field; after it a card without options sends every value at once.
+        box.send("PIN-4092")
         assertTrue("Expected Workspace: ACME-71 in form reply, got: $sentAnswer", sentAnswer?.contains("Workspace: ACME-71") == true)
         assertTrue("Expected Code: PIN-4092 in form reply, got: $sentAnswer", sentAnswer?.contains("Code: PIN-4092") == true)
     }
@@ -282,7 +333,8 @@ class ChatScenarioUiTest {
         }
         compose.onNodeWithText("Echo canary").assertIsDisplayed()
         compose.onNodeWithText("echo CMD-OK-8412").assertIsDisplayed()
-        compose.onNodeWithText("Run").performClick()
+        // The command is a row of the card's list: a tap runs it.
+        compose.onNodeWithText("Echo canary").performClick()
         assertEquals("cc2" to 0, ran)
     }
 
@@ -387,6 +439,7 @@ class ChatScenarioUiTest {
                 CardQuestion(id = "q1", q = "What is Plan A?", option = 0, a = "Plan A includes EXPLAIN-OK-62."),
             ),
         )
+        val box = TestBox()
         compose.setContent {
             DreamshiftTheme {
                 OpenAskCard(
@@ -395,17 +448,18 @@ class ChatScenarioUiTest {
                         pick = { _, indices -> picked = indices },
                         explain = { id, idx, text -> explained = Triple(id, idx, text) },
                     ),
+                    link = box.link,
                 )
             }
         }
         // Existing card_answer renders inline inside the open card
         compose.onNodeWithText("EXPLAIN-OK-62", substring = true).assertIsDisplayed()
 
-        // Tap "?" on the first option, type a follow-up question, and send it
+        // Tap "?" on the first option: the chat's reply box asks about it; its text goes to the explain route
         compose.onAllNodesWithContentDescription("Ask about this option")[0].performClick()
-        compose.onNodeWithText("Your question on this option. Empty asks for an explanation")
-            .performTextInput("More details?")
-        compose.onNodeWithText("Ask").performClick()
+        compose.waitForIdle()
+        assertEquals("Question on option 1 · Plan A", box.target?.label)
+        box.send("More details?")
         assertEquals(Triple("ce2", 0, "More details?"), explained)
 
         // Card stays open and still accepts the pick
@@ -414,7 +468,89 @@ class ChatScenarioUiTest {
     }
 
     @Test
-    fun doneNextStepTickAndGoOn() {
+    fun askFieldWithOptionsPickSendsTheBoxTextAsTheFieldsValue() {
+        var answered: String? = null
+        var picked: List<Int>? = null
+        val ask = ChatEvent(
+            id = "cfo",
+            kind = "ask",
+            question = "Canary: which region?",
+            fields = listOf(CardFieldItem(label = "Account")),
+            options = listOf(Option(label = "EU", reply = "EU"), Option(label = "US", reply = "US")),
+        )
+        val box = TestBox()
+        compose.setContent {
+            DreamshiftTheme {
+                OpenAskCard(ask, noopActions(pick = { _, i -> picked = i }, answer = { _, text -> answered = text }), link = box.link)
+            }
+        }
+        compose.waitForIdle()
+        assertEquals("Field 1 of 1 · Account", box.target?.label)
+        box.draft = "acme"
+        compose.onNodeWithText("US").performClick()
+        assertEquals("Account: acme\nUS", answered)
+        assertEquals(null, picked)
+    }
+
+    @Test
+    fun askSkipTakesTheReplyBoxTextAlong() {
+        var skipped: Pair<String, String>? = null
+        val ask = ChatEvent(
+            id = "csk",
+            kind = "ask",
+            question = "Canary: deploy now?",
+            options = listOf(Option(label = "Yes", reply = "Yes"), Option(label = "No", reply = "No")),
+        )
+        val box = TestBox()
+        compose.setContent {
+            DreamshiftTheme {
+                OpenAskCard(ask, CardActions(
+                    pick = { _, _ -> }, explain = { _, _, _ -> }, remindOption = { _, _ -> }, remindStep = {}, run = { _, _ -> },
+                    next = { _, _ -> }, todo = { _, _ -> }, archive = {}, openUrl = {},
+                    skip = { c, note -> skipped = c.id to note },
+                ), link = box.link)
+            }
+        }
+        compose.onNodeWithText("Question or instructions").performClick()
+        compose.waitForIdle()
+        assertEquals("Question or instructions · Canary: deploy now?", box.target?.label)
+        box.draft = "after lunch"
+        compose.onNodeWithText("Skip").performClick()
+        assertEquals("csk" to "after lunch", skipped)
+        assertEquals(null, box.target)
+    }
+
+    @Test
+    fun askPagesOtherIsWrittenInTheReplyBox() {
+        var sent: String? = null
+        val ask = ChatEvent(
+            id = "cpg",
+            kind = "ask",
+            question = "Canary: which color?",
+            options = listOf(Option(label = "Red", reply = "Red"), Option(label = "Blue", reply = "Blue")),
+            more = listOf(AskPage(question = "Canary: which size?", options = listOf(Option(label = "S", reply = "S"), Option(label = "L", reply = "L")))),
+        )
+        val box = TestBox()
+        compose.setContent {
+            DreamshiftTheme {
+                OpenAskCard(ask, noopActions(answer = { _, text -> sent = text }), link = box.link)
+            }
+        }
+        compose.onNodeWithContentDescription("Question 1 of 2").assertIsDisplayed()
+        compose.onNodeWithText("Blue").performClick()
+        compose.onNodeWithText("Next").performClick()
+        compose.onNodeWithContentDescription("Question 2 of 2").assertIsDisplayed()
+        compose.onNodeWithText("Other").performClick()
+        compose.waitForIdle()
+        assertEquals("Your answer · Canary: which size?", box.target?.label)
+        // Sending the reply box writes Other and, on the last question, submits every answer together.
+        box.send("XL")
+        compose.waitForIdle()
+        assertTrue("Expected both answers, got: $sent", sent?.contains("→ Blue") == true && sent?.contains("→ XL") == true)
+    }
+
+    @Test
+    fun doneNextStepRowStartsIt() {
         var nextPicked: List<Int>? = null
         val done = ChatEvent(
             id = "cn2",
@@ -427,9 +563,70 @@ class ChatScenarioUiTest {
                 OpenDoneCard(done, noopActions(next = { _, indices -> nextPicked = indices }))
             }
         }
+        // A tap on the row starts that step at once; the foot's main button starts the first step too.
         compose.onNodeWithText("Send the code").performClick()
-        compose.onNodeWithText("Go on").assertIsDisplayed().performClick()
         assertEquals(listOf(0), nextPicked)
+        nextPicked = null
+        compose.onNodeWithText("Start step 1").assertIsDisplayed().performClick()
+        assertEquals(listOf(0), nextPicked)
+    }
+
+    @Test
+    fun doneTickTwoStepsAndStartBoth() {
+        var nextPicked: List<Int>? = null
+        val done = ChatEvent(
+            id = "cn3",
+            kind = "done",
+            summary = "two steps",
+            nextSteps = listOf(
+                NextStep(label = "Write the tests", kind = "here", reply = "tests"),
+                NextStep(label = "Open the PR", kind = "here", reply = "pr"),
+            ),
+        )
+        compose.setContent {
+            DreamshiftTheme {
+                OpenDoneCard(done, noopActions(next = { _, indices -> nextPicked = indices }))
+            }
+        }
+        val boxes = compose.onAllNodes(androidx.compose.ui.test.isToggleable())
+        boxes[0].performClick()
+        boxes[1].performClick()
+        compose.onNodeWithText("Start 2 steps").assertIsDisplayed().performClick()
+        assertEquals(listOf(0, 1), nextPicked)
+    }
+
+    @Test
+    fun doneInstructionsWithNothingTickedIsAPlainMessage() {
+        var noted: Pair<List<Int>, String>? = null
+        val done = ChatEvent(
+            id = "cn4",
+            kind = "done",
+            summary = "instructions",
+            nextSteps = listOf(NextStep(label = "Write the tests", kind = "here", reply = "tests")),
+        )
+        val box = TestBox()
+        compose.setContent {
+            DreamshiftTheme {
+                OpenDoneCard(done, CardActions(
+                    pick = { _, _ -> }, explain = { _, _, _ -> }, remindOption = { _, _ -> }, remindStep = {}, run = { _, _ -> },
+                    next = { _, _ -> }, todo = { _, _ -> }, archive = {}, openUrl = {},
+                    nextNote = { _, indices, note -> noted = indices to note },
+                ), link = box.link)
+            }
+        }
+        compose.onNodeWithText("Question or instructions").performClick()
+        compose.waitForIdle()
+        assertEquals("Question or instructions · Done", box.target?.label)
+        // Nothing ticked: the card takes nothing and the reply box sends the text as a normal message.
+        assertTrue(box.target!!.asMessage())
+        // With a step ticked the text starts it as its note.
+        compose.onAllNodes(androidx.compose.ui.test.isToggleable())[0].performClick()
+        compose.waitForIdle()
+        assertEquals(false, box.target!!.asMessage())
+        box.send("use vitest")
+        compose.waitForIdle()
+        assertEquals(listOf(0) to "use vitest", noted)
+        assertEquals(null, box.target)
     }
 
     @Test

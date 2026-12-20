@@ -75,7 +75,18 @@ object CardParts {
         }
     }.joinToString("\n")
 
-    private val QUOTE_PREFIX = Regex("^(?:>\\s*)+")
+    /** Dictated words come in at the end of what a form field holds (web voicetext.ts appendSaid). */
+    fun appendSaid(saved: String, said: String): String = if (saved.isBlank()) said.trim() else saved.trimEnd() + " " + said.trim()
+
+    /** An option's reply with the form's filled values in front (web cardparts.ts replyWithFields): a pick sends what
+     *  was typed into the fields too. */
+    fun replyWithFields(labels: List<String>, values: List<String>, reply: String): String {
+        val filled = labels.indices.filter { values.getOrNull(it).orEmpty().isNotBlank() }
+        if (filled.isEmpty()) return reply
+        return fieldsReply(filled.map { labels[it] }, filled.map { values[it] }) + "\n" + reply
+    }
+
+        private val QUOTE_PREFIX = Regex("^(?:>\\s*)+")
     private val LIST_PREFIX = Regex("^(?:[-*+•]|\\d{1,3}[.)])\\s+")
 
     /** URLs already shown as link rows in a card's markdown (trailing slash stripped), so link chips do not repeat them. */

@@ -219,6 +219,8 @@ export const ES_UNDO: Record<string, string> = {
   "Language {name}": "Idioma {name}",
   "German": "Alemán",
   "English": "Inglés",
+  "Spanish": "Español",
+  "French": "Francés",
   "Turned on {name}": "{name} activado",
   "Turned off {name}": "{name} desactivado",
   "{name} on": "{name} activado",

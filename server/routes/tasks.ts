@@ -1,7 +1,7 @@
 import { metrics } from '../goaltypes.ts';
 import { changeMetric, trackingJob } from '../botgoal.ts';
 // Tasks: the list, a new task, and everything done to one task (reply, cards, model, place, archive, terminals, …).
-import { closeStack, flushStackNow, pickCard, stackSnapshotOf, undoCard } from '../stackflow.ts';
+import { closeStack, flushStackNow, stacksOf, pickCard, stackSnapshotOf, undoCard } from '../stackflow.ts';
 import path from 'node:path';
 import { claudeOptions, parseTraits, triggerDetail, type OptionDescriptor, type Traits } from '../../web/modeloptions.ts';
 import { projectChats } from '../projectcontext.ts';
@@ -23,18 +23,20 @@ import { archiveCounts, archivePage, archiveQuery, forPhone, listOf, phoneTask, 
 import { modelFor } from './accounts.ts';
 import { listAccounts } from '../accounts.ts';
 import { folders, gitInfoAs } from './system.ts';
+import { OpenPathError, openPath } from '../openpath.ts';
 import { FileError, allFiles, changesOf, grepFiles, readPath, writePath } from '../taskfiles.ts';
 import { jobZone, personZone, timeLabel, zoneOrNull } from '../cronzone.ts';
-import { askSmall, nextCron, stateFileOf, cancelQueued, runJobNow, sendNow, setTaskRouteMode, forkAt, laterTitle, renameForLater, rewind, rewindPreview, retryVoiceMessage, cancelVoiceMessage, goOnAfterMove, send, startHeld, stop, takeUnread, isRunning, summarize, transcript, unseenConversation, HANDOVER_CHARS, backOf } from '../runner.ts';
+import { askSmall, nextCron, cancelQueued, runJobNow, sendNow, setTaskRouteMode, forkAt, laterTitle, renameForLater, rewind, rewindPreview, retryVoiceMessage, cancelVoiceMessage, goOnAfterMove, send, startHeld, stop, takeUnread, isRunning, summarize, transcript, unseenConversation, HANDOVER_CHARS, backOf } from '../runner.ts';
 import { ownerName } from '../tools.ts';
 import { baseIdOf, elsewhereProblem, engineOf, getProvider, runsElsewhere, inferProvider, listProviders, providerModels, providerStatus, label as modelLabel } from '../providers.ts';
 import { hubName, isServer } from '../mode.ts';
 import { can as engineCan, unsupported } from '../engines.ts';
 import { autoStart, defaultProvider, looksReady, subscriptionOf } from '../modelready.ts';
 import { afterCardCommand, explainText, withNote } from '../asks.ts';
-import { askOnCard } from '../cardqaflow.ts';
+import { askOnCard, stackTextAsks } from '../cardqaflow.ts';
+import { SKIP, waiting } from '../stack.ts';
 import { approveCardCommand, autoBy, log as logMac, macAuto, setMacAuto, setMacNotify } from '../macchannel.ts';
-import { addEvent, copyEvents, createTask, eventsPage, eventsSince, eventsVersion, getEvents, getTask, listTasks, tasksFor, tasksVersion, patchEvent, updateTask, deleteTask, type ChatEvent, type Command, type CreatedBy, type Task } from '../store.ts';
+import { addEvent, copyEvents, createTask, eventsPage, eventsSince, eventsVersion, getEvents, getTask, listTasks, tasksFor, tasksVersion, patchEvent, closeOpenDone, reopenDone, bringBackSideChats, updateTask, deleteTask, type ChatEvent, type Command, type CreatedBy, type Task } from '../store.ts';
 import { isEmoji, toggleReaction, reactTarget } from '../../web/reactions.ts';
 import { issueKeys, linearIssues } from '../linear.ts';
 import { phonePanel } from '../phonepanel.ts';
@@ -62,7 +64,8 @@ import { planOf } from '../../web/plan.ts';
 import { activity, byOf, refOf } from '../activity.ts';
 import { addJob, checkCron, normalizeCron } from '../addjob.ts';
 import { botDirOf } from '../../web/botdir.ts';
-import { aiLimitEqual, aiLimitText, botFrom, botTitle, DEFAULT_BOT_FACE, LEVELS, raisesBudget, type Bot, type Level } from '../bots.ts';
+import { botDataDirFor } from '../botdatadir.ts';
+import { aiLimitEqual, aiLimitText, backToBots, botFrom, botTitle, DEFAULT_BOT_FACE, LEVELS, raisesBudget, standingBot, type Bot, type Level } from '../bots.ts';
 import { isFixedBot } from '../fixedbots.ts';
 import { applyWork, sortWork } from '../worklist.ts';
 import { answerTakeover, declineHandover, handoverOffer, syncOfferCard, takeHandover } from '../handover.ts';
@@ -195,6 +198,13 @@ export function archiveSideChats(main: Task) {
   }
 }
 
+/** Undo after Back to Bots: the side chats it put away come back. The Bot never left Archive, so updateTask does not
+ *  do it; only when Back to Bots is the Bot's last activity row, so an Undo of something later brings nothing back. */
+function undoBackToBots(id: string) {
+  const last = getEvents(id).findLast((e) => e.kind === 'activity' && !e.hidden);
+  if (last?.kind === 'activity' && last.act === 'archive' && last.text.startsWith('Back to Bots')) bringBackSideChats(id, last.at);
+}
+
 /** The first message of a task split off for a reminder: the follow-up, where it comes from, and its due time. */
 export function reminderPrompt(from: Pick<Task, 'id' | 'title' | 'brief'>, reply: string, until: number, tz?: unknown): string {
   return `${reply}
@@ -295,6 +305,8 @@ function actionOf(method: string, action: string | undefined, body: Record<strin
   if (action === 'voice-cancel' && method === 'POST') return 'reply';
   // The folder's files and changes (side pane): they live in the owner's home, so the owner's alone, like the terminal.
   if (action === 'files' || action === 'changes' || action === 'file') return 'terminal';
+  // A file path clicked in the chat (openpath.ts): a file of the owner's, so the owner's alone, like Files.
+  if (action === 'open-path' && method === 'POST') return 'terminal';
   if (method === 'GET') return action === 'events' || action === 'export.md' || action === 'panel' || action === 'info' || action === 'bot' || action === 'work' ? 'read' : action === 'linear' ? 'linear' : null;
   switch (action) {
     case 'phone-terminal':
@@ -439,7 +451,7 @@ function setTaskModel(ctx: Ctx, task: Task, provider: string, model: string, bac
   activity(task.id, 'provider', `Model: ${modelLabel(p, model)}${back ? `; back to ${back} when it has room` : ''}`, { by: byOf(ctx, task.id) });
 }
 
-/** Run a command in the embedded terminal. `card`: the question card it belongs to; the card stays open until all its commands ran. */
+/** Run a command in the embedded terminal. `card`: the question card it belongs to; once each of its commands ran (success or not), the agent goes on. */
 function runCommand(ctx: Ctx, taskId: string, cmd: Command, card?: { askId: string; index: number }): string {
   const task = getTask(taskId);
   if (!task) throw new Error('No such chat');
@@ -893,7 +905,7 @@ async function answerProposal(ctx: Ctx, task: Task, card: AskEv, choice: string,
     if (jobs.length && !can(ctx, into, 'schedule')) return { status: 403, body: { error: deniedMessage(into, 'schedule') } };
     for (const job of jobs) {
       if (existing.some((j) => j.id === job.id)) return { status: 409, body: { error: 'These chats have a schedule with the same ID. Keep them separate.' } };
-      if (existing.some((j) => j.cron === job.cron)) return { status: 409, body: { error: `Both chats have a schedule at ${job.cron}. Change one of the times first.` } };
+      if (existing.some((j) => normalizeCron(j.cron) === normalizeCron(job.cron))) return { status: 409, body: { error: `Both chats have a schedule at ${job.cron}. Change one of the times first.` } };
     }
     patchEvent(task.id, card.id, { answered: true });
     // This task hands over and is archived with its chat and side chats; the other one goes on with both.
@@ -1002,6 +1014,17 @@ async function taskOptions(task: Task): Promise<OptionDescriptor[]> {
   const p = getProvider(task.provider);
   if (p.kind === 'claude') return claudeOptions(task.model);
   return (await providerModels(p, task.owner).catch(() => [])).find((m) => m.id === task.model)?.options ?? [];
+}
+
+// End Bot's kept routines back on the schedule (Undo of End Bot, Restore Bot): a routine at a time already set stays
+// out, a goal check by its id, and a time that passed while the Bot was ended is not made up.
+function keptJobsBack(task: Task, now: number): Partial<Task> {
+  const set = task.workflow?.jobs ?? [];
+  const goalIds = new Set(metrics(task.bot).map((g) => g.id));
+  const back = (task.endedJobs ?? [])
+    .filter((j) => !set.some((x) => (goalIds.has(j.id) ? x.id === j.id : !goalIds.has(x.id) && normalizeCron(x.cron) === normalizeCron(j.cron))))
+    .map((j) => (j.nextRunAt > now ? j : { ...j, nextRunAt: nextCron(j.cron, now, jobZone(task, j)) ?? j.nextRunAt }));
+  return { ...(back.length ? { workflow: { jobs: [...set, ...back] } } : {}), endedJobs: null };
 }
 
 const nextInFlight = new Set<string>();
@@ -1165,7 +1188,7 @@ export function register(router: Router) {
         }
         const task = createTask({ id: asked, prompt, cwd, provider, model, traits, ...(auto ? { route: { pick: 'pending' as const, ...(ROUTE_MODES.includes(body.routeMode as RouteMode) ? { mode: body.routeMode as RouteMode } : {}) } } : {}), ...(place === AUTO ? {} : { place }), ...(voice && !prompt ? { title: VOICE_TITLE } : {}), ...(fromTodo ? { title: clip(fromTodo.todo.text, 90) } : {}), ...(initialBot ? { title: botTitle(initialBot) } : {}), ...channel, ...taskOrigin });
         if (initialBot) {
-          const bot = { ...initialBot, dir: botDirOf(initialBot.name, task.id) };
+          const bot = { ...initialBot, dir: botDirOf(initialBot.name, task.id, botDataDirFor(task)) };
           const person = userName(task.owner ?? currentPerson());
           const starterMd = [
             `# ${bot.name}`,
@@ -1357,6 +1380,15 @@ export function register(router: Router) {
         if (g.branch && !task.incognito) noteGitFolder(task.owner ?? null);
         return json(res, 200, g);
       }
+      // A file path clicked or tapped in the chat (web/chatpath.ts): opens in the local browser beside the chat.
+      if (method === 'POST' && action === 'open-path') {
+        try {
+          return json(res, 200, { page: await openPath(task, body.path) });
+        } catch (e) {
+          if (e instanceof OpenPathError) return json(res, e.code, { error: e.message });
+          throw e;
+        }
+      }
       // The side pane's Files and Changes (taskfiles.ts): the task's folder on this server, read and saved as its owner.
       if (action === 'files' || action === 'changes' || action === 'file') {
         res.setHeader('Cache-Control', 'no-store');
@@ -1436,6 +1468,12 @@ export function register(router: Router) {
             if (card.answered) return json(res, 409, { error: 'This card was already answered.' });
             if (note && commandRefused(ctx, task, note)) return json(res, 403, { error: commandRefused(ctx, task, note) });
             const r = await answerProposal(ctx, task, card, picked, note, body.client);
+            // The pick stays on the card: its folded line shows it on the right (web/dock.ts foldLine, #5734).
+            if (r.status < 400) {
+              const now = found0(task.id, card.id);
+              const chosen = card.options.findIndex((o) => (o.reply ?? o.label) === picked);
+              if (now?.answered && !now.closed && chosen >= 0) patchEvent(task.id, card.id, { chosen });
+            }
             // A bug report's note goes into the report (answerProposal), not to the agent.
             if (note && r.status < 400 && card.proposal?.kind !== 'bug') void sendAs(ctx, task.id, note, mode);
             return json(res, r.status, r.body);
@@ -1496,6 +1534,20 @@ export function register(router: Router) {
           const index = body.index === undefined || body.index === null || body.index === '' ? undefined : Number(body.index);
           const text = typeof body.text === 'string' ? body.text.slice(0, 2000) : undefined;
           const target = action === 'stack-ask' ? { stack: String(body.stack ?? ''), card: String(body.card ?? ''), index } : { cardId: String(body.cardId ?? ''), index };
+          // Text on a whole stack card that still waits ("Question or instructions"): a decision or an instruction
+          // ("Yes, follow your recommendation") decides the card like Skip with a note, read in any language by the
+          // small model (`stackTextAsks`); only a question back keeps it open for the agent's answer.
+          const typed = action === 'stack-ask' && index === undefined && !task.incognito ? (text ?? '').trim() : '';
+          if (typed) {
+            const stackId = String(body.stack ?? '');
+            const ev = stacksOf(task.id).find((e) => e.id === stackId && !e.closed);
+            const card = ev?.cards.find((c) => c.id === String(body.card ?? ''));
+            if (card && waiting(card) && !(await stackTextAsks(card, typed, (system, prompt) => askSmall(system, prompt, task)))) {
+              const r = pickCard(task.id, stackId, { card: card.id, option: SKIP, rev: card.rev, note: typed, ...(person ? { by: person } : {}) });
+              if (r.ok && (task.status === 'archived' || task.remindAt)) updateTask(task.id, { status: task.status === 'archived' ? 'input' : task.status, remindAt: null });
+              return r.ok ? json(res, 200, { ...r, decided: true }) : json(res, r.status, r);
+            }
+          }
           const asked = task.incognito ? null : askOnCard(task.id, target, text, who, person);
           if (!asked) {
             // Incognito (no taskdesk tools) and old cards: the plain Explain message, answered in the chat.
@@ -1832,6 +1884,19 @@ export function register(router: Router) {
           return json(res, 200, { ok: true, title: t?.title, brief: t?.brief });
         }
         if (action === 'archive') {
+          // A Bot ends only by End Bot (endJobs); every other Archive on it is Back to Bots (bots.ts backToBots).
+          if (standingBot(task) && body.endJobs !== true) {
+            if (task.status === 'archived') return json(res, 200, { ok: true });
+            const closedCard = closeOpenDone(task.id, 'Back to Bots');
+            // Already idle and nothing open: a second click (a stale card, a double tap) changes and writes nothing.
+            if (!closedCard && task.status === 'input' && !task.pending && !task.busy) return json(res, 200, { ok: true, already: true });
+            stop(task.id);
+            updateTask(task.id, backToBots());
+            // The row first: Undo brings back the side chats archived at its time or later (undoBackToBots).
+            activity(task.id, 'archive', 'Back to Bots', { by: byOf(ctx, task.id) });
+            archiveSideChats(task);
+            return json(res, 200, { ok: true });
+          }
           stop(task.id);
           updateTask(task.id, { status: 'archived', pending: null, remindAt: null, ...(body.endJobs === true ? { workflow: null, endedJobs: task.workflow?.jobs ?? null } : {}) });
           archiveSideChats(task);
@@ -1839,7 +1904,12 @@ export function register(router: Router) {
           return json(res, 200, { ok: true });
         }
         if (action === 'unarchive') {
-          updateTask(task.id, { status: 'input', pending: 'reply', remindAt: null });
+          // The phones' Undo of Back to Bots is this call too: its done card opens again.
+          const card = task.status !== 'archived' && standingBot(task) && reopenDone(task.id);
+          // Restore Bot starts the kept routines only for whoever may change the schedule: they run as the owner.
+          const maySchedule = standingBot(task) && (can(ctx, task, 'schedule') || isAdmin(ctx));
+          updateTask(task.id, { status: 'input', pending: card ? 'done' : 'reply', remindAt: null, ...(maySchedule ? keptJobsBack(task, Date.now()) : {}) });
+          if (task.status !== 'archived' && standingBot(task)) undoBackToBots(task.id);
           activity(task.id, 'unarchive', 'Unarchived', { by: byOf(ctx, task.id) });
           return json(res, 200, { ok: true });
         }
@@ -1879,13 +1949,11 @@ export function register(router: Router) {
             : null;
           // The state before the undo, read before updateTask changes the task.
           const was = { status: task.status, remindAt: task.remindAt };
-          const now = Date.now();
-          const set = task.workflow?.jobs ?? [];
-          const goalIds = new Set(metrics(task.bot).map((g) => g.id));
-          const back = (body.jobs === true ? (task.endedJobs ?? []) : [])
-            .filter((j) => !set.some((x) => (goalIds.has(j.id) ? x.id === j.id : !goalIds.has(x.id) && normalizeCron(x.cron) === normalizeCron(j.cron))))
-            .map((j) => (j.nextRunAt > now ? j : { ...j, nextRunAt: nextCron(j.cron, now, jobZone(task, j)) ?? j.nextRunAt }));
-          updateTask(task.id, { status, pending, remindAt, remindThen, ...(back.length ? { workflow: { jobs: [...set, ...back] } } : {}), ...(body.jobs === true ? { endedJobs: null } : {}) });
+          // Undo of Restore Bot ends the Bot again, as End Bot does, for whoever may change the schedule.
+          const endAgain = standingBot(task) && body.status === 'archived' && was.status !== 'archived' && !!task.workflow?.jobs.length && (can(ctx, task, 'schedule') || isAdmin(ctx));
+          updateTask(task.id, { status, pending, remindAt, remindThen, ...(body.jobs === true ? keptJobsBack(task, Date.now()) : {}), ...(endAgain ? { workflow: null, endedJobs: task.workflow?.jobs } : {}) });
+          if (pending === 'done' && standingBot(task)) reopenDone(task.id);
+          if (standingBot(task) && was.status !== 'archived' && status !== 'archived') undoBackToBots(task.id);
           if (body.status === 'archived' && was.status !== 'archived') archiveSideChats(task);
           if (was.status === 'archived' && body.status !== 'archived') activity(task.id, 'unarchive', 'Unarchived (undo)', { by: byOf(ctx, task.id) });
           else if (body.status === 'archived' && was.status !== 'archived') activity(task.id, 'archive', 'Archived again (undo)', { by: byOf(ctx, task.id) });
@@ -1904,7 +1972,8 @@ export function register(router: Router) {
           // One scheduled run (jobId), or the whole workflow.
           const jobs = task.workflow?.jobs ?? [];
           const left = typeof body.jobId === 'string' ? jobs.filter((j) => j.id !== body.jobId) : [];
-          updateTask(task.id, { workflow: left.length ? { jobs: left } : null });
+          // An archived Bot losing its last routine stays a Bot in Bots: archived without routines would read as ended.
+          updateTask(task.id, { workflow: left.length ? { jobs: left } : null, ...(!left.length && standingBot(task) && task.status === 'archived' ? backToBots() : {}) });
           const gone = jobs.filter((j) => !left.includes(j));
           if (gone.length) activity(task.id, 'unschedule', left.length ? `Scheduled run ${gone.map((j) => j.cron).join(', ')} removed` : 'Schedule ended', { by: byOf(ctx, task.id) });
           return json(res, 200, { ok: true });
@@ -1965,7 +2034,7 @@ export function register(router: Router) {
           const prevBot = task.bot ?? fixedPrev;
           const nextBody = byAgent && !prevBot ? { ...body, face: DEFAULT_BOT_FACE } : body;
           const bot = botFrom(nextBody, prevBot, task.id, Date.now(), prevBot ? [] :
-            listFor(ctx).flatMap(t => t.bot && t.status !== 'archived' ? [t.bot.face] : []));
+            listFor(ctx).flatMap(t => t.bot && t.status !== 'archived' ? [t.bot.face] : []), prevBot ? undefined : botDataDirFor(task));
           if ('error' in bot) return json(res, 400, { error: bot.error });
           // Who works with the Bot is the person's own click: an agent may take people off its team, but neither adds
           // anyone (they would see the Bot and its cards, and lend it their protected connectors) nor makes someone
@@ -2065,21 +2134,13 @@ export function register(router: Router) {
           const there = into.workflow?.jobs ?? [];
           const cron = normalizeCron(job.cron);
           if (there.some((j) => normalizeCron(j.cron) === cron)) return json(res, 409, { error: `${into.bot?.name ?? into.title} already has a job at ${cron}. Change one of the times first.` });
-          // Its state file (statePath) moves with it, so the routine goes on where it was.
-          // Multiplayer: the file is in the owner's home, so the move runs as the owner (this service may not write there).
-          const from = stateFileOf(task, job.id, job.stateTaskId);
-          // Same folder as now (the old ~/.claude one or ~/.taskdesk), so the folder exists and stateFileOf finds it.
-          const to = path.join(path.dirname(from), path.basename(stateFileOf(into, job.id)));
-          const owner = isMultiplayer() && task.owner ? getPerson(task.owner) : null;
-          try {
-            if (owner) {
-              const q = (x: string) => `'${x.replace(/'/g, `'\\''`)}'`;
-              runAs(owner, 'pty', ['-c', `test -f ${q(from)} && mv -n -- ${q(from)} ${q(to)}; true`], { cwd: personHome(owner) }).stdin?.end();
-            } else if (fs.existsSync(from)) fs.renameSync(from, to);
-          } catch (e) {
-            console.error(`[move-job] state file: ${(e as Error).message}`);
-          }
-          updateTask(into.id, { workflow: { jobs: [...there, { ...job, cron, stateTaskId: undefined, paused: null, failures: 0 }] } });
+          // As in a chat merge, keep the original file, including after a second move.
+          // The file lives in the owner's home, so its task ID only works within that home.
+          if (isMultiplayer() && task.owner !== into.owner) return json(res, 409, { error: 'A schedule can only move between chats with the same owner.' });
+          const stateTaskId = job.stateTaskId ?? task.id;
+          // A paused job stays paused (and keeps its failures): its next run was not moved on while it was paused, so
+          // unpausing here would run it at once on the other account, before the person looked at it (resume-job).
+          updateTask(into.id, { workflow: { jobs: [...there, { ...job, cron, stateTaskId, ...(job.paused ? {} : { paused: null, failures: 0 }) }] } });
           const left = jobs.filter((j) => j.id !== job.id);
           updateTask(task.id, { workflow: left.length ? { jobs: left } : null });
           const name = job.title || job.cron;
@@ -2238,7 +2299,9 @@ export function register(router: Router) {
           return json(res, 200, { ok: true });
         }
         if (action === 'rename') {
-          const title = clip(String(body.title ?? task.title), 90);
+          // No title, or a blank one, keeps the name: a blank title would stay as the chat's name.
+          const given = String(body.title ?? task.title);
+          const title = given.trim() ? clip(given, 90) : task.title;
           if (title !== task.title) activity(task.id, 'rename', `Renamed to “${title}”`, { by: byOf(ctx, task.id) });
           updateTask(task.id, { title });
           return json(res, 200, { ok: true });

@@ -172,7 +172,9 @@ export function patchStackEvent(taskId: string, stackId: string, patch: { stack?
         : cur.cards;
     const nextClosed = patch.stack ? patch.stack.closed : cur.closed;
     const nextTitle = patch.stack?.title ?? cur.title;
-    const nextEv: ChatEvent = { ...cur, title: nextTitle, cards: nextCards, ...(nextClosed ? { closed: nextClosed } : { closed: undefined }) };
+    const nextEv: ChatEvent = { ...cur, title: nextTitle, cards: nextCards, ...(nextClosed ? { closed: nextClosed } : {}) };
+    // A stack that is open again has no closed field at all (an undefined one would still be there for `in`).
+    if (!nextClosed) delete (nextEv as { closed?: string }).closed;
     const next = list.slice();
     next[i] = nextEv;
     return next;

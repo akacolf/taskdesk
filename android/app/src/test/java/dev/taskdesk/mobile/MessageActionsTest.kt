@@ -64,6 +64,14 @@ class MessageActionsTest {
         assertNull(Cites.citedEvent(evs, Quote("x", "nothing like that")))
         assertNull(Cites.citedEvent(evs, Quote("x", "Fix the login"), before = 0))
         assertEquals(mapOf("u2" to listOf("a1"), "u1" to listOf("a2")), Cites.repliesTo(evs))
+
+        // Two messages with the same first 60 characters: the quote finds the one it came from, not the newer one.
+        val prefix = "a".repeat(60)
+        val twins = listOf(
+            ChatEvent(id = "old", at = 1.0, kind = "user", text = "$prefix invoice", by = "person"),
+            ChatEvent(id = "new", at = 2.0, kind = "user", text = "$prefix receipt", by = "person"),
+        )
+        assertEquals("old", Cites.citedEvent(twins, Quote("x", "$prefix invoice"))?.id)
     }
 
     @Test

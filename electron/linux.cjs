@@ -7,7 +7,8 @@
 //     AppImage writes its own into ~/.local/share/applications (Exec = the AppImage's path, kept current: the file
 //     can move) and its icon into ~/.local/share/icons;
 //   - start at sign-in: ~/.config/autostart/taskdesk.desktop (XDG autostart), like the Mac and Windows apps. A person
-//     who turned it off in their desktop's settings (Hidden=true or X-GNOME-Autostart-enabled=false) keeps it off.
+//     who turned it off in their desktop's settings (Hidden=true or X-GNOME-Autostart-enabled=false) keeps it off,
+//     and Settings › App › Start at sign-in turns it off and on the same way (`setAutostart`, startatlogin.cjs).
 'use strict';
 
 const { SCHEMES, canonicalLink, isAppLink } = require('./deeplink.cjs');
@@ -18,8 +19,17 @@ const { execFile } = require('node:child_process');
 
 /** The desktop file's id; package.json's desktopName says the same, so the window belongs to this entry. */
 const DESKTOP_ID = 'taskdesk.desktop';
-/** The launcher a .deb/.rpm puts on the PATH. Not `taskdesk`: that is the kit's command line. */
-const LAUNCHER = 'taskdesk-desktop';
+/** The launcher a .deb/.rpm puts on the PATH. Not `dreamshift`: that is the kit's command line. */
+const LAUNCHER = 'dreamshift-desktop';
+/**
+ * The launcher's name before the packages were renamed to dreamshift (0.6.3): the packages keep it as a link to the
+ * app until OLD_NAMES_UNTIL (scripts/desktop-linux.mjs), so a sign-in entry, a menu shortcut or a script of the
+ * person's that starts it keeps working. Remove both after that date.
+ */
+const OLD_LAUNCHER = 'taskdesk-desktop';
+const OLD_NAMES_UNTIL = '2027-03-31';
+/** Do the packages built at `now` still carry the old names (the launcher link, the transitional taskdesk .deb)? */
+const oldNamesWanted = (now = new Date()) => now.getTime() <= Date.parse(`${OLD_NAMES_UNTIL}T23:59:59Z`);
 
 /** 'appimage' | 'deb' | 'rpm' | 'portable'. */
 function installKind({ env = process.env, resourcesPath = process.resourcesPath, exists = fs.existsSync, read = (p) => fs.readFileSync(p, 'utf8') } = {}) {
@@ -68,6 +78,44 @@ function autostartPlan(existing, exec) {
   if (existing != null && autostartOff(existing)) return null;
   const want = desktopEntry({ exec, autostart: true });
   return existing === want ? null : want;
+}
+
+/**
+ * The text to write when the person turns the sign-in start on or off in Settings › App › Start at sign-in (#5582),
+ * or null to leave the file as it is. Off keeps the entry and marks it off the way the desktops do themselves
+ * (Hidden=true, and X-GNOME-Autostart-enabled=false for GNOME), so `autostartPlan` keeps it off at every start.
+ */
+function autostartSwitch(existing, exec, on) {
+  const want = desktopEntry({ exec, autostart: true });
+  if (on) return existing === want ? null : want;
+  if (existing != null && autostartOff(existing)) return null;
+  return `${want.replace('X-GNOME-Autostart-enabled=true', 'X-GNOME-Autostart-enabled=false')}Hidden=true\n`;
+}
+
+/** The sign-in entry's file. */
+const autostartFile = (env = process.env, home = os.homedir()) => path.join(xdg(env, home).config, 'autostart', DESKTOP_ID);
+
+/** Does this install start at sign-in? Only while the entry is there and not turned off. */
+function autostartOn({ env = process.env, home = os.homedir() } = {}) {
+  try {
+    return !autostartOff(fs.readFileSync(autostartFile(env, home), 'utf8'));
+  } catch {
+    return false;
+  }
+}
+
+/** Turn the sign-in start on or off (Settings › App › Start at sign-in). Throws when the file cannot be written. */
+function setAutostart({ kind, on, env = process.env, home = os.homedir() }) {
+  const exec = kind === 'portable' ? null : launcher(kind, { env });
+  if (!exec) throw new Error('This copy of Dreamshift cannot start at sign-in.');
+  const file = autostartFile(env, home);
+  let existing = null;
+  try {
+    existing = fs.readFileSync(file, 'utf8');
+  } catch {}
+  const text = autostartSwitch(existing, exec, on);
+  if (text) writeIfChanged(file, text);
+  return autostartOn({ env, home });
 }
 
 /** The taskdesk:// address the app was started with (the desktop opens a link with it), else null. */
@@ -198,4 +246,4 @@ function restartApp({ app, plan, spawn = require('node:child_process').spawn, lo
   app.quit();
 }
 
-module.exports = { DESKTOP_ID, LAUNCHER, RESTART_WAIT_S, RESTART_GRACE_MS, restartPlan, restartApp, installKind, execQuote, desktopEntry, autostartOff, autostartPlan, protocolUrl, launcher, xdg, integrate };
+module.exports = { DESKTOP_ID, LAUNCHER, OLD_LAUNCHER, OLD_NAMES_UNTIL, oldNamesWanted, RESTART_WAIT_S, RESTART_GRACE_MS, restartPlan, restartApp, installKind, execQuote, desktopEntry, autostartOff, autostartPlan, autostartSwitch, autostartFile, autostartOn, setAutostart, protocolUrl, launcher, xdg, integrate };

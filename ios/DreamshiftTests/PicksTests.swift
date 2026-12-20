@@ -25,11 +25,24 @@ final class PicksTests: XCTestCase {
 
 /// Where a preview loads from the phone, and what its row says (Previews.swift).
 final class PreviewLinkTests: XCTestCase {
-    func testDreamshiftFilesLoadThroughTheAppsConnection() {
-        // The web view asks PreviewScheme, which goes through the API (the Dreamshift network's node).
+    func testDreamshiftFilesLoadFromTheFilesListener() {
+        // The web view loads them from the node's loopback listener (PreviewListeners), never from the network.
         XCTAssertEqual(PreviewLink.resolve("/preview/abcdefghijklmnopqrstuv/index.html", paired: true),
-                       .web(URL(string: "taskdesk-preview://task/preview/abcdefghijklmnopqrstuv/index.html")!))
+                       .files("/preview/abcdefghijklmnopqrstuv/index.html"))
+        XCTAssertEqual(PreviewLink.resolve("/local-browser/abcdefghijklmnopqrstuv/a.mp4?t=1#x", paired: true),
+                       .files("/local-browser/abcdefghijklmnopqrstuv/a.mp4?t=1#x"))
         XCTAssertEqual(PreviewLink.resolve("/preview/abcdefghijklmnopqrstuv/", paired: false), .note(PreviewLink.unknown))
+        // A path that climbs out of the files is no page.
+        XCTAssertEqual(PreviewLink.resolve("/local-browser/abc/../../api/tasks", paired: true), .note(PreviewLink.unknown))
+    }
+
+    func testSharesLoadFromTheirOwnListener() {
+        let id = "0123456789abcdef"
+        XCTAssertEqual(PreviewLink.resolve("taskdesk://netshare/\(id)/app?x=1#top", paired: true), .share(id: id, page: "/app?x=1#top"))
+        XCTAssertEqual(PreviewLink.resolve("taskdesk://netshare/\(id)", paired: true).target, .share(id: id, page: "/"))
+        XCTAssertEqual(PreviewLink.resolve("taskdesk://netshare/\(id)", paired: false), .note(PreviewLink.unknown))
+        XCTAssertEqual(PreviewLink.resolve("https://x.example/", paired: true).target, .web(URL(string: "https://x.example/")!))
+        XCTAssertNil(PreviewLink.resolve("http://localhost:5173/", paired: true).target)
     }
 
     func testWebPagesLoadAsTheyAre() {
@@ -44,27 +57,6 @@ final class PreviewLinkTests: XCTestCase {
         }
         XCTAssertEqual(PreviewLink.resolve("file:///tmp/x.html", paired: true), .note(PreviewLink.unknown))
         XCTAssertEqual(PreviewLink.resolve("not a url", paired: true), .note(PreviewLink.unknown))
-    }
-
-    func testSchemeMapsBackToTheServerPath() {
-        let u = PreviewScheme.url("/preview/abcdefghijklmnopqrstuv/docs/My%20Plan.md?raw=1")!
-        XCTAssertEqual(PreviewScheme.serverPath(u), "/preview/abcdefghijklmnopqrstuv/docs/My%20Plan.md?raw=1")
-        // A relative link of the page resolves inside the same scheme and folder.
-        let pic = URL(string: "img/a.png", relativeTo: u)!.absoluteURL
-        XCTAssertEqual(PreviewScheme.serverPath(pic), "/preview/abcdefghijklmnopqrstuv/docs/img/a.png")
-        // Nothing but /preview/ of this scheme reaches the server.
-        XCTAssertNil(PreviewScheme.serverPath(URL(string: "taskdesk-preview://task/api/tasks")!))
-        XCTAssertNil(PreviewScheme.serverPath(URL(string: "taskdesk-preview://other/preview/x/a.html")!))
-        XCTAssertNil(PreviewScheme.serverPath(URL(string: "https://task/preview/x/a.html")!))
-        XCTAssertNil(PreviewScheme.url("/api/tasks"))
-    }
-
-    func testAFoldersRedirectBecomesAPageThatGoesOn() {
-        let from = PreviewScheme.url("/preview/abcdefghijklmnopqrstuv/site")!
-        let page = String(data: PreviewScheme.redirectPage(to: "/preview/abcdefghijklmnopqrstuv/site/", from: from)!, encoding: .utf8)!
-        XCTAssertTrue(page.contains("url=taskdesk-preview://task/preview/abcdefghijklmnopqrstuv/site/"), page)
-        // Never a redirect out of the scheme.
-        XCTAssertNil(PreviewScheme.redirectPage(to: "https://evil.example/", from: from))
     }
 
     func testRowText() {

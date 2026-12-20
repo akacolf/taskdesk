@@ -20,6 +20,17 @@ const gb = (mb?: number) => (mb == null ? '?' : (mb / 1024).toFixed(1));
 
 export const AUTO = 'auto';
 
+/** A place's icon, the same as its kind on the Environments map (KIND_ICON there): SSH a console, a linked computer a
+ *  laptop, this computer a laptop off server mode, a server the server; Auto the sparkle of ⇧P. */
+export function placeIcon(p: Place | undefined | null): ReactNode {
+  if (!p) return <I.server />;
+  if (p.id === AUTO) return <I.sparkle />;
+  if (p.ssh) return <I.console />;
+  if (p.mac || (p.id === 'mac' && !isServerMode())) return <I.laptop />;
+  return <I.server />;
+}
+const PlaceIco = ({ p, ok }: { p: Place | undefined | null; ok: boolean }) => <span className={`place-ico${ok ? '' : ' bad'}`} aria-hidden>{placeIcon(p)}</span>;
+
 /** "Same account and connectors as this Mac · 11.2 of 15.6 GB free · 4 CPUs" */
 export function placeSub(p: Place): string {
   if (p.id === AUTO)
@@ -75,7 +86,7 @@ export function PlacePicker({ places, current, onPick, onClose }: { places: Plac
       <div className="pick-list">
         {places.map((p, i) => (
           <button type="button" key={p.id} className={`pick-row place-row ${i === active ? 'on' : ''}`} onMouseEnter={() => setActive(i)} onClick={() => onPick(p.id)} aria-keyshortcuts={ariaKeys(i + 1)}>
-            {p.id === AUTO ? <span className="svc auto" /> : <span className={`svc ${p.status.ok ? '' : 'bad'}`} />}
+            <PlaceIco p={p} ok={p.id === AUTO || p.status.ok} />
             <span className="place-text">
               <span className="pick-name">{serverText(p.name)}</span>
               <span className="pick-path">{placeSub(p)}</span>
@@ -293,7 +304,7 @@ export function PlacesDialog({ task, onClose, onDone, title, startAdding = false
                     data-tip={p ? `${placeSub(p)}${sub ? ` · ${sub}` : ''}${i >= 0 ? ` · ${i + 1}` : ''}` : (d?.ip ?? undefined)}
                   >
                     <div className="mrow-main">
-                      {p?.id === AUTO ? <span className="svc auto" /> : <span className={`svc ${ok ? '' : 'bad'}`} />}
+                      {p ? <PlaceIco p={p} ok={p.id === AUTO || ok} /> : <span className={`svc ${ok ? '' : 'bad'}`} />}
                       {/* The name; under it only what is wrong (not reachable, red) or since when a device is away. */}
                       <span className="icol-who">
                         <span className="mrow-name">{serverText(e.name)}</span>

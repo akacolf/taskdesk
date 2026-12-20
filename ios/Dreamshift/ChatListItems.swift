@@ -4,9 +4,12 @@ import SwiftUI
 /// or the legacy SwiftUI `VStack`. Read once per opened chat (in `ChatModel.init`), never flipped mid-chat.
 /// Launch argument `-chatListLazy 1|0` overrides `defaultOn` through `UserDefaults`'s `NSArgumentDomain`.
 enum ChatListMode {
-    /// Off everywhere: on TestFlight the lazy list's scrolling did not feel normal on a real phone (build 2454).
-    /// Turn it on again (TestFlight first) only after its scroll behavior is fixed and checked on a device.
-    static var defaultOn: Bool { false }
+    /// On for TestFlight builds (`sandboxReceipt`) again since its rows no longer change size under the bars while
+    /// they scroll (#5719; `ChatListTests` T10: every drag moves the text with the finger, as in the stack list).
+    /// App Store builds keep the legacy VStack until it is checked on a device.
+    static var defaultOn: Bool {
+        Bundle.main.appStoreReceiptURL?.lastPathComponent == "sandboxReceipt"
+    }
 
     static var lazy: Bool {
         if let v = UserDefaults.standard.object(forKey: "chatListLazy") {
@@ -144,10 +147,16 @@ struct ChatCellEnvironment {
 /// Wrapper view that re-injects `ChatCellEnvironment` at the root of every hosted cell and persistent card host.
 struct ChatCellRoot<Content: View>: View {
     let env: ChatCellEnvironment
+    /// A list row (not the card): never animates a change it gets from outside. A reused cell shows another row,
+    /// and a change of the chat's screen state (leaving the bottom, the card in sight) can come inside an animated
+    /// transaction; either way the row would slide to its new height while on screen and move the rows under the
+    /// finger. Rows in the list do not animate locally anyway (`animateLocally` is off there).
+    var still = false
     @ViewBuilder let content: () -> Content
 
     var body: some View {
         content()
+            .transaction { if still { $0.animation = nil } }
             .frame(maxWidth: .infinity, alignment: .leading)
             .environmentObject(env.store)
             .environment(\.openURL, env.openURL)
@@ -156,6 +165,10 @@ struct ChatCellRoot<Content: View>: View {
             .environment(\.chatRowAnimatesLocally, env.animateLocally)
             .tint(Palette.ink)
             .fixedSize(horizontal: false, vertical: true)
+            // The list runs under the status bar and the top bar: a cell there would get the part of it under them
+            // as safe area and pad its row by it (up to the bars' height), so the row grew at the top of the screen
+            // and shrank step by step while it slid down, moving every row under the finger.
+            .ignoresSafeArea()
     }
 }
 

@@ -79,3 +79,14 @@ export function firstBelow(n: number, bottom: (i: number) => number | null, top:
   }
   return lo;
 }
+
+/** The pill's count: 0 while the chat is physically at its bottom, whatever the "left the bottom" mark says. */
+export function pillCount(physicallyAtBottom: boolean, count: number): number {
+  return physicallyAtBottom ? 0 : count;
+}
+
+/** A size change without a scroll event (reply box, step list, card): a chat that is not following but stands at its
+ *  bottom again follows again. */
+export function followsAgainAfterResize(following: boolean, physicallyAtBottom: boolean): boolean {
+  return !following && physicallyAtBottom;
+}

@@ -101,6 +101,26 @@ enum ServerInfo {
         return n == 1 ? tr("{n} change behind", ["n": n]) : tr("{n} changes behind", ["n": n])
     }
 
+    /// The Updates row's badge (web/serverinfo.ts updateBadge): the update state, and when the server says it is up to
+    /// date (or paused) but a newer version of its channel is out, how far it is behind instead.
+    static func updateBadge(_ s: ServerUpdate?, behind commits: Int?) -> Label? {
+        guard let s, let u = updateLabel(s) else { return nil }
+        // "Up to date" and "Paused", by the state (the label is translated).
+        let quiet = s.installed && s.pending != true && !["updating", "waiting", "failed"].contains(s.state ?? "")
+        if quiet, let b = behindLabel(commits) { return Label(text: b, tone: "now") }
+        return u
+    }
+
+    /// Update now only when it has something to do (web/serverinfo.ts updateNowLabel): a new version waits for working
+    /// chats, the last update failed, or a newer version of the channel is out. Its label; nil: no button (up to date,
+    /// not set up, or an update already runs).
+    static func updateNowLabel(_ s: ServerUpdate?, behind commits: Int?) -> String? {
+        guard let s, s.installed, s.pending != true, s.state != "updating" else { return nil }
+        if s.state == "waiting" { return tr("Update now, chats resume") }
+        if s.state == "failed" { return tr("Try again") }
+        return (commits ?? 0) > 0 ? tr("Update now") : nil
+    }
+
     static func summary(offline: Bool, update: ServerUpdate?, behind: VersionInfo.Behind?) -> String {
         if offline { return tr("Offline") }
         // Working or failed (not up to date, not set up, not paused): by the state, since the label is translated.

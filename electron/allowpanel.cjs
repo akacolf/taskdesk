@@ -144,7 +144,8 @@ function parseEvent(line) {
     if (!j || typeof j.event !== 'string' || !['shown', 'open', 'granted', 'done', 'cancelled', 'restart', 'error'].includes(j.event)) return null;
     const out = { event: j.event };
     if (typeof j.kind === 'string' && KINDS[j.kind]) out.kind = j.kind;
-    if (j.event === 'error' && typeof j.message === 'string') out.message = j.message.slice(0, 300);
+    // By characters, not UTF-16 units: the panel never shows half an emoji.
+    if (j.event === 'error' && typeof j.message === 'string') out.message = [...j.message].slice(0, 300).join('');
     return out;
   } catch {
     return null;

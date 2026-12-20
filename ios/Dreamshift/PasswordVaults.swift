@@ -434,7 +434,7 @@ struct PwVaultView: View {
                 if v.level == "free" && !suggestions.isEmpty {
                     Section {
                         Button(tr("Move to a protected vault…")) { splitting = true }
-                    } footer: { Text(tr("{n} items look like banking, shopping or cards.", ["n": suggestions.count])) }
+                    } footer: { Text(suggestions.count == 1 ? tr("1 item looks like banking, shopping or cards.") : tr("{n} items look like banking, shopping or cards.", ["n": suggestions.count])) }
                 }
                 let inArchive = v.items.filter(\.archived).count
                 if inArchive > 0 || archive {
@@ -575,12 +575,13 @@ struct PwItemEditor: View {
                 if let e = s.error { Section { Text(e).foregroundStyle(.red).font(.subheadline) } }
                 if item == nil {
                     Section {
+                        // The kinds carry the icons of the vault list's count columns (key, card, note), like the web's
+                        // Login / Card / Note. A segmented control shows an icon or a word, not both: a menu, like Agents.
                         Picker(tr("Kind"), selection: $kind) {
-                            Text(tr("Login")).tag("login")
-                            Text(tr("Card")).tag("card")
-                            Text(tr("Note")).tag("note")
+                            Label(tr("Login"), systemImage: "key").tag("login")
+                            Label(tr("Card"), systemImage: "creditcard").tag("card")
+                            Label(tr("Note"), systemImage: "note.text").tag("note")
                         }
-                        .pickerStyle(.segmented)
                     }
                 }
                 Section {
@@ -759,7 +760,7 @@ struct PwSplitView: View {
                         Button(all ? tr("Select none") : tr("Select all")) { picked = all ? [] : Set(suggestions.map(\.id)) }
                     }
                     .font(.caption.weight(.semibold))
-                } footer: { Text(tr("These {n} items are in {vault} (agents fill without asking). Uncheck any you want to keep there, then move the rest in one step.", ["n": suggestions.count, "vault": fromName])) }
+                } footer: { Text(suggestions.count == 1 ? tr("This item is in {vault} (agents fill without asking). Uncheck it to keep it there, or move it in one step.", ["vault": fromName]) : tr("These {n} items are in {vault} (agents fill without asking). Uncheck any you want to keep there, then move the rest in one step.", ["n": suggestions.count, "vault": fromName])) }
                 Section {
                     Picker(tr("Move into"), selection: $dest) {
                         ForEach(targets) { t in Text("\(t.name) (\(PwLevel.name(t.level)))").tag(t.slug) } // i18n-ignore: names
@@ -778,7 +779,7 @@ struct PwSplitView: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button(tr("Not now")) { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button { Task { await move() } } label: { Text(tr("Move {n} items", ["n": picked.count])).shimmer(busy) }
+                    Button { Task { await move() } } label: { Text(picked.count == 1 ? tr("Move 1 item") : tr("Move {n} items", ["n": picked.count])).shimmer(busy) }
                         .disabled(busy || picked.isEmpty || (dest == "__new__" && newName.trimmingCharacters(in: .whitespaces).isEmpty))
                 }
             }

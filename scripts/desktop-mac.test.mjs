@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { APP_ID, helperId, helperName, helperPlistEdits, infoPlistEdits, localizedNames, isMachO, mergePlan, outName, cpusOf, hostArch, ARCHS, LOGINS_BUNDLE, LOGINS_ID, loginsInfoPlist } from './desktop-mac.mjs';
+import { APP_ID, BUNDLE_NAME, helperId, helperName, helperPlistEdits, infoPlistEdits, localizedNames, isMachO, mergePlan, outName, cpusOf, hostArch, ARCHS, LOGINS_BUNDLE, LOGINS_ID, loginsInfoPlist } from './desktop-mac.mjs';
 
 const buf = (n) => {
   const b = Buffer.alloc(4);
@@ -69,7 +69,7 @@ test('infoPlistEdits: the main executable is Taskdesk (the release checks it wit
   assert.equal(e.CFBundleIdentifier.v, 'dev.taskdesk.app');
   assert.equal(e.CFBundleShortVersionString.v, '1.2.3');
   assert.equal(e.CFBundleVersion.v, '1.2.3');
-  assert.equal(e.CFBundleIconFile.v, 'Taskdesk.icns');
+  assert.equal(e.CFBundleIconFile.v, 'Dreamshift.icns');
   assert.deepEqual(JSON.parse(e.CFBundleURLTypes.v), [{ CFBundleURLName: 'Taskdesk', CFBundleURLSchemes: ['taskdesk', 'dreamshift'] }]);
   assert.equal(e.CFBundleURLTypes.t, 'json');
   assert.ok(e.NSMicrophoneUsageDescription.v.length > 10);
@@ -79,7 +79,10 @@ test('infoPlistEdits: the main executable is Taskdesk (the release checks it wit
   for (const [, t] of infoPlistEdits('1.2.3')) assert.ok(['string', 'json', 'bool'].includes(t));
   // Shown as Dreamshift; CFBundleName stays Taskdesk: Electron finds its helpers by it (unlocalized).
   assert.equal(e.CFBundleName.v, 'Taskdesk');
-  assert.equal(e.CFBundleDisplayName.v, 'Dreamshift');
+  // The unlocalized CFBundleDisplayName is the file's name (Taskdesk.app): with any other value Finder ignores the
+  // localized name and shows the file name, "Taskdesk" (#5341). Dreamshift comes from InfoPlist.strings only.
+  assert.equal(e.CFBundleDisplayName.v, BUNDLE_NAME);
+  assert.equal(e.CFBundleExecutable.v, BUNDLE_NAME);
   assert.equal(e.LSHasLocalizedDisplayName.v, 'YES');
   assert.equal(localizedNames(), '"CFBundleName" = "Dreamshift";\n"CFBundleDisplayName" = "Dreamshift";\n');
 });
@@ -118,7 +121,13 @@ test('the logins helper bundle: its own id, its executable, no Dock icon', () =>
   assert.match(loginsInfoPlist('1.2.3<x>'), /<string>1\.2\.3x<\/string>/);
 });
 
-test('scripts/install.sh names the app like the release build: Taskdesk unlocalized, Dreamshift in InfoPlist.strings', () => {
+// The bash the test runs install.sh's own line in: on Windows, WSL's bash has neither this checkout's path nor its
+// node, but Git Bash has both.
+const BASH = process.platform === 'win32'
+  ? ['C:\\Program Files\\Git\\bin\\bash.exe', 'C:\\Program Files\\Git\\usr\\bin\\bash.exe'].find((p) => fs.existsSync(p))
+  : 'bash';
+
+test('scripts/install.sh names the app like the release build: Taskdesk unlocalized, Dreamshift in InfoPlist.strings', { skip: !BASH ? 'no bash to run the line' : false }, () => {
   const root = path.join(import.meta.dirname, '..');
   const sh = fs.readFileSync(path.join(root, 'scripts/install.sh'), 'utf8');
   // The file is Taskdesk.app, so the unlocalized names stay Taskdesk, or Finder shows "Taskdesk" (#5346).
@@ -129,6 +138,6 @@ test('scripts/install.sh names the app like the release build: Taskdesk unlocali
   const line = sh.split('\n').find((l) => l.trim().startsWith('NAMES="$(node'));
   assert.ok(line, 'install.sh writes InfoPlist.strings from localizedNames');
   assert.match(sh, /for L in "\$STAGE"\/Contents\/Resources\/\*\.lproj; do .*printf '%s\\n' "\$NAMES" > "\$L\/InfoPlist\.strings"/);
-  const out = execFileSync('bash', ['-c', `${line.trim()}; printf '%s\\n' "$NAMES"`], { cwd: root, encoding: 'utf8' });
+  const out = execFileSync(BASH, ['-c', `${line.trim()}; printf '%s\\n' "$NAMES"`], { cwd: root, encoding: 'utf8' });
   assert.equal(out, localizedNames());
 });

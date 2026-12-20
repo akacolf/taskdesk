@@ -3,14 +3,14 @@
 // cannot see: "skipped", and "done" with who did it (the setup agent or the person). The definitions and `resolve`
 // are pure (tested in setupitems.test.ts); the web draws them (web/SetupChecklist.tsx), and the setup agent gets the
 // open ones in its prompt (setupPrompt.ts) and ticks them with `POST /api/setup-items/<id>`.
-import { CATALOG } from '../web/connectorCatalog.ts';
+import { popularPicks, setupPicks } from './connectorpicks.ts';
 import { APP_STORE, TESTFLIGHT_PUBLIC } from '../web/phoneapp.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import { DATA_DIR } from './store.ts';
 import { type ManagerId, labelOf } from './pwmanagers.ts';
 
-export type ItemId = 'model' | 'security' | 'import' | 'github' | 'place' | 'desktop' | 'folders' | 'connectors' | 'chrome' | 'logins' | 'mail' | 'cua' | 'dictation' | 'mac' | 'iphone' | 'whatsapp' | 'awake' | 'notify';
+export type ItemId = 'model' | 'security' | 'import' | 'github' | 'place' | 'desktop' | 'folders' | 'connectors' | 'chrome' | 'logins' | 'mail' | 'cua' | 'dictation' | 'mac' | 'iphone' | 'whatsapp' | 'notify';
 export type ItemState = 'done' | 'running' | 'todo' | 'skipped' | 'declined' | 'na';
 export type DoneBy = 'agent' | 'person' | 'detected';
 export type Platform = 'mac' | 'server';
@@ -41,8 +41,21 @@ export type SetupItem = {
 
 /** Where the desktop app comes from, per computer (the README's download table; the release `desktop` keeps the newest
  *  stable files under these fixed names). The one way in for people: git clone + install.sh is SETUP.md's developer path. */
+/** The setup agent's steps for connectors: the services Dreamshift offers first and our setups (connectorpicks.ts). */
+function connectorsHow(): string {
+  const first = popularPicks();
+  const rest = setupPicks().filter((p) => !first.some((f) => f.add === p.add));
+  const ids = [...first, ...rest].map((e) => `${e.title} = \`${e.add}\``).join(', ');
+  return `Ask which services the person uses: one card with \`multi: true\`, the most used ones as options (${first.map((e) => e.title).join(', ')}; Google Workspace and Microsoft 365 always among them: this card is also the question for mail and calendar, never a card of its own), and an input field for others (more: ${rest.map((e) => e.title).join(', ')}, or any other service). Add each with the kit: \`taskdesk add <id>\`, ids: ${ids}; other services: \`taskdesk search <service>\`. Keys only through the key store (\`taskdesk secret set <NAME>\` on a command card with \`secret: true\`). Browser sign-ins: the Connectors page (Connect) or the server browser. ${MAIL_IN_CONNECTORS}`;
+}
+
+/** Mail and calendar come with the connectors card (one question, not two): what the setup agent does for them. */
+const MAIL_HOW =
+  'follow the brief of `api` GET /api/connectors/prompt?id=google (or id=ms365): it adds each as a connector through the kit and the person signs in (Google in the browser, Microsoft with a device code); for Google it uses a client already here first and never starts a Google Cloud project without the person\'s yes on a card. Every sign-in stays on the server. On a shared server ask whether each chat should ask first: then the person sets its level to "Asks you" in Connectors (only the person sets a level, never you). "Asks you" protects it against agents, not against root on the server.';
+const MAIL_IN_CONNECTORS = `Google Workspace or Microsoft 365 picked (mail and calendar): ask which addresses, then ${MAIL_HOW} That also ticks the \`mail\` item (it is detected). Neither picked: decline \`mail\` too (\`POST /api/setup-items/mail\` \`{"action": "decline"}\`), never ask for mail separately.`;
+
 const REL = 'github.com/dreamshiftdev/dreamshift/releases/download/desktop';
-export const DESKTOP_DOWNLOADS = `Mac: ${REL}/Taskdesk-arm64.dmg (Apple silicon) or ${REL}/Taskdesk-x64.dmg (Intel), open it and drag Dreamshift to Applications; Windows: ${REL}/TaskdeskSetup.exe; Linux: ${REL}/Taskdesk-x86_64.AppImage (arm64: ${REL}/Taskdesk-aarch64.AppImage), or the .deb / .rpm (github.com/dreamshiftdev/dreamshift/releases/tag/desktop)`;
+export const DESKTOP_DOWNLOADS = `Mac: ${REL}/Dreamshift-arm64.dmg (Apple silicon) or ${REL}/Dreamshift-x64.dmg (Intel), open it and drag Dreamshift to Applications; Windows: ${REL}/DreamshiftSetup.exe; Linux: ${REL}/Dreamshift-x86_64.AppImage (arm64: ${REL}/Dreamshift-aarch64.AppImage), or the .deb / .rpm (github.com/dreamshiftdev/dreamshift/releases/tag/desktop)`;
 
 /** The checklist, in its order: on a local install (the desktop app's own service) the model, GitHub, then the offer
  *  of a server of the person's own early, then the rest. A server has its own order (SERVER_FIRST). */
@@ -110,20 +123,20 @@ export const SETUP_ITEMS: SetupItem[] = [
       label: 'Show steps',
       steps: [
         'Rent a new Ubuntu 24.04 machine (4 vCPU, 8 GB RAM), e.g. Hetzner CX33 (about €8.49 a month) or Hostinger KVM 2 (about $9 a month on a 2-year plan, $15 after).',
-        'Desktop app: File › Set Up a New Server… › Make a setup token (in a browser: taskdesk.dev/setup/), and paste the user data it shows into the new machine; docs/deploy.md says where for each provider.',
+        'Desktop app: File › Set Up a New Server… › Make a setup token (in a browser: dreamshift.dev/setup/), and paste the user data it shows into the new machine; docs/deploy.md says where for each provider.',
         'The setup page shows the install step by step (10 to 15 minutes). At the end the desktop app asks to connect to the server: confirm it.',
-        'A server you already have: over SSH run curl -fsSL https://taskdesk.dev/install.sh | sudo bash, then paste the invite link it prints (File › Server › Add Server…).',
+        'A server you already have: over SSH run curl -fsSL https://dreamshift.dev/install.sh | sudo bash, then paste the invite link it prints (File › Server › Add Server…).',
       ],
     },
     agent: {
       how: [
         'Dreamshift runs on this computer (the desktop app with its local service). The welcome tour\'s first screen already asked where agents run, and the person picked this computer (or started a new server there that is not connected yet: then ask, and go on at step 3): offer a server of their own once more here, briefly: recommended, never required; this computer stays fully usable when they say no. Explain why in two or three short lines: agents keep working while this computer sleeps or is closed; passwords and payment cards with the person\'s approval, protected mail and calendar, SMS codes and the server browser need a server; the phone app reaches it from anywhere. Recommend Hetzner Cloud CX33 (4 vCPU, 8 GB, about €8.49 a month) or Hostinger KVM 2 (2 vCPU, 8 GB, about $9 a month on a 2-year plan, $15 after; bought at Hostinger first). Options: "Set up a server (Recommended)", "I already have a server", "Later", "No, keep this computer". Then walk the person through it, one step per card, and keep them in Dreamshift: give the exact link and the few clicks of their provider only, never a whole guide to read.',
         '1. The machine: the person signs up at the provider of their pick and rents it (their own step, with their payment): give the exact sign-up and create page links of that provider only.',
-        '2. The walkthrough of docs/deploy.md: the person opens File › Set Up a New Server… › Make a setup token (in a browser: taskdesk.dev/setup/); it shows the user data with the token inside, made on their device (never ask for it in the chat). One card with the provider\'s link and exact path to the user data field from the table in docs/deploy.md section 1; Ubuntu 24.04, 4 vCPU and 8 GB RAM (2 vCPU and 4 GB at least), a region near them. Hostinger and other VPS without a user data field: the one-line variant the page shows, pasted into the provider\'s browser terminal.',
+        '2. The walkthrough of docs/deploy.md: the person opens File › Set Up a New Server… › Make a setup token (in a browser: dreamshift.dev/setup/); it shows the user data with the token inside, made on their device (never ask for it in the chat). One card with the provider\'s link and exact path to the user data field from the table in docs/deploy.md section 1; Ubuntu 24.04, 4 vCPU and 8 GB RAM (2 vCPU and 4 GB at least), a region near them. Hostinger and other VPS without a user data field: the one-line variant the page shows, pasted into the provider\'s browser terminal.',
         '3. The install takes 10 to 15 minutes: the setup page shows each step, checks 443/tcp and 3478/udp from this computer and says which ports to open in the provider\'s firewall (docs/deploy.md, the firewall table). Go on with the next checklist items meanwhile and come back to this one when the page shows the invite link.',
         '4. Before connecting, say plainly what moves over: the desktop app moves the setup to the server by itself when it connects (server/joinhandover.ts): the name and settings, the welcome tour (done there, not asked again), the checklist, connectors with their keys, memory and CLAUDE.md, and this setup session itself, which goes on there with this chat. Claude and GitHub sign in once more on the server (their logins belong to this computer). Other chats so far stay on this computer; new chats run on the server.',
         '5. Connecting: the desktop app asks "Connect to <host>?" with the server\'s address; the person confirms. Tick this item right before (note: the provider and the server\'s address), then stop here without report_done: this session goes on on the server. If the app could not move it (an older server), the server\'s Import from your computer brings the rest over.',
-        '"I already have a server": Ubuntu 24.04 with root SSH. With SSH access you were given, run `curl -fsSL https://taskdesk.dev/install.sh | sudo bash` there yourself; it prints an invite link at the end (`sudo taskdesk-join` makes a new one): the person pastes it into File › Server › Add Server…, then steps 4 and 5. Or keep agents here and add the machine as a place to run chats on over SSH (`POST /api/places`).',
+        '"I already have a server": Ubuntu 24.04 with root SSH. With SSH access you were given, run `curl -fsSL https://dreamshift.dev/install.sh | sudo bash` there yourself; it prints an invite link at the end (`sudo taskdesk-join` makes a new one): the person pastes it into File › Server › Add Server…, then steps 4 and 5. Or keep agents here and add the machine as a place to run chats on over SSH (`POST /api/places`).',
       ].join('\n     '),
       you: 'Choose; for a server: rent the machine at the cloud provider and paste the user data, then confirm connecting',
       check: '`GET /api/setup-items`: place done (the desktop app has a server, or a place is online); on the server, its welcome tour opens',
@@ -151,7 +164,7 @@ export const SETUP_ITEMS: SetupItem[] = [
       label: 'Show steps',
       steps: [
         `Download the desktop app for your computer: ${DESKTOP_DOWNLOADS}. It updates itself.`,
-        'With a server: on the first start paste your server\'s invite link (taskdesk://join?…; a new one: Settings › Environments › Add › Add computer, C; on a Mac the welcome tour\'s first screen, "I already have a server › Dreamshift is already on it", or File › Server › Add Server…).',
+        'With a server: on the first start paste your server\'s invite link (taskdesk://join?…; a new one: Settings › Environments › Add › Add computer, C; the app\'s first screen, "I already have a server › Dreamshift is already installed on my server", or File › Server › Add Server…).',
         'The item ticks itself the first time the app opens Dreamshift.',
       ],
     },
@@ -205,7 +218,10 @@ export const SETUP_ITEMS: SetupItem[] = [
     about: 'GitHub, Linear, Google, Slack, Notion, … for every agent.',
     manual: { open: 'connectors', label: 'Open connectors', steps: ['Settings › Connectors', 'Click Connect next to a service; sign in, or paste its key into the hidden field.'] },
     agent: {
-      how: `Ask which services the person uses: one card with \`multi: true\`, the most used ones of Dreamshift's list as options (${CATALOG.filter((e) => e.popular).map((e) => e.title).join(', ')}), and an input field for others (the full list: ${CATALOG.filter((e) => !e.popular).map((e) => e.title).join(', ')}, or any other service). Add each with the kit: \`taskdesk add <id>\`, ids: ${CATALOG.map((e) => `${e.title} = \`${e.add}\``).join(', ')}; other services: \`taskdesk search <service>\`. Keys only through the key store (\`taskdesk secret set <NAME>\` on a command card with \`secret: true\`). Browser sign-ins: the Connectors page (Connect) or the server browser.`,
+      // Read when the brief is built: the popular services come from the registry index, which loads after start.
+      get how() {
+        return connectorsHow();
+      },
       you: 'Sign in per service, or type a key into a hidden prompt',
       check: '`taskdesk doctor` shows each connector ready',
     },
@@ -217,7 +233,7 @@ export const SETUP_ITEMS: SetupItem[] = [
     optional: true,
     about: 'Agents check their work in your real Chrome, with your tabs and sign-ins.',
     only: 'mac',
-    manual: { label: 'Show steps', steps: ['Install Google Chrome (google.com/chrome).', 'In Chrome open chrome://inspect/#remote-debugging and turn it on (Chrome 144 or newer).', 'In a terminal: taskdesk add chrome-devtools. Click Allow in Chrome when the first agent connects.'] },
+    manual: { label: 'Show steps', steps: ['Install Google Chrome (google.com/chrome).', 'In Chrome open chrome://inspect/#remote-debugging and turn it on (Chrome 144 or newer).', 'Settings › Connectors (⇧M): search for Chrome DevTools and click Connect. Click Allow in Chrome when the first agent connects.'] },
     agent: {
       how: 'Check that Google Chrome is installed (the person installs it when not). Add the connector: `taskdesk add chrome-devtools`. The person opens chrome://inspect/#remote-debugging once and switches it on; open that page for them in Chrome. Then make one `chrome-devtools` call (list the pages): the person clicks Allow in Chrome once. Fallback only when this fails: the Claude in Chrome extension (SETUP.md section 4).',
       you: 'Switch on remote debugging in Chrome once and click Allow when Chrome asks',
@@ -262,7 +278,8 @@ export const SETUP_ITEMS: SetupItem[] = [
       ],
     },
     agent: {
-      how: 'Ask which mail and calendar the person uses (Google or Microsoft, which addresses). Then follow the brief of `api` GET /api/connectors/prompt?id=google (or id=ms365): it adds each as a connector through the kit and the person signs in (Google in the browser, Microsoft with a device code); for Google it uses a client already here first and never starts a Google Cloud project without the person\'s yes on a card. Every sign-in stays on the server. On a shared server ask whether each chat should ask first: then the person sets its level to "Asks you" in Connectors (only the person sets a level, never you). "Asks you" protects it against agents, not against root on the server.',
+      // Asked on its own only when connectors are done already; else the connectors card asks it (sessionItems).
+      how: `Ask which mail and calendar the person uses (Google or Microsoft, which addresses). Then ${MAIL_HOW}`,
       you: 'Sign in to the mail account, and pick its level',
       check: '`GET /api/setup-items`: mail done (a Google or Microsoft connector); one read-only call (list the calendars) works',
     },
@@ -276,7 +293,7 @@ export const SETUP_ITEMS: SetupItem[] = [
     // On a Mac's own service it is about this Mac; on a server about the person's computer (the desktop app that joined
     // it). Not only on a Mac: a server left it out, so a yes in the welcome tour (whose permissions screen a server
     // cannot show) never came back as something the setup session offers to install.
-    manual: { label: 'Show steps', steps: ['After your yes to computer use (the welcome tour\'s permissions screen, or Settings › Your computer › Computer use: on), the desktop app installs Cua Driver and its connector and keeps it up to date. On a Mac that needs an admin account (the first account of every Mac). If it is still missing, open the welcome tour again (⌘K › Welcome tour) and let it install what is missing.', 'In a terminal: cua-driver permissions grant. It walks you through Accessibility and Screen Recording for Cua Driver in System Settings › Privacy & Security.', 'Then: taskdesk add cua-driver.'] },
+    manual: { label: 'Show steps', steps: ['After your yes to computer use (the welcome tour\'s permissions screen, or Settings › Your computer › Computer use: on), the desktop app installs Cua Driver and its connector and keeps it up to date. On a Mac that needs an admin account (the first account of every Mac). If it is still missing, open the welcome tour again (⌘K › Welcome tour) and let it install what is missing.', 'In a terminal: cua-driver permissions grant. It walks you through Accessibility and Screen Recording for Cua Driver in System Settings › Privacy & Security.', 'Then Settings › Connectors (⇧M): search for Cua Driver and click Connect.'] },
     agent: {
       how: 'Never install Cua Driver, turn computer use on or ask for its permissions without the person\'s explicit yes in this chat (a card answer): a yes in the welcome tour followed by Skip on its permissions screen is "not now" (computer use stays off, this item is Later), so only offer it. Ask first, in one card, whether agents should use apps on this computer at all (for apps without a website; most chats need none). A no: turn computer use off (`POST /api/settings` with `{features: {computerUse: false}}`), decline this item and ask for no permission. A yes: before each macOS prompt, say in one sentence what it is for (Accessibility: Cua Driver presses buttons and types; Screen Recording: it sees the app). A yes also turns computer use on (`POST /api/settings` with `{features: {computerUse: true}}`): only then does the desktop app install Cua Driver (electron/cuadriver.cjs: Cua AI\'s signed release into /Applications/CuaDriver.app with ~/.local/bin/cua-driver, plus its connector, within about a minute; it keeps an installed one up to date without asking; a standard macOS account cannot write /Applications, then the app\'s log says so and nothing is installed). To install it now, start the welcome tour\'s install: `POST /api/install` with `{only: ["cua"]}`, then `GET /api/install` until it is ready (an item that failed shows its error); on the desktop app\'s own service that install is the app\'s (it must be open), never a second installer. Without its connector, add it (`taskdesk add cua-driver`). Read the two permissions with `cua-driver permissions status --json`; when one is off, run `cua-driver permissions grant` (opens a guide window).',
       you: 'Switch on Accessibility and Screen Recording for Cua Driver once in System Settings',
@@ -325,7 +342,7 @@ export const SETUP_ITEMS: SetupItem[] = [
       label: 'Open Your computer',
       steps: [
         `Install the desktop app on the computer: ${DESKTOP_DOWNLOADS}.`,
-        'Make an invite link here (Settings › Environments › Add › Add computer) and paste it on the app\'s first page (on a Mac the welcome tour\'s first screen, "I already have a server › Dreamshift is already on it", or File › Server › Add Server…).',
+        'Make an invite link here (Settings › Environments › Add › Add computer) and paste it on the app\'s first screen ("I already have a server › Dreamshift is already installed on my server", or File › Server › Add Server…).',
         'Connecting is your OK: the app connects the computer as yours while it is open, Settings › Your computer (⇧D) shows it. On Windows and Linux the app also asks once per chat before an agent runs something there.',
       ],
     },
@@ -344,45 +361,23 @@ export const SETUP_ITEMS: SetupItem[] = [
     // it there (1. get the app from the App Store, 2. scan the code in it).
     manual: { open: 'add-phone', label: 'Set up the phone app', steps: [] },
     agent: {
-      how: `Two cards (\`ask_user\`), in this order. Card 1 "Set up the Dreamshift phone app?": iPhone (Recommended) / Android / Later / No, I don't need it. On iPhone or Android: open Settings › Environments › Add phone beside the chat for the person (\`ui\` open_local_browser with url "#/settings/add-phone"; they can also use ⌘K → Environments: Add phone). That page walks through it: step 1 the app (an App Store QR code for the iPhone, ${APP_STORE}, "Dreamshift: AI Agents"; the beta is on TestFlight, ${TESTFLIGHT_PUBLIC}), step 2 the code to scan in the app, which joins and pairs in one scan (it carries the phone key, so agents never fetch it and only the person can open it). Card 2 says in one line that Add phone is open beside the chat, install the app and scan the code there; do not repeat the page's steps, links or codes on the card. Its options: Done, phone paired / Back (put card 1 up again, unanswered, and follow the new pick) / Later / No, I don't need it. Android: Google Play is not live yet; say so on card 2 in one sentence: the Dreamshift team adds testers to its internal test on Google Play (the person asks in an issue on github.com/dreamshiftdev/dreamshift), or it is built from android/ (docs/android.md). Never send them to Xcode or \`pnpm mobile:install\`: that is only for developers who build the app themselves (SETUP.md, "iPhone and iPad app").`,
+      how: `Two cards (\`ask_user\`), in this order. Card 1 "Set up the Dreamshift phone app?": iPhone (Recommended) / Android / Later / No, I don't need it. On iPhone or Android: open Settings › Environments › Add phone beside the chat for the person (\`ui\` open_local_browser with url "#/settings/add-phone"; they can also use ⌘K → Environments: Add phone). That page walks through it: step 1 the app (an App Store QR code for the iPhone, ${APP_STORE}, "Dreamshift: AI Agents"; the beta is on TestFlight, ${TESTFLIGHT_PUBLIC}), step 2 the code to scan in the app, which joins and pairs in one scan (it carries the phone key, so agents never fetch it and only the person can open it). Card 2 says in one line to open Settings › Environments › Add phone (beside the chat in the desktop app and on the web; on a phone the person opens it themselves), install the app and scan the code there; do not repeat the page's steps, links or codes on the card. Its options: Done, phone paired / Back (put card 1 up again, unanswered, and follow the new pick) / Later / No, I don't need it. Android: Google Play is not live yet; say so on card 2 in one sentence: the Dreamshift team adds testers to its internal test on Google Play (the person asks in an issue on github.com/dreamshiftdev/dreamshift), or it is built from android/ (docs/android.md). Never send them to Xcode or \`pnpm mobile:install\`: that is only for developers who build the app themselves (SETUP.md, "iPhone and iPad app").`,
       you: 'Install the app (App Store on the iPhone; Android: the Google Play test), then scan the code on Settings › Environments › Add phone',
       check: 'The phone shows up (`GET /api/setup-items`: iphone done) and a test push arrives',
     },
   },
   {
+    // Every messenger of the assistant chat (channels.ts), not only WhatsApp. The id stays 'whatsapp', so saved marks
+    // (Later, No, done) and the order lists keep working after an upgrade.
     id: 'whatsapp',
-    title: 'WhatsApp agent',
-    about: 'Talk to an agent on WhatsApp, through a second WhatsApp with a number of its own.',
+    title: 'Messenger apps',
+    about: 'Talk to your agents from Telegram, WhatsApp, Slack, Discord or email.',
     optional: true,
-    manual: { open: 'whatsapp', label: 'Open WhatsApp', steps: ['Type your own WhatsApp number, the one you write from.', 'Set up a second WhatsApp (e.g. WhatsApp Business) with a second number.', 'Link that second WhatsApp as a linked device (QR code), never your own.'] },
+    manual: { open: 'chats', label: 'Open Messenger apps', steps: ['Pick a messenger in Settings › Messenger apps.', 'Follow its steps there, then add yourself as the one who may write.'] },
     agent: {
-      how: 'First the person types their own WhatsApp number in the app (the allowlist, their own step: tell them where, never set it yourself). Then make sure they have a second WhatsApp account with another number (e.g. WhatsApp Business as a second app with a second SIM, eSIM or prepaid number): their own WhatsApp can never be the linked one (a WhatsApp account cannot chat with itself; Dreamshift refuses it). Only then start the link (`POST /api/whatsapp/link`; the QR code also in `GET /api/whatsapp/status`) and show the QR code on a card (the `qrFile` as media), to scan with the second WhatsApp.',
-      you: 'Add your own number; set up WhatsApp Business with a second number; scan the QR code with that second WhatsApp',
-      check: '`GET /api/whatsapp`: linked, state connected, allowed ≥ 1',
-    },
-  },
-  {
-    id: 'awake',
-    phone: 'This keeps your computer awake: turn it on there.',
-    title: 'Keep awake',
-    about: 'This computer does not sleep while a chat works, also with the lid closed.',
-    optional: true,
-    manual: { open: 'mac', label: 'Open settings', steps: ['Settings › Your computer: turn on Keep the computer awake (⇧W).'] },
-    agent: {
-      how: 'Turn on keep awake (`POST /api/settings` with keepAwake: true); if `GET /api/awake` returns a `command` (the sudoers rule on macOS or the polkit rule on Linux), put that one command on a card for the person (it needs their password). Windows needs no one-time command.',
-      you: 'Type your computer password once',
-      check: '`GET /api/settings`: keepAwake true; `GET /api/awake` ready',
-    },
-    // On a server keep awake is the person's computer's own: its service holds it awake while the server runs chats
-    // there (on by default), and reports whether it may (macagent.ts `awakeHere`, `serverAwakeState`).
-    server: {
-      about: 'Your computer does not sleep while this server runs chats or apps on it, also with the lid closed.',
-      manual: { label: 'Show steps', steps: ['On a Mac, keep awake needs a one-time rule: run this in Terminal on your computer and type your password once: f=$(mktemp) && echo "$(whoami) ALL=(root) NOPASSWD: /usr/bin/pmset -a disablesleep 1, /usr/bin/pmset -a disablesleep 0" > "$f" && osascript -e \'do shell script "install -m 0440 -o root -g wheel \'"$f"\' /etc/sudoers.d/pmset-awake.new && visudo -cf /etc/sudoers.d/pmset-awake.new && mv /etc/sudoers.d/pmset-awake.new /etc/sudoers.d/pmset-awake || { rm -f /etc/sudoers.d/pmset-awake.new; exit 1; }" with prompt "Dreamshift: allow keep awake" with administrator privileges\' && rm -f "$f"', 'Windows and Linux need no step: the desktop app keeps the computer awake while it works.'] },
-      agent: {
-        how: 'Keep awake is the person\'s computer\'s own here, not this server\'s (`POST /api/settings` keepAwake on the server does nothing for it). `GET /api/setup-items` says what the computer reports. A Mac needs the one-time sudoers rule for `pmset disablesleep`: check with `run_on_mac` `sudo -n -l /usr/bin/pmset -a disablesleep 1` (exit 0: ready). When it is missing, put this one command on a card as a command that runs on the computer (`commands` with `where: "mac"`: macOS asks for the person\'s password in its own window, since a command there has no terminal for a plain `sudo`; it writes the rule to a file sudo skips, checks it with `visudo -cf`, and only then puts it in place): `f=$(mktemp) && echo "$(whoami) ALL=(root) NOPASSWD: /usr/bin/pmset -a disablesleep 1, /usr/bin/pmset -a disablesleep 0" > "$f" && osascript -e \'do shell script "install -m 0440 -o root -g wheel \'"$f"\' /etc/sudoers.d/pmset-awake.new && visudo -cf /etc/sudoers.d/pmset-awake.new && mv /etc/sudoers.d/pmset-awake.new /etc/sudoers.d/pmset-awake || { rm -f /etc/sudoers.d/pmset-awake.new; exit 1; }" with prompt "Dreamshift: allow keep awake" with administrator privileges\' && rm -f "$f"`. When the computer says keep awake is off, turn it on with `POST /api/mac/awake` `{"on": true}` (or the person switches it in Settings › Your computer › Keep awake). Windows and Linux desktop apps hold the computer awake by themselves while they work: nothing to do unless it was turned off.',
-        you: 'On a Mac: type your computer password once',
-        check: '`GET /api/setup-items`: awake done (the computer reports keep awake on and allowed)',
-      },
+      how: 'First one card (`ask_user`): "Which messenger do you want to talk to your agents from?" with the options Telegram (Recommended) / WhatsApp / Slack / Discord / Email / Later (Later: skip this item). Recommend Telegram: its setup is the shortest (a bot from @BotFather, no second number); WhatsApp needs a second WhatsApp account with a number of its own. Then that messenger\'s own setup. WhatsApp: first the person types their own WhatsApp number in the app (Settings › Messenger apps › WhatsApp, the allowlist, their own step: tell them where, never set it yourself). Then make sure they have a second WhatsApp account with another number (e.g. WhatsApp Business as a second app with a second SIM, eSIM or prepaid number): their own WhatsApp can never be the linked one (a WhatsApp account cannot chat with itself; Dreamshift refuses it). Only then start the link (`POST /api/whatsapp/link`; the QR code also in `GET /api/whatsapp/status`) and show the QR code on a card (the `qrFile` as media), to scan with the second WhatsApp. Telegram, Slack, Discord or Email: open its page beside the chat (`ui` open_local_browser with url "#/settings/telegram", "#/settings/slack", "#/settings/discord" or "#/settings/email"); the page walks through it (Telegram: a bot of their own from @BotFather and its token; Slack: an app of their own from the manifest on the page and its tokens; Discord: a bot of their own and its token; Email: a mailbox of its own with an app password). The keys and who may write are the person\'s own steps on that page (`POST /api/channels/<id>/setup|link|allow` refuse agents): never ask for a token or password in the chat. Last, they send the one-time code the page shows once from their own account, which adds them as the one who may write. Say on the card that the page is open beside the chat; do not repeat its steps.',
+      you: 'Pick a messenger (Telegram is the quickest). Telegram, Slack, Discord or Email: create its bot, app or mailbox on its page, then send the code once. WhatsApp: add your own number, set up a second WhatsApp with a second number and scan the QR code with it',
+      check: 'Any messenger linked with someone allowed: `GET /api/whatsapp` (linked, allowed ≥ 1) or `GET /api/channels/<telegram|slack|discord|email>` (linked, `allow` not empty)',
     },
   },
   {
@@ -409,8 +404,7 @@ export const itemsFor = (platform: Platform, list: SetupItem[] = SETUP_ITEMS, os
   // the session ticks from the top down.
   const ordered = orderBy(here, platform === 'server' ? SERVER_FIRST : ['model', ...COMPUTER_FIRST]);
   // On a server computer use is about the person's computer: right after the step that connects it.
-  // Keep awake there is that computer's too: right after computer use.
-  return platform === 'server' ? after(after(ordered, 'cua', 'mac'), 'awake', 'cua') : ordered;
+  return platform === 'server' ? after(ordered, 'cua', 'mac') : ordered;
 };
 const after = (list: SetupItem[], id: ItemId, anchor: ItemId) => {
   const it = list.find((i) => i.id === id);
@@ -436,9 +430,13 @@ export const COMPUTER_FIRST: ItemId[] = ['place', 'github', 'mail', 'chrome', 'i
  */
 export function sessionItems(todo: SetupItem[], o: { platform: Platform; developer?: boolean }): { ask: SetupItem[]; later: SetupItem[] } {
   const later = todo.filter((i) => LATER_ONLY.includes(i.id) || (i.id === 'github' && o.developer === false));
-  const rest = todo.filter((i) => !later.includes(i));
+  // Mail and calendar are one of the connectors card's options (Google Workspace, Microsoft 365): with connectors open
+  // too, no step of their own (it was a second question right after the connectors card); connectors take mail's place.
+  const merged = todo.some((i) => i.id === 'connectors') && todo.some((i) => i.id === 'mail');
+  const rest = todo.filter((i) => !later.includes(i) && !(merged && i.id === 'mail'));
   if (o.platform === 'server') return { ask: rest, later };
-  const rank = (i: SetupItem) => (COMPUTER_FIRST.includes(i.id) ? COMPUTER_FIRST.indexOf(i.id) : COMPUTER_FIRST.length);
+  const at = (id: ItemId) => (merged && id === 'connectors' ? 'mail' : id);
+  const rank = (i: SetupItem) => (COMPUTER_FIRST.includes(at(i.id)) ? COMPUTER_FIRST.indexOf(at(i.id)) : COMPUTER_FIRST.length);
   return { ask: rest.map((i, n) => ({ i, n })).sort((a, b) => rank(a.i) - rank(b.i) || a.n - b.n).map((x) => x.i), later };
 }
 export const isItemId = (id: string): id is ItemId => SETUP_ITEMS.some((i) => i.id === id);
@@ -484,6 +482,19 @@ export function phoneState(p: { mesh: boolean; phones: string[]; seen: boolean }
   return p.seen ? { ok: true, detail: 'Phone paired' } : { ok: false };
 }
 
+/** One messenger as the checklist sees it: WhatsApp's `GET /api/whatsapp` summary, the others' `GET /api/channels/<id>`. */
+export type MessengerSeen = { label: string; available: boolean; linked: boolean; allowed: number; connected: boolean };
+
+/** The messenger item (id 'whatsapp'): done once any messenger is linked and someone may write to it; not applicable
+ *  when every messenger is turned off on this server. */
+export function messengerState(all: MessengerSeen[]): Detected {
+  const here = all.filter((m) => m.available);
+  if (!here.length) return { ok: false, na: 'Turned off on this server' };
+  const ready = here.filter((m) => m.linked && m.allowed > 0);
+  if (!ready.length) return { ok: false };
+  return { ok: true, detail: ready.map((m) => (m.connected ? m.label : `${m.label} (offline now)`)).join(', ') };
+}
+
 /**
  * Computer use on a server: about the person's computer, not the server. Waits for the yes (Settings › Your computer › Computer use ›
  * Computer use, or the welcome tour), then for a computer; done once that computer says it has Cua Driver (cap `cua`,
@@ -499,17 +510,14 @@ export function serverCuaState(o: { allowed: boolean; computer: boolean; cua: bo
   return { ok: false, detail: 'Install and allow it on your computer' };
 }
 
-/** Keep awake on a server (the item `awake`): the person's computer holds itself awake while the server runs chats there.
- *  `computers`: each online computer, its platform and its report (macagent.ts `awakeHere`). A Windows or Linux desktop
- *  app holds itself awake while it works and reports nothing: done. A Mac without a report runs an older service: it
- *  says nothing until it is updated, so that is no tick. Fixed texts only. */
-export function serverAwakeState(o: { paired: boolean; computers: { platform: 'mac' | 'windows' | 'linux'; awake: { on: boolean; ready: boolean } | null }[] }): Detected {
-  if (!o.paired) return { ok: false, detail: 'Needs your computer: connect it to this server with the desktop app' };
-  if (!o.computers.length) return { ok: false, detail: 'Your computer is offline' };
-  if (o.computers.some((c) => (c.awake ? c.awake.on && c.awake.ready : c.platform !== 'mac'))) return { ok: true, detail: 'On' };
-  if (o.computers.some((c) => c.awake && !c.awake.on)) return { ok: false, detail: 'Turned off on your computer' };
-  if (o.computers.every((c) => !c.awake)) return { ok: false, detail: 'Update Dreamshift on your computer' };
-  return { ok: false, detail: 'Needs a one-time step on your computer' };
+/** Computer use on this computer (the item `cua` on the desktop app's own service): Cua Driver found and its connector
+ *  added; on a Mac also its two macOS switches (`perms`, macperms.ts). A Windows PC or a Linux desktop has no such
+ *  switches (`perms` null). Fixed texts only. */
+export function localCuaState(o: { installed: boolean; connector: boolean; perms: { accessibility: boolean; screenRecording: boolean } | null }): Detected {
+  if (!o.installed) return { ok: false, detail: 'Cua Driver is not installed' };
+  const missing = o.perms ? [o.perms.accessibility ? '' : 'Accessibility', o.perms.screenRecording ? '' : 'Screen Recording'].filter(Boolean) : [];
+  if (missing.length) return { ok: false, detail: `Allow ${missing.join(' and ')}` };
+  return o.connector ? { ok: true, detail: 'Ready' } : { ok: false, detail: 'Connector not added (Settings › Connectors: Cua Driver)' };
 }
 
 /** The passwords item's done text: the password managers the person's website-login vaults really come from

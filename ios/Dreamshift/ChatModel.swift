@@ -1,4 +1,5 @@
 import Combine
+import Observation
 import SwiftUI
 
 /// A reply sent from this phone that the chat from Dreamshift does not show yet: it shows at once, marked "Sending…".
@@ -127,42 +128,96 @@ private struct ChatWorked {
     var cache: ChatModel.QuotableCache = [:]
 }
 
-/// One open chat: its events, the poll, and what is worked out from them (`d`). Owned by the chat screen through
-/// @StateObject, so it is made once per open task (not on every build of the screen) and the poll is one loop.
+/// One open chat: its events, the poll, and what is worked out from them (`d`). Owned by the chat screen (made once
+/// per open task through `OwnedModel`, not on every build of the screen), so the poll is one loop.
+///
+/// Observed with Observation (`@Observable`, iOS 17), not as an ObservableObject: a view builds again only when a
+/// value it read changes. As an ObservableObject every change (a pending pick, a reaction in flight, a load under way)
+/// built the whole chat screen again, also when the screen shows nothing of it.
+///
+/// The one pass (`compute`) never runs on the main actor once the chat is open: a load's answer, a tap on an option,
+/// a pick's reply (`patchStack`), a sent reply and a change of the Store are all worked out off it (`derive`), and
+/// only the newest of them is shown (`DeriveOrder`).
 @MainActor
-final class ChatModel: ObservableObject {
+@Observable
+final class ChatModel {
     let taskId: String
     let store: Store
     /// Read once per opened chat so the list engine never flips mid-chat (`ChatListMode.lazy`).
     let useLazyList = ChatListMode.lazy
-    @Published private(set) var events: [ChatEvent]
+    private(set) var events: [ChatEvent]
     /// The chat from Dreamshift is in (until then the saved copy or the loading look shows).
-    @Published private(set) var loaded = false
-    @Published var error: String?
+    private(set) var loaded = false
+    var error: String?
     /// The chat could not load yet (no events from the server or the cache): an error with Try again (#1322).
-    @Published private(set) var loadError: String?
-    @Published var outbox: [ChatOutgoing] = [] { didSet { if outbox != oldValue, !applying { derive() } } }
+    private(set) var loadError: String?
+    /// Replies sent from this phone that the chat does not show yet. A change is worked out again (`derive`).
+    var outbox: [ChatOutgoing] {
+        get { outboxValue }
+        set {
+            guard newValue != outboxValue else { return }
+            outboxValue = newValue
+            if !applying { derive() }
+        }
+    }
+    private var outboxValue: [ChatOutgoing] = []
     /// Cards the person replied to on this phone: they leave the dock at once, before Dreamshift confirms.
-    @Published var repliedCards: Set<String> = [] { didSet { if repliedCards != oldValue { derive() } } }
+    var repliedCards: Set<String> {
+        get { repliedValue }
+        set {
+            guard newValue != repliedValue else { return }
+            repliedValue = newValue
+            derive()
+        }
+    }
+    private var repliedValue: Set<String> = []
     /// Decision stacks closed on this phone while `stack-close` is in flight: they leave the dock at once and roll back on refusal.
-    @Published var closedStacks: [String: String] = [:] { didSet { if closedStacks != oldValue { derive() } } }
+    var closedStacks: [String: String] {
+        get { closedValue }
+        set {
+            guard newValue != closedValue else { return }
+            closedValue = newValue
+            derive()
+        }
+    }
+    private var closedValue: [String: String] = [:]
     /// Optimistic local stack picks in flight (`stackId -> cardId -> PendingPick`), overlaid onto `events` so rapid
     /// sequential taps and stale loads never bounce back to a card whose pick is already processing.
-    @Published var pendingPicks: [String: [String: Stacks.PendingPick]] = [:] { didSet { if pendingPicks != oldValue { derive() } } }
+    var pendingPicks: [String: [String: Stacks.PendingPick]] {
+        get { pendingValue }
+        set {
+            guard newValue != pendingValue else { return }
+            pendingValue = newValue
+            if !patching { derive() }
+        }
+    }
+    private var pendingValue: [String: [String: Stacks.PendingPick]] = [:]
+    /// While `patchStack` changes the events and the pending picks together: one pass at its end, not one per change.
+    @ObservationIgnored private var patching = false
     /// Optimistic emoji reactions in flight per event id, applied on top of server reactions until the next load settles.
-    @Published var pendingReacts: [String: [Reactions.Pending]] = [:]
+    var pendingReacts: [String: [Reactions.Pending]] = [:]
     /// Bumped by the person's own send: the chat scrolls to it wherever it was.
-    @Published private(set) var sent = 0
+    private(set) var sent = 0
     /// Reply to one earlier message (Quote.swift): kept per task next to the draft.
-    @Published var quote: QuoteDrafts.Saved? { didSet { if quote != oldValue { QuoteDrafts.set(taskId, quote) } } }
+    var quote: QuoteDrafts.Saved? {
+        get { quoteValue }
+        set {
+            guard newValue != quoteValue else { return }
+            quoteValue = newValue
+            QuoteDrafts.set(taskId, newValue)
+        }
+    }
+    private var quoteValue: QuoteDrafts.Saved?
     /// A card of the decision stack points the reply box at itself (CardTarget, web cardtarget.ts): the chip above the
     /// text, and Send goes to the card instead of as a message. In memory only: a chat opened again starts without one.
-    @Published var cardTarget: CardTarget?
-    @Published private(set) var d = ChatDerived()
-    @Published private(set) var seen = ChatStoreView()
+    var cardTarget: CardTarget?
+    /// Debug builds: what the last Send did (the UI tests read it as the Send button's value).
+    var sendTrace = ""
+    private(set) var d = ChatDerived()
+    private(set) var seen = ChatStoreView()
     /// The reply box has the focus (TaskDetailView): the Store's changes then come without animation, the agent's text
     /// on its way updates less often (`AgentText.slow`), and a changed load waits for a pause in the typing (`hold`).
-    var composing = false {
+    @ObservationIgnored var composing = false {
         didSet {
             guard composing != oldValue else { return }
             live.slow = composing
@@ -183,34 +238,42 @@ final class ChatModel: ObservableObject {
     let live: AgentText
 
     /// The ETag of the chat the model has (the poll mostly gets a 304 with it).
-    private var etag: String?
+    @ObservationIgnored private var etag: String?
     /// Every load counts up: an answer to an older load that comes after a newer one's is dropped.
-    private var generation = 0
-    private var inFlight = 0
-    private var pollTask: Task<Void, Never>?
+    @ObservationIgnored private var generation = 0
+    @ObservationIgnored private var inFlight = 0
+    @ObservationIgnored private var pollTask: Task<Void, Never>?
     /// When the last load started: while the push stream is connected the poll loads only after `chatFallback` seconds.
-    private var loadedAt = Date.distantPast
+    @ObservationIgnored private var loadedAt = Date.distantPast
     /// The stream said the chat changed while a load was under way: one more load when it ends.
-    private var pushedAgain = false
+    @ObservationIgnored private var pushedAgain = false
     nonisolated static let chatFallback: TimeInterval = 15
     /// A changed load while the person types, worked out and waiting for a pause (`hold`); the newest one only.
-    private var held: Loaded?
-    private var holdTask: Task<Void, Never>?
+    @ObservationIgnored private var held: Loaded?
+    @ObservationIgnored private var holdTask: Task<Void, Never>?
     /// Since when a load waits (the first one held): it shows at the latest `maxHold` later, also while keys go on.
-    private var heldSince: Date?
+    @ObservationIgnored private var heldSince: Date?
     /// The held load worked out again off the main actor, when what `compute` read changed while it waited.
-    private var reworkTask: Task<Void, Never>?
+    @ObservationIgnored private var reworkTask: Task<Void, Never>?
     /// Counts every change of the events on screen (`apply`, `hide`, `patchStack`): a load compares with the events of
     /// before its await, so after another change meanwhile its "unchanged" no longer holds.
-    private var revision = 0
+    @ObservationIgnored private var revision = 0
     /// When a changed load was last shown.
-    private var appliedAt = Date.distantPast
+    @ObservationIgnored private var appliedAt = Date.distantPast
     /// While typing, a changed load shows at most every `typingGap` and never within `keyQuiet` of the last key.
     nonisolated static let typingGap: TimeInterval = 2
     nonisolated static let keyQuiet: TimeInterval = 0.3
     nonisolated static let maxHold: TimeInterval = 5
     /// `apply` sets the outbox and `d` itself: the outbox's own `derive` would work the chat out a second time.
-    private var applying = false
+    @ObservationIgnored private var applying = false
+    /// Which change `d` follows, so an older pass never replaces a newer one (`derive`).
+    @ObservationIgnored private var order = DeriveOrder()
+    /// The pass under way off the main actor (one at a time; changes meanwhile are worked out after it, together).
+    @ObservationIgnored private var deriveTask: Task<Void, Never>?
+    /// The animation the newest change asked for (the Store's changes come `.snappy`, a hidden reply fades).
+    @ObservationIgnored private var deriveAnimation: Animation?
+    /// How often the one pass ran, on the main actor and off it (ChatDeriveTests; the numbers in the PR text).
+    @ObservationIgnored private(set) var passes = (main: 0, off: 0)
 
     /// A load's answer that changed the chat, worked out off the main actor and ready to show.
     private struct Loaded {
@@ -221,13 +284,13 @@ final class ChatModel: ObservableObject {
         var input: ChatInput
         var started: Date
     }
-    private var subs: Set<AnyCancellable> = []
-    private var storeDirty = false
-    private var voiceDirty = false
+    @ObservationIgnored private var subs: Set<AnyCancellable> = []
+    @ObservationIgnored private var storeDirty = false
+    @ObservationIgnored private var voiceDirty = false
     /// What the derived values read from the Store, to work them out again only when one of these changed.
-    private var deriveKey: DeriveKey?
+    @ObservationIgnored private var deriveKey: DeriveKey?
     typealias QuotableCache = [String: (text: String?, ok: Bool)]
-    private var quotableCache: QuotableCache = [:]
+    @ObservationIgnored private var quotableCache: QuotableCache = [:]
     /// The view's link handling, in a box the OpenURLAction holds (not the model itself).
     private final class LinkBox { var handler: ((URL) -> OpenURLAction.Result)? }
     private let links: LinkBox
@@ -259,7 +322,7 @@ final class ChatModel: ObservableObject {
         links = box
         linkAction = OpenURLAction { url in box.handler?(url) ?? .systemAction }
         live = AgentText.of(taskId)
-        quote = QuoteDrafts.get(taskId)
+        quoteValue = QuoteDrafts.get(taskId)
         // A fork's draft lists the message's files (TaskDetailView `branch`): they show as tiles.
         draftBox.text = files.restore(draftBox.text, api: store.api)
         #if DEBUG
@@ -267,7 +330,9 @@ final class ChatModel: ObservableObject {
         #endif
         seen = snapshot()
         deriveKey = key()
+        // The first look of the chat (the saved copy): on the main actor, so the screen opens with it, not empty.
         let first = ChatModel.compute(events, input(), quotable: [:])
+        passes.main += 1
         d = first.d
         quotableCache = first.cache
         // A chat closed while the person typed left its text box slow (`composing` starts false here).
@@ -320,8 +385,8 @@ final class ChatModel: ObservableObject {
             // its focus.
             withAnimation(self.composing ? nil : .snappy) {
                 if s != self.seen { self.seen = s }
-                if k != self.deriveKey { self.deriveKey = k; self.derive() }
             }
+            if k != self.deriveKey { self.deriveKey = k; self.derive(self.composing ? nil : .snappy) }
             if (stepsChanged && self.loaded) || (justStarted && !self.loaded) { await self.load() }
         }
     }
@@ -338,7 +403,7 @@ final class ChatModel: ObservableObject {
 
     // Idle fixed Bots are omitted from the chat list. Keep their details with this screen so
     // a list refresh neither drops the title nor makes a hidden chat appear in Chats.
-    private var idleBot: TaskItem?
+    @ObservationIgnored private var idleBot: TaskItem?
     var chatTask: TaskItem? { store.task(taskId) ?? idleBot }
 
     func loadIdleBot() async {
@@ -368,11 +433,46 @@ final class ChatModel: ObservableObject {
 
     // MARK: Events
 
-    /// Works the derived values out again (one pass); publishes only when something changed.
-    func derive() {
-        let next = Perf.interval("chat derive") { ChatModel.compute(events, input(), quotable: quotableCache) }
-        quotableCache = next.cache
-        if next.d != d { d = next.d }
+    /// Works the derived values out again (one pass) off the main actor, from the model's values now; shows them only
+    /// when no newer change came meanwhile (`DeriveOrder`), and only when something changed. Changes while a pass
+    /// runs are worked out after it, in one pass. `animation`: how the change shows (nil: at once).
+    func derive(_ animation: Animation? = nil) {
+        order.request()
+        if let animation { deriveAnimation = animation }
+        guard deriveTask == nil else { return }
+        deriveTask = Task { @MainActor [weak self] in await self?.deriveLoop() }
+    }
+
+    /// The passes `derive` asked for, one at a time, until `d` follows the newest change.
+    private func deriveLoop() async {
+        defer { deriveTask = nil }
+        while let target = order.next() {
+            let shown = events, now = input(), cache = quotableCache, prior = d
+            let worked = await Task.detached(priority: .userInitiated) { () -> (d: ChatDerived, cache: QuotableCache, same: Bool) in
+                let next = Perf.interval("chat derive") { ChatModel.compute(shown, now, quotable: cache) }
+                // The compare too: a long chat's rows compared on the main actor cost a frame.
+                return (next.d, next.cache, next.d == prior)
+            }.value
+            passes.off += 1
+            guard order.finished(target) else { continue }
+            let animation = deriveAnimation
+            deriveAnimation = nil
+            quotableCache = worked.cache
+            if !worked.same { withAnimation(animation) { d = worked.d } }
+        }
+    }
+
+    /// Waits until `d` follows every change made so far (tests).
+    func settled() async {
+        while let t = deriveTask { await t.value }
+    }
+
+    /// `d` was set from a pass of the model's values now (`apply`): a pass still under way is older and is dropped.
+    private func shownCurrent(_ next: ChatDerived, cache: QuotableCache) {
+        order.superseded()
+        deriveAnimation = nil
+        quotableCache = cache
+        d = next
     }
 
     /// The values the one pass reads, from the model and the Store now (`outbox`: the outbox as it will be).
@@ -392,8 +492,8 @@ final class ChatModel: ObservableObject {
         dropHeld()
         withAnimation {
             events.removeAll { $0.id == id }
-            derive()
         }
+        derive(.default)
     }
 
     /// Records or clears an optimistic local pick on a decision stack card.
@@ -405,9 +505,21 @@ final class ChatModel: ObservableObject {
 
     /// Patches a decision stack event in place from an authoritative 200/409 server reply so the UI updates at once
     /// without waiting for a second GET or SSE push, and invalidates any stale in-flight load.
-    func patchStack(_ stackId: String, title: String? = nil, cards: [StackCard]? = nil, card: StackCard? = nil, closed: String?? = nil) {
-        guard cards != nil || card != nil || closed != nil else { return }
-        guard let i = events.firstIndex(where: { $0.id == stackId && $0.kind == "stack" }) else { return }
+    /// `settled`: the card whose pick this reply answers; its optimistic pick goes in the same pass (a pick's reply
+    /// worked the whole chat out three times on the main actor, right as the next card came in).
+    func patchStack(_ stackId: String, title: String? = nil, cards: [StackCard]? = nil, card: StackCard? = nil, closed: String?? = nil,
+                    settled: String? = nil) {
+        guard cards != nil || card != nil || closed != nil else {
+            if let settled { setPendingPick(stackId: stackId, cardId: settled, pick: nil) }
+            return
+        }
+        guard let i = events.firstIndex(where: { $0.id == stackId && $0.kind == "stack" }) else {
+            if let settled { setPendingPick(stackId: stackId, cardId: settled, pick: nil) }
+            return
+        }
+        patching = true
+        defer { patching = false }
+        if let settled { setPendingPick(stackId: stackId, cardId: settled, pick: nil) }
         etag = nil
         generation += 1
         revision += 1
@@ -476,9 +588,9 @@ final class ChatModel: ObservableObject {
     }
 
     /// Server-folded turns loaded on demand (`GET /api/tasks/:id/events?fold=<foldId>`).
-    @Published var loadedFolds: [String: [ChatRow]] = [:]
-    @Published var loadingFolds: Set<String> = []
-    private var loadedFolded = false
+    var loadedFolds: [String: [ChatRow]] = [:]
+    var loadingFolds: Set<String> = []
+    @ObservationIgnored private var loadedFolded = false
 
     func loadFold(_ foldId: String) async {
         guard let api = store.api, loadedFolds[foldId] == nil, !loadingFolds.contains(foldId) else { return }
@@ -690,12 +802,18 @@ final class ChatModel: ObservableObject {
             let wait = Self.holdFor(now: Date(), appliedAt: appliedAt, lastKeyAt: lastKeyAt, heldSince: heldSince)
             if wait > 0 { hold(r, wait); return }
         }
-        // What the one pass read changed while the load waited (a reply sent, a card answered, the agent began or
-        // stopped): it is worked out again off the main actor first, then shows.
-        let now = input(outbox: Self.settled(outbox, events: r.list))
-        guard now != r.input else { apply(r); return }
+        apply(r)
+    }
+
+    /// What the one pass read changed after a load was worked out (a reply sent, a card answered, the agent began or
+    /// stopped): the load is worked out again off the main actor first, then shows (`apply`). It waits as the held
+    /// load meanwhile, so a newer load or a local change of the events (`hold`, `dropHeld`) replaces it.
+    private func rework(_ r: Loaded) {
+        held = r
         holdTask?.cancel()
         holdTask = nil
+        reworkTask?.cancel()
+        let now = input(outbox: Self.settled(outbox, events: r.list))
         let list = r.list, cache = r.cache
         reworkTask = Task { @MainActor [weak self] in
             let next = await Task.detached(priority: .userInitiated) {
@@ -703,6 +821,7 @@ final class ChatModel: ObservableObject {
             }.value
             // A newer load replaced it, or it was dropped or shown meanwhile (`hold`, `dropHeld` end this task).
             guard !Task.isCancelled, let self, var h = self.held else { return }
+            self.passes.off += 1
             self.reworkTask = nil
             h.d = next.d
             h.cache = next.cache
@@ -721,14 +840,15 @@ final class ChatModel: ObservableObject {
         reworkTask = nil
     }
 
-    /// Shows a changed load: its events, the outbox without what they show, and `d` as worked out off the main actor
-    /// (worked out here again only when what it read changed meanwhile).
+    /// Shows a changed load: its events, the outbox without what they show, and `d` as worked out off the main actor,
+    /// all in one update. When what the pass read changed meanwhile, it is worked out again off the main actor first
+    /// (`rework`): the events never show with a `d` of other values, and the main actor never runs the pass.
     private func apply(_ r: Loaded) {
+        let settled = Self.settled(outbox, events: r.list)
+        guard r.input == input(outbox: settled) else { rework(r); return }
         dropHeld()
         appliedAt = Date()
         revision += 1
-        let settled = Self.settled(outbox, events: r.list)
-        let same = r.input == input(outbox: settled)
         // Fades in only when there was nothing on screen; over a saved copy the chat changes in place.
         let fade = !loaded && events.isEmpty
         withAnimation(fade ? .easeOut(duration: 0.2) : nil) {
@@ -739,13 +859,9 @@ final class ChatModel: ObservableObject {
                 outbox = settled
                 applying = false
             }
-            if same {
-                // Always: `d` on screen may be of other events than the load compared with (a held load shown meanwhile).
-                quotableCache = r.cache
-                d = r.d
-            } else {
-                derive()
-            }
+            // Always: `d` on screen may be of other events than the load compared with (a held load shown meanwhile).
+            // A local pass still under way is of older events: it no longer shows.
+            shownCurrent(r.d, cache: r.cache)
             // The text on its way gives its place to its message in this same update (no flash, no jump).
             live.settle(r.list, loadStarted: r.started)
         }
@@ -795,7 +911,7 @@ final class ChatModel: ObservableObject {
         // was said: `DockRules.movesOn`) and whose next step was not chosen (web/dock.ts `openDoneOf`).
         if let i = events.lastIndex(where: { $0.kind == "done" }) {
             let d = events[i]
-            if d.chosen == nil, !replied.contains(d.id) {
+            if d.chosen == nil, d.closed == nil, !replied.contains(d.id) {
                 let after = events[(i + 1)...].contains { DockRules.movesOn($0) }
                 if !after { out.dockDone = d }
             }
@@ -964,6 +1080,43 @@ final class ChatModel: ObservableObject {
         (out.replies, out.cites) = Cites.resolve(events, me: me) { personName($0) ?? $0 }
         return (out, cache)
     }
+}
+
+/// Which change the chat's derived values follow (`ChatModel.derive`). Every local change asks for a pass; a pass
+/// shows only when no change came after it began (else the newest values are worked out again, once for all changes
+/// meanwhile); a `d` set from the model's newest values (a load shown, `superseded`) ends every pass under way. So an
+/// older result never replaces a newer one, whichever finishes first. Pure, tested (ChatDeriveTests).
+struct DeriveOrder: Equatable {
+    /// Counts the changes `d` must follow.
+    private(set) var wanted = 0
+    /// The change `d` on screen follows.
+    private(set) var shown = 0
+
+    mutating func request() { wanted += 1 }
+
+    /// The change the next pass works out (the newest), nil when `d` follows it already.
+    func next() -> Int? { shown < wanted ? wanted : nil }
+
+    /// A pass for `target` ended: true when it may show (nothing changed since it began, nothing newer shown).
+    mutating func finished(_ target: Int) -> Bool {
+        guard target == wanted, shown < target else { return false }
+        shown = target
+        return true
+    }
+
+    /// `d` now follows the model's newest values, set without a pass of this order.
+    mutating func superseded() {
+        wanted += 1
+        shown = wanted
+    }
+}
+
+/// Holds an `@Observable` model for a view's life, made once: `@StateObject`'s autoclosure runs only for a new view,
+/// where `@State(initialValue:)` would make (and drop) a new model on every build of the parent. It never publishes:
+/// the view observes the model itself, value by value (Observation).
+final class OwnedModel<Model: AnyObject>: ObservableObject {
+    let model: Model
+    init(_ model: Model) { self.model = model }
 }
 
 /// Layout values the chat needs only inside its actions (where to scroll, whether a page of earlier messages may

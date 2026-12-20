@@ -43,9 +43,9 @@ final class ChatScenarioUITests: XCTestCase {
         return (pair, api, token)
     }
 
-    private func launch(task id: String, pair: String) -> XCUIApplication {
+    private func launch(task id: String, pair: String, extra: [String] = []) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_US", "-demoPair", pair, "-demoOpen", id]
+        app.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_US", "-demoPair", pair, "-demoOpen", id] + extra
         app.launch()
         return app
     }
@@ -75,7 +75,7 @@ final class ChatScenarioUITests: XCTestCase {
         return (try JSONSerialization.jsonObject(with: data) as? [[String: Any]]) ?? []
     }
 
-    private func waitForServerEvent(api: String, token: String, taskId: String, timeout: TimeInterval = 15, match: ([[String: Any]]) -> Bool) throws {
+    private func waitForServerEvent(api: String, token: String, taskId: String, timeout: TimeInterval = 15, note: () -> String = { "" }, match: ([[String: Any]]) -> Bool) throws {
         let deadline = Date().addingTimeInterval(timeout)
         var last: [[String: Any]] = []
         while Date() < deadline {
@@ -83,7 +83,7 @@ final class ChatScenarioUITests: XCTestCase {
             if match(last) { return }
             Thread.sleep(forTimeInterval: 0.4)
         }
-        XCTFail("Expected server state for \(taskId) not reached within \(Int(timeout))s. Last events: \(last.count)")
+        XCTFail("Expected server state for \(taskId) not reached within \(Int(timeout))s. Last events: \(last.count) \(note())")
     }
 
     private func findText(_ app: XCUIApplication, containing needle: String) -> XCUIElement {
@@ -209,6 +209,7 @@ final class ChatScenarioUITests: XCTestCase {
         XCTAssertGreaterThan(box.frame.height, singleHeight * 2.2, "multi-line reply box expands instead of overflowing its 1-line capsule")
         let send = app.buttons["composer-send"]
         XCTAssertTrue(send.waitForExistence(timeout: 10), "Send button visible")
+        XCTAssertLessThanOrEqual(box.frame.maxY, send.frame.maxY + 1, "the typed lines stay inside the reply box's pill")
         send.tap()
         try waitForServerEvent(api: h.api, token: h.token, taskId: "canary-ask-input") { events in
             let answered = events.contains { ($0["id"] as? String) == "ci2" && ($0["answered"] as? Bool) == true }
@@ -220,8 +221,33 @@ final class ChatScenarioUITests: XCTestCase {
         app.terminate()
     }
 
-    /// Scenario: ask-explain — verify card_answer renders inside open card, tap "?" to open AskField and send a question,
-    /// confirm card stays open, then pick "Plan A".
+    /// Little room above the keyboard (an iPad in landscape with the keyboard up, large text): four lines typed into the
+    /// reply box stay inside its pill. Before, the chat and the bottom bar split the room, the pill shrank to one line
+    /// and the four lines ran out of it above (over the model chip) and below (behind the keyboard). The phone app stays
+    /// upright, so the largest text size makes the room small here.
+    func testComposerMultilineWithLittleRoom() throws {
+        let h = try harness()
+        let app = launch(task: "canary-ask-input", pair: h.pair,
+                         extra: ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"])
+        XCTAssertTrue(findText(app, containing: "Canary: type the code").waitForExistence(timeout: 20), "ask-input card visible")
+        waitUntilSettled(app)
+        let box = app.textFields["composer-input"]
+        XCTAssertTrue(box.waitForExistence(timeout: 10), "reply box visible")
+        let singleHeight = box.frame.height
+        typeInto(box, in: app, text: "One\nTwo\nThree\nFour")
+        Thread.sleep(forTimeInterval: 0.5)
+        attach(app, "scenario-composer-multiline-large-text")
+        let send = app.buttons["composer-send"]
+        XCTAssertTrue(send.waitForExistence(timeout: 10), "Send button visible")
+        XCTAssertGreaterThan(box.frame.height, singleHeight * 2.2, "the reply box shows several lines")
+        // The send button sits at the bottom of the reply row, level with the pill's bottom edge: the text inside the
+        // pill ends above it. Text that ran out of a one-line pill ended far below it.
+        XCTAssertLessThanOrEqual(box.frame.maxY, send.frame.maxY + 1, "the typed lines stay inside the reply box's pill")
+        app.terminate()
+    }
+
+    /// Scenario: ask-explain — verify card_answer renders inside open card, tap "?" (the reply box then points at the
+    /// option) and send a question from the reply box, confirm card stays open, then pick "Plan A".
     func testAskExplainCardAnswerAndPick() throws {
         let h = try harness()
         let app = launch(task: "canary-ask-explain", pair: h.pair)
@@ -229,16 +255,18 @@ final class ChatScenarioUITests: XCTestCase {
         waitUntilSettled(app)
         attach(app, "scenario-ask-explain")
 
-        // Tap "?" on the first option, send a question via AskField, verify the card stays open
+        // Tap "?" on the first option: the reply box asks about it (its chip "Question on option 1 · …"). Send a
+        // question from there, verify the card stays open.
         let askBtn = app.buttons["Ask about this option"].firstMatch
         XCTAssertTrue(askBtn.waitForExistence(timeout: 10), "explain ? button visible")
         askBtn.tap()
-        let field = app.textFields["ask-field-input"]
-        XCTAssertTrue(field.waitForExistence(timeout: 10), "AskField text field opened")
-        typeInto(field, in: app, text: "More details?")
-        let sendField = app.buttons["ask-field-send"]
-        XCTAssertTrue(sendField.waitForExistence(timeout: 10), "AskField Send button visible")
-        sendField.tap()
+        XCTAssertTrue(findText(app, containing: "Question on option").waitForExistence(timeout: 10), "reply box points at the option")
+        let box = app.textFields["composer-input"]
+        XCTAssertTrue(box.waitForExistence(timeout: 10), "reply box visible")
+        typeInto(box, in: app, text: "More details?")
+        let sendBox = app.buttons["composer-send"]
+        XCTAssertTrue(sendBox.waitForExistence(timeout: 10), "reply box Send button visible")
+        sendBox.tap()
         try waitForServerEvent(api: h.api, token: h.token, taskId: "canary-ask-explain") { events in
             let hasCardQ = events.contains { ($0["kind"] as? String) == "user" && $0["cardQ"] != nil }
             let stillOpen = events.contains { ($0["id"] as? String) == "ce2" && ($0["answered"] as? Bool) != true }
@@ -258,22 +286,31 @@ final class ChatScenarioUITests: XCTestCase {
         app.terminate()
     }
 
-    /// Scenario: ask-fields — fill both form fields ("ACME-71", "PIN-4092"), tap Send, verify server receives formatted reply.
+    /// Scenario: ask-fields — each row of the form holds its own text field (with a mic on its right) and the reply box
+    /// below writes to the same value ("Field 2 of 2 · Code"), as in the web chat e2e (`uiFillFields`): type "ACME-71"
+    /// into the first field itself and press return (it moves on to the second field and points the reply box there),
+    /// send "PIN-4092" from the reply box (the last field of a card without options sends the form), verify the server
+    /// receives the formatted reply. Since #5713 the rows are no longer buttons that only point the reply box at a field.
+    /// The row's `card-field-<i>` identifier sits on a stack, so SwiftUI hands it to the row's children: the text field is
+    /// found as `textFields["card-field-<i>"]` (its own `card-field-input-<i>` does not reach the accessibility tree).
     func testAskFieldsFillAndSend() throws {
         let h = try harness()
         let app = launch(task: "canary-ask-fields", pair: h.pair)
         XCTAssertTrue(findText(app, containing: "Canary: fill the form").waitForExistence(timeout: 20), "ask-fields card visible")
         waitUntilSettled(app)
-        let f0 = app.textFields["card-field-0"]
-        let f1 = app.textFields["card-field-1"]
-        XCTAssertTrue(f0.waitForExistence(timeout: 10), "Workspace form field visible")
-        XCTAssertTrue(f1.waitForExistence(timeout: 10), "Code form field visible")
-        typeInto(f0, in: app, text: "ACME-71")
-        typeInto(f1, in: app, text: "PIN-4092")
+        let field0 = app.textFields["card-field-0"]
+        XCTAssertTrue(field0.waitForExistence(timeout: 10), "Workspace field visible")
+        XCTAssertTrue(app.textFields["card-field-1"].waitForExistence(timeout: 10), "Code field visible")
+        XCTAssertTrue(app.buttons["card-fields-send"].waitForExistence(timeout: 10), "the form's Send row visible")
+        XCTAssertTrue(findText(app, containing: "Field 1 of 2").waitForExistence(timeout: 10), "reply box points at the first field")
+        typeInto(field0, in: app, text: "ACME-71\n")
+        XCTAssertEqual(field0.value as? String, "ACME-71", "the first field keeps what was typed into it")
+        XCTAssertTrue(findText(app, containing: "Field 2 of 2").waitForExistence(timeout: 10), "return moved on to the second field")
+        let box = app.textFields["composer-input"]
+        XCTAssertTrue(box.waitForExistence(timeout: 10), "reply box visible")
+        typeInto(box, in: app, text: "PIN-4092")
         attach(app, "scenario-ask-fields")
-        let send = app.buttons["card-fields-send"]
-        XCTAssertTrue(send.waitForExistence(timeout: 10), "CardForm Send button visible")
-        send.tap()
+        app.buttons["composer-send"].tap()
         try waitForServerEvent(api: h.api, token: h.token, taskId: "canary-ask-fields") { events in
             let answered = events.contains { ($0["id"] as? String) == "cf2" && ($0["answered"] as? Bool) == true }
             let replied = events.contains { e in
@@ -350,19 +387,80 @@ final class ChatScenarioUITests: XCTestCase {
         app.terminate()
     }
 
-    /// Scenario: done-next — tap next step "Send the code", verify server records chosen step and reply.
+    /// Scenario: done-next — the done card in the decision look (the "Done" tag, the step as a row with its tick box,
+    /// the foot's "Start step 1", Archive and "Question or instructions"); a tap on the row "Send the code" starts it at
+    /// once. Verify the server records the chosen step and its reply.
     func testDoneNextStepTap() throws {
         let h = try harness()
         let app = launch(task: "canary-done-next", pair: h.pair)
         let step = findButton(app, containing: "Send the code")
-        XCTAssertTrue(step.waitForExistence(timeout: 20), "done-next step button visible")
+        XCTAssertTrue(step.waitForExistence(timeout: 20), "done-next step row visible")
         waitUntilSettled(app)
+        XCTAssertTrue(app.buttons["done-pick-0"].exists, "the step's tick box")
+        XCTAssertTrue(findButton(app, containing: "Start step 1").exists, "the foot's Start step 1")
+        XCTAssertTrue(app.buttons["done-instructions"].exists, "the foot's Question or instructions")
         attach(app, "scenario-done-next")
         step.tap()
         try waitForServerEvent(api: h.api, token: h.token, taskId: "canary-done-next") { events in
             let picked = events.contains { ($0["id"] as? String) == "cn2" && ($0["chosen"] as? Int) == 0 }
             let replied = events.contains { ($0["kind"] as? String) == "user" && (($0["text"] as? String) ?? "").contains("NEXT-STEP-5521") }
             return picked && replied
+        }
+        app.terminate()
+    }
+
+    /// Done card: tick both steps, the foot reads "Start 2 steps" and starts both together (one message with both
+    /// replies, the card's chosenMany).
+    func testDoneStartTickedSteps() throws {
+        let h = try harness()
+        let app = launch(task: "canary-done-many", pair: h.pair)
+        XCTAssertTrue(findButton(app, containing: "Write the notes").waitForExistence(timeout: 20), "done card with two steps visible")
+        waitUntilSettled(app)
+        app.buttons["done-pick-0"].tap()
+        app.buttons["done-pick-1"].tap()
+        let start = findButton(app, containing: "Start 2 steps")
+        XCTAssertTrue(start.waitForExistence(timeout: 5), "the foot reads Start 2 steps")
+        attach(app, "scenario-done-many")
+        start.tap()
+        try waitForServerEvent(api: h.api, token: h.token, taskId: "canary-done-many") { events in
+            let picked = events.contains { ($0["id"] as? String) == "cdm2" && (($0["chosenMany"] as? [Int]) ?? []) == [0, 1] }
+            let replied = events.contains { e in
+                guard (e["kind"] as? String) == "user", let t = e["text"] as? String else { return false }
+                return t.contains("STEP-A-7310") && t.contains("STEP-B-7311")
+            }
+            return picked && replied
+        }
+        app.terminate()
+    }
+
+    /// Done card: "Question or instructions" with nothing ticked points the reply box at the card ("Question or
+    /// instructions · Done"); the text goes out as a plain message and starts no step.
+    func testDoneInstructionsPlainMessage() throws {
+        let h = try harness()
+        let app = launch(task: "canary-done-plain", pair: h.pair)
+        XCTAssertTrue(findButton(app, containing: "Ship it").waitForExistence(timeout: 20), "done card visible")
+        waitUntilSettled(app)
+        app.buttons["done-instructions"].tap()
+        XCTAssertTrue(findText(app, containing: "Question or instructions · Done").waitForExistence(timeout: 10), "reply box points at the done card")
+        let box = app.textFields["composer-input"]
+        XCTAssertTrue(box.waitForExistence(timeout: 10), "reply box visible")
+        typeInto(box, in: app, text: "PLAIN-MSG-4471 how is it going?")
+        attach(app, "scenario-done-instructions")
+        app.buttons["composer-send"].tap()
+        // What the phone shows right after Send: whether the text left the box, its bubble is in the chat, the chip
+        // is gone and an error shows (in the log when the server never gets it).
+        Thread.sleep(forTimeInterval: 1.5)
+        let after = "trace=\((app.buttons["composer-send"].value as? String) ?? "-") box=\((box.value as? String) ?? "-") bubble=\(findText(app, containing: "PLAIN-MSG-4471").exists) chip=\(findText(app, containing: "Question or instructions · Done").exists) notSent=\(findText(app, containing: "Not sent").exists)"
+        attach(app, "scenario-done-instructions-sent")
+        try waitForServerEvent(api: h.api, token: h.token, taskId: "canary-done-plain", note: {
+            let texts = app.staticTexts.allElementsBoundByIndex.prefix(80).map(\.label).filter { !$0.isEmpty }.joined(separator: " | ")
+            return "after send: \(after); later: box=\((box.value as? String) ?? "-") texts: \(texts)"
+        }) { events in
+            let sent = events.contains { e in
+                (e["kind"] as? String) == "user" && e["cardQ"] == nil && ((e["text"] as? String) ?? "").contains("PLAIN-MSG-4471")
+            }
+            let noStep = events.contains { ($0["id"] as? String) == "cdp2" && $0["chosen"] == nil }
+            return sent && noStep
         }
         app.terminate()
     }

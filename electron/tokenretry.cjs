@@ -73,7 +73,8 @@ async function retryToken(once, { sleep = (ms) => new Promise((r) => setTimeout(
     try {
       r = await once();
     } catch (e) {
-      r = { ok: false, network: true, why: String(e?.message ?? e).slice(0, 60) };
+      // By characters, not UTF-16 units: the kept reason never ends in half an emoji.
+      r = { ok: false, network: true, why: [...String(e?.message ?? e)].slice(0, 60).join('') };
     }
     if (r.ok) return r;
     const kind = tokenFailure(r);

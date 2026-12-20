@@ -12,7 +12,10 @@ import { firstJsonObject } from './modeljson.ts';
 /** The provider and model id of "Automatic" on the wire (settings `use`, New task, POST /api/tasks). */
 export const AUTO_PROVIDER = 'auto';
 export const AUTO_MODEL = 'auto';
-export const isAuto = (v: { provider?: unknown; model?: unknown } | null | undefined) => !!v && (v.provider === AUTO_PROVIDER || v.model === AUTO_MODEL);
+/** Automatic: the provider `auto`, or the model `auto` without another provider (older clients, Claude). An agent's own
+ *  model called `auto` (Kiro, Cursor) is that agent's model, never Automatic. */
+export const isAuto = (v: { provider?: unknown; model?: unknown } | null | undefined) =>
+  !!v && (v.provider === AUTO_PROVIDER || (v.model === AUTO_MODEL && (!v.provider || v.provider === 'claude')));
 
 /** Reasoning effort levels Automatic can pick across engines (`low`, `medium`, `high`). */
 export type RouteEffort = 'low' | 'medium' | 'high';

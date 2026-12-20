@@ -44,7 +44,7 @@ const RENAMED: Record<string, string> = {
   "home-ip": "residential-ip",
   "browser-sites": "residential-ip",
 };
-const section = (s: string) => RENAMED[s] ?? s;
+const section = (s: string) => (Object.hasOwn(RENAMED, s) ? RENAMED[s] : s);
 const word = /^[A-Za-z0-9_-]+$/;
 
 export function parseRoute(hash: string): Route {

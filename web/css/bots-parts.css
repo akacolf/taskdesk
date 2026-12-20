@@ -94,8 +94,10 @@
 .bot-profile-avatar .bot-section-toggle { justify-content: flex-start; width: 100%; }
 .bot-profile-avatar .bot-section-toggle > svg:last-child { margin-left: auto; }
 .bot-profile-avatar .face-glyphs { max-height: 180px; overflow-y: auto; }
+/* The actions' column never gets narrower than its buttons: in a narrow chat the centered title moves left a little
+   and gives way (minmax(0, auto)) instead of sliding under them. */
 .chat-head.bot-chat-head {
-  display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, auto) minmax(max-content, 1fr);
   gap: 6px; padding-inline: 10px;
 }
 .bot-chat-head > .chat-title, .bot-chat-head > .phone-back { grid-area: 1 / 1; }
@@ -308,7 +310,8 @@
 .hire-err { color: var(--del); font-size: var(--fs-sm); }
 
 /* ================= Bento Tiles Bot Details Sidebar ================= */
-.app.with-panel:has(> .bento-panel) { --panel-w: 376px; }
+/* Its own width until the panel is dragged (styles.css .app.with-panel): the divider still resizes it. */
+.app.with-panel:has(> .bento-panel) { --panel-default: 376px; }
 .panel.bento-panel, .bot-chat-graph {
   --bento-r: 12px;
   --bento-gap: 10px;
@@ -319,6 +322,7 @@
   --bento-spring: cubic-bezier(0.2, 0.9, 0.25, 1.05);
 }
 .panel.bento-panel {
+  container: bento / inline-size; /* its one-column layout when dragged narrow: chat-details.css */
   padding: 0;
   gap: 0;
   overflow: hidden;

@@ -225,5 +225,14 @@ test('a failure line from Codex is cut at 240 without half an emoji', async () =
   const after = getCodexLogin(v.id, 'codex', 'alice');
   assert.equal(after.state, 'failed');
   assert.ok(!/[\uD800-\uDBFF]/.test(after.message), 'no half of a surrogate pair');
+  // The kept stderr tail is 1,000 units: its front cut never splits an emoji either.
+  _resetCodexLogins();
+  const g = fakeAppServer();
+  const w = await startCodexLogin({ provider, person: 'alice', deps: { spawnAppServer: () => g.proc } });
+  g.proc.stderr.write(`a📅${'x'.repeat(999)}`);
+  await new Promise((r) => setImmediate(r));
+  g.proc.emit('close', 1);
+  const cut = getCodexLogin(w.id, 'codex', 'alice');
+  assert.ok(!/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(cut.message), 'no half of a surrogate pair');
   _resetCodexLogins();
 });

@@ -1,11 +1,26 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { FinalUploadError, canRetry, RETRY_WAITS, UPLOAD_LIMIT, readNow, retryable, sendFile, uploadErrorText } from './uploadfile.ts';
-import type { Upload } from './api.ts';
+import { api, type Upload } from './api.ts';
 
 const tr = (k: string, v: Record<string, string | number> = {}) => k.replace(/\{(\w+)\}/g, (_, n) => String(v[n]));
 const noWait = async () => {};
 const ok: Upload = { path: '/data/uploads/a.png', name: 'a.png', size: 3 };
+
+test('the upload API retains HTTP status when the server supplies a reason', async (t) => {
+  const fetch = t.mock.method(globalThis, 'fetch', async () => Response.json(ok));
+  fetch.mock.mockImplementationOnce(async () => Response.json({ error: 'Temporarily unavailable' }, { status: 503 }));
+  assert.deepEqual(await sendFile(new File(['png'], 'a.png'), api.upload, tr, { wait: noWait }), ok);
+  assert.equal(fetch.mock.callCount(), 2);
+
+  fetch.mock.mockImplementation(async () => Response.json({ error: 'Read-only view' }, { status: 403 }));
+  await assert.rejects(sendFile(new File(['png'], 'a.png'), api.upload, tr, { wait: noWait }), (e) => {
+    assert.equal(uploadErrorText(e, tr), 'Read-only view');
+    assert.equal(canRetry(e), false);
+    return true;
+  });
+  assert.equal(fetch.mock.callCount(), 3);
+});
 
 test('a network failure or a passing server error is tried again, a 4xx is not', () => {
   assert.equal(retryable(new TypeError('Failed to fetch')), true);

@@ -98,8 +98,15 @@ enum MeshNet {
     /// one. `within`: wait at most so long (the start goes on for the next request); nil: until it is done.
     /// The join key goes in only until the node is registered (its keys are then in the state folder) and is deleted
     /// after the first start that worked.
-    static func ensure(_ server: MeshServer, within: TimeInterval? = nil) async throws -> Endpoint {
+    /// While the app is in front only the current server's node starts (`mayStart`): a request of another saved server
+    /// (a view or loop that still holds the server the app was on before) fails instead of ending the current node.
+    /// `takeOver`: a join with a new server's code, which is not the current one yet.
+    static func ensure(_ server: MeshServer, within: TimeInterval? = nil, takeOver: Bool = false) async throws -> Endpoint {
         if let e = lock.withLock({ runningFor == server ? running : nil }) { return e }
+        guard mayStart(server, current: currentServer(), inFront: isInFront, takeOver: takeOver) else {
+            ErrorLog.add("Dreamshift network: not started for \(server.controlHost), another server is open") // i18n-ignore: log line
+            throw APIError.mesh(tr("another server is open in the app"))
+        }
         let start: Task<Endpoint, Error> = lock.withLock {
             if let s = starting, startingFor == server { return s }
             let s = Task<Endpoint, Error>.detached { try await startNode(server) }
@@ -115,6 +122,15 @@ enum MeshNet {
             if let first = try await g.next(), let e = first { return e }
             throw APIError.mesh(tr("it is still starting"))
         }
+    }
+
+    /// Whether a node for `server` may start now (pure, tested; the same rule as Android's
+    /// `MeshNode.mayStart`). One node runs at a time, so a start for one server ends another's. While the app is in
+    /// front that must never be the current server's: two servers' requests would end each other's node every few
+    /// seconds and neither would ever connect. In the background (a notification's button of another server), with no
+    /// current server on the network, or for a join (`takeOver`) a start goes ahead.
+    static func mayStart(_ server: MeshServer, current: MeshServer?, inFront: Bool, takeOver: Bool) -> Bool {
+        takeOver || !inFront || current == nil || current == server
     }
 
     /// One start of the node (on the node's queue: start and stop never overlap).
@@ -149,7 +165,7 @@ enum MeshNet {
                 let json = MobileStart(server.control, key, dir.path, hostname, server.target, &err)
                 if let err {
                     if isRemovedError(err.localizedDescription) { return done(.failure(APIError.meshRemoved)) }
-                    return done(.failure(APIError.mesh(err.localizedDescription)))
+                    return done(.failure(APIError.mesh(joinProblem(err.localizedDescription))))
                 }
                 guard let e = endpoint(from: json) else { return done(.failure(APIError.mesh(tr("unexpected answer from the network")))) }
                 let stopNow = lock.withLock { () -> Bool in
@@ -270,6 +286,17 @@ enum MeshNet {
         message.localizedCaseInsensitiveContains("device removed from the network")
     }
 
+    /// Why a join failed, for "Cannot connect to the Dreamshift network: …": an invite link that expired or was used
+    /// already in plain words (the control server's "authkey expired" means nothing to a person), any other error as it is.
+    /// Android: `MeshNode.joinProblem`.
+    static func joinProblem(_ message: String) -> String {
+        let m = message.lowercased()
+        guard m.contains("authkey") else { return message }
+        if m.contains("expired") { return tr("the invite link has expired. Make a new one on a device that is already connected") }
+        if m.contains("already") && m.contains("used") { return tr("the invite link was used already. Make a new one on a device that is already connected") }
+        return message
+    }
+
     static func notifyRemoved(serverId: String) {
         DispatchQueue.main.async {
             NotificationCenter.default.post(name: removed, object: nil, userInfo: ["serverId": serverId])
@@ -350,6 +377,47 @@ enum MeshNet {
         end(server, removeState: true, after: after)
     }
 
+    // MARK: Preview listeners (mesh/mobile: PreviewFiles, PreviewShare, PreviewCloseShare, PreviewClose)
+
+    /// The loopback port of the task's files listener (`http://127.0.0.1:<port>/local-browser/…`; the web view loads
+    /// from it, PreviewListeners.swift). `bearer`: the person's token for the server, which the listener adds to its
+    /// requests; ask again when it changes. The listener keeps its port while the node stops and starts again.
+    /// The node must run: the caller waits for `API.ready()` first. The call runs on the node's own queue, in order
+    /// with the other preview calls.
+    static func previewFiles(bearer: String) async throws -> Int {
+        try await withCheckedThrowingContinuation { c in
+            queue.async {
+                var port = 0
+                var err: NSError?
+                if !MobilePreviewFiles(bearer, &port, &err) || port <= 0 {
+                    c.resume(throwing: APIError.mesh(err?.localizedDescription ?? tr("unexpected answer from the network")))
+                } else {
+                    c.resume(returning: port)
+                }
+            }
+        }
+    }
+
+    /// A share's own listener: its port and the one-time token of the first address (`PreviewListeners.openURL`).
+    /// Asking twice for the same share gives the same port and token; after `previewCloseShare` a new token.
+    static func previewShare(id: String, bearer: String) async throws -> (port: Int, token: String) {
+        try await withCheckedThrowingContinuation { c in
+            queue.async {
+                var err: NSError?
+                let json = MobilePreviewShare(id, bearer, &err)
+                if let err { return c.resume(throwing: APIError.mesh(err.localizedDescription)) }
+                guard let o = (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [String: Any],
+                      let port = o["port"] as? Int, let token = o["token"] as? String, port > 0, !token.isEmpty else {
+                    return c.resume(throwing: APIError.mesh(tr("unexpected answer from the network")))
+                }
+                c.resume(returning: (port, token))
+            }
+        }
+    }
+
+    /// Ends a share's listener (nobody shows that share any more).
+    static func previewCloseShare(_ id: String) { queue.async { MobilePreviewCloseShare(id) } }
+
     /// Another saved server became the current one: this server's node ends (its keys stay for a switch back), after
     /// `after` (Push.unregister) went out over it, at most 5 s. Nothing ends when the server is current again by then.
     static func leave(_ server: MeshServer, after: Task<Void, Never>? = nil) {
@@ -373,6 +441,7 @@ enum MeshNet {
                     return true
                 }
                 if was || now { MobileStop() }
+                MobilePreviewClose() // the preview listeners hold the bearer of the server that left
                 if removeState { try? FileManager.default.removeItem(at: stateDir(server)) }
             }
         }

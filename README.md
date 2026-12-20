@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/Taskdesk.png" width="88" alt="Dreamshift logo">
+  <img src="assets/Dreamshift.png" width="88" alt="Dreamshift logo">
 </p>
 
 <h1 align="center">Dreamshift</h1>
@@ -57,14 +57,14 @@ of your own when you want agents that keep working while your computer sleeps.
 
 | System | Download |
 | --- | --- |
-| macOS | [Apple silicon](https://github.com/dreamshiftdev/dreamshift/releases/download/desktop/Taskdesk-arm64.dmg) (M1 and newer) or [Intel](https://github.com/dreamshiftdev/dreamshift/releases/download/desktop/Taskdesk-x64.dmg): open it and drag Dreamshift to Applications |
-| Linux | `sudo apt install taskdesk` or `sudo dnf install taskdesk` from our signed repositories ([dreamshift.dev/linux/](https://dreamshift.dev/linux/), set up as in [SETUP.md](SETUP.md)), or the [AppImage](https://github.com/dreamshiftdev/dreamshift/releases/download/desktop/Taskdesk-x86_64.AppImage) ([arm64](https://github.com/dreamshiftdev/dreamshift/releases/download/desktop/Taskdesk-aarch64.AppImage)) |
-| Windows | [TaskdeskSetup.exe](https://github.com/dreamshiftdev/dreamshift/releases/download/desktop/TaskdeskSetup.exe): connects to a Dreamshift server for now ([3](#3-on-a-server)) |
+| macOS | [Apple silicon](https://github.com/dreamshiftdev/dreamshift/releases/download/desktop/Dreamshift-arm64.dmg) (M1 and newer) or [Intel](https://github.com/dreamshiftdev/dreamshift/releases/download/desktop/Dreamshift-x64.dmg): open it and drag Dreamshift to Applications |
+| Linux | `sudo apt install dreamshift` or `sudo dnf install dreamshift` from our signed repositories ([dreamshift.dev/download](https://dreamshift.dev/download), set up as in [SETUP.md](SETUP.md)), or the [AppImage](https://github.com/dreamshiftdev/dreamshift/releases/download/desktop/Dreamshift-x86_64.AppImage) ([arm64](https://github.com/dreamshiftdev/dreamshift/releases/download/desktop/Dreamshift-aarch64.AppImage)) |
+| Windows | [DreamshiftSetup.exe](https://github.com/dreamshiftdev/dreamshift/releases/download/desktop/DreamshiftSetup.exe): connects to a Dreamshift server for now ([3](#3-on-a-server)) |
 
-These are the **stable** builds. The **beta** gets each release a few days earlier: [Apple silicon](https://github.com/dreamshiftdev/dreamshift/releases/download/desktop-beta/Taskdesk-arm64.dmg) / [Intel](https://github.com/dreamshiftdev/dreamshift/releases/download/desktop-beta/Taskdesk-x64.dmg),
-[TaskdeskSetup.exe](https://github.com/dreamshiftdev/dreamshift/releases/download/desktop-beta/TaskdeskSetup.exe),
-[AppImage](https://github.com/dreamshiftdev/dreamshift/releases/download/desktop-beta/Taskdesk-x86_64.AppImage)
-([arm64](https://github.com/dreamshiftdev/dreamshift/releases/download/desktop-beta/Taskdesk-aarch64.AppImage)); an app
+These are the **stable** builds. The **beta** gets each release a few days earlier: [Apple silicon](https://github.com/dreamshiftdev/dreamshift/releases/download/desktop-beta/Dreamshift-arm64.dmg) / [Intel](https://github.com/dreamshiftdev/dreamshift/releases/download/desktop-beta/Dreamshift-x64.dmg),
+[DreamshiftSetup.exe](https://github.com/dreamshiftdev/dreamshift/releases/download/desktop-beta/DreamshiftSetup.exe),
+[AppImage](https://github.com/dreamshiftdev/dreamshift/releases/download/desktop-beta/Dreamshift-x86_64.AppImage)
+([arm64](https://github.com/dreamshiftdev/dreamshift/releases/download/desktop-beta/Dreamshift-aarch64.AppImage)); an app
 installed from them stays on beta. Switch any time in Settings › Maintenance › Channel: Stable, Beta, or Edge (every merge).
 
 ### 2. Or let your AI agent install it
@@ -97,7 +97,7 @@ That installs the newest stable release. To start on the beta instead:
 Or paste [deploy/cloud-init.yaml](deploy/cloud-init.yaml) into the "user data" field when you create the server, and
 it sets itself up on first boot. Then connect with the invite link it gives you; the same welcome tour and setup chat follow. Step by step, per hosting provider: [docs/deploy.md](docs/deploy.md).
 
-From source on a Mac: `git clone https://github.com/dreamshiftdev/dreamshift.git && cd taskdesk && ./scripts/install.sh`
+From source on a Mac: `git clone https://github.com/dreamshiftdev/dreamshift.git && cd dreamshift && ./scripts/install.sh`
 (macOS, Node 22.18+, pnpm, Claude Code). Every step and option: [SETUP.md](SETUP.md).
 
 ### Apps
@@ -105,9 +105,9 @@ From source on a Mac: `git clone https://github.com/dreamshiftdev/dreamshift.git
 | | |
 | --- | --- |
 | Web | Every Dreamshift service (a Linux server or a Mac) serves the full app in the browser, so any device can use it, Windows included. Only the service itself needs Linux or macOS. |
-| macOS | [Apple silicon](https://github.com/dreamshiftdev/dreamshift/releases/download/desktop/Taskdesk-arm64.dmg) or [Intel](https://github.com/dreamshiftdev/dreamshift/releases/download/desktop/Taskdesk-x64.dmg) (one download each, about 220 MB), updates itself. Carries Dreamshift itself: it runs on this computer with nothing else to install, or connects to your server. `./scripts/install.sh` builds the app of a checkout instead. |
-| Windows | [TaskdeskSetup.exe](https://github.com/dreamshiftdev/dreamshift/releases/download/desktop/TaskdeskSetup.exe), updates itself. Connects to your server. |
-| Linux desktop | [Taskdesk-x86_64.AppImage](https://github.com/dreamshiftdev/dreamshift/releases/download/desktop/Taskdesk-x86_64.AppImage) (also [arm64](https://github.com/dreamshiftdev/dreamshift/releases/download/desktop/Taskdesk-aarch64.AppImage)), updates itself; or [.deb](https://github.com/dreamshiftdev/dreamshift/releases/download/desktop/taskdesk_amd64.deb) / [.rpm](https://github.com/dreamshiftdev/dreamshift/releases/download/desktop/taskdesk-x86_64.rpm). Carries Dreamshift itself (it runs while the app is open), or connects to your server. |
+| macOS | [Apple silicon](https://github.com/dreamshiftdev/dreamshift/releases/download/desktop/Dreamshift-arm64.dmg) or [Intel](https://github.com/dreamshiftdev/dreamshift/releases/download/desktop/Dreamshift-x64.dmg) (one download each, about 220 MB), updates itself. Carries Dreamshift itself: it runs on this computer with nothing else to install, or connects to your server. `./scripts/install.sh` builds the app of a checkout instead. |
+| Windows | [DreamshiftSetup.exe](https://github.com/dreamshiftdev/dreamshift/releases/download/desktop/DreamshiftSetup.exe), updates itself. Connects to your server. |
+| Linux desktop | [Dreamshift-x86_64.AppImage](https://github.com/dreamshiftdev/dreamshift/releases/download/desktop/Dreamshift-x86_64.AppImage) (also [arm64](https://github.com/dreamshiftdev/dreamshift/releases/download/desktop/Dreamshift-aarch64.AppImage)), updates itself; or [.deb](https://github.com/dreamshiftdev/dreamshift/releases/download/desktop/taskdesk_amd64.deb) / [.rpm](https://github.com/dreamshiftdev/dreamshift/releases/download/desktop/taskdesk-x86_64.rpm). Carries Dreamshift itself (it runs while the app is open), or connects to your server. |
 | iPhone and iPad | [App Store](https://apps.apple.com/app/id6838464799) (plus a [beta on TestFlight](https://testflight.apple.com/join/5MjGPRa6)), with a demo to try it without a Dreamshift. Push notifications from your own Dreamshift come end-to-end encrypted through our [push relay](push-relay/README.md); or build it yourself with Xcode ([docs/iphone.md](docs/iphone.md)). |
 | Android | Google Play (coming soon): every feature of the iPhone app, the server browser's live view included. Until then testers get it through our internal test on Google Play (ask us in an [issue](https://github.com/dreamshiftdev/dreamshift/issues)), or build it yourself ([SETUP.md](SETUP.md#6b1-android-app-optional), [docs/android.md](docs/android.md)). |
 
@@ -140,7 +140,7 @@ opens any chat in the terminal. No telemetry, no service in between.
 **For teams.** One server for several people, each with their own Linux user, accounts and keys. Shared Bots, a
 manager who gets their questions, and a usage page that shows where the limits go.
 
-**Docs, FAQ & comparisons.** Full setup and security docs on [dreamshift.dev/docs/](https://dreamshift.dev/docs/) (plus [llms.txt](https://dreamshift.dev/llms.txt) and [llms-full.txt](https://dreamshift.dev/llms-full.txt) for AI agents), answers to common questions in the [FAQ](https://dreamshift.dev/faq.html), ready-to-copy [Bot templates](https://dreamshift.dev/bots/templates/), and sourced [comparisons](https://dreamshift.dev/compare/) against Devin, OpenAI Codex cloud, Claude Code on the web, Cursor background agents, Manus, and Conductor.
+**Docs & FAQ.** Full setup and security docs on [dreamshift.dev/docs/](https://dreamshift.dev/docs/) (plus [llms.txt](https://dreamshift.dev/llms.txt) and [llms-full.txt](https://dreamshift.dev/llms-full.txt) for AI agents), answers to common questions in the [FAQ](https://dreamshift.dev/faq.html), and ready-to-copy [Bot templates](https://dreamshift.dev/bots/templates/).
 
 ## FAQ
 
@@ -188,6 +188,8 @@ Found a bug or want a feature? Open an [issue](https://github.com/dreamshiftdev/
 [MIT](LICENSE) © Sauerbier & Gutberlet GmbH and contributors. The name and logo are covered by [TRADEMARK.md](TRADEMARK.md). <!-- private-scan: allow copyright holder -->
 
 Third-party packages keep their own licenses. One to know: the WhatsApp chat uses [Baileys](https://github.com/WhiskeySockets/Baileys), which depends on `libsignal` (GPL-3.0). npm installs it on your machine; Dreamshift ships no binary that contains it. If you redistribute Dreamshift with WhatsApp included, check what GPL-3.0 asks of you, or turn WhatsApp off (`TASKDESK_WHATSAPP=off`).
+
+Data: the connector catalog orders services by their domain's rank in the [Majestic Million](https://majestic.com/reports/majestic-million) by Majestic-12 Ltd, under [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/) ([docs/connectors-catalog.md](docs/connectors-catalog.md#popularity)).
 
 Dreamshift is not affiliated with Anthropic or OpenAI. It uses the Claude Agent SDK and the Codex SDK, which have their own terms; you need your own Claude (or other provider) account to use it.
 

@@ -18,6 +18,7 @@ import { SECURITY_DIR, SECURITY_STATUS, requestSecurity, securityDone, serverSec
 import { addEvent, createTask, getEvents, getTask, updateTask, type Task } from './store.ts';
 import type { Bot } from './bots.ts';
 import { getPerson } from './people.ts';
+import { botDataDirFor } from './botdatadir.ts';
 
 export const STATE_DIR = process.env.TASKDESK_SECURITY_STATE ?? path.dirname(SECURITY_STATUS);
 /** The root side of Server Security is installed (install-server.sh puts the broker's path unit there). */
@@ -524,7 +525,7 @@ export function ensureSecurityBot(person: string | null, cwd: string, model: { p
   const t = had ? getTask(had) : undefined;
   if (t) return t.status === 'archived' ? (updateTask(t.id, { status: 'input', pending: null }) ?? t) : t;
   const task = createTask({ prompt: `${BOT_NAME}: ${BOT_JOB}`, cwd, provider: model.provider, model: model.model, title: BOT_NAME, ...(person ? { owner: person } : {}) });
-  const bot: Bot = { name: BOT_NAME, face: BOT_FACE, job: BOT_JOB, budget: 0, level: 2, dir: `~/.taskdesk/bots/server-security-${task.id.slice(0, 6)}`, since: now, metric: null };
+  const bot: Bot = { name: BOT_NAME, face: BOT_FACE, job: BOT_JOB, budget: 0, level: 2, dir: `~/${botDataDirFor(task)}/bots/server-security-${task.id.slice(0, 6)}`, since: now, metric: null };
   updateTask(task.id, { bot, status: 'input', pending: null });
   makeDir(task, bot.dir, botMd());
   writeAtomic(botFile(dir), `${JSON.stringify({ taskId: task.id, at: now })}\n`, 0o640);

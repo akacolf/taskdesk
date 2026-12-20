@@ -247,7 +247,9 @@ struct TaskItem: Codable, Identifiable, Equatable {
     var isReminded: Bool { (remindAt ?? 0) > Date().timeIntervalSince1970 * 1000 }
     var isWorkflow: Bool { !(workflow?.jobs.isEmpty ?? true) }
     /// Archive on a Bot sends it back to Bots; on a task with a schedule back to Scheduled (web/view.ts archiveKey).
-    var archiveLabel: String { (bot != nil && channel == nil) ? "Back to Bots" : isWorkflow ? "Back to Scheduled" : "Archive" }
+    var archiveLabel: String { isStandingBot ? "Back to Bots" : isWorkflow ? "Back to Scheduled" : "Archive" }
+    /// A Bot of its own (not a messenger chat): Archive on it is Back to Bots and never ends it (server bots.ts backToBots).
+    var isStandingBot: Bool { bot != nil && channel == nil }
 
     /// The list the task belongs in: the rule of web/view.ts (web, Mac app and the server's push), written again here.
     /// The cases both must pass: web/view.cases.json (web/view.test.ts, ios/DreamshiftTests/ViewTests.swift).
@@ -264,7 +266,9 @@ struct TaskItem: Codable, Identifiable, Equatable {
         if let remindAt, remindAt > now { return .reminders }
         if needsYou { return .input }
         // A reply to read (a run or an answer with something for the person) shows under Needs input until Archive.
-        if isWorkflow && !(status == "input" && pending == "reply") { return .workflows }
+        // A Bot that is not ended counts like a schedule even without routines: it wakes by itself (a scan, a message),
+        // and Archive on it is Back to Bots (web/view.ts viewOf, rule 5).
+        if (isWorkflow || bot != nil) && !(status == "input" && pending == "reply") { return .workflows }
         return .input
     }
 
@@ -529,9 +533,11 @@ struct MacPage: Decodable {
         var info: Info?
         /// Connected since (ms), while it is online.
         var since: Double?
+        /// Its Dreamshift version, while it is online (Settings › Maintenance › Updates › Your computers).
+        var version: String?
         /// Its display name (`label` on the wire): the only name shown.
         var displayName: String?
-        enum CodingKeys: String, CodingKey { case id, platform, name, hostName, host, online, primary, info, since, displayName = "label" }
+        enum CodingKeys: String, CodingKey { case id, platform, name, hostName, host, online, primary, info, since, version, displayName = "label" }
         var label: String { ComputerName.label(displayName, host, hostName, name) }
         var canSwitchChannel: Bool { online == true && info?.caps?.contains("update-channel") == true }
         var canSwitchAwake: Bool { online == true && info?.caps?.contains("awake") == true }
@@ -545,6 +551,11 @@ struct CommandItem: Codable, Hashable { var label: String; var command: String; 
 
 /// An approval card's page: `done` is when Dreamshift saw its `check` answer OK (then the card closed by itself);
 /// `expires` when the site's request ends, `expired` when Dreamshift saw it end (the page has nothing to approve then).
+/// A card's watch (server/cardwatch.ts): when Dreamshift saw the step work and answered the card.
+struct CardWatchInfo: Codable, Equatable, Hashable {
+    var done: Double?
+}
+
 struct ApprovalInfo: Codable, Equatable, Hashable {
     var url: String
     var label: String?
@@ -616,7 +627,10 @@ struct ChatEvent: Codable, Identifiable, Equatable {
     var closed: String?
     var nextSteps: [NextStep]?
     var todos: [TodoItem]?
+    /// A done card's picked next step, or a proposal's picked option (its folded line shows it, web/dock.ts foldLine).
     var chosen: Int?
+    /// Dreamshift watches whether the card's step worked (server/cardwatch.ts): `done` once it saw it work.
+    var watch: CardWatchInfo?
     /// Several next steps picked at once (`chosen` is the first of them).
     var chosenMany: [Int]?
     @LossyString var action: String? = nil
@@ -624,6 +638,9 @@ struct ChatEvent: Codable, Identifiable, Equatable {
     var label: String?
     var command: String?
     var exitCode: Int?
+    /// A command run from a card: the card (`askId`) and which of its commands (`index`), for the row's exit state.
+    var askId: String?
+    var index: Int?
     /// A command run from a card: "mac" when it ran on the person's computer (the group line says so, as on the web).
     var `where`: String?
     /// Multiplayer: who typed a message (a person id).
@@ -929,36 +946,6 @@ struct LoginsPage: Codable, Equatable {
     var secrets: [LoginSecret]
     var broken: [LoginBroken]
     var at: String?
-    /// Connect a service: the most used services of the catalog, each with the connector that has it (nil: not
-    /// connected). Older servers: nil.
-    var catalog: [LoginCatalogItem]?
-}
-struct LoginCatalogItem: Codable, Equatable, Identifiable {
-    var id: String
-    var title: String
-    var about: String
-    var connected: String?
-    /// How it connects (login, none: added at once; key, app, account: a task does it) and what Add gives the kit
-    /// (web/connectorCatalog.ts). Older servers send neither: then a task does it.
-    var how: String?
-    var add: String?
-    /// The web's Connect (web/Logins.tsx `connect`): a browser login or a service without sign-in is added at once.
-    var connectsAtOnce: Bool { (how == "login" || how == "none") && !(add ?? "").isEmpty }
-}
-/// One of the person's connectors as the kit lists it (GET /api/connectors/list): what it still waits for (a key's
-/// name, a program) and whether a browser-login connector is signed in.
-struct KitConnector: Codable, Equatable {
-    var name: String
-    var kind: String?
-    var waitsFor: [String]?
-    var signedIn: Bool?
-}
-/// A hit of the search over every catalog (GET /api/connectors/search): `id` is what Add gives the kit.
-struct KitSearchHit: Codable, Equatable, Identifiable {
-    var id: String
-    var trust: String?
-    var title: String?
-    var description: String?
 }
 struct LoginConnector: Codable, Equatable, Identifiable {
     var name: String
@@ -1056,6 +1043,7 @@ struct Me: Codable, Equatable {
     var namesInAppLanguage: Bool? // new tasks are named in the app's language (the web's Settings › Sessions › New tasks); nil: the server does not send it yet, the switch stays hidden
     var brandRevealed: Bool? // v0.6.0 rebrand reveal completion (BrandReveal.swift)
     var caps: MeCaps? // what the server has set up (server/caps.ts); nil from an older server
+    var hub: String? // this server's own name ("Janik's server", server/servername.ts): the saved server's name in the switcher; nil off a server or from an older one
     var meshSwitch: MeshSwitchFacts? // admins: the server's automatic switch to the Dreamshift network (server/meshswitch.ts, ServerInfo.meshNotice)
     /// The mic shows: voice input is on and speech to text works on the server (caps.dictation). nil fields (an older
     /// server) count as yes, as before.
@@ -1285,7 +1273,7 @@ struct Pairing: Equatable {
         return URL(string: "http://\(host):\(port)")
     }
     /// Where the phone is paired, for texts (the network's host).
-    var label: String { mesh.map { "\($0.controlHost) (Dreamshift network)" } ?? "\(host):\(port)" }
+    var label: String { mesh.map { "\($0.controlHost) (\(tr("Dreamshift network")))" } ?? "\(host):\(port)" }
     /// The demo ("Try the demo"): `DemoURLProtocol` answers every call from Demo.swift, nothing leaves the phone.
     var isDemo: Bool { host == Demo.host }
     /// A pairing of an older build that went straight to host:port (over Tailscale, which Dreamshift no longer uses):
@@ -1653,6 +1641,11 @@ struct API {
                 } else {
                     if mesh != nil { MeshNet.answered() }
                     if http.value(forHTTPHeaderField: "X-Taskdesk-Idempotent") == "1" { SendKeys.serverDedups = true }
+                    // An update installs or the service stops in a moment (server/serverupdate.ts restartHeader): while
+                    // it is away the offline note says so calmly (RestartNotice), also when the push stream is down.
+                    if let restart = http.value(forHTTPHeaderField: "X-Dreamshift-Restart"), restart == "update" || restart == "restart" {
+                        await MainActor.run { RestartNotice.note(update: restart == "update") }
+                    }
                     if !read { SendKeys.answered(method, first.url?.path ?? "", first.httpBody) }
                     return (data, http)
                 }
@@ -1730,63 +1723,6 @@ struct API {
         return (data, etag, false)
     }
 
-
-    /// A file of a task's local browser (`/local-browser/…` or legacy `/preview/…`, server/localbrowser.ts) for the web view (PreviewScheme): through
-    /// the app's own connection (the bearer token; on the Dreamshift network the node's proxy and secret). The answer as
-    /// it is, any status, redirects not followed (the web view must see them to keep its relative links right).
-    func localBrowserFile(_ path: String, headers: [String: String]) async throws -> (Data, HTTPURLResponse) {
-        try await ready()
-        guard var r = request(path) else { throw APIError.notPaired }
-        r = fresh(r)
-        r.timeoutInterval = 30
-        for (k, v) in headers { r.setValue(v, forHTTPHeaderField: k) }
-        let (data, resp) = try await API.session.data(for: r, delegate: NoRedirects.shared)
-        guard let http = resp as? HTTPURLResponse else { throw URLError(.badServerResponse) }
-        return (data, http)
-    }
-
-    /// `localBrowserFile` for a part of a file (a video's or sound's `Range` request): the answer is handed on piece by
-    /// piece (`WebStream`), so playback starts with the first bytes instead of after the whole part has downloaded.
-    func localBrowserStream(_ path: String, headers: [String: String]) async throws -> (AsyncThrowingStream<Data, Error>, HTTPURLResponse) {
-        try await ready()
-        guard var r = request(path) else { throw APIError.notPaired }
-        r = fresh(r)
-        r.timeoutInterval = 30
-        for (k, v) in headers { r.setValue(v, forHTTPHeaderField: k) }
-        return try await ChunkStream.open(r, session: API.session)
-    }
-
-    /// `shareFile` for a part of a file (see `localBrowserStream`); GET only.
-    func shareStream(_ path: String, headers: [String: String]) async throws -> (AsyncThrowingStream<Data, Error>, HTTPURLResponse) {
-        guard path.hasPrefix("/s/") else { throw URLError(.unsupportedURL) }
-        try await ready()
-        guard var r = request(path, method: "GET") else { throw APIError.notPaired }
-        r = fresh(r)
-        r.timeoutInterval = 30
-        r.httpShouldHandleCookies = false
-        r.cachePolicy = .reloadIgnoringLocalCacheData
-        for (k, v) in headers { r.setValue(v, forHTTPHeaderField: k) }
-        return try await ChunkStream.open(r, session: API.session)
-    }
-
-    /// A request of a shared page (`/s/<id>/…`, server/meshshare.ts) for the preview's web view (ShareScheme): through
-    /// the app's own connection like `previewFile`, with the page's method and body. Only `/s/…` paths; the phone's own
-    /// cookie store stays out of it (ShareScheme keeps each share's cookies itself), redirects are not followed.
-    func shareFile(_ path: String, method: String, body: Data?, headers: [String: String]) async throws -> (Data, HTTPURLResponse) {
-        guard path.hasPrefix("/s/") else { throw URLError(.unsupportedURL) }
-        if method != "GET", method != "HEAD", API.viewOnly, !direct { throw APIError.viewOnly }
-        try await ready()
-        guard var r = request(path, method: method) else { throw APIError.notPaired }
-        r = fresh(r)
-        r.timeoutInterval = 30
-        r.httpShouldHandleCookies = false
-        r.cachePolicy = .reloadIgnoringLocalCacheData
-        for (k, v) in headers { r.setValue(v, forHTTPHeaderField: k) }
-        r.httpBody = body
-        let (data, resp) = try await API.session.data(for: r, delegate: NoRedirects.shared)
-        guard let http = resp as? HTTPURLResponse else { throw URLError(.badServerResponse) }
-        return (data, http)
-    }
 
     /// Dreamshift network: shares a port of the server for the phone (`POST /api/mesh/shares`, server/meshshare.ts);
     /// the share's id.
@@ -2067,32 +2003,45 @@ struct API {
     /// One attachment, saved where the agent can read it; the message then names `path`.
     // Logins: read, log in again (the provider's page; it ends on taskdesk://logins), check, replace a key.
     /// The brief of the task that connects one service of the catalog (server/routes/connectors.ts), the web's too.
-    func connectPrompt(_ id: String) async throws -> String {
+    func connectPrompt(_ id: String, name: String? = nil) async throws -> String {
         struct R: Decodable { var prompt: String }
-        let q = id.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? id
-        return try JSONDecoder().decode(R.self, from: await send("/api/connectors/prompt?id=\(q)")).prompt
-    }
-    /// The person's connectors as the kit lists them.
-    func kitConnectors() async throws -> [KitConnector] {
-        struct R: Decodable { var connectors: [KitConnector] }
-        return try JSONDecoder().decode(R.self, from: await send("/api/connectors/list", timeout: 60)).connectors
-    }
-    /// Search every catalog (ours, Anthropic's directory, the MCP Registry).
-    func kitSearch(_ q: String) async throws -> [KitSearchHit] {
-        struct R: Decodable { var results: [KitSearchHit] }
-        let e = q.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? q
-        return try JSONDecoder().decode(R.self, from: await send("/api/connectors/search?q=\(e)", timeout: 60)).results
-    }
-    /// Add a connector (a catalog name, a registry name or a URL; `name`: the name it gets). The connectors after it.
-    func kitAdd(_ input: String, name: String? = nil) async throws -> [KitConnector] {
-        struct R: Decodable { var connectors: [KitConnector] }
-        var body: [String: Any] = ["input": input]
-        if let name { body["name"] = name }
-        return try JSONDecoder().decode(R.self, from: await send("/api/connectors/add", method: "POST", body: body, timeout: 180)).connectors
+        func q(_ s: String) -> String { s.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? s }
+        let path = "/api/connectors/prompt?id=\(q(id))" + (name.map { "&name=\(q($0))" } ?? "")
+        return try JSONDecoder().decode(R.self, from: await send(path, timeout: 30)).prompt
     }
     /// Remove a connector from the server (its level and sealed sign-in go with it).
     func kitRemove(_ name: String) async throws {
         _ = try await send("/api/connectors/remove", method: "POST", body: ["name": name], timeout: 60)
+    }
+    /// One page of the connector catalog (docs/connectors-catalog.md): `query` from `CatalogRules.query`
+    /// (GET /api/connectors/catalog?q=&source=&kind=&category=&cursor=).
+    func connectorCatalog(_ query: String) async throws -> CatalogAnswer {
+        try JSONDecoder().decode(CatalogAnswer.self, from: await send(query, timeout: 60))
+    }
+    /// Connect a catalog entry (or a pasted address) without an agent: POST /api/connectors/connect with the form's
+    /// values. Added: what comes next (done, or the sign-in). A 400 that names what is missing comes back as `needs`,
+    /// so the form can ask for it; any other failure throws. Keys go in the body only (never a log or an error).
+    func connectCatalog(_ body: [String: Any]) async throws -> ConnectOutcome {
+        let path = "/api/connectors/connect"
+        if API.viewOnly, !direct, !API.decidesHere(path) { throw APIError.viewOnly }
+        let (data, http) = try await perform({
+            guard var r = request(path, method: "POST", body: body) else { return nil }
+            r.timeoutInterval = 180
+            return r
+        }, timeout: 180) { try await API.session.data(for: $0) }
+        if (200 ..< 300).contains(http.statusCode) { return .added(try JSONDecoder().decode(ConnectResult.self, from: data)) }
+        if http.statusCode == 400, let m = try? JSONDecoder().decode(ConnectMissing.self, from: data), m.missing != nil { return .needs(m) }
+        let msg = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["error"] as? String ?? ""
+        ErrorLog.add("POST \(path): \(http.statusCode) \(msg)") // i18n-ignore: log line
+        throw APIError.http(http.statusCode, msg)
+    }
+    /// Where an OAuth app's sign-in comes back to (GET /api/logins/redirect?name=), to give the app; nil where the
+    /// server does not tell the phone.
+    func loginRedirect(_ name: String) async -> String? {
+        struct R: Decodable { var redirect: String? }
+        let q = name.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? name
+        guard let d = try? await send("/api/logins/redirect?name=\(q)", timeout: 20) else { return nil }
+        return (try? JSONDecoder().decode(R.self, from: d))?.redirect
     }
     func logins() async throws -> LoginsPage { try JSONDecoder().decode(LoginsPage.self, from: await send("/api/logins", timeout: 60)) }
     func loginsBroken() async throws -> Int {
@@ -2200,11 +2149,6 @@ struct API {
     func devices() async throws -> [SeenDevice] {
         struct R: Decodable { var devices: [SeenDevice] }
         return try JSONDecoder().decode(R.self, from: await send("/api/devices", timeout: 10)).devices
-    }
-    /// Update settings › Your computers: a paired computer's own update channel, the person's pick (the computer writes it).
-    func setComputerChannel(_ channel: String, mac: String) async throws -> String {
-        struct R: Decodable { var channel: String }
-        return try JSONDecoder().decode(R.self, from: await send("/api/mac/update-channel", method: "POST", body: ["channel": channel, "mac": mac], timeout: 20)).channel
     }
     /// Settings › Maintenance › Your computers › Update now (POST /api/mac/update): the computer updates its own install.
     /// Answers `started`, `latest` or `package` (a Linux .deb or .rpm: the system's package manager). With the Computer
@@ -2438,6 +2382,14 @@ struct API {
         _ = try await send("/api/tasks/\(id)/\(name)", method: "POST", body: body)
     }
 
+    /// A file path tapped in the chat (ChatPath, web/chatpath.ts): the server checks it and serves it in the local
+    /// browser (server/openpath.ts), and keeps it in the chat's pages; throws when it cannot (404: not found there).
+    func openPath(_ id: String, path: String) async throws -> TaskPreview {
+        struct Reply: Decodable { var page: TaskPreview }
+        let tid = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id
+        return try JSONDecoder().decode(Reply.self, from: await send("/api/tasks/\(tid)/open-path", method: "POST", body: ["path": path], timeout: 30)).page
+    }
+
     struct StackSnapshot: Decodable, Equatable {
         var id: String?
         var title: String?
@@ -2449,6 +2401,8 @@ struct API {
         var ok: Bool?
         var error: String?
         var kind: String?
+        /// `stack-ask`: the server read the text as a decision or instructions and decided the card with it.
+        var decided: Bool?
         var card: StackCard?
         var stack: StackSnapshot?
     }
@@ -2620,69 +2574,6 @@ struct API {
     /// A picture or file (`mediaRequest`), through the same connection rules as every request.
     func data(_ r: URLRequest) async throws -> Data {
         try await perform({ r }) { try await API.session.data(for: $0) }.0
-    }
-}
-
-/// Hands a redirect back as the answer instead of following it (API.previewFile).
-/// A response body as it arrives, in the chunks URLSession delivers (tens of KB), not byte by byte: iterating
-/// `URLSession.AsyncBytes` costs one async step per byte, which on a few MB of video kept the phone's main thread
-/// busy and made playback in the preview stutter. Redirects are not followed (like `NoRedirects`); cancelling the
-/// stream (or the task reading it) cancels the request.
-final class ChunkStream: NSObject, URLSessionDataDelegate, @unchecked Sendable {
-    private var head: CheckedContinuation<HTTPURLResponse, Error>?
-    private var out: AsyncThrowingStream<Data, Error>.Continuation?
-    private var task: URLSessionDataTask?
-
-    static func open(_ r: URLRequest, session: URLSession) async throws -> (AsyncThrowingStream<Data, Error>, HTTPURLResponse) {
-        let d = ChunkStream()
-        let stream = AsyncThrowingStream<Data, Error> { c in
-            d.out = c
-            c.onTermination = { _ in d.task?.cancel() }
-        }
-        let t = session.dataTask(with: r)
-        t.delegate = d
-        d.task = t
-        let resp: HTTPURLResponse = try await withTaskCancellationHandler {
-            try await withCheckedThrowingContinuation { (c: CheckedContinuation<HTTPURLResponse, Error>) in
-                d.head = c
-                t.resume()
-            }
-        } onCancel: { t.cancel() }
-        return (stream, resp)
-    }
-
-    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
-                    completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
-        guard let http = response as? HTTPURLResponse else {
-            head?.resume(throwing: URLError(.badServerResponse))
-            head = nil
-            completionHandler(.cancel)
-            return
-        }
-        head?.resume(returning: http)
-        head = nil
-        completionHandler(.allow)
-    }
-
-    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
-        out?.yield(data)
-    }
-
-    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
-        if let error { head?.resume(throwing: error); head = nil; out?.finish(throwing: error) } else { out?.finish() }
-    }
-
-    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
-                    newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
-        completionHandler(nil)
-    }
-}
-
-final class NoRedirects: NSObject, URLSessionTaskDelegate {
-    static let shared = NoRedirects()
-    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
-                    newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
-        completionHandler(nil)
     }
 }
 

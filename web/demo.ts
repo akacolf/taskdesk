@@ -92,6 +92,36 @@ function eventsOf(raw: Obj[], end: number): Obj[] {
   return raw.map((e) => ({ ...clone(e), at: end - (last - (Number(e.at) || 0)) * STEP }));
 }
 
+/** web/demo.json in the person's language, by its own rule (`i18n`, the same in Demo.swift and Demo.kt): the strings
+ *  under its `text` keys, in its `lists` arrays, the `name` of each item under its `named` keys and the `text` keys
+ *  inside the JSON strings under its `json` keys go through `say`; everything else (ids, times, commands, a tool's JSON
+ *  answer) stays. */
+export function localize(d: DemoData = data, say: (s: string) => string = (s) => tr(s)): DemoData {
+  const rule = d.i18n;
+  const walk = (v: unknown, key = ''): unknown => {
+    if (typeof v === 'string') {
+      if (rule.text.includes(key)) return v.startsWith('{') ? v : say(v);
+      if (rule.json.includes(key)) {
+        try {
+          const o = JSON.parse(v) as unknown;
+          if (o && typeof o === 'object' && !Array.isArray(o)) return JSON.stringify(walk(o));
+        } catch {
+          /* not JSON: stays */
+        }
+      }
+      return v;
+    }
+    if (Array.isArray(v)) {
+      if (rule.lists.includes(key)) return v.map((x) => (typeof x === 'string' ? say(x) : walk(x)));
+      if (rule.named.includes(key)) return v.map((x) => (x && typeof x === 'object' && typeof (x as Obj).name === 'string' ? { ...(walk(x) as Obj), name: say((x as Obj).name) } : walk(x)));
+      return v.map((x) => walk(x));
+    }
+    if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, k === '_about' || k === 'i18n' ? x : walk(x, k)]));
+    return v;
+  };
+  return walk(d) as DemoData;
+}
+
 /** The demo as it starts: the sample tasks of web/demo.json, fresh each time it is opened. */
 export function seed(now: number, d: DemoData = data): DemoState {
   const issues = d.issues.map((i, k) => ({ creator: d.person.id, order: k, ...dated(i, now) }));
@@ -385,7 +415,10 @@ export function handle(s: DemoState, method: string, path: string, body: unknown
       t.priority = b.on === true ? { at: now, until: typeof b.minutes === 'number' ? now + b.minutes * 60_000 : null } : null;
       break;
     case 'seen':
-      t.seen = { ...(t.seen ?? {}), [d.person.id]: b.unread === true ? -1 : now };
+      // The demo is one person (`/api/me` says multiplayer: false), so the mark goes under '' like the server's
+      // `ctx.person ?? ''` and the app's `myId() ?? ''`. Under d.person.id the open chat stayed unread for the app, which
+      // marked it seen again at once: an endless loop that crashed the practice (React #185).
+      t.seen = { ...(t.seen ?? {}), ['']: b.unread === true ? -1 : now };
       return ok();
     case 'model':
       Object.assign(t, { provider: b.provider, model: b.model });

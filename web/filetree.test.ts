@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { NO_FILES, chatPath, closeFile, filterPaths, foldersTo, groupHits, openFile, readOpen, readQuery } from "./filetree.ts";
+import { NO_FILES, chatPath, closeFile, filterPaths, foldersTo, groupHits, openFile, readOpen, readQuery, takeFileLine } from "./filetree.ts";
 
 test("readQuery: names by words, ? for text, empty for nothing", () => {
   assert.deepEqual(readQuery("  "), { kind: "none" });
@@ -31,7 +31,7 @@ test("foldersTo", () => {
 test("open and close files", () => {
   let s = openFile(NO_FILES, "a.ts");
   s = openFile(s, "b.ts", 12);
-  assert.deepEqual(s, { open: ["a.ts", "b.ts"], active: "b.ts", line: 12 });
+  assert.deepEqual(s, { open: ["a.ts", "b.ts"], active: "b.ts", line: { number: 12 } });
   s = openFile(s, "a.ts");
   assert.deepEqual(s, { open: ["a.ts", "b.ts"], active: "a.ts" });
   assert.deepEqual(closeFile(s, "a.ts"), { open: ["b.ts"], active: "b.ts" });
@@ -86,4 +86,18 @@ test("shortUrl: folder files, preview files and web pages", async () => {
   assert.equal(shortUrl("/home/u/p/docs/a.md", "/home/u/p"), "docs/a.md");
   assert.equal(shortUrl("/preview/abc-1/docs/a%20b.md", "/home/u/p"), "docs/a b.md");
   assert.equal(shortUrl("http://localhost:5173/x", "/home/u/p"), "localhost:5173/x");
+});
+
+test("closing a background file preserves the active file's line target", () => {
+  const files = openFile(openFile(NO_FILES, "background.ts"), "active.ts", 42);
+  assert.deepEqual(closeFile(files, "background.ts"), { open: ["active.ts"], active: "active.ts", line: { number: 42 } });
+  assert.deepEqual(closeFile(files, "active.ts"), { open: ["background.ts"], active: "background.ts" });
+});
+
+test("a repeated click requests a fresh jump and a consumed jump does not replay", () => {
+  const first = openFile(NO_FILES, "notes.md", 42);
+  const second = openFile(first, "notes.md", 42);
+  assert.notStrictEqual(first.line, second.line);
+  assert.strictEqual(takeFileLine(second, first.line!), second);
+  assert.deepEqual(takeFileLine(second, second.line!), { open: ["notes.md"], active: "notes.md" });
 });

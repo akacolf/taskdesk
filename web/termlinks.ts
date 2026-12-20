@@ -40,9 +40,15 @@ export function terminalLinks(buffer: IBuffer, cols: number, y: number) {
     if (!part || (row > first && !part.isWrapped)) break;
     for (let x = 0; x < cols; x++) {
       if (!part.getCell(x, cell) || !cell.getWidth()) continue;
-      const chars = cell.getChars() || ' ';
-      line += chars;
-      for (let i = 0; i < chars.length; i++) cells.push(row * cols + x);
+      const chars = cell.getChars();
+      if (!chars && x === cols - 1) {
+        const next = buffer.getLine(row + 1);
+        // A wide glyph can wrap one column early, leaving an empty padding cell.
+        if (next?.isWrapped && next.getCell(0, cell)?.getWidth() === 2) continue;
+      }
+      const content = chars || ' ';
+      line += content;
+      for (let i = 0; i < content.length; i++) cells.push(row * cols + x);
     }
   }
 

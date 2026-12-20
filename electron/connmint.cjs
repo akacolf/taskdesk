@@ -49,7 +49,8 @@ const boxOk = (s, max = 400_000) => !!s && s.v === 2 && typeof s.epk === 'string
 function readMint(m) {
   if (!m || typeof m !== 'object') return null;
   if (!SLUG.test(String(m.vault)) || !ITEM.test(String(m.item)) || !boxOk(m.box) || !boxOk(m.keep, 8000)) return null;
-  const out = { vault: m.vault, item: m.item, box: m.box, keep: m.keep, name: String(m.name ?? '').slice(0, 120) };
+  // By characters, not UTF-16 units: the name shown in the approval never ends in half an emoji.
+  const out = { vault: m.vault, item: m.item, box: m.box, keep: m.keep, name: [...String(m.name ?? '')].slice(0, 120).join('') };
   if (m.moveTo !== undefined) {
     const t = m.moveTo;
     if (!t || !SLUG.test(String(t.vault)) || !ITEM.test(String(t.item)) || !boxOk(t.keep, 8000)) return null;

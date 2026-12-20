@@ -27,4 +27,4 @@ A hidden chat of another saved server (the assistant's chat, an Inbox conversati
 
 A desktop watcher stopped during a request or its response body may let that work settle, but starts no further request and publishes no result (including to a replacement watcher); the single polling chain and coalesced poke stay as before.
 
-**Phone apps.** See `ios/` and `android/` (their notes add the phone part).
+**Phone apps.** See `ios/` and `android/` (their notes add the phone part). They learn a server's name from `GET /api/me` (`hub`: `serverLabel` in server mode, "Janik's server", none off a server or from an older one) and keep it as the saved server's name (`Servers.rename` on the iPhone, `SavedServers.rename` on Android), so the task list's switcher shows the name instead of the host; its menu shows each name with the host small and grey under it (a server without a name: only its host).

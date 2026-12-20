@@ -6,7 +6,10 @@ import { mayCall, proxyHeaders, readLive } from './meshlive.mjs'
 import { spawn, spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
-import { directory, dirTrust, recipes, resolve } from './catalog.mjs'
+import { resolve } from './catalog.mjs'
+import { FOREIGN_KEY_PREFIX, allManifests, builtinManifests, connectorFrom, isManifestRef, loadManifestRef, manifestOf, up } from './manifest.mjs'
+import { providerOf } from './providers/index.mjs'
+import { ms365Paths } from './providers/microsoft.mjs'
 import { LOGIN_TEXT, loginMethod } from './probe.mjs'
 import { applyPluginServersQuietly } from './plugins.mjs'
 import { deleteSecret, getSecret, hasSecret, keychainRead, keychainWrite, promptSecret } from './secrets.mjs'
@@ -16,12 +19,19 @@ import { googleAccount, renameSignin, signinState } from './signin.mjs'
 import { ms365Pin } from './msclient.mjs'
 import { cloudScopes, launcherArgs } from './googleclient.mjs'
 
-const SOURCE_TEXT = { recipe: 'tested recipe', directory: 'Anthropic directory', registry: 'MCP Registry', url: 'added by URL' }
+// `directory`: connectors added from Anthropic's connector directory before it was dropped as a source (2026-12-19).
+const SOURCE_TEXT = { recipe: 'Dreamshift setup', team: 'team', registry: 'MCP Registry', url: 'added by URL', directory: 'connector directory' }
 
-/** One line on where a connector comes from and how it logs in, e.g. "vendor com.notion · browser login". */
+/** How a manifest's connector signs in, in words, when its kind says more than its keys do. */
+const loginTextOf = m => (m?.thisMachine ? 'local app' : (providerOf(m)?.LOGIN_TEXT ?? null))
+
+/**
+ * One line on where a connector comes from and how it logs in, e.g. "MCP Registry com.notion · browser login". Works
+ * without the entry it was made from (a setup that was dropped since: manifestOf is null).
+ */
 export function describe(c) {
-  const who = c.trust === 'vendor' ? `vendor ${c.registryName?.split('/')[0]}` : c.trust === 'community' || c.trust === 'proxy' ? `${c.trust} ${c.registryName?.split('/')[0]}` : c.registryName ? `${SOURCE_TEXT[c.source]} ${c.registryName.split('/')[0]}` : SOURCE_TEXT[c.source] ?? c.source
-  const how = recipes()[c.recipe]?.loginText ?? (c.type === 'stdio' ? (secretsOf(c).length ? 'key' : 'local') : secretsOf(c).length ? 'key' : c.login ? LOGIN_TEXT[c.login] : 'OAuth')
+  const who = c.registryName && c.source !== 'recipe' ? `${SOURCE_TEXT[c.source] ?? c.source} ${c.registryName.split('/')[0]}` : SOURCE_TEXT[c.source] ?? c.source ?? 'added by hand'
+  const how = loginTextOf(manifestOf(c)) ?? (c.type === 'stdio' ? (secretsOf(c).length ? 'key' : 'local') : secretsOf(c).length ? 'key' : c.login ? LOGIN_TEXT[c.login] : 'OAuth')
   return `${who} · ${how}`
 }
 
@@ -47,10 +57,16 @@ const SERVER_FILE = path.join(CONFIG_DIR, 'server.json')
 export const serverMode = () => readJson(SERVER_FILE, null)?.url ?? null
 export const setServerMode = url => (url ? writeJson(SERVER_FILE, { url, at: new Date().toISOString() }) : fs.rmSync(SERVER_FILE, { force: true }))
 
-const installHint = t => (process.platform === 'darwin' ? `brew install ${t === 'uvx' ? 'uv' : 'node'}` : t === 'uvx' ? 'uv: astral.sh/uv' : 'Node.js 20+')
-/** A connector that drives this machine itself (its Chrome, its apps): it never moves to a gateway. */
-const THIS_MACHINE = ['chrome-devtools', 'cua-driver']
-export const thisMachine = c => Boolean(c && (c.thisMachine ?? recipes()[c.recipe]?.thisMachine ?? THIS_MACHINE.includes(c.recipe)))
+/** How to get a program a connector needs, after its name in "waits for …" (#5760: a missing cua-driver said
+ *  "Node.js 20+"). Node and uv by their installers; Cua Driver comes with computer use; anything else by its name. Pure. */
+export function installHint(t, platform = process.platform) {
+  if (t === 'npx' || t === 'node' || t === 'npm') return platform === 'darwin' ? 'brew install node' : 'Node.js 20+'
+  if (t === 'uvx' || t === 'uv') return platform === 'darwin' ? 'brew install uv' : 'uv: astral.sh/uv'
+  if (t === 'cua-driver') return 'turn on computer use: Settings › Your computer'
+  return `not found: install ${t}`
+}
+/** A connector that drives this machine itself (its Chrome, its apps; manifest `thisMachine`): it never moves to a gateway. */
+export const thisMachine = c => Boolean(c && (c.thisMachine ?? manifestOf(c)?.thisMachine ?? false))
 const viaGateway = c => Boolean(serverMode()) && !thisMachine(c)
 
 export const blockers = c => c.protected ? [] : viaGateway(c) ? (hasSecret(GATEWAY_TOKEN) ? [] : [GATEWAY_TOKEN]) : [...(c.requires ?? []).filter(t => !has(t)).map(t => `${t} (${installHint(t)})`), ...missingSecrets(c)]
@@ -147,12 +163,26 @@ function ensureSecrets(c, help = {}) {
   return true
 }
 
+/** What the kit calls a remote server's sign-in (probe.mjs loginMethod) as a manifest's auth.kind. */
+/** c and help with every key `${<from>…}` named `${<to>…}` instead (only foreign keys start with FOREIGN_KEY_PREFIX). */
+function renameKeys(c, help, from, to) {
+  const swap = n => (n.startsWith(from) ? `${to}${n.slice(from.length)}` : n)
+  const next = JSON.parse(JSON.stringify(c).replace(/\$\{([A-Za-z0-9_]+)\}/g, (all, n) => `\${${swap(n)}}`))
+  return { c: next, help: Object.fromEntries(Object.entries(help ?? {}).map(([n, v]) => [swap(n), v])) }
+}
+
+const KIND_OF_LOGIN = { login: 'oauth', 'own-app': 'oauth-app', cimd: 'cimd', open: 'none', unknown: 'oauth' }
+const bareUrl = u => (u ?? '').replace(/\/+$/, '')
+
 /**
- * Adds a connector by recipe id, directory name, or URL (`--name` for a URL).
- * Recipes connect with a key; directory entries and plain URLs log in with OAuth in Claude Code.
+ * Adds a connector by a setup's id, a team or MCP Registry name, a server.json (a .json file or https address of
+ * one) or an MCP server's URL (`--name` for a URL). Keys and vars come from the entry (lib/manifest.mjs
+ * connectorFrom); an account provider (lib/providers) adds what it needs. Remote servers without a key sign in with OAuth.
+ * plan: says what it would need and saves nothing: { name, kind, keys, vars, missing: { keys, vars } }.
+ * details: returns { name, kind, waitsFor } instead of the name.
  */
-export async function addConnector(input, { name: wanted, account, email, clientId, clientSecretKey, level, noPrompt = false, quiet = false } = {}) {
-  const log = msg => quiet || console.log(msg)
+export async function addConnector(input, { name: wanted, account, email, clientId, clientSecretKey, level, vars = {}, plan = false, details = false, noPrompt = false, quiet = false } = {}) {
+  const log = msg => quiet || plan || console.log(msg)
   if (level !== undefined && !LEVELS.includes(level)) throw new Error(`level: ${LEVELS.join(', ')}`)
   // A second (third, …) login to the same service: its own instance "<service>-<account>",
   // with its own keys (NAME_ACCOUNT) and, for OAuth, its own login in Claude Code.
@@ -165,88 +195,57 @@ export async function addConnector(input, { name: wanted, account, email, client
   let c
   let help = {}
   let note
-  let accountEnv
-  if (/^https?:\/\//.test(input)) {
-    name = named(slug(new URL(input).hostname.replace(/^(mcp|api)\./, '').split('.')[0]))
-    c = { source: 'url', type: 'http', url: input }
-  } else {
-    const found = await resolve(input)
-    if (!found) throw new Error(`No connector "${input}" (or more than one). Search with: taskdesk search ${input}`)
-    name = named(found.id)
-    // A name nobody typed never takes the place of another service's connector: a registry or directory server named
-    // like a recipe (search lists it by its registry name, io.github.alice/slack-mcp → slack) gets the next free name.
+  let m = null
+  let missingVars = []
+  // A .json address that answers no manifest is an MCP server's address after all.
+  if (isManifestRef(input)) m = await loadManifestRef(input)
+  if (!m && /^https?:\/\//.test(input)) {
+    // The address of an account provider's own server (GitHub's) is that provider's connector.
+    m = allManifests().find(x => providerOf(x) && x.server.url && bareUrl(x.server.url) === bareUrl(input)) ?? null
+    if (!m) {
+      name = named(slug(new URL(input).hostname.replace(/^(mcp|api)\./, '').split('.')[0]))
+      c = { source: 'url', type: 'http', url: input }
+    }
+  } else if (!m) {
+    m = await resolve(input)
+    if (!m) throw new Error(`No connector "${input}" (or more than one). Search with: taskdesk search ${input}`)
+  }
+  if (m) {
+    const provider = providerOf(m)
+    if (provider?.add) {
+      if (m.unsupported) throw new Error(`Cannot add ${m.title}: ${m.unsupported}`)
+      const r = await provider.add({ plan, quiet })
+      return plan ? r : details ? { name: r, kind: m.auth.kind, waitsFor: blockers(loadConnectors()[r] ?? {}) } : r
+    }
+    const built = connectorFrom(m, { label, email, vars })
+    ;({ c, help } = built)
+    missingVars = built.missingVars
+    note = m.note
+    name = named(m.id)
+    // A name nobody typed never takes the place of another service's connector: a registry server named like a
+    // built-in (search lists it by its registry name, io.github.alice/slack-mcp → slack) gets the next free name.
     if (!wanted && !label) {
       const saved = loadConnectors()
-      const bare = u => (u ?? '').replace(/\/+$/, '')
-      const same = o => (found.kind === 'recipe' ? o.recipe === found.id : (!!o.registryName && o.registryName === found.registryName) || (!!found.url && bare(o.url) === bare(found.url)))
-      for (let n = 2; saved[name] && !same(saved[name]); n++) name = `${found.id}-${n}`
+      const same = o => (!!c.recipe && o.recipe === c.recipe) || (!!c.manifest && o.source === 'team' && o.manifest === c.manifest) || (!!m.registryName && o.registryName === m.registryName) || (!!m.server.url && !!o.url && bareUrl(o.url) === bareUrl(c.url))
+      for (let n = 2; saved[name] && !same(saved[name]); n++) name = `${m.id}-${n}`
     }
-    if (found.kind === 'recipe') {
-      c = { source: 'recipe', recipe: found.id, ...structuredClone(found.server) }
-      if (found.requires?.length) c.requires = found.requires
-      help = Object.fromEntries((found.secrets ?? []).map(s => [s.name, s.help]))
-      note = found.note
-      if (found.accountEnv) {
-        accountEnv = found.accountEnv
-        // One login per instance, e.g. Google: USER_GOOGLE_EMAIL pins the instance to that address.
-        if (label && !email) throw new Error(`${found.id} --account ${label} also needs --email <the address to log in with>`)
-        if (email) c.env = { ...c.env, [found.accountEnv]: email }
-      }
-      if (found.id === 'ms365') c.env = { ...c.env, ...ms365Paths(name) }
-      if (label) {
-        const own = (found.secrets ?? []).filter(s => !s.shared).map(s => s.name)
-        const rename = v => (typeof v === 'string' ? v.replace(/\$\{([A-Za-z0-9_]+)\}/g, (m, n) => (own.includes(n) ? `\${${n}_${label.toUpperCase().replace(/-/g, '_')}}` : m)) : v)
-        const map = o => o && Object.fromEntries(Object.entries(o).map(([k, v]) => [k, rename(v)]))
-        if (c.url) c.url = rename(c.url)
-        if (c.args) c.args = c.args.map(rename)
-        c.env = map(c.env)
-        c.headers = map(c.headers)
-        for (const n of own) help[`${n}_${label.toUpperCase().replace(/-/g, '_')}`] = help[n]
-      }
-    } else if (found.package) {
-      // A local package from the official registry: run it with npx/uvx, keys from its declared env vars.
-      const p = found.package
-      const npm = p.registryType === 'npm'
-      c = { source: 'registry', registryName: found.registryName, trust: found.trust, title: found.title, type: 'stdio', command: npm ? 'npx' : 'uvx', args: npm ? ['-y', `${p.identifier}@${p.version}`] : [`${p.identifier}@${p.version}`], env: {}, requires: [npm ? 'npx' : 'uvx'] }
-      for (const a of p.packageArguments ?? []) if (a.value && !/\{[^}]+\}/.test(a.value)) c.args.push(...(a.type === 'named' ? [a.name, a.value] : [a.value]))
-      for (const v of p.environmentVariables ?? []) {
-        if (v.isSecret || (v.isRequired && v.default == null)) {
-          c.env[v.name] = `\${${v.name}}`
-          help[v.name] = v.description ?? ''
-        } else if (v.default != null) c.env[v.name] = String(v.default)
-      }
-      if (label) {
-        const sfx = `_${label.toUpperCase().replace(/-/g, '_')}`
-        for (const [k, v] of Object.entries(c.env)) {
-          if (!/^\$\{[A-Za-z0-9_]+\}$/.test(v)) continue
-          const n = v.slice(2, -1)
-          c.env[k] = `\${${n}${sfx}}`
-          help[`${n}${sfx}`] = help[n]
-        }
-      }
-    } else {
-      // A remote server from Anthropic's directory or the official registry.
-      c = { source: found.kind === 'registry' ? 'registry' : 'directory', registryName: found.registryName, trust: found.trust, title: found.title, type: found.transport, url: found.url }
-      const secretHeaders = found.headers.filter(h => h.secret || /\{[^}]+\}/.test(h.value ?? ''))
-      if (secretHeaders.length) {
-        c.headers = {}
-        // Same shape as the recipes' keys: <SERVICE>_<KEY>[_<ACCOUNT>], e.g. GITHUB_TOKEN_ACME.
-        const up = x => x.toUpperCase().replace(/[^A-Z0-9]+/g, '_')
-        const base = label && name.endsWith(`-${label}`) ? name.slice(0, -(label.length + 1)) : name
-        const key = n => `${up(base)}_${up(n)}${label ? `_${up(label)}` : ''}`
-        for (const h of found.headers) {
-          // A plain header with a fixed value is not a secret: keep it as it is.
-          if (!secretHeaders.includes(h) && !/^authorization$/i.test(h.name)) { c.headers[h.name] = h.value ?? ''; continue }
-          const vars = [...(h.value ?? '').matchAll(/\{([^}]+)\}/g)].map(m => m[1])
-          // "Authorization" with no template is a bearer token: store just the token.
-          if (vars.length) c.headers[h.name] = h.value.replace(/\{([^}]+)\}/g, (_, n) => `\${${key(n)}}`)
-          else if (/^authorization$/i.test(h.name)) c.headers[h.name] = `Bearer \${${key('token')}}`
-          else c.headers[h.name] = `\${${key(h.name)}}`
-          if (h.description) for (const n of placeholders(c.headers[h.name])) help[n] = h.description
-        }
-      }
-    }
+    // A registry entry's keys carry the connector's own name (a second "Weather" saved as weather-2 reads
+    // MCP_WEATHER_2_TOKEN, not MCP_WEATHER_TOKEN): two servers whose titles give the same id never share a key name,
+    // and the second asks for its own. A label replaces the connector of that name, so its keys stay as connectorFrom
+    // names them.
+    if (!label && name !== m.id) ({ c, help } = renameKeys(c, help, `${FOREIGN_KEY_PREFIX}${up(m.id)}_`, `${FOREIGN_KEY_PREFIX}${up(name)}_`))
+    provider?.planAdd?.(c, { name })
+  } else if (Object.keys(vars).length) throw new Error('--var: only for a connector from the catalog (a server.json)')
+  // A remote server whose sign-in the entry only guesses (the registry, a team entry, a pasted address): read it from
+  // its metadata. Our setups say theirs.
+  const guessed = !m || (m.source !== 'dreamshift' && m.auth.kind === 'oauth')
+  const kindOf = login => (guessed && c.type !== 'stdio' && !secretsOf(c).length && login ? KIND_OF_LOGIN[login] : m.auth.kind)
+  if (plan) {
+    const keys = secretsOf(c)
+    const login = guessed && c.type !== 'stdio' && !keys.length && !missingVars.length ? await loginMethod(c.url) : null
+    return { name, kind: kindOf(login) ?? 'oauth', keys, vars: (m?.vars ?? []).map(v => v.name), missing: { keys: keys.filter(k => !hasSecret(k)), vars: missingVars } }
   }
+  if (missingVars.length) throw new Error(`${name} needs ${missingVars.map(v => `--var ${v}=<value>`).join(' ')}${m.vars?.some(v => v.help) ? ` (${m.vars.filter(v => missingVars.includes(v.name) && v.help).map(v => `${v.name}: ${v.help}`).join('; ')})` : ''}`)
   // Recipes and URLs: what login the server asks for, so the hint below is the right one.
   if (c.type !== 'stdio' && !secretsOf(c).length) c.login = await loginMethod(c.url)
   if (label) c.account = label
@@ -270,7 +269,7 @@ export async function addConnector(input, { name: wanted, account, email, client
       (c.url && other.url && normUrl(c.url) === normUrl(other.url))
     for (const [otherName, other] of Object.entries(connectors)) {
       if (otherName === name || !sameService(other)) continue
-      const existingEmail = (other.email || (accountEnv ? other.env?.[accountEnv] : '') || '').trim().toLowerCase()
+      const existingEmail = (other.email || (m?.account ? other.env?.[m.account.env] : '') || '').trim().toLowerCase()
       if (existingEmail && existingEmail === wantEmail) {
         throw new Error(`${email} is already added as "${otherName}".`)
       }
@@ -279,23 +278,23 @@ export async function addConnector(input, { name: wanted, account, email, client
   connectors[name] = c
   save(connectors)
   dropGatewayLogin(name, c.url)
+  const done = () => (details ? { name, kind: kindOf(c.login) ?? 'oauth', waitsFor: blockers(c) } : name)
   if (!noPrompt && !ensureSecrets(c, help)) {
     log(`Saved ${name}; missing key(s): ${missingSecrets(c).join(', ')}. Set them with taskdesk secret set NAME, then taskdesk apply.`)
-    return name
+    return done()
   }
   if (blockers(c).length) {
     log(`Saved ${name}; waits for: ${blockers(c).join(', ')}`)
-    return name
+    return done()
   }
   register(name, c)
   log(`+ ${name} (${describe(c)})`)
   for (const l of applyPluginServersQuietly()) log(`  ${l}`)
   if (note) log(`  ${note}`)
-  if (c.trust === 'community' || c.trust === 'proxy') log(`  Note: published by ${c.registryName?.split('/')[0]}, not by the service itself.`)
   if (c.login === 'login' || c.login === 'unknown') log(`  Log in once: Dreamshift › Connectors → Sign in (or in Claude Code: /mcp → ${name} → Authenticate). The login stays on this machine.`)
   if (c.login === 'own-app' && !c.oauthClient) log(`  This service doesn't let apps register themselves, so the login needs an OAuth app of your own. See docs/connectors.md#own-oauth-app, or use a recipe if there is one (taskdesk search ${name}).`)
   if (c.login === 'cimd' && !c.oauthClient) log(`  This service takes a client metadata document (CIMD) instead of registering apps: publish one that names your sign-in's redirect at a public https address, then add the connector with --client-id <that address>. See docs/connectors.md#client-metadata-document.`)
-  return name
+  return done()
 }
 
 // The gateway's sign-in (lib/gateway.mjs) is kept by name. A leftover under the new name is not this connector's.
@@ -448,28 +447,16 @@ export function removeConnector(name) {
 }
 
 /**
- * Fills in where older connectors come from and how they log in (matched by URL against the recipes
- * and Anthropic's directory), so `doctor` and `list` can show it. Changes nothing Claude Code sees.
+ * Fills in where older connectors come from and how they log in (matched by URL against our setups), so
+ * `doctor` and `list` can show it. Changes nothing Claude Code sees.
  */
 export async function annotate() {
   const connectors = loadConnectors()
-  let dir = []
-  try {
-    dir = await directory()
-  } catch {}
-  const recipeUrls = Object.fromEntries(Object.entries(recipes()).filter(([, r]) => r.server?.url).map(([id, r]) => [r.server.url, id]))
+  const byUrl = Object.fromEntries(builtinManifests().filter(m => m.server.url && !providerOf(m)).map(m => [bareUrl(m.server.url), m.id]))
   let changed = false
   await Promise.all(
     Object.values(connectors).map(async c => {
-      if (c.source === 'url' && c.url && recipeUrls[c.url]) Object.assign(c, { source: 'recipe', recipe: recipeUrls[c.url] }), (changed = true)
-      if (!c.registryName && c.url && c.source !== 'recipe') {
-        const e = dir.find(d => d.url === c.url || d.url.replace(/\/$/, '') === c.url.replace(/\/$/, ''))
-        if (e) Object.assign(c, { source: 'directory', registryName: e.registryName, title: e.title }), (changed = true)
-      }
-      if (!c.trust) {
-        c.trust = c.source === 'recipe' ? 'tested' : c.registryName ? dirTrust({ registryName: c.registryName, title: c.title ?? '', url: c.url }) : undefined
-        if (c.trust) changed = true
-      }
+      if (c.source === 'url' && c.url && byUrl[bareUrl(c.url)]) Object.assign(c, { source: 'recipe', recipe: byUrl[bareUrl(c.url)] }), (changed = true)
       if (c.type !== 'stdio' && !secretsOf(c).length && !c.login) (c.login = await loginMethod(c.url)), (changed = true)
     }),
   )
@@ -484,27 +471,35 @@ export async function annotate() {
   save(fresh)
   return fresh
 }
-const ANNOTATED = ['source', 'recipe', 'registryName', 'title', 'trust', 'login']
+const ANNOTATED = ['source', 'recipe', 'registryName', 'title', 'login']
 
 /**
- * Brings connectors made from a recipe up to date with recipes.json: command, arguments (the pinned
- * package version) and plain settings in env. Key placeholders (${…}) stay as they are, so account
- * suffixes survive. Returns the names that changed.
+ * Brings connectors made from a manifest (built-in `recipe`, team `manifest`) up to date with it: command, arguments
+ * (the pinned package version) and plain settings in env, or the address. Key placeholders (${…}) stay as they are, so
+ * account suffixes survive; vars keep the values they were added with. Returns the names that changed.
  */
 export function refreshFromRecipes() {
   const connectors = loadConnectors()
-  const all = recipes()
   const changed = []
   for (const [name, c] of Object.entries(connectors)) {
-    const srv = all[c.recipe]?.server
-    if (!srv || srv.type !== c.type) continue
+    const m = manifestOf(c)
+    if (!m || m.unsupported) continue
+    let fresh
+    try {
+      const built = connectorFrom(m, { label: c.account ?? null, email: c.email ?? (m.account ? c.env?.[m.account.env] : undefined), vars: c.vars ?? {}, lenient: true })
+      if (built.missingVars.length) continue
+      fresh = built.c
+    } catch {
+      continue
+    }
+    if (fresh.type !== c.type) continue
     const before = JSON.stringify(c)
-    if (srv.type === 'stdio') {
-      if (srv.command) c.command = srv.command
-      if (srv.args) c.args = [...srv.args]
-      if (srv.launchArgs) c.launchArgs = JSON.parse(JSON.stringify(srv.launchArgs))
-      for (const [k, v] of Object.entries(srv.env ?? {})) if (!/\$\{/.test(String(v))) (c.env ??= {})[k] = v
-    } else if (srv.url) c.url = srv.url
+    if (fresh.type === 'stdio') {
+      if (fresh.command) c.command = fresh.command
+      if (fresh.args) c.args = [...fresh.args]
+      if (fresh.launchArgs) c.launchArgs = JSON.parse(JSON.stringify(fresh.launchArgs))
+      for (const [k, v] of Object.entries(fresh.env ?? {})) if (!/\$\{/.test(String(v))) (c.env ??= {})[k] = v
+    } else if (fresh.url) c.url = fresh.url
     if (JSON.stringify(c) !== before) changed.push(name)
   }
   if (changed.length) save(connectors)
@@ -563,13 +558,8 @@ export function printHeaders(name, { gateway = false } = {}) {
   process.stdout.write(JSON.stringify(headers))
 }
 
-/** Per-connector file paths for Microsoft 365, so sibling accounts never share or overwrite one cache. */
-export function ms365Paths(name) {
-  return {
-    MS365_MCP_TOKEN_CACHE_PATH: `\${TASKDESK_KIT_HOME}/ms365/${name}/token-cache.json`,
-    MS365_MCP_SELECTED_ACCOUNT_PATH: `\${TASKDESK_KIT_HOME}/ms365/${name}/selected-account.json`,
-  }
-}
+/** Per-connector file paths for Microsoft 365 (lib/providers/microsoft.mjs). */
+export { ms365Paths }
 
 const expandKitPath = v => String(v ?? '').replaceAll('${HOME}', HOME).replaceAll('${TASKDESK_KIT_HOME}', CONFIG_DIR)
 

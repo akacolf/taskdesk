@@ -14,6 +14,7 @@ import path from 'node:path';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { slugOf } from './onepass.ts';
+import { clip } from '../web/imagerefs.ts';
 import { type Sealed, SEALED_V, aadFor, open, seal } from './sealed.ts';
 import { cardLine, loginLine, secretLine, sourceOf } from './macprompt.ts';
 import { homeData } from './datahome.ts';
@@ -134,7 +135,7 @@ export type LoginsAnswer = { id: string; rev: number; ok: boolean; tokens?: Reco
 
 const ID = /^login_[a-f0-9]{12}$/;
 const SLUG = /^[a-z0-9][a-z0-9-]{0,62}$/;
-const str = (v: unknown, n: number) => String(v ?? '').slice(0, n);
+const str = (v: unknown, n: number) => clip(String(v ?? ''), n);
 
 /** The request as the server sent it, checked (shape and sizes); null when it is not one. */
 export function readAsk(m: Record<string, unknown>): LoginsAsk | null {

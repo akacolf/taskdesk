@@ -5,6 +5,8 @@
 import { getEvents, patchEvent, type CardQRef, type ChatEvent } from './store.ts';
 import { addQuestion, answerFromChat, answerQuestion, defaultQuestion, openQuestion, type CardQuestion } from './cardqa.ts';
 import { scheduleFlush } from './stackflow.ts';
+import type { StackCard } from './stack.ts';
+import { asksQuestion, asksSomething } from './asks.ts';
 import { clip } from '../web/imagerefs.ts';
 
 export type AskTarget = { cardId: string; index?: number } | { stack: string; card: string; index?: number };
@@ -39,6 +41,30 @@ export function askOnCard(taskId: string, t: AskTarget, text: string | undefined
   const title = ev.kind === 'ask' ? ev.question : clip(ev.summary.split('\n')[0], 120);
   const about = item ? { label: item.label, ...(item.description ? { description: item.description } : {}), kind: kind as 'option' | 'next step' } : undefined;
   return { question, ref: { card: ev.id, q: question.id }, chat: q, note: questionNote({ who, card: title, cardKind: ev.kind === 'ask' ? 'question card' : 'done card', about, id: question.id }), ...(existing ? { existing } : {}) };
+}
+
+/** How long text typed on a whole stack card waits for the small model's reading before the word rule decides. */
+export const STACK_TEXT_READ_MS = 8_000;
+
+export const STACK_TEXT_SYSTEM = `You sort one text a person typed on a decision card their AI agent put up. QUESTION: it asks the agent something back (a follow-up question, a request to explain or show more) and the person still wants to decide afterwards, in any language, with or without a question mark. DECISION: it decides the card or tells the agent what to do (a yes or no, an option in their own words, "follow your recommendation", an instruction or a change to the plan), in any language. Reply with exactly one word: QUESTION or DECISION.`;
+
+/**
+ * Text typed on a whole stack card ("Question or instructions"): does it ask the agent something back (the card stays
+ * open and gets the answer, `askOnCard`), or does it decide the card (a pick without an option, the text as its note)?
+ * A "?" outside code always asks, without a model. Else the small model reads it, in any language (`judge`: askSmall);
+ * no answer within `ms`, an error or an unclear word fall back to the server's word rule (`asksQuestion`). Seen
+ * 2026-12-19: "Ja, dann mach bitte ohne Wortliste. Mit Model" went to the agent as a question, the card stayed open and
+ * the person had to answer it a second time.
+ */
+export async function stackTextAsks(card: Pick<StackCard, 'question' | 'options'>, text: string, judge: (system: string, prompt: string) => Promise<string>, ms = STACK_TEXT_READ_MS): Promise<boolean> {
+  const t = text.trim();
+  if (asksSomething(t)) return true;
+  const prompt = `The card: ${card.question}\nIts options: ${card.options.map((o) => o.label).join(' | ')}\n\nThe text:\n${clip(t, 2000)}`;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<string>((resolve) => (timer = setTimeout(() => resolve(''), ms)));
+  const out = await Promise.race([judge(STACK_TEXT_SYSTEM, prompt).catch(() => ''), late]).finally(() => clearTimeout(timer));
+  const word = out.trim().toUpperCase().match(/\b(QUESTION|DECISION)\b/)?.[1];
+  return word ? word === 'QUESTION' : asksQuestion(t);
 }
 
 /** The note only the agent reads after the person's question (send's `explain`). */

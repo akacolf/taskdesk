@@ -4,8 +4,15 @@
     "Times are relative, so the demo always looks fresh: `ago` (ms before now) gives `updatedAt` of a task and `at` of a to-do or an issue (and its `updatedAt`); `remindInDays` puts a task in Later until 08:00 UTC that many days from today; `pinnedAgo` pins a task since then; `dueInDays` (+ `dueTime`, HH:MM) is a local date that many days from today; `doneAgo` gives `doneAt`. An event's `at` is only its place in the chat (1, 2, 5), never a time: the web gives the last event the task's time and the ones before it a minute per step earlier (`eventsOf` in web/demo.ts).",
     "A task's `folder` is a folder under `dir`. `working` lists the tasks that work when the demo starts, with how long (ms) before they come back with the `done` card. Every reply or picked next step makes a task work for `workMs`, then the `done` card comes.",
     "`open` is the task the desktop app's and the web's demo open first.",
-    "`practice` is the welcome tour's practice (web/practice.ts): four tasks of the demo, each with the one key it teaches; the coach (web/PracticeCoach.tsx) runs on the real app."
+    "`practice` is the welcome tour's practice (web/practice.ts): four tasks of the demo, each with the one key it teaches; the coach (web/PracticeCoach.tsx) runs on the real app.",
+    "`i18n` says which of its words each app shows in the person's language (`localize` in web/demo.ts, Demo.swift and Demo.kt, one rule): every string under a `text` key, every string of a `lists` array, the `name` of each item under a `named` key, and the `text` keys inside the JSON string under a `json` key (a string that starts with `{` is a tool's answer and stays). The words come from the apps' own dictionaries (web/i18n/<lang>/demo.ts, the phones' demo JSON files); a string without one stays English."
   ],
+  "i18n": {
+    "text": ["title", "preview", "text", "content", "activeForm", "subject", "prompt", "question", "context", "label", "description", "summary", "notes", "workingNow", "newTaskNow", "explain"],
+    "lists": ["labels"],
+    "named": ["todoGroups", "issueGroups", "issueLabels"],
+    "json": ["args"]
+  },
   "dir": "/home/alice/Source/",
   "person": { "id": "demo", "name": "Alice" },
   "workMs": 6000,

@@ -359,10 +359,10 @@ struct BotsBoardView: View {
         .scrollContentBackground(.hidden)
         .background(Palette.bg)
         .environment(\.defaultMinListRowHeight, 48)
-        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: tr("Filter Bots"))
+        .pinnedSearch($query, prompt: tr("Filter Bots"))
         .refreshable { await store.refresh() }
         .navigationTitle(tr("Bots"))
-        .navigationBarTitleDisplayMode(.large)
+        .mainTabTitle()
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
                 filterMenu

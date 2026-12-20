@@ -26,7 +26,7 @@ export function quietInPage(on: boolean): number {
         'play',
         (e) => {
           const m = e.target as HTMLMediaElement | null;
-          if (s.on && m && typeof m.pause === 'function') hold(m);
+          if (s.on && m && typeof m.pause === 'function' && !m.paused) hold(m);
         },
         true,
       );

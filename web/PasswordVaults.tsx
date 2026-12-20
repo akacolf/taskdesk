@@ -25,6 +25,9 @@ import { needsSwitch } from "./bindswitch.ts";
 import { BIND_SWITCH_CLOSED, openBindSwitch } from "./BindSwitch.tsx";
 import { t, uiLocale, useT, useTN } from "./i18n.ts";
 
+/** "1 older version kept" in the singular, as the phones' "1 earlier version kept in Dreamshift.". */
+const olderVersions = (tr: ReturnType<typeof useT>, n: number) => (n === 1 ? tr("1 older version kept") : tr("{n} older versions kept", { n }));
+
 // English here; translated where it shows (tr(LEVEL[l].label)).
 const LEVEL: Record<PwLevel, { label: string; tip: string }> = {
   // i18n-ignore: translated at render
@@ -73,7 +76,7 @@ function Access({ level }: { level: PwLevel }) {
   const tr = useT();
   return (
     <span className="pw-access" data-tip={tr(LEVEL[level].tip)}>
-      <Dot tone={ACCESS[level].tone} /> {tr(ACCESS[level].sentence)}
+      <span className={`pw-access-ico ${ACCESS[level].tone}`} aria-hidden>{LEVEL_ICON[level]()}</span> {tr(ACCESS[level].sentence)}
     </span>
   );
 }
@@ -129,8 +132,6 @@ const PASSKEYS = ["1 passkey", "{n} passkeys"] as const;
 const NOTES = ["1 note", "{n} notes"] as const;
 export const countOf = (tr: Tr, [one, many]: readonly [string, string], n: number | null | undefined) => (n === 1 ? tr(one) : tr(many, { n: n ?? 0 }));
 
-const counts = (tr: Tr, v: Vault) =>
-  [countOf(tr, LOGINS, v.logins), v.cards ? countOf(tr, CARDS, v.cards) : "", v.passkeys ? countOf(tr, PASSKEYS, v.passkeys) : "", v.notes ? countOf(tr, NOTES, v.notes) : ""].filter(Boolean).join(" · ");
 
 /** The back link of a page inside Passwords, the same as Settings' own back to a parent section. */
 export function BackTo({ label, onBack }: { label: string; onBack: () => void }) {
@@ -338,7 +339,7 @@ export function Devices({ page, flash, reload }: { page: Extract<PwPage, { avail
         icon={<I.phone />}
         kind={tr("Phone")}
         name={tr("Phone")}
-        sub={page.phone ? undefined : tr("Not set up: open Passwords in the phone app")}
+        sub={page.phone ? undefined : tr("Not set up yet: in the phone app, Settings › Passwords and keys › Phone › Set up")}
         store={page.phone ? <PwCell tip={tr("Set up: opens your vaults with Face ID and approves")}><I.fingerprint /></PwCell> : undefined}
       />
       {confirmUi}
@@ -356,7 +357,7 @@ export function Devices({ page, flash, reload }: { page: Extract<PwPage, { avail
                 <>
                   {c.linked && c.toShare > 0 && (
                     <Button size="sm" disabled={busy || !c.online} onClick={() => share(c)} tip={tr("Give your phone the vaults only this computer holds (you approve there) · C")}>
-                      {tr("Give phone {n} vaults", { n: c.toShare })}
+                      {c.toShare === 1 ? tr("Give phone 1 vault") : tr("Give phone {n} vaults", { n: c.toShare })}
                     </Button>
                   )}
                   {canBind(c) && (
@@ -477,7 +478,7 @@ function LevelPick({ value, onChange, phone, min }: { value: PwLevel; onChange: 
       onChange={onChange}
       options={(Object.keys(LEVEL) as PwLevel[]).map((l) => ({
         value: l,
-        label: tr(LEVEL[l].label),
+        label: <span className="seg-ico">{LEVEL_ICON[l]()}<span className="min-w-0 truncate">{tr(LEVEL[l].label)}</span></span>,
         disabled: (l !== "free" && !phone) || (min !== undefined && RANK[l] < RANK[min]),
         tip: tr(min !== undefined && RANK[l] < RANK[min] ? "Less protection: only in the phone app, which holds the key" : LEVEL[l].tip),
       }))}
@@ -560,7 +561,7 @@ export function VaultPage({ vault, all, flash, reload, onBack, phone }: { vault:
           label={tr("Who can use it")}
           status={
             <>
-              <Access level={vault.level} /> · {counts(tr, vault)}
+              <Access level={vault.level} />
             </>
           }
         >
@@ -568,7 +569,7 @@ export function VaultPage({ vault, all, flash, reload, onBack, phone }: { vault:
         </SetRow>
         {vault.level === "free" && suggestions.length > 0 && !splitting && (
           <div className="pw-actions">
-            <span className="small muted">{tr("{n} items look like banking, shopping or cards.", { n: suggestions.length })}</span>
+            <span className="small muted">{suggestions.length === 1 ? tr("1 item looks like banking, shopping or cards.") : tr("{n} items look like banking, shopping or cards.", { n: suggestions.length })}</span>
             <span className="mrow-fill" />
             <Button size="sm" onClick={() => setSplitting(true)}>
               {tr("Move to a protected vault…")}
@@ -739,7 +740,7 @@ function ItemDetail({ vault, item, onEdit, onRestore, flash }: { vault: Vault; i
         <Access level={vault.level} />
       </PwField>
       {!free && <div className="muted small pw-pad">{tr("Shown only in the phone app ({level})", { level: tr(LEVEL[vault.level].label).toLowerCase() })}</div>}
-      {item.versions > 0 && <div className="muted small pw-pad">{tr("{n} older versions kept", { n: item.versions })}</div>}
+      {item.versions > 0 && <div className="muted small pw-pad">{olderVersions(tr, item.versions)}</div>}
     </div>
   );
 }
@@ -872,7 +873,7 @@ function ItemEditor({ vault, item, all, onClose, flash }: { vault: Vault; item: 
   return (
     <div className="pw-form">
       {!item && (
-        <Segmented label={tr("Kind")} value={kind} onChange={setKind} options={[{ value: "login", label: tr("Login") }, { value: "card", label: tr("Card") }, { value: "note", label: tr("Note") }]} />
+        <Segmented label={tr("Kind")} value={kind} onChange={setKind} options={[{ value: "login", label: <span className="seg-ico"><I.key />{tr("Login")}</span> }, { value: "card", label: <span className="seg-ico"><I.card />{tr("Card")}</span> }, { value: "note", label: <span className="seg-ico"><I.note />{tr("Note")}</span> }]} />
       )}
       {field("title", "Title")}
       {kind === "login" && (
@@ -927,7 +928,7 @@ function ItemEditor({ vault, item, all, onClose, flash }: { vault: Vault; item: 
           </Button>
         )}
         {confirmUi}
-        {item && item.versions > 0 && <span className="muted small">{tr("{n} older versions kept", { n: item.versions })}</span>}
+        {item && item.versions > 0 && <span className="muted small">{olderVersions(tr, item.versions)}</span>}
         <span className="mrow-fill" />
         <Button variant="ghost" size="sm" onClick={() => onClose(false)} kbd="Esc">
           {tr("Cancel")}
@@ -1202,7 +1203,7 @@ function GuidedSplit({
       .passwordMoveMany(fromSlug, [...picked], target)
       .then((r) => {
         const name = r.vault?.name ?? protectedVaults.find((v) => v.slug === r.to)?.name ?? r.to;
-        flash(tr("Moved {n} items to {name}.", { n: r.moved, name }));
+        flash(r.moved === 1 ? tr("Moved 1 item to {name}.", { name }) : tr("Moved {n} items to {name}.", { n: r.moved, name }));
         onDone(true);
       })
       .catch((e) => setError((e as Error).message))
@@ -1232,7 +1233,7 @@ function GuidedSplit({
         </div>
       </div>
       <div className="small muted">
-        {tr("These {n} items are in {vault} (agents fill without asking). Uncheck any you want to keep there, then move the rest in one step.", { n: suggestions.length, vault: fromName })}
+        {suggestions.length === 1 ? tr("This item is in {vault} (agents fill without asking). Uncheck it to keep it there, or move it in one step.", { vault: fromName }) : tr("These {n} items are in {vault} (agents fill without asking). Uncheck any you want to keep there, then move the rest in one step.", { n: suggestions.length, vault: fromName })}
       </div>
       <div className="pw-split-list" role="list">
         {suggestions.map((s) => (
@@ -1263,8 +1264,8 @@ function GuidedSplit({
               value={newLevel}
               onChange={(v) => setNewLevel(v as "approval" | "never")}
               options={[
-                { value: "approval", label: tr(LEVEL.approval.label), disabled: !phone, tip: tr(LEVEL.approval.tip) },
-                { value: "never", label: tr(LEVEL.never.label), disabled: !phone, tip: tr(LEVEL.never.tip) },
+                { value: "approval", label: <span className="seg-ico">{LEVEL_ICON.approval()}<span className="min-w-0 truncate">{tr(LEVEL.approval.label)}</span></span>, disabled: !phone, tip: tr(LEVEL.approval.tip) },
+                { value: "never", label: <span className="seg-ico">{LEVEL_ICON.never()}<span className="min-w-0 truncate">{tr(LEVEL.never.label)}</span></span>, disabled: !phone, tip: tr(LEVEL.never.tip) },
               ]}
             />
           </>
@@ -1282,7 +1283,7 @@ function GuidedSplit({
           {tr("Keep all here")}
         </Button>
         <Button variant="primary" size="sm" disabled={!canMove} onClick={move}>
-          {busy ? tr("Moving…") : tr("Move {n} items", { n: picked.size })}
+          {busy ? tr("Moving…") : (picked.size === 1 ? tr("Move 1 item") : tr("Move {n} items", { n: picked.size }))}
         </Button>
       </div>
     </div>

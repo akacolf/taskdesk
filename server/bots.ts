@@ -4,9 +4,24 @@
 // This module keeps the pure parts (validation, the run note, budget, stats) and the budget check before a wake-up.
 import type { ChatEvent, Task } from './store.ts';
 import { costOf, paidOf, paidPerUse, tokensOfRow, type LedgerRow, type UsageRow } from './usagelog.ts';
-import { botDirOf, slugOf } from '../web/botdir.ts';
+import { botDirOf, slugOf, type BotDataDir } from '../web/botdir.ts';
 import { instantOf, wallOf } from '../web/wallclock.ts';
 import { clip } from '../web/imagerefs.ts';
+
+/**
+ * A Bot of its own (not a messenger chat): Archive never ends it. Only End Bot (`archive` with `endJobs: true`, the Bot
+ * menu and Bot settings, with Undo) does; an archived Bot without routines is an ended one (web/TaskRow.tsx isEndedBot,
+ * the Ended Bots section) and its other wake-ups (Server Security's scan, a message) skip it.
+ */
+export const standingBot = (t: { bot?: unknown; channel?: unknown }) => !!t.bot && !t.channel;
+
+/**
+ * Archive on a standing Bot's chat, from any place (a row, a swipe, E, the done card, Needs you, the Inbox, a push, a
+ * teammate, an agent's task_action) is Back to Bots: idle with nothing to read, so it leaves Chats and Needs you and
+ * keeps waking up (web/view.ts viewOf lists an idle Bot in Bots). An open card stops counting until the Bot's next
+ * turn, as for an archived task with a schedule (store.ts `closing`).
+ */
+export const backToBots = () => ({ status: 'input' as const, pending: null, remindAt: null, asking: false });
 
 /** Optional AI usage limit (provider-agnostic across all AI engines; off by default).
  *  `subscription`: percentage of the owner's weekly subscription capacity (`1..100`).
@@ -212,7 +227,8 @@ export function raisesBudget(prev: Pick<Bot, 'budget'> | null | undefined, next:
  * A Bot from a request body: new (`prev` absent: name and job are needed) or changed (only the fields given). Returns
  * an error text for bad input. `metric` is the agent's status line; `off: true` is handled by the caller.
  */
-export function botFrom(body: Record<string, unknown>, prev: Bot | null | undefined, taskId: string, now = Date.now(), existingFaces: string[] = []): Bot | { error: string } {
+/** `data`: the data folder a new Bot's folder goes under (`botDataDirFor`); a Bot that has a folder keeps it. */
+export function botFrom(body: Record<string, unknown>, prev: Bot | null | undefined, taskId: string, now = Date.now(), existingFaces: string[] = [], data: BotDataDir = '.taskdesk'): Bot | { error: string } {
   // clip, not slice: a limit inside an emoji drops one character, never half a surrogate pair.
   const str = (v: unknown, max: number) => (typeof v === 'string' ? clip(v.trim(), max) : undefined);
   const name = str(body.name, 40) ?? prev?.name;
@@ -232,7 +248,7 @@ export function botFrom(body: Record<string, unknown>, prev: Bot | null | undefi
     level = l as Level;
   }
   const face = str(body.face, 40) || prev?.face || automaticFace(name + " " + job, existingFaces);
-  const dir = prev?.dir ?? botDirOf(name, taskId);
+  const dir = prev?.dir ?? botDirOf(name, taskId, data);
   const metricText = str(body.metric, 120);
   const metric = metricText !== undefined ? (metricText ? { text: metricText, at: now } : null) : (prev?.metric ?? null);
   let spends = prev?.spends ?? [];
@@ -257,7 +273,7 @@ export function botFrom(body: Record<string, unknown>, prev: Bot | null | undefi
   let company = prev?.company ?? '';
   if (body.company !== undefined) {
     if (body.company !== null && typeof body.company !== 'string') return { error: 'The company is a short name (e.g. "Acme"), or "" for none.' };
-    company = (body.company ?? '').trim().slice(0, 40);
+    company = clip((body.company ?? '').trim(), 40);
   }
   let unit = prev?.unit ?? '';
   if (body.unit !== undefined) {
@@ -298,7 +314,7 @@ export function botFrom(body: Record<string, unknown>, prev: Bot | null | undefi
 export function unitOf(raw: string): string {
   return raw
     .split(/[/›>]/)
-    .map((x) => x.trim().replace(/\s+/g, ' ').slice(0, 30))
+    .map((x) => clip(x.trim().replace(/\s+/g, ' '), 30))
     .filter(Boolean)
     .slice(0, 3)
     .join(' / ');

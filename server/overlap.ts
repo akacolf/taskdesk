@@ -364,6 +364,22 @@ export function peersOf(taskId: string, now = Date.now()): Task[] {
     && (mine.has(t.id) || parentOf(t) === taskId));
 }
 
+/** Chats of the same person: a chat may reach every other watched chat of its owner (read_chat, tell_chat), named
+ *  or not, so an agent can ask the chat its person points to even when it was not on the bounded start list.
+ *  Teammates' chats stay behind peersOf's rule. Single-user Dreamshift has no owners: every chat is the person's. */
+export function ownChatsOf(taskId: string): Task[] {
+  const me = getTask(taskId);
+  if (!overlapOn() || !me || !watched(me)) return [];
+  const owner = me.owner ?? null;
+  return listTasks().filter((t) => t.id !== taskId && watched(t) && (t.owner ?? null) === owner);
+}
+
+/** Every chat this task may read and send notes to: its peers (peersOf) and its person's own chats (ownChatsOf). */
+export function reachableFrom(taskId: string, now = Date.now()): Task[] {
+  const seen = new Set<string>();
+  return [...peersOf(taskId, now), ...ownChatsOf(taskId)].filter((t) => !seen.has(t.id) && !!seen.add(t.id));
+}
+
 // Notes waiting for their agent's next step (a working Claude Code session reads them in its PostToolUse hook).
 const pending = new Map<string, string[]>();
 
@@ -502,12 +518,15 @@ export function checkOverlaps(now = Date.now()): number {
 // tell_chat's limit, per pair of chats (from → to): the times of the last notes.
 const toldNotes = new Map<string, number[]>();
 
-/** tell_chat: a short note from one agent to a peer's agent. */
+/** Why read_chat or tell_chat cannot reach a chat: the rule in one sentence, for both tools. */
+export const NOT_REACHABLE = (what: string) => `${what}: not a chat you can reach from here. You can reach your person's own chats (not archived, incognito or a messenger chat; list_tasks finds their ids), chats in your project, and a teammate's chat only while Dreamshift named it to you as other work in progress.`;
+
+/** tell_chat: a short note from one agent to a peer's agent or another chat of the same person. */
 export function tellChat(fromId: string, toId: string, text: string, now = Date.now()): { ok: boolean; text: string } {
   if (!overlapOn()) return { ok: false, text: 'Not sent: Dreamshift overlap notes are turned off on this server.' };
   const from = getTask(fromId);
-  const to = peersOf(fromId, now).find((t) => t.id === toId);
-  if (!from || !to) return { ok: false, text: 'Not sent: Dreamshift did not name that chat to you as other work in progress, or it is no longer active (archived, incognito or private chats never are).' };
+  const to = reachableFrom(fromId, now).find((t) => t.id === toId);
+  if (!from || !to) return { ok: false, text: NOT_REACHABLE('Not sent') };
   const key = `${fromId}>${toId}`;
   const times = (toldNotes.get(key) ?? []).filter((t) => now - t < 3600_000);
   if (times.length >= TELL_PER_HOUR) return { ok: false, text: `Not sent: at most ${TELL_PER_HOUR} notes to one chat per hour. Ask your person if you need more.` };

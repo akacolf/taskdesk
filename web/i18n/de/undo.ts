@@ -187,7 +187,7 @@ export const DE_UNDO: Record<string, string> = {
   "Saved the server's Google client": 'Google-Client des Servers gespeichert',
   "Removed the server's Google client": 'Google-Client des Servers entfernt',
   "Changed a connector's level": 'Stufe eines Connectors geändert',
-  'Set it again in Connectors.': 'Stell sie in Connectors wieder um.',
+  'Set it again in Connectors.': 'Stell sie unter Konnektoren wieder um.',
 
   // Server browser
   'Changed the residential IP settings': 'Einstellungen für die Residential IP geändert',
@@ -257,6 +257,8 @@ export const DE_UNDO: Record<string, string> = {
   "Language {name}": "Sprache {name}",
   "German": "Deutsch",
   "English": "Englisch",
+  "Spanish": "Spanisch",
+  "French": "Französisch",
   "Turned on {name}": "{name} eingeschaltet",
   "Turned off {name}": "{name} ausgeschaltet",
   "{name} on": "{name}: an",

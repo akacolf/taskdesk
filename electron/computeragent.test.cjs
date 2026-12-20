@@ -589,3 +589,8 @@ test('awake: desktop app reports keep awake in hello and switches it on channel 
     fs.rmSync(home, { recursive: true, force: true });
   }
 });
+
+test('a job task title cut at 200 keeps a whole emoji', () => {
+  const a = require('./computeragent.cjs');
+  assert.deepEqual(a.taskOf({ task: { id: 't1', title: `${'a'.repeat(199)}📅tail` } }), { id: 't1', title: 'a'.repeat(199) + '📅' });
+});

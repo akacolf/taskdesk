@@ -15,6 +15,8 @@ test('parseDecision: valid continue, answer and escalate decisions', () => {
     parseDecision(JSON.stringify({ action: 'escalate', message: '', reason: 'Sam decides.', card: true })),
     { action: 'escalate', message: '', reason: 'Sam decides.', stuck: false, card: true, bug: undefined },
   );
+  // The bug text is cut at 500: a whole emoji, never half of one.
+  assert.equal(parseDecision(JSON.stringify({ action: 'escalate', message: '', reason: 'r', bug: `${'b'.repeat(499)}📅tail` })).bug, 'b'.repeat(499));
 });
 
 test('parseDecision: continue/answer with non-string, missing or empty message escalates', () => {

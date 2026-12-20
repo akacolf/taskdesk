@@ -288,7 +288,7 @@ function updateResult(r, ms = 0) {
   if (r === 'restarting' || r === 'downloading' || r === true) return { exitCode: 0, output: JSON.stringify({ state: 'started' }), ms };
   if (r === 'latest') return { exitCode: 0, output: JSON.stringify({ state: 'latest' }), ms };
   if (r === 'package') return { exitCode: 0, output: JSON.stringify({ state: 'package' }), ms };
-  if (r === 'off') return { exitCode: 1, output: '', ms, error: 'This copy of the Dreamshift app does not update itself: install it with TaskdeskSetup.exe, or use the AppImage, .deb or .rpm.' };
+  if (r === 'off') return { exitCode: 1, output: '', ms, error: 'This copy of the Dreamshift app does not update itself: install it with DreamshiftSetup.exe, or use the AppImage, .deb or .rpm.' };
   return { exitCode: 1, output: '', ms, error: 'Could not reach GitHub for the newest version. The app checks again by itself within 5 minutes.' };
 }
 
@@ -355,7 +355,8 @@ function taskOf(m) {
   const t = m.task && typeof m.task === 'object' ? m.task : {};
   const env = m.env && typeof m.env === 'object' ? m.env : {};
   const id = typeof t.id === 'string' ? t.id.slice(0, 80) : typeof env.TASKDESK_TASK === 'string' ? env.TASKDESK_TASK.slice(0, 80) : '';
-  return { id, title: typeof t.title === 'string' ? t.title.slice(0, 200) : '' };
+  // By characters, not UTF-16 units: the title shown in the app never ends in half an emoji.
+  return { id, title: typeof t.title === 'string' ? [...t.title].slice(0, 200).join('') : '' };
 }
 
 /** Of the app's environment, never these into a session here (like the Mac's macagent.ts). */

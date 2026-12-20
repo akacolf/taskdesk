@@ -13,6 +13,11 @@ final class ServerInfoTests: XCTestCase {
         var appVersion: [AppVersion]
         var serverVersion: [ServerVersion]
         var meshNotice: [MeshNoticeCase]
+        var badge: [Badge]
+        var updateNow: [UpdateNow]
+        struct UpdateIn: Decodable { var update: Facts?; var behind: Behind? }
+        struct Badge: Decodable { var name: String; var `in`: UpdateIn; var out: ServerInfo.Label? }
+        struct UpdateNow: Decodable { var name: String; var `in`: UpdateIn; var out: String? }
         struct MeshNoticeCase: Decodable { var name: String; var `in`: MeshSwitchFacts?; var out: ServerInfo.MeshNotice? }
         struct AppVersion: Decodable { struct In: Decodable { var version: String?; var build: String? }; var name: String; var `in`: In; var out: String? }
         struct ServerVersion: Decodable { struct In: Decodable { var version: String?; var commit: String? }; var name: String; var `in`: In; var out: String? }
@@ -46,6 +51,14 @@ final class ServerInfoTests: XCTestCase {
             let b = c.in.behind.map { VersionInfo.Behind(commits: $0.commits ?? 0, stale: $0.stale) }
             XCTAssertEqual(ServerInfo.summary(offline: c.in.offline ?? false, update: update(c.in.update), behind: b), c.out, c.name)
         }
+    }
+
+    func testBadgeCases() throws {
+        for c in try cases().badge { XCTAssertEqual(ServerInfo.updateBadge(update(c.in.update), behind: c.in.behind?.commits), c.out, c.name) }
+    }
+
+    func testUpdateNowCases() throws {
+        for c in try cases().updateNow { XCTAssertEqual(ServerInfo.updateNowLabel(update(c.in.update), behind: c.in.behind?.commits), c.out, c.name) }
     }
 
     func testMeshNoticeCases() throws {

@@ -11,7 +11,7 @@ const PAGE = "a page, dialog or Settings section takes its own plain keys before
  *  grouped by the key, with the reason the app still knows which one is meant. */
 const ALLOWED_SHARED: { keys: string; ids: string[]; why: string }[] = [
   { keys: 'C', ids: ['tasks.new', 'project.new-task', 'todos.new', 'inbox.compose', 'inbox.snippet-new', 'taskdesk.computer-closing', 'settings.vault-computer', 'settings.key-check', 'settings.network-desktop'], why: `${PAGE}; on the Project page App's own C starts the task in the project` },
-  { keys: '/', ids: ['tasks.search', 'todos.search', 'inbox.search', 'connectors.search', 'taskdesk.settings-search', 'settings.wizard-search', 'settings.key-filter'], why: `${PAGE}; Settings' / only goes to its search when the page has none of its own` },
+  { keys: '/', ids: ['tasks.search', 'todos.search', 'inbox.search', 'connectors.search', 'connectors.search-own', 'taskdesk.settings-search', 'settings.wizard-search', 'settings.key-filter'], why: `${PAGE}; Settings' / only goes to its search when the page has none of its own` },
   { keys: 'J', ids: ['tasks.next', 'todos.next', 'inbox.next', 'scheduled.next', 'project.next', 'settings.provider-next'], why: PAGE },
   { keys: '↓', ids: ['tasks.next', 'todos.next', 'inbox.next', 'scheduled.next', 'project.next', 'settings.provider-next'], why: PAGE },
   { keys: 'K', ids: ['tasks.previous', 'todos.previous', 'inbox.previous', 'scheduled.previous', 'project.previous', 'settings.provider-previous'], why: PAGE },

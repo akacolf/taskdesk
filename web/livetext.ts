@@ -5,9 +5,10 @@
 // Dreamshift makes (voicetext.ts), the preview only stands in until then. The phones have the same setting
 // (ios/Dreamshift/LiveText.swift, android/…/LiveText.kt): the language of the preview, kept per device as `liveLocale`.
 
-/** Settings › Voice › Live text: "auto" (this browser's language when it is German or English, else English), "de-DE" or "en-US". */
-export type LiveLanguage = 'auto' | 'de-DE' | 'en-US';
-export const LIVE_LANGUAGES: readonly LiveLanguage[] = ['auto', 'de-DE', 'en-US'];
+/** Settings › Voice › Live text: "auto" (this browser's language when it is one the app speaks, else English) or one
+ *  of the app's languages (web/i18n.ts). */
+export type LiveLanguage = 'auto' | 'de-DE' | 'en-US' | 'es-ES' | 'fr-FR';
+export const LIVE_LANGUAGES: readonly LiveLanguage[] = ['auto', 'de-DE', 'en-US', 'es-ES', 'fr-FR'];
 /** The key in this browser's storage, the same name the phones use. */
 export const LIVE_KEY = 'liveLocale';
 
@@ -32,9 +33,13 @@ export function saveLiveLanguage(id: LiveLanguage): void {
 }
 
 /** The recognizer's language (one at a time, as on Android: SettingsRules.liveLocale). */
-export function liveLocale(setting: LiveLanguage, browserLanguage: string): 'de-DE' | 'en-US' {
+export function liveLocale(setting: LiveLanguage, browserLanguage: string): Exclude<LiveLanguage, 'auto'> {
   if (setting !== 'auto') return setting;
-  return browserLanguage.toLowerCase().startsWith('de') ? 'de-DE' : 'en-US';
+  const language = browserLanguage.toLowerCase();
+  if (language.startsWith('de')) return 'de-DE';
+  if (language.startsWith('es')) return 'es-ES';
+  if (language.startsWith('fr')) return 'fr-FR';
+  return 'en-US';
 }
 
 /** The text of the live preview: the finished pieces and the current guess (Android's liveJoin). */

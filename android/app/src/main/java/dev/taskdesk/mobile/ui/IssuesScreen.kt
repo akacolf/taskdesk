@@ -445,7 +445,7 @@ private fun DisplaySheet(view: Store.IssueView, onDismiss: () -> Unit, onSimple:
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 mapOf("priority" to tr("Priority"), "status" to tr("Status"), "labels" to tr("Labels"), "due" to tr("Due date"),
                     "group" to tr("Group"), "assignee" to tr("Who does it"), "task" to tr("Chat")).forEach { (id, label) ->
-                    Chip(on = id !in view.hidden, onClick = { onChange(view.copy(hidden = if (id in view.hidden) view.hidden - id else view.hidden + id)) }, label = label)
+                    Chip(on = id !in view.hidden, onClick = { onChange(view.copy(hidden = if (id in view.hidden) view.hidden - id else view.hidden + id)) }, label = label, leading = { PropIcon(id) })
                 }
             }
             val default = Store.IssueView(who = view.who, board = view.board)
@@ -457,6 +457,17 @@ private fun DisplaySheet(view: Store.IssueView, onDismiss: () -> Unit, onSimple:
             HorizontalDivider(color = p.line, modifier = Modifier.padding(top = 8.dp))
             TextButton(onClick = onSimple, modifier = Modifier.padding(top = 4.dp)) { Text(tr("Simple checklist"), color = p.ink) }
         }
+    }
+}
+
+/** A display property's icon, as the to-do row shows it (web Issues.tsx PROP_ICON): priority bars, the status circle,
+ *  a tag, the calendar, a folder, a person, the chat bubble. */
+@Composable
+private fun PropIcon(id: String) {
+    when (id) {
+        "priority" -> PriorityGlyph(2)
+        "status" -> StatusGlyph("progress", size = 16)
+        else -> Icon(when (id) { "labels" -> LineIcons.Tag; "due" -> LineIcons.Calendar; "group" -> LineIcons.Folder; "assignee" -> LineIcons.Account; else -> LineIcons.Message }, null, Modifier.size(IconSize.inline))
     }
 }
 

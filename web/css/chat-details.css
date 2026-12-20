@@ -610,3 +610,13 @@
   .chat-output-row:hover .chat-output-arrow,
   .chat-output-card:hover .chat-output-arrow { transform: none; }
 }
+
+/* A narrow details panel (dragged toward its 220px minimum, panes.ts): one tile per row, so labels, counts and the
+   tiles' arrows keep their room; the Outputs filters scroll sideways instead of cutting their names. */
+@container bento (max-width: 330px) {
+  .bento-grid, .chat-details-panel .chat-details-grid { grid-template-columns: minmax(0, 1fr); }
+  .bento-grid > .bento-span2, .bento-grid > .bento-sec, .chat-details-grid > * { grid-column: 1 / -1; }
+  .chat-output-filters.seg { overflow-x: auto; scrollbar-width: none; }
+  .chat-output-filters.seg::-webkit-scrollbar { display: none; }
+  .chat-output-filters [role="tab"] { flex: none; }
+}

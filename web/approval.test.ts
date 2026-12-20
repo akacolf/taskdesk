@@ -22,9 +22,12 @@ test("clock names the day of a time that is not today (a request valid until tom
   assert.equal(isSameDay(at(12, 9), now), false);
   assert.equal(isSameDay(at(8, 9), now), false);
   assert.equal(clock(at(11, 21), now), new Date(at(11, 21)).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }));
+  // The day and month names follow the system's locale for English (uiLocale), as in the app: not hardcoded.
+  const fmt = (ms: number, o: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat(undefined, o).format(ms);
+  const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   assert.match(clock(at(12, 9), now), /^tomorrow /);
-  assert.match(clock(at(15, 9), now), /^Tue /);
-  assert.match(clock(at(8, 9), now), /Dec/);
+  assert.match(clock(at(15, 9), now), new RegExp(`^${esc(fmt(at(15, 9), { weekday: "short" }))} `));
+  assert.match(clock(at(8, 9), now), new RegExp(esc(fmt(at(8, 9), { month: "short" }))));
 });
 
 test("non-today approval expiry strings avoid time-only prepositions across en, de, es, fr", async () => {

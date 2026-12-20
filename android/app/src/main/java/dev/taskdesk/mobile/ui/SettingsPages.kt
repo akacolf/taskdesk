@@ -159,8 +159,8 @@ internal fun ProfilePage(me: Me?, offline: Boolean, actions: SettingsActions, on
                         .onFocusChanged { if (!it.isFocused) save() },
                 )
             }
-            // A shared server only (the web's): the picture everyone sees next to your tasks and messages.
-            if (me?.multiplayer == true) item {
+            // The picture everyone sees next to your tasks and messages; alone, your own (the web's).
+            item {
                 ProfilePictureRow(actions.loadPicture, actions.savePicture, offline) { note = it }
             }
             if (me?.multiplayer == true && me.name != null) item {

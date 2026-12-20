@@ -200,12 +200,13 @@ function codexFallback(t: TestContext) {
     else process.env.TASKDESK_CODEX_SYSTEM_CHECK = oldCheck;
   });
 }
-// Sam's Claude task fails with `failText` while Codex failed it a moment ago with an error that can pass, and stays
-// out for longer than the five minutes the tests let pass: the task waits after a failed turn.
+// Sam's Claude task fails with `failText` and an API outage (one whose tries on Claude are used up at once:
+// TASKDESK_CRASH_RETRIES=0 here) while Codex failed it a moment ago with an error that can pass, and stays out for
+// longer than the five minutes the tests let pass: the task waits after a failed turn.
 async function failedWait(t: TestContext, failText: string) {
   codexFallback(t);
   const task = ownTask('sam');
-  fs.writeFileSync(path.join(log, `${unitForTask(task.id)}.fail-text`), failText + '\n');
+  fs.writeFileSync(path.join(log, `${unitForTask(task.id)}.fail-text`), `${failText}: API Error: 503 Service Unavailable\n`);
   store.updateTask(task.id, { providerRetryAt: { 'codex-fb': Date.now() + 10 * 60_000 } });
   await send(task.id, 'hello', 'continue', 'person', undefined, { person: 'sam' });
   return task;
@@ -476,20 +477,22 @@ test('Codex exit 1 preserves the turn failure and routes workspace credit exhaus
     if (oldCheck === undefined) delete process.env.TASKDESK_CODEX_SYSTEM_CHECK;
     else process.env.TASKDESK_CODEX_SYSTEM_CHECK = oldCheck;
   });
-  for (const [message, kind, pending] of [['Invalid input for the selected model.', 'activity', 'error'], ['Your workspace is out of credits.', 'user', 'limit']]) {
+  for (const [message, kind, pending] of [['Invalid input for the selected model.', 'error', 'error'], ['Your workspace is out of credits.', 'user', 'limit']]) {
     const task = store.createTask({ prompt: 'p', cwd: work, model: '', provider: 'codex-exit', owner: 'sam' });
     const prefix = path.join(log, unitForTask(task.id));
     fs.writeFileSync(prefix + '.events', JSON.stringify({ type: 'turn.failed', error: { message } }) + '\n');
     fs.writeFileSync(prefix + '.failure', '');
+    fs.writeFileSync(prefix + '.fail-text', 'API Error: 529 Overloaded\n');
     await send(task.id, 'hello', 'wait');
     const events = store.getEvents(task.id);
     if (kind === 'user') assert.ok(events.some(e => e.kind === 'user' && e.text.includes('out of credits')));
-    else assert.ok(events.some(e => e.kind === 'activity' && e.text.includes('Moved from Codex to Claude after a failed turn')));
+    // An error Codex gave for the request is no provider failure: it stays on Codex with the error card.
+    else assert.ok(!events.some(e => e.kind === 'activity' && e.text.includes('after a failed turn')));
     const cur = store.getTask(task.id)!;
-    // Codex out for good after an error that cannot pass, then Claude fails: nothing could take over, the error card.
-    // Codex at its limit: it has room later, so the task waits after Claude's failed turn.
+    // Codex at its limit: it has room later, so the task waits after Claude's failed turn (an overloaded API there).
     assert.equal(cur.pending, pending);
-    assert.equal(events.filter(e => e.kind === 'error').length, kind === 'activity' ? 1 : 0);
+    assert.equal(events.filter(e => e.kind === 'error').length, kind === 'error' ? 1 : 0);
+    if (kind === 'error') assert.ok(events.some(e => e.kind === 'error' && e.text.includes(message)) && cur.provider === 'codex-exit');
     if (kind === 'user') assert.equal(cur.limitFailed, 'Claude');
 
     if (kind === 'user') assert.ok(events.some(e => e.kind === 'activity' && e.text.includes('Moved from Codex to Claude')));
@@ -564,7 +567,13 @@ test('a bare Codex exit shortly after startup retries once on the same provider'
         assert.ok(!events.some(e => e.kind === 'error'));
         assert.equal(store.getTask(task.id)?.provider, 'codex-restart');
         assert.equal(store.getTask(task.id)?.pending, 'reply');
+      } else if (scenario === 'exits again') {
+        // An exit that says nothing is no provider failure: the error card, no move.
+        assert.ok(events.some(e => e.kind === 'error' && e.text.includes('without saying why')));
+        assert.ok(!events.some(e => e.kind === 'activity' && e.text.includes('after a failed turn')));
+        assert.equal(store.getTask(task.id)?.provider, 'codex-restart');
       } else {
+        // A dropped stream passes: its tries are used up at once here (TASKDESK_CRASH_RETRIES=0), so it moves on.
         assert.ok(events.some(e => e.kind === 'activity' && e.text.includes('Moved from Codex to Claude after a failed turn')));
       }
     });
@@ -596,7 +605,8 @@ for (const failureAlreadyRead of [false, true]) {
     }, 10_000);
     const chat = store.getEvents(task.id);
     assert.ok(chat.some(e => (e.kind === 'user' || e.kind === 'status') && e.text.includes(message.replace(/\.$/, ''))));
-    assert.deepEqual(chat.filter(e => e.kind === 'error'), []);
+    // The limit is no error card (Claude, where it moved, may fail on its own in this test).
+    assert.deepEqual(chat.filter(e => e.kind === 'error' && e.text.includes('out of credits')), []);
   });
 }
 
@@ -884,7 +894,8 @@ test('a failed-turn wait goes on only through the live check, never by the way b
 
 test('a reply that fails for good during an in-flight-credit wait still lets the task move on (#2867)', async (t) => {
   const { resumeOnFallback } = await import('./runner.ts');
-  // Given: a Codex task; Claude failed it a moment ago with an error that can pass. Codex runs out of in-flight credits.
+  // Given: a Codex task; Claude failed it a moment ago with an error that can pass. Codex runs out of in-flight credits,
+  // then its stream drops on the reply (an outage whose tries are used up at once here).
   codexFallback(t);
   const task = store.createTask({ prompt: 'p', cwd: work, model: '', provider: 'codex-fb', owner: 'sam', createdBy: { kind: 'person', person: 'sam' } });
   store.updateTask(task.id, { providerRetryAt: { claude: Date.now() + 10 * 60_000 } });
@@ -893,7 +904,7 @@ test('a reply that fails for good during an in-flight-credit wait still lets the
   fs.writeFileSync(prefix + '.failure', '');
   // When: the in-flight wait starts; the reply then fails for good; ten minutes pass.
   await send(task.id, 'hello', 'continue', 'person', undefined, { person: 'sam' });
-  fs.writeFileSync(prefix + '.events', JSON.stringify({ type: 'turn.failed', error: { message: 'Invalid input for the selected model.' } }) + '\n');
+  fs.writeFileSync(prefix + '.events', JSON.stringify({ type: 'turn.failed', error: { message: 'stream disconnected before completion' } }) + '\n');
   await send(task.id, 'go on', 'continue', 'person', undefined, { person: 'sam' });
   const failed = store.getTask(task.id)!.limitFailed;
   t.mock.timers.enable({ apis: ['Date'], now: Date.now() });

@@ -536,6 +536,18 @@ struct IssuesView: View {
     private var grouping: Binding<String> { board ? $boardGrouping : $listGrouping }
     private static let properties = ["priority", "status", "labels", "due", "group", "assignee", "task"]
     private static let names = ["Priority", "Status", "Labels", "Due date", "Group", "Who does it", "Chat"]
+    /// Each property's icon, the one its rows show (web/Issues.tsx PROP_ICON): the drawn marks for priority and status.
+    @MainActor private static func icon(_ key: String) -> Image {
+        switch key {
+        case "priority": IssueGlyph.menuImage(priority: 2)
+        case "status": IssueGlyph.menuImage(status: "progress")
+        case "labels": Image(systemName: "tag")
+        case "due": Image(systemName: "calendar")
+        case "group": Image(systemName: "folder")
+        case "assignee": Image(systemName: "person")
+        default: Image(systemName: "bubble.left")
+        }
+    }
     @State private var query = ""
     @State private var editing: Issue?
     @State private var adding = false
@@ -649,6 +661,7 @@ struct IssuesView: View {
         .pinnedSearch($query, prompt: tr("Search to-dos"))
         .refreshable { await store.refresh() }
         .navigationTitle(tr("To-dos"))
+        .mainTabTitle()
         .onChange(of: [board ? "board" : "list", groupBy.rawValue], initial: true) { _, _ in
             showOlder = false
             folded = board ? [] : groupBy == .who ? ["done"] : groupBy == .status ? ["done", "canceled"] : []
@@ -688,11 +701,11 @@ struct IssuesView: View {
                         Menu(tr("Display properties")) {
                             ForEach(Self.properties.indices, id: \.self) { index in
                                 let key = Self.properties[index]
-                                Toggle(tr(Self.names[index]), isOn: Binding(get: { !hidden.contains(key) }, set: { visible in
+                                Toggle(isOn: Binding(get: { !hidden.contains(key) }, set: { visible in
                                     var next = hidden
                                     if visible { next.remove(key) } else { next.insert(key) }
                                     hiddenRaw = next.sorted().joined(separator: ",")
-                                }))
+                                })) { Label { Text(tr(Self.names[index])) } icon: { Self.icon(key) } }
                             }
                         }
                         Picker(selection: grouping) {

@@ -174,3 +174,17 @@ test('the one-time switch to the bound key: GET /api/passwords/switch says the p
   assert.equal(page.viewer, false);
   assert.deepEqual(page.computers, []);
 });
+
+test('an agent asking to reveal a card is pointed to card_fill; any other reveal names the fill tools', async () => {
+  const { putItem } = await import('./pwstore.ts');
+  const card = putItem('', 'agents', { kind: 'card', title: 'Company card', card: { number: '4242424242424242', expMonth: '12', expYear: '2027', cvc: '737' } });
+  const r = await callApi(agent, 'POST', '/api/passwords/reveal', { slug: 'agents', id: card.id });
+  assert.equal(r.status, 403);
+  assert.match(String((r.body as { error: string }).error), /Pay with card_fill/);
+  assert.doesNotMatch(JSON.stringify(r.body), /4242|737/);
+  const other = await callApi(agent, 'POST', '/api/passwords/reveal', { slug: 'agents', id: 'nope' });
+  assert.equal(other.status, 403);
+  assert.match(String((other.body as { error: string }).error), /login_fill.*card_fill/);
+  // The person still reveals it.
+  assert.equal((await callApi(LOCAL_CTX, 'POST', '/api/passwords/reveal', { slug: 'agents', id: card.id })).status, 200);
+});

@@ -7,7 +7,7 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { chatUrl, complete, loadSession, repair, runLoop, askOnce, runCommand, runBuiltin, LoopHttpError, type LoopUsage, type Msg } from './agentloop.ts';
-import { loopEndpoint, loopFunctionName, loopInstructions, loopIntro, loopWindow, _resetLoopWindowCache, ollamaWindow, OLLAMA_DEFAULT_WINDOW, INSTRUCTIONS_MAX } from './loopturn.ts';
+import { loopEndpoint, loopFunctionName, loopInstructions, loopIntro, loopWindow, _resetLoopWindowCache, ollamaWindow, OLLAMA_LOOP_WINDOW, INSTRUCTIONS_MAX } from './loopturn.ts';
 import { loopGuard, matches, preToolHooks } from './loophooks.ts';
 import { until } from './testuntil.ts';
 
@@ -479,11 +479,16 @@ test('extraBody goes into every request (OpenRouter usage)', async () => {
   assert.deepEqual(s.seen[0].req.usage, { include: true });
 });
 
-test('Ollama: the window it runs the model with, not the trained length', () => {
-  assert.equal(ollamaWindow({ model_info: { 'llama.context_length': 131072 } }), OLLAMA_DEFAULT_WINDOW);
-  assert.equal(ollamaWindow({ model_info: { 'llama.context_length': 131072 }, parameters: 'stop "<|eot|>"\nnum_ctx                        32768' }), 32768);
+test('Ollama: the window Dreamshift asks for, never the server default and never above the trained length (#5783)', () => {
+  // No num_ctx in the Modelfile: not the server's default (4k in many installs), Dreamshift's own size.
+  assert.equal(ollamaWindow({ model_info: { 'llama.context_length': 131072 } }), OLLAMA_LOOP_WINDOW);
+  // A Modelfile that sets less still gets enough for Dreamshift's prompt; one that sets more keeps it.
+  assert.equal(ollamaWindow({ model_info: { 'llama.context_length': 131072 }, parameters: 'num_ctx 4096' }), OLLAMA_LOOP_WINDOW);
+  assert.equal(ollamaWindow({ model_info: { 'llama.context_length': 131072 }, parameters: 'stop "<|eot|>"\nnum_ctx                        65536' }), 65536);
+  // Never above what the model was trained for.
   assert.equal(ollamaWindow({ model_info: { 'qwen.context_length': 4096 }, parameters: 'num_ctx 32768' }), 4096);
-  assert.equal(ollamaWindow({}), OLLAMA_DEFAULT_WINDOW);
+  assert.equal(ollamaWindow({ model_info: { 'qwen2.context_length': 16384 } }), 16384);
+  assert.equal(ollamaWindow({}), OLLAMA_LOOP_WINDOW);
 });
 
 test('loopWindow does not keep a failed OpenRouter lookup for 12 hours (#3253)', async (t) => {

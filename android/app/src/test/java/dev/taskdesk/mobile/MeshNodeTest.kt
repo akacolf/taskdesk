@@ -40,7 +40,12 @@ class MeshNodeTest {
         }
         override fun stop() { stops++ }
         val told = mutableListOf<Pair<String, String>>()
-        override fun networkChanged(ifName: String, gateway: String) { synchronized(told) { told += ifName to gateway } }
+        /** Telling Go of a lost network ("") takes this long (ms). */
+        @Volatile var slowLost = 0L
+        override fun networkChanged(ifName: String, gateway: String) {
+            if (ifName.isEmpty() && slowLost > 0) Thread.sleep(slowLost)
+            synchronized(told) { told += ifName to gateway }
+        }
     }
 
     private lateinit var dir: File
@@ -59,7 +64,10 @@ class MeshNodeTest {
     }
 
     @After
-    fun tearDown() { dir.deleteRecursively() }
+    fun tearDown() {
+        MeshNode.current = { null }
+        dir.deleteRecursively()
+    }
 
     @Test
     fun startsOnceAndKeepsTheKeyOutOfLaterStarts() = runBlocking {
@@ -83,6 +91,37 @@ class MeshNodeTest {
         assertEquals(1, fake.stops)
         assertEquals(2, fake.starts.size)
         assertTrue(MeshNode.stateDir(dir, a) != MeshNode.stateDir(dir, b))
+    }
+
+    @Test
+    fun onlyTheCurrentServerStartsWhileInFront() {
+        // The rule (the same as iOS's MeshNet.mayStart).
+        assertTrue(MeshNode.mayStart(a, current = a, inFront = true, takeOver = false))
+        assertFalse(MeshNode.mayStart(b, current = a, inFront = true, takeOver = false))
+        assertTrue(MeshNode.mayStart(b, current = a, inFront = true, takeOver = true))
+        assertTrue(MeshNode.mayStart(b, current = a, inFront = false, takeOver = false))
+        assertTrue(MeshNode.mayStart(b, current = null, inFront = true, takeOver = false))
+    }
+
+    @Test
+    fun aRequestOfAnotherServerDoesNotEndTheCurrentNode() = runBlocking {
+        MeshNode.ensure(b, "kb") // b has its keys from an earlier pairing
+        MeshNode.ensure(a, "ka")
+        val stops = fake.stops
+        MeshNode.current = { a }
+        MeshNode.setForeground(true, null)
+        // A view or loop that still holds b (the server the app was on before): it fails, a keeps running.
+        try {
+            MeshNode.ensure(b, null)
+            fail("another server's request ended the current server's node")
+        } catch (e: IOException) {
+            assertTrue(e.message!!.contains("another server is open"))
+        }
+        assertEquals(stops, fake.stops)
+        assertNotNull(MeshNode.secretFor(a))
+        // A join (takeOver) still takes over.
+        MeshNode.ensure(b, null, takeOver = true)
+        assertNotNull(MeshNode.secretFor(b))
     }
 
     @Test
@@ -163,6 +202,20 @@ class MeshNodeTest {
         assertEquals(0, fake.stops)
         assertEquals(node.secret, MeshNode.secretFor(a))
         watch.cancel()
+    }
+
+    /** Go hears the phone's networks in the order the phone reported them, also when telling it of one takes a
+     *  while: a lost network that is told after the next one would leave the node waiting for a network it has. */
+    @Test
+    fun networkChangesReachTheNodeInOrder() = runBlocking {
+        MeshNode.ensure(a, "k")
+        fake.slowLost = 300
+        MeshNode.networkChanged("100|wlan0|192.168.1.20", true, "wlan0", "192.168.1.1", now = 1_000_000)
+        MeshNode.networkChanged("none", false, now = 1_000_000)
+        MeshNode.networkChanged("101|rmnet_data0|10.20.30.40", true, "rmnet_data0", "10.20.30.1", now = 1_000_000)
+        var waited = 0
+        while (synchronized(fake.told) { fake.told.size } < 2 && waited < 3000) { kotlinx.coroutines.delay(20); waited += 20 }
+        assertEquals(listOf("" to "", "rmnet_data0" to "10.20.30.1"), synchronized(fake.told) { fake.told.toList() })
     }
 
     /** A change while no node runs (the app was in the background) is still told to Go, and the next start names
@@ -348,5 +401,17 @@ class MeshNodeTest {
             srv.close()
             worker.join(500)
         }
+    }
+
+    /** An invite link that expired or was used already reads in plain words (as on the iPhone, MeshNetTests). */
+    @Test
+    fun joinProblemNamesAnExpiredOrUsedLink() {
+        assertEquals("the invite link has expired. Make a new one on a device that is already connected",
+            MeshNode.joinProblem("meshclient: joining the mesh: tsnet.Up: backend: authkey expired"))
+        assertEquals("the invite link was used already. Make a new one on a device that is already connected",
+            MeshNode.joinProblem("meshclient: joining the mesh: tsnet.Up: backend: AuthKey has already been used"))
+        assertEquals("meshclient: joining the mesh: context deadline exceeded",
+            MeshNode.joinProblem("meshclient: joining the mesh: context deadline exceeded"))
+        assertNull(MeshNode.joinProblem(null))
     }
 }

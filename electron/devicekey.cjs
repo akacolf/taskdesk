@@ -118,7 +118,9 @@ const slugOf = (name) => name.toLowerCase().normalize('NFKD').replace(/[\u0300-\
 
 const ID = /^login_[a-f0-9]{12}$/;
 const SLUG = /^[a-z0-9][a-z0-9-]{0,62}$/;
-const str = (v, n) => String(v ?? '').slice(0, n);
+// Never ends on the first half of an emoji: web/imagerefs.ts `clip`, which server/loginsmac.ts uses, so both read the
+// same request the same way.
+const str = (v, n) => String(v ?? '').slice(0, n).replace(/[\uD800-\uDBFF]$/, '');
 const boxOk = (s) => s && s.v === SEALED_V && typeof s.epk === 'string' && typeof s.box === 'string' && s.box.length <= 8000 && s.epk.length <= 200;
 /** A vault's name as the dialog shows it: one that is not its slug's own name says the slug too. */
 const shownName = (n, slug) => (n && slugOf(n) === slug ? n : n ? `${n} (${slug})` : slug);

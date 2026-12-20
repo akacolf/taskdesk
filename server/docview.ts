@@ -18,6 +18,7 @@ import { isUtf8 } from 'node:buffer';
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
+import { decodeWindows1252 } from '../web/csvtext.ts';
 import { child, find, findAll, kids, parseXml, rels, Zip, type XmlNode } from './officezip.ts';
 import { chartSvg, readChart } from './pptxchart.ts';
 
@@ -303,9 +304,14 @@ function tabbed(name: string, sheets: { name: string; html: string }[], shim: st
   return shell(name, `${bar(name)}${FX}${inputs}<div class="panes">${panes}</div><nav class="tabs">${labels}</nav>${SHEET_JS}`, shim, css);
 }
 
-/** CSV or TSV as a table (quotes and line breaks in quotes as in RFC 4180). */
-export function parseDelimited(text: string, sep: string): string[][] {
+/** CSV or TSV as a table (quotes and line breaks in quotes as in RFC 4180): the first MAX_ROWS rows, and how many rows the whole text has. */
+export function parseDelimited(text: string, sep: string): { rows: string[][]; total: number } {
   const out: string[][] = [];
+  let total = 0;
+  const end = (r: string[]) => {
+    total++;
+    if (out.length < MAX_ROWS) out.push(r);
+  };
   let row: string[] = [];
   let f = '';
   let q = false;
@@ -331,23 +337,22 @@ export function parseDelimited(text: string, sep: string): string[][] {
     } else if (ch === '\n' || ch === '\r') {
       if (ch === '\r' && text[i + 1] === '\n') i++;
       row.push(f);
-      out.push(row);
+      end(row);
       row = [];
       closedQuote = false;
       f = '';
-      if (out.length > MAX_ROWS) break;
     } else f += ch;
   }
   // A final "" is a record even though its only field has no characters.
   if (f !== '' || row.length || closedQuote) {
     row.push(f);
-    out.push(row);
+    end(row);
   }
-  return out;
+  return { rows: out, total };
 }
 
 export function delimitedPage(name: string, text: string, sep: string, shim: string): string {
-  const data = parseDelimited(text.replace(/^﻿/, ''), sep);
+  const { rows: data, total } = parseDelimited(text.replace(/^﻿/, ''), sep);
   const rows = new Map<number, Map<number, Cell>>();
   let nCols = 0;
   data.forEach((r, i) => {
@@ -358,9 +363,7 @@ export function delimitedPage(name: string, text: string, sep: string, shim: str
     });
     rows.set(i, m);
   });
-  let total = 1;
-  for (let i = text.indexOf('\n'); i >= 0; i = text.indexOf('\n', i + 1)) total++;
-  return tabbed(name, [{ name, html: tableHtml(rows, new Map(), Math.max(data.length, data.length > MAX_ROWS ? total : 0), nCols) }], shim);
+  return tabbed(name, [{ name, html: tableHtml(rows, new Map(), total, nCols) }], shim);
 }
 
 // ---------- Excel ----------
@@ -430,8 +433,8 @@ function textAround(section: string, cur: string | undefined): [string, string] 
 
 /** The text a format section shows without its number: quoted and escaped text, plain characters, the currency of
  *  `[$€-407]`. `_x` pads with a space, `*x` fills with one x, `?` is a space; colours and conditions are dropped.
- *  Null for a broken section (an unclosed quote or bracket): the cell then shows its number. */
-function sectionText(section: string): string | null {
+ *  `@` stands for the original text when formatting a text cell. Null for a broken section. */
+function sectionText(section: string, value?: string): string | null {
   let out = '';
   for (let i = 0; i < section.length; i++) {
     const ch = section[i]!;
@@ -450,9 +453,54 @@ function sectionText(section: string): string | null {
       out += ' ';
       i++;
     } else if (ch === '?') out += ' ';
-    else if (ch !== '@') out += ch;
+    else out += ch === '@' ? value ?? '' : ch;
   }
-  return out.trim();
+  return value === undefined ? out.trim() : out;
+}
+
+/** A comparison in the leading format tags, alongside tags such as colours and locales. */
+function numberFormatCondition(section: string, value: number): boolean | undefined {
+  const tags = /^\s*(?:\[[^\][]*\])+/.exec(section)?.[0];
+  const condition = tags && /\[(<=|>=|<>|[<>=])\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?)\s*\]/i.exec(tags);
+  if (!condition) return undefined;
+  const limit = Number(condition[2]);
+  if (!Number.isFinite(limit)) return undefined;
+  switch (condition[1]) {
+    case '<': return value < limit;
+    case '<=': return value <= limit;
+    case '>': return value > limit;
+    case '>=': return value >= limit;
+    case '=': return value === limit;
+    case '<>': return value !== limit;
+  }
+}
+
+function splitFormatSections(code: string): string[] {
+  const sec: string[] = [];
+  let start = 0;
+  let quoted = false;
+  for (let i = 0; i < code.length; i++) {
+    const ch = code[i];
+    if (ch === '"') quoted = !quoted;
+    else if (!quoted && (ch === '\\' || ch === '_' || ch === '*')) i++;
+    else if (!quoted && ch === ';') {
+      sec.push(code.slice(start, i));
+      start = i + 1;
+    }
+  }
+  sec.push(code.slice(start));
+  return sec;
+}
+
+function textFormatSection(sections: string[]): string | undefined {
+  const last = sections.at(-1)!;
+  return sections.length === 4 || last.replace(/"[^"]*"|\[[^\]]*\]|[\\_*]./g, '').includes('@') ? last : undefined;
+}
+
+function formatCellText(value: string, code: string | undefined): string {
+  if (!value || !code || code === '@') return value;
+  const section = textFormatSection(splitFormatSections(code));
+  return section === undefined || /^general$/i.test(section.trim()) ? value : sectionText(section, value) ?? value;
 }
 
 /** A cell's number as Excel would show it with that format (the common cases: dates, times, decimals, thousands,
@@ -460,11 +508,30 @@ function sectionText(section: string): string | null {
 export function formatNumber(v: number, code: string | undefined, date1904 = false): string {
   const general = () => (Number.isInteger(v) ? String(v) : String(Number(v.toPrecision(11))));
   if (!code || /^general$/i.test(code) || code === '@') return general();
-  const sec = code.split(';');
+  const sec = splitFormatSections(code);
+  if (textFormatSection(sec) !== undefined) sec.pop();
+  if (!sec.length) return general();
   // The section goes by how many there are, an empty one too: it shows nothing, so `0;-0;;@` (Microsoft's way to hide
   // zero values) hides a zero and `0;` a negative number.
-  const pick = v < 0 && sec.length > 1 ? sec[1] : v === 0 && sec.length > 2 ? sec[2] : sec[0]!;
+  let pick = v < 0 && sec.length > 1 ? sec[1] : v === 0 && sec.length > 2 ? sec[2] : sec[0]!;
+  let negativeSection: string | undefined = sec[1];
+  const firstMatches = numberFormatCondition(sec[0]!, v);
+  const secondMatches = numberFormatCondition(sec[1] ?? '', v);
+  if (firstMatches !== undefined || secondMatches !== undefined) {
+    // Excel tests conditions in order. The remaining numeric section handles values outside the conditions.
+    const numericCount = sec.length;
+    let index: number;
+    if (firstMatches) index = 0;
+    else if (secondMatches) index = 1;
+    else if (firstMatches === undefined) index = 0;
+    else if (secondMatches === undefined) index = 1;
+    else index = 2;
+    if (index >= numericCount) return general();
+    pick = sec[index]!;
+    negativeSection = numericCount > 1 ? pick.replace(BRACKETS, '') : undefined;
+  }
   const bare = pick.replace(/"[^"]*"/g, '').replace(/\\./g, '').replace(BRACKETS, '');
+  if (/^general$/i.test(bare.trim())) return general();
   // An elapsed time counts on past a day: `[h]:mm` (also `[hh]`, or after `[Red]` or `[$-409]`) is 36:00 for 1.5 days,
   // `[mm]:ss` 2160:00, `[ss]` 129600; the unit in brackets has no limit, the ones after it wrap as on a clock.
   const elapsed = /\[(h+|m+|s+)\]/i.exec(pick.replace(/"[^"]*"/g, '').replace(/\\./g, ''))?.[1];
@@ -548,9 +615,9 @@ export function formatNumber(v: number, code: string | undefined, date1904 = fal
   const [before, after] = textAround(pick, cur);
   s = before + s + after;
   if (cur && !(before + after).includes(cur)) s = pick.indexOf(cur) < pick.search(/[#0]/) ? `${cur}${s}` : `${s} ${cur}`;
-  const neg = v < 0 && !sec[1];
-  const paren = v < 0 && sec[1] && /\(/.test(sec[1]);
-  return paren ? `(${s})` : neg || (v < 0 && sec[1] && !paren && /-/.test(sec[1])) ? `-${s}` : s;
+  const neg = v < 0 && !negativeSection;
+  const paren = v < 0 && negativeSection && /\(/.test(negativeSection);
+  return paren ? `(${s})` : neg || (v < 0 && negativeSection && !paren && /-/.test(negativeSection)) ? `-${s}` : s;
 }
 
 type XfStyle = { fmt?: string; css: string; date?: boolean; align?: string; wrap?: boolean };
@@ -685,10 +752,11 @@ function sheetHtml(t: XmlNode, shared: string[], styles: XfStyle[], date1904: bo
       const style = styles[Number(c.attrs.s ?? 0)];
       let text = '';
       let num = false;
-      if (type === 's') text = shared[Number(v)] ?? '';
-      else if (type === 'inlineStr') text = textOf(child(c, 'is') ?? c);
+      if (type === 's') text = formatCellText(shared[Number(v)] ?? '', style?.fmt);
+      else if (type === 'inlineStr') text = formatCellText(textOf(child(c, 'is') ?? c), style?.fmt);
       else if (type === 'b') text = v === '1' ? 'TRUE' : 'FALSE';
-      else if (type === 'e' || type === 'str') text = v;
+      else if (type === 'str') text = formatCellText(v, style?.fmt);
+      else if (type === 'e') text = v;
       else if (type === 'd') text = v.replace('T', ' ').replace(/(\.000)?Z?$/, '');
       else if (v !== '') {
         const n = Number(v);
@@ -1131,10 +1199,12 @@ export async function documentPage(kind: string, name: string, buf: Buffer, shim
       // each). Decided once for the whole file; the preview never writes it back.
       const encoding = buf[0] === 0xff && buf[1] === 0xfe ? 'utf-16le'
         : buf[0] === 0xfe && buf[1] === 0xff ? 'utf-16be' : isUtf8(buf) ? 'utf-8' : 'windows-1252';
-      const decoder = new TextDecoder(encoding, { ignoreBOM: true }); // guessSep and delimitedPage already strip the mark.
+      // guessSep and delimitedPage already strip the mark.
+      const decoder = encoding === 'windows-1252' ? null : new TextDecoder(encoding, { ignoreBOM: true });
+      const decode = (bytes: Uint8Array) => decoder ? decoder.decode(bytes) : decodeWindows1252(bytes);
       const sample = buf.subarray(0, 4096);
-      const sep = kind === 'tsv' ? '\t' : guessSep(decoder.decode(sample), sample.length < buf.length);
-      html = delimitedPage(name, decoder.decode(buf), sep, shim);
+      const sep = kind === 'tsv' ? '\t' : guessSep(decode(sample), sample.length < buf.length);
+      html = delimitedPage(name, decode(buf), sep, shim);
     } else html = legacyPage(name, shim);
   } catch (e) {
     html = failedPage(name, (e as Error).message || String(e), shim);

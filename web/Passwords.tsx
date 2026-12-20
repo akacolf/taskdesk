@@ -141,7 +141,7 @@ export function PasswordsPage({ flash, top }: { flash: (text: string) => void; /
       .then((r) => {
         setVals({});
         for (const k of Object.keys(refs.current)) if (refs.current[k]) refs.current[k]!.value = "";
-        flash(tr("{name} added: {n} logins agents can use.", { name: r.vault.name, n: r.vault.items ?? 0 }));
+        flash(r.vault.items === 1 ? tr("{name} added: 1 login agents can use.", { name: r.vault.name }) : tr("{name} added: {n} logins agents can use.", { name: r.vault.name, n: r.vault.items ?? 0 }));
         setAdd(null);
         reload();
       })
@@ -208,7 +208,7 @@ export function PasswordsPage({ flash, top }: { flash: (text: string) => void; /
       {add === "copy" && own && <CopyForm page={own} flash={flash} reload={loadPw} onDone={close} />}
       {add === "connect" && (
         <div className="pw-form">
-          <Segmented label={tr("Password manager")} value={manager} onChange={(m) => (setManager(m), setError(""))} options={(Object.keys(LABEL) as Manager[]).map((m) => ({ value: m, label: LABEL[m] }))} />
+          <Segmented label={tr("Password manager")} value={manager} onChange={(m) => (setManager(m), setError(""))} options={(Object.keys(LABEL) as Manager[]).map((m) => { const app = PW_APPS.find((a) => a.id === APP[m]); return { value: m, label: <span className="seg-ico">{app && <PwAppLogo app={app} size={16} />}<span className="min-w-0 truncate">{LABEL[m]}</span></span> }; })} />
           <div className="team-keyform" style={fields.length > 2 ? { display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 } : undefined}>
             {fields.map(([k, placeholder, secret, optional], i) => (
               <Input

@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spellLetters } from '../kit/lib/letters.mjs';
 import { readTextSafe } from './safefile.ts';
+import { clip } from '../web/imagerefs.ts';
 import { firstJsonObject } from './modeljson.ts';
 import { execFile } from 'node:child_process';
 
@@ -43,7 +44,8 @@ export function aboutFolder(dir: string): string | undefined {
   const read = (f: string) => readTextSafe(path.join(real, f), { roots: [real], uid, maxBytes: ABOUT_MAX });
   try {
     const d = JSON.parse(read('package.json') ?? '').description;
-    if (typeof d === 'string' && d.trim()) return d.trim().slice(0, 160);
+    // clip, not slice: the project's one-line description never ends in half an emoji.
+    if (typeof d === 'string' && d.trim()) return clip(d.trim(), 160);
   } catch {
     // no package.json
   }
@@ -54,7 +56,7 @@ export function aboutFolder(dir: string): string | undefined {
       .split('\n')
       .map((l) => l.replace(/[#>*`_[\]]/g, '').trim())
       .find((l) => l.length > 20 && !/^(!|<|http|\$)/.test(l) && !NOISE.test(l));
-    if (line) return line.slice(0, 160);
+    if (line) return clip(line, 160);
   }
   return undefined;
 }

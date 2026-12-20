@@ -14,6 +14,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { insideReal } from './authz.ts';
 import { DATA_DIR, getEvents, listTasks, type ChatEvent } from './store.ts';
+import { clip } from '../web/imagerefs.ts';
 
 export type ChatEntry = {
   /** ms */
@@ -191,7 +192,8 @@ export function readThreads(notes: string, home?: string): string {
     const file = path.join(notes, 'threads.md');
     if (home && !insideReal(home, file)) return '';
     const t = fs.readFileSync(file, 'utf8').trim();
-    return t.length > THREADS_MAX ? `${t.slice(0, THREADS_MAX)}\n[… cut: keep threads.md under ${THREADS_MAX} characters]` : t;
+    // clip, not slice: the agent never reads half an emoji.
+    return t.length > THREADS_MAX ? `${clip(t, THREADS_MAX)}\n[… cut: keep threads.md under ${THREADS_MAX} characters]` : t;
   } catch {
     return '';
   }

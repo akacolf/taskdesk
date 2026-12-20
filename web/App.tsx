@@ -1,7 +1,7 @@
 import { PHONE_QUERY, useMedia } from "./useMedia.ts";
-import { applyWebBrand, brandState, parseBrandOverride, readLocalBrand, writeLocalBrand, type Brand, type BrandOverride } from "./brand.ts";
+import { applyWebBrand, brandBeforeKnown, brandState, parseBrandOverride, readLocalBrand, writeLocalBrand, type Brand, type BrandOverride } from "./brand.ts";
 import { BrandReveal } from "./BrandReveal.tsx";
-import { BrandMark, BrandWordmark } from "./Logo.tsx";
+import { DrawerHead, FrameNav, SideBrand, SideNewChat, SideViews } from "./SideChrome.tsx";
 import { BotDetails, BotTopBento, type BentoViewKind } from "./BotDetails.tsx";
 import type { AskGoal } from "./BotGoal.tsx";
 import { expression } from "./botface.ts";
@@ -28,7 +28,7 @@ import {
   type Task,
 } from "./api.ts";
 import { Chat, EXPLAIN, PICK_SEND, PICK_TOGGLE, type CardRef } from "./Chat.tsx";
-import { keepMessage, takeBackSent } from "./imagerefs.ts";
+import { clip, keepMessage, takeBackSent } from "./imagerefs.ts";
 import { DROP_QUOTE, QUOTE_MSG, QUOTE_SELECTION } from "./quote.ts";
 import { changesFold, chatOf as storedChat, endSync, finishSync, hasChat, liveEvent, loadedChats, olderOf, setChat as storeChat, setOlder, startSync, updateChat } from "./eventstore.ts";
 import { chatLoadError, chatsToTrim, newerVersion, openChatToLoad, prependPage, reloadOnReconnect, trimChat } from "./chatload.ts";
@@ -64,8 +64,10 @@ import { I } from "./icons.tsx";
 import { ROW_WORD_TEXT, nextRunOf, rowKind, rowMark, rowMarkText, rowWord } from "./rowstatus.ts";
 import { BotFace, followBotPointer, startBotRowHover, stopBotPointer, stopBotRowHover, type BotAlert } from "./BotFace.tsx";
 import { ago, duration, folderName } from "./md.tsx";
+import { AwakeStep } from "./AwakeStep.tsx";
 import { agoText, dayMonth } from "./ago.ts";
 import { ServerSecurity } from "./ServerSecurity.tsx";
+import { StartAtSignIn } from "./StartAtSignIn.tsx";
 import { splitIssueKey } from "./issuekey.ts";
 import { cronText, nextRunText, Panel, schedTitle } from "./Panel.tsx";
 import { Connectors } from "./Connectors.tsx";
@@ -87,7 +89,8 @@ import type { TermSpec } from "./Terminal.tsx";
 import { ChangesView, FilesView, dropFiles, focusChangeFile, openFilesOf, openInFiles, useOpenFiles } from "./SidePane.tsx";
 import { LocalBrowserList } from "./LocalBrowserList.tsx";
 import { localBrowserKind, localBrowserMoved, localBrowserName, localBrowserTabName, mergeSeen, pageToOpen } from "./localbrowser.ts";
-import { OPEN_FILE_EVENT, chatPath, type OpenFileDetail } from "./filetree.ts";
+import { OPEN_FILE_EVENT, type OpenFileDetail } from "./filetree.ts";
+import { chatPathOf } from "./chatpath.ts";
 import { baseName } from "./sidepane.ts";
 import { RightPanel, useChangeCounts, type LauncherItem, type PanelTab } from "./RightPanel.tsx";
 import { CLOSED, activeTab, closeTab, keepOnly, filePath, hidePanel, instKey, instOf, instanceFor, instId, isNarrow, nextInstance, openTab, panelMode, readAll, reorderTabs, setOne, showPanel, splitKey, toggleTab, toolOf, visibleTabs, writeAll, type PanelTabs, type TabId, type Tool } from "./paneltabs.ts";
@@ -121,14 +124,14 @@ import { clientInfo, statusText, takeScreenshot } from "./bugreport.ts";
 import type { BugReportRow, PairedMacRow, PwComputer, ServerUpdate, UpdateChannel, VersionInfo } from "./api.ts";
 import { promptFor, switchNotice, type SwitchComputer } from "./bindswitch.ts";
 import { BIND_SWITCH, BIND_SWITCH_CLOSED, BindSwitchDialog } from "./BindSwitch.tsx";
-import { CHANNEL_CHOICES, channelName, failureState, kindLabel, nightlyLine, REPORT_CHOICES, trackWarning, updateLine, type CareReports, type CareStatus } from "./care.ts";
+import { CHANNEL_CHOICES, channelName, failureState, kindLabel, nightlyLine, REPORT_CHOICES, updateLine, type CareReports, type CareStatus } from "./care.ts";
 import { behindNotice, UPDATE_COMMAND } from "./behind.ts";
 import { autoHideMs, ended, serverBefore, serverFeed, updateView, type ServerBefore, type UpdateFeed } from "./updateprogress.ts";
 import { Toast, type ToastState } from "./Toast.tsx";
 import { ClipToast } from "./ClipToast.tsx";
 import { CLIP_EVENT } from "./clipboard.ts";
 import { UpdatePanel } from "./UpdateProgress.tsx";
-import { AppsBox, appsToShow } from "./AppsBox.tsx";
+import { AppsBox, appsToShow, type AppRow } from "./AppsBox.tsx";
 import { FEATURES, featureOfSection, featureOn, passwordsEntry, type Feature, type FeatureSettings } from "./features.ts";
 import { WhatsAppPage, waStateText } from "./WhatsApp.tsx";
 import { MessengerPage } from "./Messenger.tsx";
@@ -141,12 +144,12 @@ import { LiveAccesses, endLive, useLiveAccesses } from "./LiveAccess.tsx";
 import { liveLine, liveName } from "./liveaccess.ts";
 import { clock as approvalClock } from "./approval.ts";
 import { SETUP_ITEMS_EVENT, progress, setupBoxShown, showSetup } from "./setupItems.ts";
-import { connectPrompt, type CatalogEntry } from "./connectorCatalog.ts";
+import type { BriefEntry } from "./connectorBrowse.ts";
 import { NEW_TODO, TODOS_EVENT, YourTodos } from "./Todos.tsx";
 import { DONE_WINDOWS, GROUPINGS, ORDER_FIELDS, TODOS_DISPLAY, TODOS_GROUP, TODOS_ORDER, TODOS_WHO, WHO } from "./issues.ts";
 import { FolderPick, SideSort } from "./SideSort.tsx";
 import { SessionMenu } from "./SessionMenu.tsx";
-import { boldRow, isUnread } from "./unread.ts";
+import { boldRow, isUnread, newsAt } from "./unread.ts";
 import { DEFAULT_SIDEBAR, NO_FOLDER, addFolder, moveToFolder, sectionize, sidebarEntries, sidebarOf, updateProject, withGroupProjects } from "./sidesort.ts";
 import { Badge as InboxBadge, INBOX_EVENT, InboxList, InboxNoSession, InboxThreadPane, inboxOpensChannels, useInbox } from "./InboxPage.tsx";
 import { SendingToast, UndoSendRow } from "./SendTiming.tsx";
@@ -171,6 +174,7 @@ import { builderPrompt } from "./botdir.ts";
 import { emptyNav, visit as navVisit, step as navStep, canBack as navCanBack, canForward as navCanForward, type NavStack } from "./navstack.ts";
 import { parseRoute, routeHash, sameRoute, settingsSection, type Route } from "./route.ts";
 import { catalogEntries, hitWhere, searchSettings, settingsRows } from "./settingssearch.ts";
+import { useCatalogPage } from "./catalogstore.ts";
 import { PRIVACY_URL, webSettingsSections } from "./settingstree.ts";
 import { BrowserNotify, WebPushKinds, WebPushRow, LinkWhere, NameField, ProfilePictureField, Settings, SetAdvanced, SetGroup, SetRow, SetSwitch, SetTitle, SubpageRow, type SettingsId, type SettingsSection } from "./Settings.tsx";
 import { closePageForTerm, reopenPageForTerm } from "./termsettings.ts";
@@ -179,6 +183,9 @@ import { watchDictationEdits } from "./dictlearn.ts";
 import { history as undoHistory, isMuted, quote, record, recordCant, undoLast } from "./undo.ts";
 import { readHidden, setHidden, SIDE_HIDDEN_KEY, SIDE_ROW_NAME, SIDE_ROWS, SIDEBAR_GROUP_ROWS, type SideRow } from "./sidehide.ts";
 import { canResume, canStop, KeptUnsent, patches, TaskActions, useOptimisticEvents, useOptimisticTasks } from "./optimistic.ts";
+import { setTasks, useSharedList, useTaskList } from "./taskstore.ts";
+import { isEndedBot, TaskRow, WORKING_HEAD, type RowActions } from "./TaskRow.tsx";
+import { useStableHandlers } from "./stable.ts";
 import { doneInInbox, stepFromLeft, upNext } from "./inbox.ts";
 import { stepSidebar } from "./sidebarnav.ts";
 
@@ -229,11 +236,12 @@ const srvBeforeOf = (): ServerBefore | undefined => {
 };
 import { dockOf, withNote } from "./dock.ts";
 import { DOCK_KEY } from "./Dock.tsx";
-import { appVersionLabel, behindLabel, meshNotice, serverVersionLabel, updateLabel } from "./serverinfo.ts";
+import { appVersionLabel, behindLabel, meshNotice, serverVersionLabel, updateBadge, updateLabel, updateNowLabel } from "./serverinfo.ts";
 import { desktopReporter, deviceId, deviceRows, type SeenDevice } from "./devices.ts";
 import { clientOs, computerLabel, computerName } from "./device.ts";
 import { isTyping, inOverlay } from "./typing.ts";
 import { badgeClass } from "./ui/classes.ts";
+import { calmState, lastRestart, noteRestart } from "./restartnotice.ts";
 import { lazyPage, PageSkeleton } from "./lazypage.tsx";
 import { inDemo, inPractice, LEAVE_DEMO_EVENT, OPEN_TASK_EVENT, PRACTICE_NAV_EVENT, type PracticeTarget } from "./demolink.ts";
 
@@ -288,15 +296,6 @@ const addServerApp = () => (window as Window & { dreamshiftApp?: ServerApp }).dr
 const addServer = () => void addServerApp()?.();
 
 // The first three are the tabs at the top; the ones with an icon are entries in the sidebar.
-/** Draft: how long until a time, in one short unit (45m, 5h, 4d, 3w). */
-const shortIn = (ms: number) => {
-  const m = Math.max(1, Math.round(ms / 60_000));
-  if (m < 60) return `${m}m`;
-  const h = Math.round(m / 60);
-  if (h < 24) return `${h}h`;
-  const d = Math.round(h / 24);
-  return d < 7 ? `${d}d` : `${Math.round(d / 7)}w`;
-};
 /** The icon in front of each tab at the top (Active, Working, Archive). */
 const TAB_ICON: Partial<Record<View, keyof typeof I>> = { input: "activeDot", working: "play", archived: "archive" };
 // The labels stay English (the keys of web/i18n.ts): TAB_NAME is translated where it shows.
@@ -311,8 +310,6 @@ const TABS: { id: View; label: string; key: string; icon?: keyof typeof I }[] =
 /** Views with a page of their own on a wide screen (web/TaskPages.tsx), and the pages that list tasks or to-dos. */
 const VIEW_PAGE: Partial<Record<View, "later" | "workflows">> = { reminders: "later", workflows: "workflows" };
 const LIST_PAGES = new Set<string>(["todos", "later", "workflows", "inbox", "project"]);
-/** The head above the first Working task in the one Active tab. */
-const WORKING_HEAD = "\u0000working";
 const TAB_NAME = Object.fromEntries(TABS.map((t) => [t.id, t.label])) as Record<
   View,
   string
@@ -345,37 +342,6 @@ const archivedTime = (t: Task) => t.archivedAt ?? t.updatedAt;
 /** How many tasks from the top of the open list load before they are opened. */
 const PREFETCH_TOP = 8;
 const nextRun = (t: Task) => nextRunOf(t);
-/** A Scheduled row's next run, short: "in 25 min", "14:30" today, "Tue 09:00" this week, else "Dec 22". */
-function runAtShort(at: number, now: number) {
-  const left = at - now;
-  if (left <= 60_000) return tr("now");
-  if (left < 3600_000) return tr("in {n} min", { n: Math.floor(left / 60_000) });
-  const d = new Date(at);
-  const time = d.toLocaleTimeString(uiLocale() ?? [], { hour: "2-digit", minute: "2-digit", hour12: false });
-  if (d.toDateString() === new Date(now).toDateString()) return time;
-  if (left < 6 * 86400_000) return `${d.toLocaleDateString(uiLocale() ?? [], { weekday: "short" })} ${time}`;
-  // Another year's run names its year: a yearly job's next run is "17 Dec 2027", never "17 Dec" (yesterday).
-  return dayMonth(at, now);
-}
-/** One word for a row's state (the sidebar's status dot, chip or edge bar). */
-/** How long a working task's turn has run (like T3 Code's timer): ticks once a second, only on rows that work. */
-function RowTimer({ since }: { since: number }) {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    setNow(Date.now());
-    const id = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(id);
-  }, [since]);
-  return <span className="srow-run" title={tr("Working for this long")}>{duration(Math.max(0, now - since))}</span>;
-}
-/** A sidebar row's status line under the title (the rule is web/rowstatus.ts, shared with the phone apps). */
-function rowStatus(t: Task, v: View, run: number | null | undefined): string {
-  const word = rowWord(t, v, needsYou(t), !!run);
-  if (word === "now") return nowLine(t)?.text ?? tr("Working");
-  if (word === "back") return tr("Back {when}", { when: whenAt(t.remindAt!) });
-  if (word === "nextRun") return tr("Next run {when}", { when: whenAt(run!) });
-  return word ? tr(ROW_WORD_TEXT[word]) : "";
-}
 /** Whether a media query matches, following changes (window size, a mouse attached). */
 /** The right panel's tools: icon and name (RightPanel.tsx; the name goes through tr() where shown). */
 const TOOL_LOOK: Record<Tool, { label: string; icon: ReactNode }> = {
@@ -425,7 +391,9 @@ declare global {
 }
 
 export function App() {
-  const [serverTasks, setTasks] = useState<Task[]>([]);
+  // The service's task list lives in web/taskstore.ts: an unchanged task keeps its object, so only what shows a changed
+  // task draws again (the memoized sidebar rows, the open chat).
+  const serverTasks = useTaskList();
   // Every action shows at once; the service gets it in the background (web/optimistic.ts).
   const { tasks: tasksAll, mutate, add: addNow, pending: pendingTasks } = useOptimisticTasks(serverTasks);
   const pendingTasksRef = useRef(pendingTasks);
@@ -441,7 +409,7 @@ export function App() {
   const [bots, setBots] = useState<BotStats[]>([]);
   // Dreamshift's fixed Bots have a row only while they work or need the person, like every Bot (web/view.ts
   // fixedBotListed), with the name and face Bots shows; their chats are hidden tasks otherwise.
-  const tasks = useMemo(() => {
+  const tasks = useSharedList(useMemo(() => {
     const fixed = new Map(bots.filter((b) => b.channel).map((b) => [b.id, b]));
     const now = Date.now();
     return forLists(
@@ -451,7 +419,7 @@ export function App() {
         return b && t.status !== "archived" && fixedBotListed(t, now) ? [{ ...t, bot: { ...b.bot, company: "Personal" } }] : []; // i18n-ignore: a project id
       }),
     );
-  }, [tasksAll, bots]);
+  }, [tasksAll, bots]));
   const countSides = useMemo(() => sideChatCounts(tasksAll), [tasksAll]);
   const allById = useMemo(() => new Map(tasksAll.map((t) => [t.id, t])), [tasksAll]);
   // An Inbox row's mark (InboxList `markOf`): the session's own row mark once the person wrote to it (`listed`), the same
@@ -472,6 +440,8 @@ export function App() {
     return TABS.some((t) => t.id === v) ? (v as View) : "input";
   });
   const [palette, setPalette] = useState(false);
+  // ⌘K finds the catalog's services as settings rows ("linear"), read once the palette opens (catalogstore.ts).
+  const catalogServices = useCatalogPage(palette).entries;
   const [settingJump, setSettingJump] = useState<{ find: string; at: number } | null>(null);
   const [remind, setRemind] = useState(false);
   const [account, setAccount] = useState<AccountInfo | null>(null);
@@ -691,7 +661,7 @@ export function App() {
   useEffect(() => saveWaiting(waiting), [waiting]);
   // A start whose answer got lost but that did start shows in the list: its draft waits no more (#2973).
   useEffect(() => setWaiting((list) => notStarted(list, (id) => serverTasks.some((t) => t.id === id))), [serverTasks]);
-  // Starts not through yet (their project and schedule): a reload now puts the draft back under New task, not under a task that
+  // Starts still sending or recovering (their project and schedule): a reload now puts the draft back under New task, not under a task that
   // may never exist (keepDraft, #2976).
   const starting = useRef(new Map<string, PendingStart>());
   const takeDraft = useCallback((draft: Draft) => {
@@ -853,6 +823,14 @@ export function App() {
   const setTour = useCallback((v: boolean) => (v ? go({ page: "welcome" }) : closePage("welcome")), [go, closePage]);
   // The setup checklist: on the right of the setup chat (SetupRail); the sidebar entry, ⇧S and ⌘K open the session.
   const [setupList] = useSetupChecklist(60_000);
+  // Its X (and ⇧S in the setup chat) hides it; the chat's top bar then has a "Setup 3/13" button that brings it back.
+  // Remembered on this device. On a phone-width window the checklist is a sheet the same button opens.
+  const [setupRailHidden, setSetupRailHiddenState] = useState(() => store.get("setup-rail-hidden") === "1");
+  const setSetupRailHidden = useCallback((v: boolean) => {
+    setSetupRailHiddenState(v);
+    store.set("setup-rail-hidden", v ? "1" : "0");
+  }, []);
+  const [setupSheet, setSetupSheet] = useState(false);
   // The sidebar's one "Set up" item (AppsBox.tsx): hidden for good once the person closes it (their settings), and
   // 14 days after the first start (`setupBoxShown`); ⌘K "Show Set up in the sidebar" brings it back.
   const [appsClosed, setAppsClosed] = useState(true);
@@ -894,6 +872,11 @@ export function App() {
   // #/welcome (the app's own reload for a new version, ⌘R) would otherwise open the tour from ⌘K, its practice, and
   // that would be kept over the place of the first-start tour (web/tourresume.ts).
   const [startKnown, setStartKnown] = useState(false);
+  // A device that never showed this server's app (no brand stored: a fresh install or a fresh join) covers the window
+  // until the first settings read says whether the welcome tour starts, and under the tour while its page loads, so the
+  // main screen does not flash half-drawn before the practice. A device that knows the app keeps its usual first paint.
+  // A failed read ends it (startKnown); so does the end of the tour.
+  const bootCover = useRef(readLocalBrand() === null).current;
   // Keep awake (⇧W): the Mac does not sleep, lid closed too, while a task is in Working.
   const [keepAwake, setKeepAwake] = useState(true);
   // Below keep awake: also for the server's sessions here, and for computer use (a lease, server/awakelease.ts).
@@ -1831,8 +1814,8 @@ export function App() {
     desktopUpdater()?.updateChannel?.().then((c) => setDesktopChannel(c ?? null)).catch(() => {});
   }, []);
   useEffect(() => {
-    if (server) readDesktopChannel();
-  }, [server, readDesktopChannel]);
+    readDesktopChannel();
+  }, [readDesktopChannel]);
   const matchDesktop = useCallback(
     (c: UpdateChannel, say = true) => {
       desktopUpdater()
@@ -2043,7 +2026,7 @@ export function App() {
     setUpdStarted(Date.now());
     setUpdHidden(false);
     void run().then((ok) => {
-      if (ok === "off") return flash(navigator.userAgent.includes("Linux") ? tr("This copy does not update itself: use the AppImage, or the .deb or .rpm") : tr("This copy does not update itself: install Dreamshift with TaskdeskSetup.exe"));
+      if (ok === "off") return flash(navigator.userAgent.includes("Linux") ? tr("This copy does not update itself: use the AppImage, or the .deb or .rpm") : tr("This copy does not update itself: install Dreamshift with DreamshiftSetup.exe"));
       // A Linux .deb/.rpm: the package manager installs it; the app opened the download.
       if (ok === "notice") return flash(tr("A new Dreamshift app is out: its download opened in your browser"));
       if (ok === false) {
@@ -2113,13 +2096,17 @@ export function App() {
       setSelected(t.id);
       noteSent();
       starting.current.set(t.id, { project, folder, files, repeat });
+      const reopen = () => {
+        setSelected((s) => (s === t.id ? null : s));
+        setCreating(true);
+      };
       // `id`: the start may have gone through (its answer got lost): Start again sends the same id (#2973).
       // With its uploaded files (#2970): the text's "[image #n]" keeps its file.
       const bringBack = async (error?: string, pickedFolder?: string, id?: string) => {
         const back = text ? await (files?.settled ?? Promise.resolve([])).catch(() => []) : [];
         if (text) setWaiting((list) => [...list, { text, project: project ?? null, folder: pickedFolder, ...(back.length ? { files: back } : {}), ...(repeat ? { repeat } : {}), error, ...(id ? { id } : {}) }]);
         else if (error) flash(error); // Voice only: there are no words to recover.
-        setCreating(true);
+        reopen();
       };
       // Z: the agent stops, the task goes, and its text comes back into New task (Tim, 07.12.2026).
       let made: Promise<unknown> = Promise.resolve();
@@ -2133,16 +2120,14 @@ export function App() {
         if (text.trim()) await bringBack();
       });
       made = sendNow(t.id, text, "continue", undefined, () => addNow(t, create), voice);
-      made.then(
-        () => starting.current.delete(t.id),
-        async (e: Error) => {
-          starting.current.delete(t.id);
+      void made
+        .catch(async (e: Error) => {
           // Failed: the task goes, the draft comes back in the composer with the error (no "Not sent" bubble left behind).
           if (e instanceof KeptUnsent) {
             forgetUnsent(t.id);
             if (voice) {
               setNewVoiceOutbox((l) => [...l, { task: t, text, create, voice, project, projectId, folder, files }]);
-              setCreating(true);
+              reopen();
               return;
             }
             return bringBack(e.message, folder, t.id);
@@ -2155,8 +2140,8 @@ export function App() {
             return;
           }
           return bringBack(e.message, folder);
-        },
-      );
+        })
+        .finally(() => starting.current.delete(t.id));
       return made;
     },
     [sendNow, addNow, forgetUnsent, flash],
@@ -2231,7 +2216,7 @@ export function App() {
       .then(() => api.awake())
       .then((a) => {
         if (!on) return say(tr("Keep awake off: the computer sleeps as usual."));
-        if (!a.ready) return say(tr("Keep awake on, but this computer does not let Dreamshift stop sleep yet. SETUP.md, “Keep awake”, has the one-time step."));
+        if (!a.ready) return say(tr("Keep awake on, but this computer does not let Dreamshift stop sleep yet: Settings › Your computer › Keep awake has the one-time step."));
         if (a.lid === false) {
           say(a.working ? tr(a.working === 1 ? "Keep awake on: the computer stays awake while {n} chat works." : "Keep awake on: the computer stays awake while {n} chats work.", { n: a.working }) : tr("Keep awake on: the computer stays awake while a chat works."));
         } else {
@@ -2348,19 +2333,6 @@ export function App() {
     setAllBugs(false);
     setAllFailures(false);
   }, [settings, loadBugReports]); // eslint-disable-line react-hooks/exhaustive-deps
-  // Update settings › Your computers: the person picks a paired computer's channel; Versions shows it at once.
-  const pickComputerChannel = useCallback(
-    (m: PairedMacRow, c: UpdateChannel) =>
-      api
-        .setComputerChannel(c, m.id)
-        .then(() => {
-          void refreshMac();
-          api.devices().then((r) => setDevices(r.devices)).catch(() => {});
-          flash(tr("{computer} follows {channel} from its next update (never back to an older version)", { computer: computerLabel(m), channel: tr(channelName(c)) }));
-        })
-        .catch((e) => flash((e as Error).message)),
-    [flash],
-  );
   // Update now on a paired computer (Settings › Maintenance › Your computers): the answer says it started, there was
   // nothing to do, or the system's package manager updates it; the steps come with the computer's status (MAC_EVENT).
   const [computerUpdating, setComputerUpdating] = useState<string | null>(null);
@@ -2922,6 +2894,11 @@ export function App() {
           heartbeats = true;
           return;
         }
+        // The service stops in a moment (an update installs): the bar says so calmly while it is away (restartnotice.ts).
+        if (msg.type === "server-restart") {
+          noteRestart(msg);
+          return;
+        }
         if (msg.type === "task") {
           setTasks((list) => {
             const i = list.findIndex((t) => t.id === msg.task.id);
@@ -3368,6 +3345,7 @@ export function App() {
   useEffect(() => {
     if (!loaded || !selected || inboxThread || fullLoaded.current.has(selected) || pendingTasks.has(selected)) return;
     const have = tasksAll.find((t) => t.id === selected);
+    if (!have && starting.current.has(selected)) return;
     if (have && "commands" in have) return;
     fullLoaded.current.add(selected);
     api
@@ -3433,7 +3411,6 @@ export function App() {
     if (creating) leaveListPage(true);
   }, [creating, selected]);
   const myBots = mp ? bots.filter((b) => b.channel || myBot(tasks.find((t) => t.id === b.id) ?? b)) : bots;
-  const isEndedBot = (t: Task) => !!t.bot && t.status === "archived" && !t.workflow?.jobs.length;
   const botPool = mp && who === "mine" ? myBots : bots;
   const activeBotTasks = useMemo(() => {
     const byId = new Map(tasks.map((t) => [t.id, t]));
@@ -3567,7 +3544,9 @@ export function App() {
   };
   // The setup task shows the setup checklist in the details panel's column (SetupRail), whether or not details are on.
   const setupTaskOpen = !!task && !!setupList?.setupTask && task.id === setupList.setupTask;
-  const appRows = appsToShow(setupList, !!(window as Window & { dreamshiftApp?: unknown }).dreamshiftApp);
+  // By value: the setup list comes anew with each update, the apps box (memo) keeps its rows while they are the same.
+  const appRowsKey = appsToShow(setupList, !!(window as Window & { dreamshiftApp?: unknown }).dreamshiftApp).join(" ");
+  const appRows = useMemo(() => (appRowsKey ? (appRowsKey.split(" ") as AppRow[]) : []), [appRowsKey]);
   const setupShown = setupBoxShown({ open: showSetup(setupList) ? progress(setupList?.items ?? []).open : 0, apps: appRows.length, closed: appsClosed, onboardedAt, forced: setupForced });
   // The sidebar entry opens the setup chat itself (its checklist is on the right there); without one (or archived)
   // it starts it again. ⇧S and ⌘K do the same.
@@ -3594,6 +3573,8 @@ export function App() {
         // The entry counted an item the server no longer finds open (a check that answered since): load the list
         // again, so the entry goes away, instead of an error.
         window.dispatchEvent(new Event(SETUP_ITEMS_EVENT));
+        // No model yet (#5763): no agent can start, so the model accounts open with the reason.
+        if (noModelYet(e)) return void setAccounts(true);
         flash(/Nothing open/.test(e.message) ? tr("Setup is complete: nothing open on the checklist.") : tr("Could not start the setup chat: {error}", { error: e.message }));
       });
   };
@@ -3607,7 +3588,13 @@ export function App() {
         setSelected(t.id);
         setPhoneChat(true);
       })
-      .catch((e: Error) => flash(tr("Could not start the setup chat: {error}", { error: e.message })));
+      .catch((e: Error) => (noModelYet(e) ? setAccounts(true) : flash(tr("Could not start the setup chat: {error}", { error: e.message }))));
+  };
+  /** The server's answer when no model is ready (routes/setup.ts NO_MODEL_YET): says so, translated. */
+  const noModelYet = (e: Error) => {
+    if (!/^Connect a model first/.test(e.message)) return false;
+    flash(serverText(e.message));
+    return true;
   };
   useEffect(() => {
     if (navMoving.current) {
@@ -3801,6 +3788,7 @@ export function App() {
     : list, [folderSort, sidebarRows, list]);
   // Right-hand columns of the rows line up even when some project groups are collapsed.
   const anyTimerRow = visibleRows.some((t) => !!(t.busy && t.turnStartedAt && !t.placeWait));
+  const selectedStarting = !!selected && starting.current.has(selected);
 
   useEffect(() => {
     if (!loaded) return; // keep the saved selection until the tasks are there
@@ -3809,10 +3797,12 @@ export function App() {
       lastIndex.current = i;
       return;
     }
+    // Keep the selection through start recovery, and leave the restored composer without a selected chat.
+    if (selectedStarting || (creating && !selected)) return;
     if (selected && tasksAll.some((t) => t.id === selected)) return;
     const next = visibleRows[Math.min(lastIndex.current, visibleRows.length - 1)];
     setSelected(next?.id ?? null);
-  }, [visibleRows, selected, rowSel, tasksAll, loaded]);
+  }, [visibleRows, selected, rowSel, tasksAll, loaded, selectedStarting, creating]);
 
   // Keep the selected row in view: after a reload (it may be far down the list) and when j/k or the arrow keys
   // move the selection past the visible part of the list (in the main list or an open bottom drawer).
@@ -3826,7 +3816,7 @@ export function App() {
   // v0.6.0 brand & rebrand reveal state (web/brand.ts): existing users start as Taskdesk and switch after the reveal.
   const brandReady = startKnown || brandOverride !== null;
   const brandDecision = useMemo(() => {
-    if (!brandReady) return { brand: (readLocalBrand() ?? "taskdesk") as Brand, showReveal: false };
+    if (!brandReady) return { brand: brandBeforeKnown(readLocalBrand()), showReveal: false };
     return brandState({
       existingUser: onboardedAt !== null,
       revealed: brandRevealed === true || readLocalBrand() === "dreamshift",
@@ -4208,7 +4198,7 @@ export function App() {
     if (!un) {
       // The task stays open; Undo and Next task in the toast.
       decided(task, task.bot && !task.channel ? tr("Back in Bots") : task.workflow?.jobs.length ? tr("Back in Scheduled") : tr("Archived"), true, true);
-      await mutate(task.id, patches.archive(), () => api.action(task.id, "archive")).catch((e) => flash((e as Error).message));
+      await mutate(task.id, patches.archive(task), () => api.action(task.id, "archive")).catch((e) => flash((e as Error).message));
       return;
     }
     // Unarchive: go on to its neighbour in Archive.
@@ -4252,14 +4242,29 @@ export function App() {
   const openUnread = !!task && isUnread(task, pinWho());
   const openId = task?.id ?? null;
   const openPending = !!openId && pendingTasks.has(openId);
+  // Each news of a task is marked read once while it stays open: when the answer does not take (the service keeps it
+  // under another person, as before /api/me answers on a shared server), asking again would loop without end, and the
+  // task list's store draws each answer at once (React error #185, #5732).
+  const openNews = task ? newsAt(task) : 0;
+  const markedRef = useRef<string | null>(null);
   useEffect(() => {
     if (keepUnreadRef.current && keepUnreadRef.current !== openId) keepUnreadRef.current = null;
     if (!openId || !openUnread || keepUnreadRef.current === openId || openPending) return;
-    const mark = () => !document.hidden && markSeen(openId);
+    const once = `${openId} ${openNews}`;
+    if (markedRef.current === once) return;
+    const mark = () => {
+      if (document.hidden) return;
+      markedRef.current = once;
+      markSeen(openId);
+    };
     mark();
     document.addEventListener("visibilitychange", mark);
     return () => document.removeEventListener("visibilitychange", mark);
-  }, [openId, openUnread, openPending, markSeen]);
+  }, [openId, openUnread, openPending, openNews, markSeen]);
+  // Another task opened: coming back marks its news read again.
+  useEffect(() => {
+    if (markedRef.current && !markedRef.current.startsWith(`${openId} `)) markedRef.current = null;
+  }, [openId]);
   const archiveRow = useCallback(
     (t: Task) => {
       if (denied(t, t.status === "archived" ? "unarchive" : "archive")) return;
@@ -4272,8 +4277,8 @@ export function App() {
         const next = list[i + 1] ?? list[i - 1];
         setSelected(next?.id ?? null);
       }
-      flash(un ? (t.bot && !t.channel ? tr("Back in Bots") : tr("Moved back to Needs you")) : t.bot && !t.channel && t.workflow?.jobs.length ? tr("Back in Bots") : tr("Archived"), { undo: true });
-      void mutate(t.id, un ? patches.unarchive() : patches.archive(), () => api.action(t.id, un ? "unarchive" : "archive")).catch((e) => flash((e as Error).message));
+      flash(un ? (t.bot && !t.channel ? tr("Back in Bots") : tr("Moved back to Needs you")) : t.bot && !t.channel ? tr("Back in Bots") : tr("Archived"), { undo: true });
+      void mutate(t.id, un ? patches.unarchive() : patches.archive(t), () => api.action(t.id, un ? "unarchive" : "archive")).catch((e) => flash((e as Error).message));
     },
     [denied, remember, flash, mutate, rowSel, list],
   );
@@ -4604,7 +4609,7 @@ export function App() {
       if (!steps.length) return;
       const allNew = steps.every((x) => x.kind === "new");
       const nNew = steps.filter((x) => x.kind === "new").length;
-      decided(task, allNew ? tr("{n} new chats started", { n: nNew }) : tr("Sent"), false);
+      decided(task, !allNew ? tr("Sent") : nNew === 1 ? tr("New chat started") : tr("{n} new chats started", { n: nNew }), false);
       await mutate(task.id, allNew ? {} : patches.reply("continue"), () => api.nextMany(task.id, indices, note)).catch((e) => {
         keepDraft(task.id, note);
         flash((e as Error).message);
@@ -4632,7 +4637,7 @@ export function App() {
       }
       if (card?.kind === "ask" && card.proposal && card.options.some((o) => (o.reply ?? o.label) === text)) {
         const merge = card.proposal.kind === "merge" && text === "merge";
-        recordCant(merge ? tr("Merged {title}", { title: quote(task.title) }) : tr("Answered “{question}”", { question: card.question.slice(0, 40) }), merge ? tr("The state went to the other chat; unarchive this one with Archive's Undo there.") : tr("Dreamshift already acted on it."));
+        recordCant(merge ? tr("Merged {title}", { title: quote(task.title) }) : tr("Answered “{question}”", { question: clip(card.question, 40) }), merge ? tr("The state went to the other chat; unarchive this one with Archive's Undo there.") : tr("Dreamshift already acted on it."));
         await mutate(task.id, merge ? patches.archive() : {}, () => api.reply(task.id, text, mode, askId))
           .then(() => ((t: string) => decided(task, t.replace(/\.$/, ""), false, merge))(merge ? tr("Merged. This chat is archived.") : text === "split" ? tr("Split off into a new chat.") : text === "move" ? tr("It goes on on your computer.") : text === "move-always" ? tr("It goes on on your computer. From now on your computer runs without asking (⇧D).") : text === "mac-run" ? tr("Runs on your computer.") : text === "mac-always" ? tr("Runs on your computer. From now on without asking (⇧D to switch off).") : text === "mac-no" ? tr("Not run. The agent goes on without it.") : text === "stay" ? tr("It stays here.") : text === "takeover-yes" ? tr("Taken over. The Bot is yours now.") : text === "takeover-no" ? tr("Said no. It stays with its owner.") : tr("Got it. Dreamshift won’t ask again.")))
           .catch((e) => flash((e as Error).message));
@@ -4640,7 +4645,7 @@ export function App() {
       }
       // The message and the answered card show now; the service gets them in the background.
       // Files still uploading: the typed text shows now, the reply with the file list goes when they are up.
-      recordSent(task.id, text, card?.kind === "ask" ? `Answered “${card.question.slice(0, 40)}”` : "Sent a message");
+      recordSent(task.id, text, card?.kind === "ask" ? `Answered “${clip(card.question, 40)}”` : "Sent a message");
       const p = mutate(task.id, patches.reply(mode), () =>
         sendNow(task.id, text, mode, askId, async (key) => api.reply(task.id, full ? await full() : text, mode, askId, undefined, key)),
       );
@@ -4706,7 +4711,7 @@ export function App() {
       if (!task) return;
       const text = withNote(reply, note);
       decided(task, tr("Sent"), false);
-      recordSent(task.id, text, `Picked “${reply.slice(0, 40)}”`);
+      recordSent(task.id, text, `Picked “${clip(reply, 40)}”`);
       void mutate(task.id, patches.reply("continue"), () =>
         sendNow(task.id, text, "continue", askId, (key) => api.reply(task.id, reply, "continue", askId, note, key)),
       ).catch((e) => {
@@ -4809,13 +4814,25 @@ export function App() {
   panelActiveRef.current = panelActive;
   // The side chat on screen in the side panel is read like the open task.
   const sideChatSeen = !!sideChat && panelActive === "chat" && isUnread(sideChat, pinWho()) && !pendingTasks.has(sideChat.id);
+  // Once per news, like the open task (markedRef above).
+  const sideChatNews = sideChat ? newsAt(sideChat) : 0;
+  const sideMarkedRef = useRef<string | null>(null);
   useEffect(() => {
     if (!sideChatSeen || !sideChatId) return;
-    const mark = () => !document.hidden && markSeen(sideChatId);
+    const once = `${sideChatId} ${sideChatNews}`;
+    if (sideMarkedRef.current === once) return;
+    const mark = () => {
+      if (document.hidden) return;
+      sideMarkedRef.current = once;
+      markSeen(sideChatId);
+    };
     mark();
     document.addEventListener("visibilitychange", mark);
     return () => document.removeEventListener("visibilitychange", mark);
-  }, [sideChatSeen, sideChatId, markSeen]);
+  }, [sideChatSeen, sideChatId, sideChatNews, markSeen]);
+  useEffect(() => {
+    if (sideMarkedRef.current && !sideMarkedRef.current.startsWith(`${sideChatId} `)) sideMarkedRef.current = null;
+  }, [sideChatId]);
   // Changes in the launcher with its +N −M: read while the launcher shows.
   const changeCounts = useChangeCounts(task && !creating && devOn && !task.incognito ? task.id : null, launcher || panelOpen === "empty");
   openTaskRef.current = task && !creating ? task.id : null;
@@ -4894,30 +4911,37 @@ export function App() {
       window.removeEventListener(PREVIEW_FULL, onToggle);
     };
   }, [panelFull]);
-  // A file path in the chat (inline code, md.tsx): opens in the open task's Files tab when it names a file of its folder.
+  // A file path in the chat (inline code, md.tsx, web/chatpath.ts): opens beside the chat in a new Local browser tab, like
+  // the agent's open_local_browser `path` (server/openpath.ts checks and serves it, also outside the chat's folder); a file
+  // without a preview comes as a download there. When the server cannot find or show it, a toast says so (the click
+  // copied the text too).
   useEffect(() => {
     const on = (e: Event) => {
       const t = openTaskRef.current;
       const tk = t ? tasksRef.current.find((x) => x.id === t) : undefined;
-      if (!tk || tk.incognito || (tk.place && tk.place !== "mac")) return;
+      if (!tk || tk.incognito) return;
       const { text, copied } = (e as CustomEvent<OpenFileDetail>).detail;
-      const hit = chatPath(text, tk.cwd);
-      if (!hit) return;
+      if (!chatPathOf(text)) return;
       e.preventDefault();
-      // Only a file the folder really has opens: `task.id` or `example.com` look like file names too, and copy.
-      api.files(tk.id, hit.path).then(
-        (f) => {
-          if (f.kind !== "file") return copied();
-          const tab = instanceOf(tk.id, "files");
-          openInFiles(instKey(tk.id, tab), hit.path, hit.line);
-          openTool(tab);
+      api.openPath(tk.id, text.trim()).then(
+        ({ page }) => {
+          const safe = safeHref(page.url);
+          if (!safe) return;
+          // This device opened it: it is no news here (pageToOpen; the server marks it `byPerson` for the others too).
+          widgetSeen.current = mergeSeen(widgetSeen.current, store.get("widgetSeen"), tk.id, page.at);
+          store.set("widgetSeen", JSON.stringify(widgetSeen.current));
+          setBrowserOpen(null);
+          setPreviewFor(tk.id, { label: page.label, url: safe });
         },
-        () => copied(),
+        () => {
+          copied();
+          flashRef.current(isServerMode() ? tr("File not found on this server") : tr("File not found on this computer"));
+        },
       );
     };
     window.addEventListener(OPEN_FILE_EVENT, on);
     return () => window.removeEventListener(OPEN_FILE_EVENT, on);
-  }, [openTool, instanceOf]);
+  }, [setPreviewFor]);
   /** A tool's key: closes its tab when it shows, else opens it or gives it the focus (of a tool open in several tabs:
    *  the one on screen, else the one shown last, else the first). */
   const toggleTool = useCallback((tool: Tool) => {
@@ -5054,6 +5078,17 @@ export function App() {
     }
     setLauncher(false);
   }, [changePanel, panelDefault]);
+  // The setup chat's checklist on screen or not (the X, the top bar's Setup button, ⇧S and ⌘K): a column beside the
+  // chat, or a sheet on a phone-width window. Showing the column closes the side panel, which takes the same place.
+  const setupListOn = setupTaskOpen && (phone ? setupSheet : !setupRailHidden && !panelOpen && !besideSettings);
+  const showSetupList = () => {
+    if (phone) return setSetupSheet(true);
+    setSetupRailHidden(false);
+    if (panelOpenRef.current) hideTaskPanel();
+    if (besideSettings) setSettings(null);
+  };
+  const hideSetupList = () => (phone ? setSetupSheet(false) : setSetupRailHidden(true));
+  const toggleSetupList = () => (setupListOn ? hideSetupList() : showSetupList());
   /** + (and ⌘K): the launcher. A closed panel opens first, with its tabs or, without any, the launcher in its middle. */
   const openLauncher = useCallback(() => {
     const t = openTaskRef.current;
@@ -5814,6 +5849,24 @@ export function App() {
         run: () => setConnectors(true),
       },
       {
+        id: "connector-search",
+        label: tr("Connect a service…"),
+        group: "Dreamshift",
+        keys: "⇧ M, /",
+        hint: tr("Search the whole catalog: Dreamshift's setups, your team's and the MCP registries"),
+        // Opens Connectors and puts the focus into the catalog's search once it is there.
+        run: () => {
+          setConnectors(true);
+          let tries = 0;
+          const focus = () => {
+            const f = document.querySelector<HTMLInputElement>(".cc-search input");
+            if (f) f.focus();
+            else if (++tries < 30) setTimeout(focus, 100);
+          };
+          setTimeout(focus, 0);
+        },
+      },
+      {
         id: "connector-github",
         label: tr("GitHub: sign-in and repositories…"),
         group: "Dreamshift",
@@ -5971,7 +6024,7 @@ export function App() {
       {
         id: "add-provider",
         label: tr("Add a provider…"),
-        hint: tr("Claude, Google Antigravity, OpenAI Codex, OpenRouter, Ollama, LM Studio, Kiro, Cursor, Gemini CLI and other coding agents"),
+        hint: tr("Claude, Google Antigravity, OpenAI Codex, OpenRouter, Ollama, LM Studio, Kiro, Cursor, Gemini CLI and other agents"),
         group: "Dreamshift",
         // The wizard at once; in Settings › AI providers (⇧A) A opens the same.
         keys: "⇧ A, A",
@@ -6447,9 +6500,17 @@ export function App() {
         id: "setup",
         label: tr("Setup chat"),
         group: "Dreamshift",
-        keys: "⇧ S",
+        keys: setupTaskOpen ? undefined : "⇧ S",
         hint: undefined,
         run: () => openSetupTask(),
+      },
+      {
+        id: "setup-checklist",
+        label: setupListOn ? tr("Hide setup checklist") : tr("Show setup checklist"),
+        group: "Dreamshift",
+        keys: "⇧ S",
+        when: setupTaskOpen,
+        run: () => toggleSetupList(),
       },
       {
         id: "bots",
@@ -6586,6 +6647,8 @@ export function App() {
     // Groups stay English above (they order the list); the palette shows them in the person's language.
     return c.filter((x) => x.when !== false).map((x) => ({ ...x, group: tr(x.group) }));
   }, [
+    setupTaskOpen,
+    setupListOn,
     switchNote?.computer.mac,
     switchNote?.computer.host,
     openSwitch,
@@ -7113,7 +7176,8 @@ export function App() {
       else if (sk === "I" && has("iphone", caps)) act(() => setPairOpen(true));
       else if (sk === "Q") act(() => void openReport({ task: task?.id ?? null }));
       else if (sk === "H" && waOn) act(() => setSettings("whatsapp"));
-      else if (sk === "S") act(() => openSetupTask());
+      // ⇧S opens the setup chat; inside it, it shows or hides its checklist.
+      else if (sk === "S") act(() => (setupTaskOpen ? toggleSetupList() : openSetupTask()));
       else if (sk === "N" && botsShown) act(() => setHire({}));
       else if (sk === "G" && botsShown && task?.bot && !botsBoard) act(() => setBotEdit(task.id));
       else if (sk === "E" && task?.bot && !task.channel) act(() => openWork("backlog", true));
@@ -7278,9 +7342,11 @@ export function App() {
   );
   // A task that connects one service for the person (a key, an own OAuth app, an account, a failed sign-in, or every
   // Connect on a computer on its own); it opens at once.
-  const connectByAgent = (e: CatalogEntry, failed?: string) => {
+  // The brief is the server's (server/connectprompt.ts), the same as the phone apps'.
+  const connectByAgent = (e: BriefEntry, failed?: string) => {
     return api
-      .create({ prompt: connectPrompt(e, { shared: mp, failed }), cwd: "~", model: "" })
+      .connectPrompt(e.id, failed)
+      .then(({ prompt }) => api.create({ prompt, cwd: "~", model: "" }))
       .then((t) => {
         leaveForTask();
         setTasks((l) => (l.some((x) => x.id === t.id) ? l : [t, ...l]));
@@ -7297,7 +7363,7 @@ export function App() {
           server={server && !mp}
           onGithub={mp ? undefined : () => setSettings("connector-github")}
           onGithubSignIn={githubSignIn}
-          onConnect={mp ? undefined : (e) => connectByAgent(e)}
+          onConnect={mp ? undefined : (e, failed) => connectByAgent(e, failed)}
           onTerminal={(id, label) => {
             // The page closes for the terminal's sheet (it would cover it), like `startTermFromSettings` does;
             // this one is a terminal that already exists, so there is nothing to bring back.
@@ -7410,72 +7476,103 @@ export function App() {
       />
     );
   };
-  // Maintenance: one Updates row for every kind of install, its settings in a fold.
-  const updatesGroup = (
-            <SetGroup>
-              {(() => {
-                const v = server ? srvUpdate?.version : localVersion;
-                const running = serverVersionLabel(v?.version, v?.commit);
-                const app = desktopVersion ? appVersionLabel(desktopVersion.version, desktopVersion.build) : null;
-                const versions = [running && (server ? tr("Server {version}", { version: running }) : tr("Dreamshift {version}", { version: running })), app && tr("Desktop app {version}", { version: app })].filter(Boolean).join(" · ");
-                const srv = server && srvUpdate ? updateLabel(srvUpdate) : null;
-                const line = care ? updateLine(care.update) : null;
-                // A server whose update state isn't read yet (or can't be read) is not "Up to date": that is unknown.
-                // This computer's comes with the Maintenance status: "Checking…" until it is here, never "Up to date" first.
-                const unread = server ? (!srvUpdate && !line?.warn ? srvUpdateRead : null) : care === null && !careFailed ? ("loading" as const) : null;
-                const badge = updateReady ? { tone: "now" as const, text: tr("New version ready") } : updBusy ? { tone: "now" as const, text: tr("Updating…") } : appUpdate ? { tone: "now" as const, text: tr("Update ready") } : srv ? srv : line?.warn ? { tone: "warn" as const, text: line.text.split(/[;:]/)[0] } : unread ? null : { tone: "ok" as const, text: tr("Up to date") };
-                const canUpdate = updateReady || appUpdate || updBusy || macUpdater() || !!(server && srvUpdate?.installed);
-                const waiting = srvUpdate?.state === "waiting";
-                // Says in words that nobody has to update by hand (a new person saw "Update now" and thought they had
-                // to): only where an updater really runs by itself (the server's root timer with automatic updates on,
-                // the Mac's launchd job), with the last time a new version went live when the server knows it.
-                const selfUpdates = server ? !!srvUpdate?.installed && srvUpdate.auto !== false && srvUpdate.state !== "failed" : !!macUpdater();
-                const lastUpdate = server && srvUpdate?.updatedAt ? agoText(srvUpdate.updatedAt, Date.now()) : null;
-                const autoLine = selfUpdates ? (lastUpdate ? tr("Updates itself · last update {t}", { t: lastUpdate }) : tr("Updates itself")) : undefined;
-                return (
-                  <SetRow label={tr("Updates")} status={line?.warn && badge?.text === line.text.split(/[;:]/)[0] ? line.text.slice((badge?.text.length ?? 0) + 1).trim().replace(/^./, (c) => c.toUpperCase()) || undefined : line?.warn ? line.text : autoLine} tip={[versions, server ? tr("This server updates itself every 5 minutes on its channel") : macUpdater() ? tr("This computer looks for a new version of its channel every 5 minutes") : tr("Dreamshift loads a new version by itself")].filter(Boolean).join("\n")}>
-                    {running && <code className="set-upd-ver">{running}</code>}
-                    {badge ? <Badge tone={badge.tone}>{badge.text}</Badge> : unread === "loading" ? <Shimmer>{tr("Checking…")}</Shimmer> : <Badge tone="neutral" tip={tr("The server's update state can't be read right now.")}>{tr("Unknown")}</Badge>}
-                    {canUpdate && (
-                      <Button size="sm" variant={updateReady || waiting || (appUpdate && !updBusy) ? "primary" : "outline"} onClick={server && srvUpdate?.installed && !updateReady && !appUpdate ? updateServerNow : updateNow} tip={updBusy ? tr("Show the update's progress · ⇧U") : appUpdate && !updateReady ? tr("Restart the desktop app into the new version · ⇧U") : selfUpdates ? tr("Not needed: it updates itself. Update now skips the wait · ⇧U") : tr("Update now · ⇧U")}>
-                        {updateReady ? tr("Load it now") : updBusy ? tr("Show progress") : appUpdate ? tr("Restart to update") : tr("Update now")}
-                      </Button>
-                    )}
-                  </SetRow>
-                );
-              })()}
-            </SetGroup>
-  );
+  // Maintenance › Updates: one card for every kind of install. The state and the one button on top (the button only
+  // when there is something to install), then the one channel (on a server: the server and every paired computer
+  // follow it, server/channelfollow.ts), automatic updates, and each paired computer's version and state.
+  const updatesGroup = (() => {
+    const v = server ? srvUpdate?.version : localVersion;
+    const running = serverVersionLabel(v?.version, v?.commit);
+    const app = desktopVersion ? appVersionLabel(desktopVersion.version, desktopVersion.build) : null;
+    const versions = [running && (server ? tr("Server {version}", { version: running }) : tr("Dreamshift {version}", { version: running })), app && tr("Desktop app {version}", { version: app })].filter(Boolean).join(" · ");
+    const su = server && srvUpdate?.installed ? srvUpdate : null;
+    const srv = su ? updateBadge({ update: su, behind: su.version?.behind }) : server && srvUpdate ? updateLabel(srvUpdate) : null;
+    const line = care ? updateLine(care.update) : null;
+    const localBehind = !server && macUpdater() ? behindLabel(localVersion?.behind) : null;
+    // A server whose update state isn't read yet (or can't be read) is not "Up to date": that is unknown.
+    // This computer's comes with the Maintenance status: "Checking…" until it is here, never "Up to date" first.
+    const unread = server ? (!srvUpdate && !line?.warn ? srvUpdateRead : null) : care === null && !careFailed ? ("loading" as const) : null;
+    const badge = updateReady ? { tone: "now" as const, text: tr("New version ready") } : updBusy ? { tone: "now" as const, text: tr("Updating…") } : appUpdate ? { tone: "now" as const, text: tr("Update ready") } : srv ? srv : line?.warn ? { tone: "warn" as const, text: line.text.split(/[;:]/)[0] } : localBehind ? { tone: "now" as const, text: localBehind } : unread ? null : { tone: "ok" as const, text: tr("Up to date") };
+    // The one button, only when it has something to do: load or restart into a ready version, follow a running
+    // update, or install a newer version (web/serverinfo.ts updateNowLabel; on a computer: it is behind).
+    const srvNow = su ? updateNowLabel({ update: su, behind: su.version?.behind }) : null;
+    const button = updateReady ? tr("Load it now") : updBusy ? tr("Show progress") : appUpdate ? tr("Restart to update") : srvNow ? srvNow : localBehind ? tr("Update now") : null;
+    const waiting = su?.state === "waiting";
+    // Says in words that nobody has to update by hand: only where an updater really runs by itself (the server's
+    // root timer with automatic updates on, the Mac's launchd job), with the last time a new version went live.
+    const selfUpdates = server ? !!su && su.auto !== false && su.state !== "failed" : !!macUpdater();
+    const lastUpdate = su?.updatedAt ? agoText(su.updatedAt, Date.now()) : null;
+    const autoLine = selfUpdates ? (lastUpdate ? tr("Updates itself · last update {t}", { t: lastUpdate }) : tr("Updates itself")) : undefined;
+    const waitLine = waiting
+      ? (su!.working ? tr(su!.working === 1 ? "{n} chat working: it updates when they are done" : "{n} chats working: it updates when they are done", { n: su!.working }) : tr("It updates when no chat works")) + (su!.waitUntil ? tr(", by {time} at the latest", { time: clockAt(su!.waitUntil) }) : "")
+      : undefined;
+    const status = waitLine ?? (su?.state === "failed" && su.message ? su.message : line?.warn && badge?.text === line.text.split(/[;:]/)[0] ? line.text.slice((badge?.text.length ?? 0) + 1).trim().replace(/^./, (c) => c.toUpperCase()) || undefined : line?.warn ? line.text : autoLine);
+    const tip = [
+      versions,
+      su?.checkedAt ? tr("checked {t} ago", { t: ago(su.checkedAt) }) : "",
+      su?.version?.behind?.latest && su.version.behind.commits > 0 ? tr("Newest of its channel: {latest}", { latest: su.version.behind.latest }) : "",
+      server ? tr("This server updates itself every 5 minutes on its channel") : macUpdater() ? tr("This computer looks for a new version of its channel every 5 minutes") : tr("Dreamshift loads a new version by itself"),
+    ]
+      .filter(Boolean)
+      .join("\n");
+    const pickServer = (c: UpdateChannel) => askSrvUpdate({ channel: c }, tr("Channel: {channel}. The server and all your computers follow it from the next check (never back to an older version)", { channel: tr(channelName(c)) }));
+    // The desktop app carries its own updater and may run a service without a channel file: it follows the pick too.
+    const pickLocal = (c: UpdateChannel) => {
+      if (desktopChannel) matchDesktop(c, false);
+      if (!localVersion?.channel) return flash(tr("Channel: {channel}. This computer follows it from its next update, within 5 minutes (never back to an older version)", { channel: tr(channelName(c)) }));
+      return api
+        .setUpdateChannel(c)
+        .then((nv) => {
+          setLocalVersion(nv);
+          void reportDesktopRef.current?.();
+          flash(tr("Channel: {channel}. This computer follows it from its next update, within 5 minutes (never back to an older version)", { channel: tr(channelName(c)) }));
+        })
+        .catch((e) => flash((e as Error).message));
+    };
+    const macs = server && macPage?.side === "server" ? (macPage.macs ?? []) : [];
+    return (
+      <SetGroup>
+        <SetRow label={tr("Updates")} status={status} tip={tip}>
+          {running && <code className="set-upd-ver">{running}</code>}
+          {badge ? <Badge tone={badge.tone}>{badge.text}</Badge> : unread === "loading" ? <Shimmer>{tr("Checking…")}</Shimmer> : <Badge tone="neutral" tip={tr("The server's update state can't be read right now.")}>{tr("Unknown")}</Badge>}
+          {button && (
+            <Button size="sm" variant={updateReady || waiting || (appUpdate && !updBusy) ? "primary" : "outline"} onClick={su && !updateReady && !appUpdate ? updateServerNow : updateNow} kbd="⇧U" tip={updBusy ? tr("Show the update's progress · ⇧U") : appUpdate && !updateReady ? tr("Restart the desktop app into the new version · ⇧U") : waiting ? tr("Updates at once instead of waiting: working chats stop for a moment and resume after the restart") + " · ⇧U" : tr("Update now · ⇧U")}>
+              {button}
+            </Button>
+          )}
+        </SetRow>
+        {server && srvUpdate && !srvUpdate.installed && (
+          <SetRow label={tr("Not set up yet")} tip={tr("Once as root sets up the update timer; after that every update goes through Dreamshift")}>
+            <code>{UPDATE_COMMAND}</code>
+          </SetRow>
+        )}
+        {su &&
+          (su.admin ? (
+            <>
+              <ChannelPicker value={su.channel} sub={tr("This server and all your computers")} onPick={pickServer} />
+              <SetSwitch label={tr("Update automatically")} tip={tr("Checks every 5 minutes and installs a new version by itself. While chats work, a restart waits: at most one every 15 minutes")} on={su.auto !== false} onChange={(on) => askSrvUpdate({ auto: on }, on ? tr("Automatic updates on") : tr("Automatic updates paused (Update now still works)"))} />
+            </>
+          ) : (
+            <SetRow label={tr("Channel")} sub={su.admins?.length ? tr("Set by {names} for this server and all computers", { names: su.admins.join(", ") }) : tr("An admin of this server sets it for this server and all computers")}>
+              <span className="muted">
+                {tr(channelName(su.channel))} · {su.auto === false ? tr("Paused") : tr("Automatic")}
+              </span>
+            </SetRow>
+          ))}
+        {!server && (localVersion?.channel || desktopChannel) && <ChannelPicker value={desktopChannel ?? localVersion?.channel} sub={tr("This computer and its desktop app")} onPick={pickLocal} />}
+        {macs.length > 0 && (
+          <div className="set-upd-computers" role="group" aria-label={tr("Your computers")}>
+            <div className="set-upd-computers-title">{tr("Your computers")}</div>
+            {macs.map((m) => (
+              <ComputerUpdateRow key={m.id} m={m} channel={su?.channel} onUpdate={() => updateComputer(m)} busy={computerUpdating === m.id} />
+            ))}
+          </div>
+        )}
+      </SetGroup>
+    );
+  })();
   const updateSettings = (
             <div className="set-adv-groups" role="group" aria-label={tr("Update settings")}>
               {updatesGroup}
-            {server && srvUpdate && <ServerUpdates s={srvUpdate} onAsk={askSrvUpdate} onNow={updateServerNow} busy={updBusy} desktop={desktopChannel} onMatch={matchDesktop} />}
-            {!server && localVersion?.channel && (
-              <SetGroup title={tr("This computer")}>
-                <ChannelPicker
-                  value={localVersion.channel}
-                  onPick={(c) =>
-                    api
-                      .setUpdateChannel(c)
-                      .then((v) => {
-                        setLocalVersion(v);
-                        void reportDesktopRef.current?.();
-                        flash(tr("Channel: {channel}. This computer follows it from its next update, within 5 minutes (never back to an older version)", { channel: tr(channelName(c)) }));
-                      })
-                      .catch((e) => flash((e as Error).message))
-                  }
-                />
-              </SetGroup>
-            )}
-            {server && macPage?.side === "server" && !!macPage.macs?.length && (
-              // Each paired computer's own install (a Mac's service, the desktop app on Windows and Linux) follows its own
-              // channel; the person picks it here, the computer writes it itself (POST /api/mac/update-channel).
-              <SetGroup title={tr("Your computers")} tip={tr("The update channel of Dreamshift on each of your computers; the computer switches it itself")}>
-                {macPage.macs.map((m) => (
-                  <ComputerChannelRow key={m.id} m={m} onPick={(c) => pickComputerChannel(m, c)} onUpdate={() => updateComputer(m)} busy={computerUpdating === m.id} />
-                ))}
-              </SetGroup>
-            )}
             {!!devices?.length && (
               // Which Dreamshift version runs where, and on which channel: one track for server, desktop app and phone
               // (docs/RELEASING.md, "One track"). Phones show the channels their build can be on.
@@ -7496,8 +7593,8 @@ export function App() {
   );
   // Your computer › Keep awake: its power.
   const thisComputer = !server && (
-            <SetGroup title={tr("Keep awake")}>
-              {<SetSwitch label={tr("Keep the computer awake while chats work")} keys="⇧W" tip={tr(caps.awakeLid === false ? "No sleep while a chat works" : "No sleep, lid closed too, while a chat works")} status={caps.awakeReady ? undefined : tr("This computer does not allow it yet: SETUP.md, “Keep awake”, has the one-time step")} on={keepAwake} onChange={toggleAwake} />}
+            <SetGroup title={tr("Keep awake")} foot={caps.awakeReady ? undefined : <AwakeStep />}>
+              {<SetSwitch label={tr("Keep the computer awake while chats work")} keys="⇧W" tip={tr(caps.awakeLid === false ? "No sleep while a chat works" : "No sleep, lid closed too, while a chat works")} status={caps.awakeReady ? undefined : tr("Needs a one-time step on this computer, see below")} on={keepAwake} onChange={toggleAwake} />}
               {!server && keepAwake && (
                 <>
                   <SetSwitch
@@ -7531,7 +7628,7 @@ export function App() {
             <SetTitle title={tr("Profile settings")} />
             <SetGroup>
               {(mp || amAdmin()) && <NameField onSaved={flash} />}
-              {mp && <ProfilePictureField onSaved={flash} />}
+              <ProfilePictureField onSaved={flash} name={me?.name} />
               {mp && me && (
                 <SetRow label={tr("Signed in as")}>
                   <Avatar person={me.person} size={16} /> {me.name}
@@ -7601,6 +7698,7 @@ export function App() {
               </SetRow>
               {featureSwitch("developer")}
               <SetSwitch label={tr("Agents may use the clipboard")} tip={tr("An agent puts text you will paste (a command, a draft, an address) into the clipboard of the device you use: at once in the desktop app and the phone app, with a Copy button (⌥⇧C) in a browser; never passwords or codes; all your devices")} on={clipboardOn} onChange={toggleClipboard} />
+              <StartAtSignIn />
             </SetGroup>
             <SetGroup title={tr("Sidebar")} note={tr("These switches control which rows can appear in the sidebar on this device.")}>
               {SIDEBAR_GROUP_ROWS.map((row) => (
@@ -8030,141 +8128,48 @@ export function App() {
       : tr("Propose a measurable Bot goal, check its baseline, and start tracking once measured. Wait for my approval before optimizing. Goal: {goal}", { goal: text }),
     "continue", undefined, undefined, task ?? undefined,
   );
-  // The reply box opens and closes in ComposingGate (composing.tsx), not here: only the open chat re-renders.
-  const chatEl = task ? (
-    <ComposingGate>
-    <Chat
-      stepsMode={stepsMode}
-      key={task.id}
-      task={botTask ?? task}
-      onBotDetails={botId ? togglePanel : undefined}
-      onOpenBotGoal={botId ? openBotGoal : undefined}
-      botDetailsExpanded={!!botId && (wideDetails ? detailsShown : panel)}
-      setupSession={setupTaskOpen}
-      events={events[task.id]}
-      loadError={evErrors[task.id]}
-      onRetryLoad={() => loadEvents(task.id, true, true)}
-      onOlder={(all) => loadOlder(task.id, all)}
-      info={info[task.id] ?? null}
-      panelOpen={detailsShown || showDetailSheet}
-      composerRef={composerRef}
-      composing={phone}
-      onOpenComposer={openComposer}
-      onCloseComposer={closeComposer}
-      onLetGoComposer={letGoComposer}
-      onReply={reply}
-      onDictated={replyDictated}
-      onCommand={runCommand}
-      onFork={(evId) => forkTask(task, evId)}
-      onCancelQueued={(evId) => patchNow(task.id, evId, { hidden: "cancelled" }, () => api.cancelQueued(task.id, evId)).then(() => true, (e: Error) => (flash(e.message), false))}
-      onRetryUnsent={(evId) => void retryUnsent(task.id, evId).catch((e: Error) => !(e instanceof KeptUnsent) && flash(tr("Not sent: {error}", { error: e.message })))}
-      onDiscardUnsent={(evId) => discardUnsent(task.id, evId)}
-      onArchive={() => void archive()}
-      onUndo={() => void undo()}
-      onCloseStack={(stackId) => patchNow(task.id, stackId, { closed: tr("Closed by you") }, () => api.stackClose(task.id, stackId))}
-      onBack={phone ? () => setPhoneChat(false) : undefined}
-      onNext={(i, note) => void pickNext(i, note)}
-      onPick={pick}
-      onRemind={(until, from) => void setReminder(until, from)}
-      onRemindCustom={() => !denied(task, "remind") && setRemind(true)}
-      onNextMany={(idx, note) => void pickNextMany(idx, note)}
-      onExplain={(cardId, index, text) => {
-        void api.explain(task.id, cardId, index, text).catch((e: Error) => flash(tr("Not sent: {error}", { error: e.message })));
-      }}
-      onTodo={(i, done) => {
-        // The tick shows at once on the last done card (the one the service changes); the call runs behind.
-        const card = [...(events[task.id] ?? [])].reverse().find((e) => e.kind === "done");
-        const todos = card?.kind === "done" ? card.todos?.map((t, j) => (j === i ? { ...t, done } : t)) : undefined;
-        const call = () => api.todo(task.id, i, done);
-        void (card && todos ? patchNow(task.id, card.id, { todos }, call) : call()).catch((e: Error) => flash(e.message));
-      }
-      }
-      onShell={() => openShell()}
-      onOpenChanges={!task.incognito && canDo(task, "terminal") ? () => openTool(instanceOf(task.id, "changes")) : undefined}
-      shellInPanel={devOn}
-      onExport={() => void exportMarkdown(task)}
-      onTogglePanel={togglePanel}
-      sidePanelOpen={!!panelOpen}
-      onToggleSidePanel={toggleSidePanel}
-      onServerBrowser={server ? () => setBrowserOpen({ url: task && isMine(task) ? openBrowserAsk(task, events) : undefined }) : undefined}
-      onSwitchAccount={() => setAccounts(true)}
-      onMoveTask={placesShown && !task.incognito && canDo(task, "place") ? () => setPlacesOpen(true) : undefined}
-      top={() => {
-        const activeSched = !task.bot && !task.channel ? (task.workflow?.jobs ?? []).filter((j) => !j.paused) : [];
-        const firstJob = activeSched[0];
-        const firstJobName = firstJob ? firstJob.title || schedTitle(firstJob.prompt) : "";
-        const stopBtn = firstJob ? (
-          <Button
-            size="sm"
-            variant="outline"
-            className="sched-strip-stop"
-            disabled={!isMine(task)}
-            tip={tr("Stop all scheduled runs on this chat")}
-            onClick={() =>
-              !denied(task, "schedule") &&
-              void mutate(task.id, patches.unschedule(), () => api.action(task.id, "unschedule")).then(
-                () => flash(tr("Schedule ended.")),
-                (e) => flash((e as Error).message),
-              )
-            }
-          >
-            {tr("Stop schedule")}
-          </Button>
-        ) : null;
-        const schedStrip = firstJob ? (
-          <div className="sched-strip" role="status">
-            <div className="sched-pill">
-              <Dot tone="ok" />
-              <span className="sched-strip-text">
-                {activeSched.length === 1 ? cronText(firstJob.cron, true) : tr("{n} schedules", { n: activeSched.length })}
-                <span className="sched-pill-note"> · {tr("keeps running even if archived")}</span>
-              </span>
-              {stopBtn}
-            </div>
-          </div>
-        ) : null;
-        // A phone has no side panel: the side chats are tabs above the chat there (a wide screen: the Side chat tab).
-        const tabs = phone && mainTask && sideTabs.length > 0 && (
-          <SideTabs
-            main={mainTask}
-            sides={sideTabs}
-            current={task.id}
-            onOpen={(id) => setSelected(id)}
-            onNew={mainTask.status !== "archived" ? () => void newSideChat() : undefined}
-            onClose={(t) => (t.id === task.id ? void archive() : void mutate(t.id, patches.archive(), () => api.action(t.id, "archive")).catch((e) => flash((e as Error).message)))}
-          />
-        );
-        const botTop = botId && botTask && !wideDetails && !detailsHere ? (
-          <BotTopBento
-            task={botTask}
-            stats={statsOf(botTask.id)}
-            onExpand={(view, param) => {
-              setBotInitialView(view ? { view, param, nonce: Date.now() } : null);
-              setPanel(true);
-            }}
-          />
-        ) : null;
-        return botTop || schedStrip || tabs ? (
-          <>
-            {botTop}
-            {schedStrip}
-            {tabs}
-          </>
-        ) : undefined;
-      }}
-      parent={(() => {
-        const by = task.createdBy;
-        const id = by && by.kind !== "person" ? by.taskId : null;
-        const p = id ? linkTarget(id, tasksAll, tasks)?.open : undefined;
-        return p ? { id: p.id, title: p.title } : undefined;
-      })()}
-      onOpenTask={openLinkedTask}
-    />
-    </ComposingGate>
-  ) : null;
   // The side panel's Side chat tab (wide screens): one tab per side chat on top, the chat picked there below it. It is a
   // whole chat (messages, cards, its own reply box, voice) for the side task; the app's chat keys reach it while the
   // person works in it (chatowner.ts). Mounted only while the tab shows.
+  // The side chat's handlers (Chat is a memo component): they never change and act on the side chat shown now.
+  const sideChatOn = useStableHandlers({
+    onRetryLoad: () => sideChat && loadEvents(sideChat.id, true, true),
+    onOlder: (all?: boolean) => (sideChat ? loadOlder(sideChat.id, all) : Promise.resolve()),
+    onOpenComposer: openSideComposer,
+    onCloseComposer: closeSideComposer,
+    onLetGoComposer: closeSideComposer,
+    onReply: (text: string, mode: "wait" | "continue", askId?: string, full?: () => Promise<string>) => reply(text, mode, askId, full, sideChat!),
+    onDictated: (take: Dictated, text: string, mode: "wait" | "continue", askId?: string, full?: () => Promise<string>) => replyDictated(take, text, mode, askId, full, sideChat!),
+    onCommand: (c: Command, card?: CardRef) => void runCommand(c, card, sideChat!),
+    onFork: (evId: string) => forkTask(sideChat!, evId),
+    onCancelQueued: (evId: string) => patchNow(sideChat!.id, evId, { hidden: "cancelled" }, () => api.cancelQueued(sideChat!.id, evId)).then(() => true, (e: Error) => (flash(e.message), false)),
+    onRetryUnsent: (evId: string) => void retryUnsent(sideChat!.id, evId).catch((e: Error) => !(e instanceof KeptUnsent) && flash(tr("Not sent: {error}", { error: e.message }))),
+    onDiscardUnsent: (evId: string) => discardUnsent(sideChat!.id, evId),
+    onArchive: () => archiveSideChat(sideChat!),
+    onUndo: () => void undo(),
+    onCloseStack: (stackId: string) => patchNow(sideChat!.id, stackId, { closed: tr("Closed by you") }, () => api.stackClose(sideChat!.id, stackId)),
+    onNext: (i: number, note?: string) => void pickNext(i, note, sideChat!),
+    onPick: (r: string, askId: string, note: string) => pick(r, askId, note, sideChat!),
+    onRemind: (until: number | null, from?: RemindFrom) => void setReminder(until, from, sideChat!),
+    onRemindCustom: () => flash(tr("Pick a time in the main chat (H) or on the card's remind options.")),
+    onOpenChanges: mainTask && !mainTask.incognito && canDo(mainTask, "terminal") ? () => openTool(instanceOf(mainTask.id, "changes")) : undefined,
+    onNextMany: (idx: number[], note?: string) => void pickNextMany(idx, note, sideChat!),
+    onExplain: (cardId: string, index: number, text?: string) => {
+      void api.explain(sideChat!.id, cardId, index, text).catch((e: Error) => flash(tr("Not sent: {error}", { error: e.message })));
+    },
+    onTodo: (i: number, done: boolean) => {
+      const card = [...(events[sideChat!.id] ?? [])].reverse().find((e) => e.kind === "done");
+      const todos = card?.kind === "done" ? card.todos?.map((t, j) => (j === i ? { ...t, done } : t)) : undefined;
+      const call = () => api.todo(sideChat!.id, i, done);
+      void (card && todos ? patchNow(sideChat!.id, card.id, { todos }, call) : call()).catch((e: Error) => flash(e.message));
+    },
+    onShell: () => openShell(),
+    onExport: () => void exportMarkdown(sideChat!),
+    onTogglePanel: togglePanel,
+    onSwitchAccount: () => setAccounts(true),
+    onMoveTask: sideChat && placesShown && !sideChat.incognito && canDo(sideChat, "place") ? () => setPlacesOpen(true) : undefined,
+    onOpenTask: openLinkedTask,
+  });
   const sideChatEl = sideChat && mainTask ? (
     <Chat
       stepsMode={stepsMode}
@@ -8173,46 +8178,11 @@ export function App() {
       task={sideChat}
       events={events[sideChat.id]}
       loadError={evErrors[sideChat.id]}
-      onRetryLoad={() => loadEvents(sideChat.id, true, true)}
-      onOlder={(all) => loadOlder(sideChat.id, all)}
       info={info[sideChat.id] ?? info[mainTask.id] ?? null}
       panelOpen={false}
       composerRef={sideComposerRef}
       composing={sideComposing}
-      onOpenComposer={openSideComposer}
-      onCloseComposer={closeSideComposer}
-      onLetGoComposer={closeSideComposer}
-      onReply={(text, mode, askId, full) => reply(text, mode, askId, full, sideChat)}
-      onDictated={(take, text, mode, askId, full) => replyDictated(take, text, mode, askId, full, sideChat)}
-      onCommand={(c, card) => void runCommand(c, card, sideChat)}
-      onFork={(evId) => forkTask(sideChat, evId)}
-      onCancelQueued={(evId) => patchNow(sideChat.id, evId, { hidden: "cancelled" }, () => api.cancelQueued(sideChat.id, evId)).then(() => true, (e: Error) => (flash(e.message), false))}
-      onRetryUnsent={(evId) => void retryUnsent(sideChat.id, evId).catch((e: Error) => !(e instanceof KeptUnsent) && flash(tr("Not sent: {error}", { error: e.message })))}
-      onDiscardUnsent={(evId) => discardUnsent(sideChat.id, evId)}
-      onArchive={() => archiveSideChat(sideChat)}
-      onUndo={() => void undo()}
-      onCloseStack={(stackId) => patchNow(sideChat.id, stackId, { closed: tr("Closed by you") }, () => api.stackClose(sideChat.id, stackId))}
-      onNext={(i, note) => void pickNext(i, note, sideChat)}
-      onPick={(r, askId, note) => pick(r, askId, note, sideChat)}
-      onRemind={(until, from) => void setReminder(until, from, sideChat)}
-      onRemindCustom={() => flash(tr("Pick a time in the main chat (H) or on the card's remind options."))}
-      onOpenChanges={!mainTask.incognito && canDo(mainTask, "terminal") ? () => openTool(instanceOf(mainTask.id, "changes")) : undefined}
-      onNextMany={(idx, note) => void pickNextMany(idx, note, sideChat)}
-      onExplain={(cardId, index, text) => {
-        void api.explain(sideChat.id, cardId, index, text).catch((e: Error) => flash(tr("Not sent: {error}", { error: e.message })));
-      }}
-      onTodo={(i, done) => {
-        const card = [...(events[sideChat.id] ?? [])].reverse().find((e) => e.kind === "done");
-        const todos = card?.kind === "done" ? card.todos?.map((t, j) => (j === i ? { ...t, done } : t)) : undefined;
-        const call = () => api.todo(sideChat.id, i, done);
-        void (card && todos ? patchNow(sideChat.id, card.id, { todos }, call) : call()).catch((e: Error) => flash(e.message));
-      }}
-      onShell={() => openShell()}
-      onExport={() => void exportMarkdown(sideChat)}
-      onTogglePanel={togglePanel}
-      onSwitchAccount={() => setAccounts(true)}
-      onMoveTask={placesShown && !sideChat.incognito && canDo(sideChat, "place") ? () => setPlacesOpen(true) : undefined}
-      onOpenTask={openLinkedTask}
+      {...sideChatOn}
     />
   ) : null;
   const sideChatPane = mainTask && sideChat ? (
@@ -8299,10 +8269,157 @@ export function App() {
   const panelHere = pageView || (phone && !phoneChat && !creating) ? null : panelOpen;
   panelTabsRef.current = panelHere === "tabs";
   const panelFullHere = panelFull && panelHere === "tabs";
-  // The setup chat's checklist takes the right column while the panel shows nothing.
-  const railHere = !panelHere && !besideSettings && setupTaskOpen && !creating && !pageView;
+  // The setup chat's checklist takes the right column while the panel shows nothing (and the person did not hide it);
+  // on a phone-width window it is a sheet over the chat, opened from the top bar's Setup button.
+  const railHere = !panelHere && !besideSettings && setupTaskOpen && !creating && !pageView && !phone && !setupRailHidden;
+  const railSheet = phone && phoneChat && setupSheet && setupTaskOpen && !creating && !pageView;
+  // The top bar's Setup button: in the setup chat whenever its checklist is not on screen.
+  const setupButton = setupTaskOpen && !creating && !pageView && !railHere && !railSheet;
+  const setupCount = progress(setupList?.items ?? []);
   // Details beside the chat: only while the side panel shows nothing (either one of the two).
   const detailsHere = detailsShown && !panelHere && !besideSettings && !todosShown && !pageView;
+  // The open chat (Chat is a memo component): it draws again only when its own task, its events or one of the values
+  // below changed, never for a live update of another chat. Its handlers never change and act on the chat open now.
+  const chatOn = useStableHandlers({
+    onBotDetails: botId ? togglePanel : undefined,
+    onOpenBotGoal: botId ? openBotGoal : undefined,
+    onRetryLoad: () => task && loadEvents(task.id, true, true),
+    onOlder: (all?: boolean) => (task ? loadOlder(task.id, all) : Promise.resolve()),
+    onOpenComposer: openComposer,
+    onCloseComposer: closeComposer,
+    onLetGoComposer: letGoComposer,
+    onReply: reply,
+    onDictated: replyDictated,
+    onCommand: runCommand,
+    onFork: (evId: string) => forkTask(task!, evId),
+    onCancelQueued: (evId: string) => patchNow(task!.id, evId, { hidden: "cancelled" }, () => api.cancelQueued(task!.id, evId)).then(() => true, (e: Error) => (flash(e.message), false)),
+    onRetryUnsent: (evId: string) => void retryUnsent(task!.id, evId).catch((e: Error) => !(e instanceof KeptUnsent) && flash(tr("Not sent: {error}", { error: e.message }))),
+    onDiscardUnsent: (evId: string) => discardUnsent(task!.id, evId),
+    onArchive: () => void archive(),
+    onUndo: () => void undo(),
+    onCloseStack: (stackId: string) => patchNow(task!.id, stackId, { closed: tr("Closed by you") }, () => api.stackClose(task!.id, stackId)),
+    onBack: phone ? () => setPhoneChat(false) : undefined,
+    onNext: (i: number, note?: string) => void pickNext(i, note),
+    onPick: pick,
+    onRemind: (until: number | null, from?: RemindFrom) => void setReminder(until, from),
+    onRemindCustom: () => !denied(task!, "remind") && setRemind(true),
+    onNextMany: (idx: number[], note?: string) => void pickNextMany(idx, note),
+    onExplain: (cardId: string, index: number, text?: string) => {
+      void api.explain(task!.id, cardId, index, text).catch((e: Error) => flash(tr("Not sent: {error}", { error: e.message })));
+    },
+    onTodo: (i: number, done: boolean) => {
+      // The tick shows at once on the last done card (the one the service changes); the call runs behind.
+      const card = [...(events[task!.id] ?? [])].reverse().find((e) => e.kind === "done");
+      const todos = card?.kind === "done" ? card.todos?.map((t, j) => (j === i ? { ...t, done } : t)) : undefined;
+      const call = () => api.todo(task!.id, i, done);
+      void (card && todos ? patchNow(task!.id, card.id, { todos }, call) : call()).catch((e: Error) => flash(e.message));
+    },
+    onShell: () => openShell(),
+    onOpenChanges: task && !task.incognito && canDo(task, "terminal") ? () => openTool(instanceOf(task.id, "changes")) : undefined,
+    onExport: () => void exportMarkdown(task!),
+    onTogglePanel: togglePanel,
+    onToggleSidePanel: toggleSidePanel,
+    onShowSetup: setupButton ? showSetupList : undefined,
+    onServerBrowser: server ? () => setBrowserOpen({ url: task && isMine(task) ? openBrowserAsk(task, events) : undefined }) : undefined,
+    onSwitchAccount: () => setAccounts(true),
+    onMoveTask: task && placesShown && !task.incognito && canDo(task, "place") ? () => setPlacesOpen(true) : undefined,
+    onOpenTask: openLinkedTask,
+  });
+  // What the open chat shows under its header: a Bot's bento, the schedule strip, the side chats' tabs (a phone).
+  const topOn = useStableHandlers({
+    stopSchedule: () =>
+      task &&
+      !denied(task, "schedule") &&
+      void mutate(task.id, patches.unschedule(), () => api.action(task.id, "unschedule")).then(
+        () => flash(tr("Schedule ended.")),
+        (e) => flash((e as Error).message),
+      ),
+    openSide: (id: string) => setSelected(id),
+    newSide: () => void newSideChat(),
+    closeSide: (t: Task) => (t.id === task?.id ? void archive() : void mutate(t.id, patches.archive(), () => api.action(t.id, "archive")).catch((e) => flash((e as Error).message))),
+    expandBot: (view?: BentoViewKind, param?: string) => {
+      setBotInitialView(view ? { view, param, nonce: Date.now() } : null);
+      setPanel(true);
+    },
+  });
+  const topBotStats = botId && botTask ? statsOf(botTask.id) : undefined;
+  const taskMine = !!task && isMine(task);
+  const chatTop = useMemo(() => {
+    if (!task) return undefined;
+    const activeSched = !task.bot && !task.channel ? (task.workflow?.jobs ?? []).filter((j) => !j.paused) : [];
+    const firstJob = activeSched[0];
+    const stopBtn = firstJob ? (
+      <Button size="sm" variant="outline" className="sched-strip-stop" disabled={!taskMine} tip={tr("Stop all scheduled runs on this chat")} onClick={topOn.stopSchedule}>
+        {tr("Stop schedule")}
+      </Button>
+    ) : null;
+    const schedStrip = firstJob ? (
+      <div className="sched-strip" role="status">
+        <div className="sched-pill">
+          <Dot tone="ok" />
+          <span className="sched-strip-text">
+            {activeSched.length === 1 ? cronText(firstJob.cron, true) : tr("{n} schedules", { n: activeSched.length })}
+            <span className="sched-pill-note"> · {tr("keeps running even if archived")}</span>
+          </span>
+          {stopBtn}
+        </div>
+      </div>
+    ) : null;
+    // A phone has no side panel: the side chats are tabs above the chat there (a wide screen: the Side chat tab).
+    const tabs = phone && mainTask && sideTabs.length > 0 && (
+      <SideTabs
+        main={mainTask}
+        sides={sideTabs}
+        current={task.id}
+        onOpen={topOn.openSide}
+        onNew={mainTask.status !== "archived" ? topOn.newSide : undefined}
+        onClose={topOn.closeSide}
+      />
+    );
+    const botTop = botId && botTask && !wideDetails && !detailsHere ? <BotTopBento task={botTask} stats={topBotStats} onExpand={topOn.expandBot} /> : null;
+    return botTop || schedStrip || tabs ? (
+      <>
+        {botTop}
+        {schedStrip}
+        {tabs}
+      </>
+    ) : undefined;
+    // `lang`: the texts above follow the language.
+  }, [task, taskMine, phone, mainTask, sideTabs, botId, botTask, wideDetails, detailsHere, topBotStats, topOn, lang]);
+  // Multiplayer: the chat whose agent (or workflow) started this one.
+  const parentOf = (() => {
+    const by = task?.createdBy;
+    const id = by && by.kind !== "person" ? by.taskId : null;
+    return id ? linkTarget(id, tasksAll, tasks)?.open : undefined;
+  })();
+  const parentId = parentOf?.id;
+  const parentTitle = parentOf?.title;
+  const chatParent = useMemo(() => (parentId ? { id: parentId, title: parentTitle ?? "" } : undefined), [parentId, parentTitle]);
+  // The reply box opens and closes in ComposingGate (composing.tsx), not here: only the open chat re-renders.
+  const chatEl = task ? (
+    <ComposingGate>
+      <Chat
+        stepsMode={stepsMode}
+        key={task.id}
+        task={botTask ?? task}
+        botDetailsExpanded={!!botId && (wideDetails ? detailsShown : panel)}
+        setupSession={setupTaskOpen}
+        events={events[task.id]}
+        loadError={evErrors[task.id]}
+        info={info[task.id] ?? null}
+        panelOpen={detailsShown || showDetailSheet}
+        composerRef={composerRef}
+        composing={phone}
+        shellInPanel={devOn}
+        sidePanelOpen={!!panelOpen}
+        setupDone={setupButton ? setupCount.done : undefined}
+        setupTotal={setupButton ? setupCount.total : undefined}
+        top={chatTop}
+        parent={chatParent}
+        {...chatOn}
+      />
+    </ComposingGate>
+  ) : null;
   const columns = panelHere ? (panelNarrow ? "with-panel" : `with-preview${browserDocked ? " with-browser" : ""}`) : besideSettings ? "with-preview" : detailsHere || railHere ? "with-panel" : "";
   const tabOf = (id: TabId): PanelTab => {
     const path = filePath(id);
@@ -8348,7 +8465,7 @@ export function App() {
       ] as Omit<LauncherItem, "label" | "icon">[]).map((it) => ({ ...it, label: tr(TOOL_LOOK[it.id].label), icon: TOOL_LOOK[it.id].icon }));
   const searchCtx = { server, mp, electron: inElectron };
   // ⌘K finds settings rows too (web/settingssearch.ts): typed only, below the commands.
-  const settingRows = settingsRows(settingsSections, searchCtx, catalogEntries(mp));
+  const settingRows = settingsRows(settingsSections, searchCtx, catalogEntries(mp, catalogServices));
   const settingCommands = (q: string): PaletteCommand[] =>
     searchSettings(q, settingRows, 8).map((h) => ({ id: `setting:${h.key}`, label: h.isSection ? `${h.label} settings` : h.label, group: "Settings", hint: h.isSection ? "" : hitWhere(h) }));
   // ⌘K finds a task by its pull request: a PR number, "repo#123" or the PR's link (web/prs.ts, Task.prs).
@@ -8415,6 +8532,7 @@ export function App() {
       jump={settingJump}
       beside={besideSettings}
       onBeside={task && !creating && !phone ? toggleSettingsBeside : undefined}
+      serverHint={!server && servers.available && !servers.list.some((s) => !s.current) ? { onAdd: servers.add } : null}
     >
       {settingsPane}
     </Settings>
@@ -8449,311 +8567,139 @@ export function App() {
     window.addEventListener(SLASH_RUN, on);
     return () => window.removeEventListener(SLASH_RUN, on);
   }, []);
-  // One sidebar row: the main list and the folded sections use the same layout.
-  const rowFor = (t: Task, head: string | null, drawer = false, botProject?: string, drawerId?: string) => {
-      const v = viewOf(t, now);
-      const mark = rowMark(t, v, needsYou(t));
-      const markText = tr(rowMarkText(t, mark));
-      const run = nextRun(t);
-      const theirs = mp && !isMine(t);
-      const shown = splitIssueKey(serverText(t.title));
-      const face = t.bot?.face?.trim();
-      // A Bot's row always carries the Bot's name (its tasks' own titles change with each wake-up).
-      const title = t.bot?.name?.trim() || (face && shown.title.startsWith(face) ? shown.title.slice(face.length).trim() : shown.title);
-      const isCurrentChat = t.id === rowSel && !creating && !botsBoard && !listPage;
-      const botDrag = !drawer && botsMode && !!t.bot && !t.channel && !isEndedBot(t);
-      // An Ended Bot drags out of its drawer onto a folder or a Bot: that restores it there.
-      const endedDrag = drawerId === "archived-bots" && !!t.bot && !t.channel && isEndedBot(t);
-      const rowDrop = botDrag && botDrop?.kind === "row" && botDrop.id === t.id ? ` drop-${botDrop.pos}` : "";
-      const jumpN = !drawer ? jumpIndexById.get(t.id) : undefined;
-      return (
-        <Fragment key={t.id}>
-        {head === OFFER_HEAD && <div className="side-group side-offer"><I.handover />{tr("Waiting for you to take over")}</div>}
-        {head && (head === PINNED_HEAD || head === REST_HEAD || head === WORKING_HEAD) && <div className="side-group">{tr(head === PINNED_HEAD ? "Pinned" : head === WORKING_HEAD ? "Working" : "Chats")}</div>}
-        {head && head !== OFFER_HEAD && head !== PINNED_HEAD && head !== REST_HEAD && head !== WORKING_HEAD && (
-          <div
-            className={`side-group ${dropOn === head ? "drop" : ""}`}
-            onDragOver={folderSort ? (e) => (e.preventDefault(), setDropOn(head)) : undefined}
-            onDragLeave={folderSort ? () => setDropOn(null) : undefined}
-            onDrop={
-              folderSort
-                ? (e) => {
-                    e.preventDefault();
-                    setDropOn(null);
-                    const id = e.dataTransfer.getData("text/x-taskdesk-task");
-                    if (id) moveChat(id, head === NO_FOLDER ? null : head);
-                  }
-                : undefined
-            }
-          >
-            {head}
-          </div>
-        )}
-        <button
-          type="button"
-          draggable={botDrag || endedDrag || folderSort || undefined}
-          onDragStart={
-            botDrag || endedDrag
-              ? (e) => {
-                  e.dataTransfer.setData("text/x-taskdesk-bot", t.id);
-                  e.dataTransfer.effectAllowed = "move";
-                  dragBotId.current = t.id;
-                }
-              : folderSort
-                ? (e) => e.dataTransfer.setData("text/x-taskdesk-task", t.id)
-                : undefined
-          }
-          onDragEnd={botDrag || endedDrag ? () => (endSpring(), setBotDrop(null), (dragBotId.current = null)) : undefined}
-          onDragOver={
-            botDrag
-              ? (e) => {
-                  if (!e.dataTransfer.types.includes("text/x-taskdesk-bot")) return;
-                  e.preventDefault();
-                  const r = e.currentTarget.getBoundingClientRect();
-                  const pos = e.clientY < r.top + r.height / 2 ? "before" : "after";
-                  setBotDrop((cur) => (cur?.kind === "row" && cur.id === t.id && cur.pos === pos ? cur : { kind: "row", id: t.id, pos }));
-                }
-              : undefined
-          }
-          onDragLeave={botDrag ? () => setBotDrop((cur) => (cur?.kind === "row" && cur.id === t.id ? null : cur)) : undefined}
-          onDrop={
-            botDrag
-              ? (e) => {
-                  const id = e.dataTransfer.getData("text/x-taskdesk-bot");
-                  if (!id) return;
-                  e.preventDefault();
-                  const r = e.currentTarget.getBoundingClientRect();
-                  const pos = e.clientY < r.top + r.height / 2 ? "before" : "after";
-                  setBotDrop(null);
-                  reorderBot(id, t.id, pos, botProject ?? NO_FOLDER);
-                }
-              : undefined
-          }
-          onContextMenu={(e) => {
-            e.preventDefault();
-            setRowMenu({ x: e.clientX, y: e.clientY, taskId: t.id });
-          }}
-          onPointerEnter={t.bot ? startBotRowHover : undefined}
-          onPointerMove={t.bot ? followBotPointer : undefined}
-          onPointerLeave={t.bot ? stopBotRowHover : undefined}
-          onPointerCancel={t.bot ? stopBotRowHover : undefined}
-          className={`srow ${boldRow(t, pinWho(), t.id === rowSel) ? "unread" : ""} ${t.bot ? "bot" : ""} ${isPriority(t, now) ? "prio" : ""} ${offeredToMe(t, myId()) ? "offer" : ""} ${isCurrentChat ? "sel" : ""} ${!drawer && !botsMode && v !== listTab && !(listTab === "input" && v === "working" && !workingTab) && !isPinned(t, pinWho()) ? "moved" : ""}${rowDrop}`}
-          aria-current={isCurrentChat ? "true" : undefined}
-          aria-keyshortcuts={jumpN ? ariaKeys(`⌘${jumpN}`) : undefined}
-          data-k={rowKind(t, v, needsYou(t))}
-          title={`${theirs ? personName(t.owner) + " · " : ""}${rowStatus(t, v, run) || tr("Done")}`}
-          onClick={() => {
-            setCreating(false);
-            setBotsBoard(false);
-            leaveListPage();
-            setSelected(chatOf(t.id));
-            setPhoneChat(true);
-          }}
-        >
-          {t.bot ? (
-            <span className="srow-face" aria-hidden="true">
-              <BotFace
-                state={expression(t)}
-                alert={(mark === "question" || mark === "error" || mark === "limit" || mark === "passkey" ? mark : null) as BotAlert}
-                face={face || "🤖"}
-                size={28}
-                rowHover
-              />
-            </span>
-          ) : offeredToMe(t, myId()) ? <span className="srow-offer-mark" aria-hidden="true"><I.handover /></span> : <StatusMark className="row-mark" state={mark} label={markText} title={markText} />}
-          <span className="srow-text">
-            <span className="srow-title fade-text">
-              {isPriority(t, now) && (
-                <span className="srow-prio" title={priorityLeft(t, now) ? tr("Priority, {time} left · ⇧X to change", { time: priorityLeft(t, now) ?? "" }) : tr("Priority · ⇧X to change")} aria-label={tr("Priority")}>
-                  <I.zap />
-                </span>
-              )}
-              <Highlight text={title} query={query} />
-              {isPriority(t, now) && priorityLeft(t, now) && <span className="srow-prio-left">{priorityLeft(t, now)}</span>}
-            </span>
-            {(() => {
-              // Every row has a second line: one status word (web/rowstatus.ts), never empty. The coloured dot sits left of both lines.
-              const offered = offeredToMe(t, myId());
-              const st = offered ? tr("From {name} · take it over?", { name: personName(t.ownerOffer?.from) }) : rowStatus(t, v, run) || tr("Done");
-              return (
-                <span className={`srow-st ${offered ? "srow-st-offer" : ""}`} title={st}>
-                  {theirs && !offered && <span className="srow-owner">{personName(t.owner)} · </span>}
-                  <span className="srow-st-text">{st}</span>
-                </span>
-              );
-            })()}
-          </span>
-          {showRowOwner(t, who, botsMode) && (
-            <span className="srow-col srow-own">
-              <Avatar person={t.owner!} size={18} title={theirs ? personName(t.owner) : tr("You")} />
-            </span>
-          )}
-          {((t.bot && anyTimerRow) || (t.busy && t.turnStartedAt && !t.placeWait)) && <span className="srow-col srow-tm">{t.busy && t.turnStartedAt && !t.placeWait && <RowTimer since={t.turnStartedAt} />}</span>}
-          {t.channel === "inbox" && inboxSourceOf.get(t.id) && (
-            <span className="srow-col srow-chan">
-              <InboxBadge channel={inboxSourceOf.get(t.id)!.channel} connector={inboxSourceOf.get(t.id)!.connector} account={inboxSourceOf.get(t.id)!.account} small />
-            </span>
-          )}
-          {(() => {
-            const n = countSides(t);
-            return n > 0 ? <span className="srow-sides" title={tr("{n} chats: open one with ⇧← / ⇧→", { n: n + 1 })}>{tr("{n} chats", { n: n + 1 })}</span> : null;
-          })()}
-          {drawer && v === "reminders" && t.remindAt && (
-            // Draft: a Later row shows when it comes back; a click changes the time (the remind picker, H).
-            <span
-              role="button"
-              tabIndex={-1}
-              className="srow-when"
-              data-tip={`${tr("Back {when}", { when: whenText(t.remindAt, now, tr) })} · ${tr("Click to change")} · H`}
-              onClick={(e) => {
-                e.stopPropagation();
-                if (denied(t, "remind")) return;
-                setSelected(t.id);
-                setRemind(true);
-              }}
-            >
-              <I.clock />
-              {shortIn(t.remindAt - now)}
-            </span>
-          )}
-          {drawer && drawerId === "workflows" && nextRun(t) !== null && Number.isFinite(nextRun(t)) && (
-            // A Scheduled row shows when it runs next (the soonest of its jobs).
-            <span className="srow-when srow-when-run" data-tip={tr("Next run {when}", { when: nextRunText(nextRun(t)!, now) })}>
-              <I.clock />
-              {runAtShort(nextRun(t)!, now)}
-            </span>
-          )}
-          {((!t.bot && t.status === "archived") || isEndedBot(t)) && !t.channel && !(drawer && !t.bot && t.workflow?.jobs.length) && (
-            // Archived chat or Ended Bot row: Restore / Unarchive + More on hover.
-            <span className="srow-acts">
-              <span
-                role="button"
-                tabIndex={-1}
-                className="srow-pin"
-                aria-label={t.bot ? tr("Restore Bot") : tr("Unarchive")}
-                data-tip={t.bot ? tr("Restore Bot") : `${tr("Unarchive")} · E`}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  archiveRow(t);
-                }}
-              >
-                <I.reply />
-              </span>
-              {t.bot && (
-                <span
-                  role="button"
-                  tabIndex={-1}
-                  className="srow-pin srow-more"
-                  aria-label={tr("More")}
-                  data-tip={tr("More")}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    const r = e.currentTarget.getBoundingClientRect();
-                    setRowMenu({ x: r.left, y: r.bottom + 2, taskId: t.id });
-                  }}
-                >
-                  <I.more />
-                </span>
-              )}
-            </span>
-          )}
-          {botsMode && t.bot && !isEndedBot(t) && !t.channel && (
-            <span className="srow-acts">
-              <span
-                role="button"
-                tabIndex={-1}
-                className="srow-pin srow-more"
-                aria-label={tr("More")}
-                data-tip={tr("More")}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  const r = e.currentTarget.getBoundingClientRect();
-                  setRowMenu({ x: r.left, y: r.bottom + 2, taskId: t.id });
-                }}
-              >
-                <I.more />
-              </span>
-            </span>
-          )}
-          {drawer && !t.bot && !!t.workflow?.jobs.length && (() => {
-            // Draft: a Scheduled row has the Scheduled page's actions on hover: run now, pause/resume, delete (twice).
-            const j = t.workflow!.jobs[0];
-            const name = j.about || t.title;
-            const fail = (e: unknown) => flash((e as Error).message);
-            const armed = delArmed === `${t.id}:${j.id}`;
-            return (
-              <span className={`srow-acts${armed ? " armed" : ""}`}>
-                <span role="button" tabIndex={-1} className="srow-pin" aria-label={tr("Run now")} data-tip={`${tr("Run now")} · R`} onClick={(e) => { e.stopPropagation(); void api.runJob(t.id, j.id).then(() => flash(tr("Started: {name}", { name })), fail); }}>
-                  <I.play />
-                </span>
-                <span role="button" tabIndex={-1} className="srow-pin" aria-label={tr(j.paused ? "Resume" : "Pause")} data-tip={`${tr(j.paused ? "Resume" : "Pause")} · P`} onClick={(e) => { e.stopPropagation(); void (j.paused ? api.resumeJob(t.id, j.id) : api.pauseJob(t.id, j.id)).then(() => flash(tr(j.paused ? "Resumed: {name}" : "Paused: {name}", { name })), fail); }}>
-                  {j.paused ? <I.repeat /> : <I.pause />}
-                </span>
-                <span role="button" tabIndex={-1} className={`srow-pin${armed ? " danger" : ""}`} aria-label={tr("Delete schedule")} data-tip={armed ? tr("Click again to delete the schedule") : `${tr("Delete schedule")} · ⌫`} onClick={(e) => { e.stopPropagation(); if (!armed) { setDelArmed(`${t.id}:${j.id}`); return; } setDelArmed(null); void api.unscheduleJob(t.id, j.id).then(() => flash(tr("Deleted: {name}", { name })), fail); }}>
-                  <I.trash />
-                </span>
-              </span>
-            );
-          })()}
-          {((!t.bot && t.status !== "archived") || (!botsMode && t.bot && !isEndedBot(t))) && !t.channel && !(drawer && !t.bot && t.workflow?.jobs.length) && (
-            // On hover in Chats: active chats show Archive (E), Later (H), More (⋯); active Bots in Chats show Back to Bots (E), Later (H), More (⋯).
-            <span className="srow-acts">
-              <span
-                role="button"
-                tabIndex={-1}
-                className="srow-pin"
-                aria-label={t.bot ? tr("Back to Bots") : tr("Archive##verb")}
-                data-tip={`${t.bot ? tr("Back to Bots") : tr("Archive##verb")} · E`}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  archiveRow(t);
-                }}
-              >
-                <I.archive />
-              </span>
-              <span
-                role="button"
-                tabIndex={-1}
-                className="srow-pin"
-                aria-label={tr("Remind me later…")}
-                data-tip={`${tr("Remind me later…")} · H`}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  if (denied(t, "remind")) return;
-                  setSelected(t.id);
-                  setRemind(true);
-                }}
-              >
-                <I.clock />
-              </span>
-              <span
-                role="button"
-                tabIndex={-1}
-                className="srow-pin srow-more"
-                aria-label={tr("More")}
-                data-tip={tr("More")}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  const r = e.currentTarget.getBoundingClientRect();
-                  setRowMenu({ x: r.left, y: r.bottom + 2, taskId: t.id });
-                }}
-              >
-                <I.more />
-              </span>
-            </span>
-          )}
-          {modHold && jumpN !== undefined && (() => {
-            const label = jumpLabel(jumpN - 1);
-            return (
-              <Kbd className={`srow-kbd${label.length > 3 ? " wide" : ""}`} hint>
-                {label}
-              </Kbd>
-            );
-          })()}
-        </button>
-        </Fragment>
+  // What a sidebar row does (TaskRow.tsx): handlers that never change and run the newest code, so a row draws again
+  // only when its own task or one of its own values changed.
+  const rowOn = useStableHandlers<RowActions>({
+    open: (t) => {
+      setCreating(false);
+      setBotsBoard(false);
+      leaveListPage();
+      setSelected(chatOf(t.id));
+      setPhoneChat(true);
+    },
+    menu: (taskId, x, y) => setRowMenu({ x, y, taskId }),
+    archive: (t) => archiveRow(t),
+    remind: (t) => {
+      if (denied(t, "remind")) return;
+      setSelected(t.id);
+      setRemind(true);
+    },
+    dropOnHead: (head) => setDropOn(head),
+    moveChat: (id, folder) => moveChat(id, folder),
+    botDragStart: (id) => {
+      dragBotId.current = id;
+    },
+    botDragEnd: () => {
+      endSpring();
+      setBotDrop(null);
+      dragBotId.current = null;
+    },
+    botDropOver: (id, pos) =>
+      setBotDrop((cur) =>
+        pos === null
+          ? cur?.kind === "row" && cur.id === id ? null : cur
+          : cur?.kind === "row" && cur.id === id && cur.pos === pos ? cur : { kind: "row", id, pos },
+      ),
+    reorderBot: (dragId, targetId, pos, project) => {
+      setBotDrop(null);
+      void reorderBot(dragId, targetId, pos, project);
+    },
+    runJob: (t, j) => {
+      const name = j.about || t.title;
+      void api.runJob(t.id, j.id).then(() => flash(tr("Started: {name}", { name })), (e: Error) => flash(e.message));
+    },
+    pauseJob: (t, j) => {
+      const name = j.about || t.title;
+      void (j.paused ? api.resumeJob(t.id, j.id) : api.pauseJob(t.id, j.id)).then(
+        () => flash(tr(j.paused ? "Resumed: {name}" : "Paused: {name}", { name })),
+        (e: Error) => flash(e.message),
       );
-  };
+    },
+    deleteJob: (t, j, armed) => {
+      if (!armed) {
+        setDelArmed(`${t.id}:${j.id}`);
+        return;
+      }
+      setDelArmed(null);
+      const name = j.about || t.title;
+      void api.unscheduleJob(t.id, j.id).then(() => flash(tr("Deleted: {name}", { name })), (e: Error) => flash(e.message));
+    },
+  });
+  // One sidebar row: the main list and the folded sections use the same layout (TaskRow.tsx, a memo component).
+  const rowFor = (t: Task, head: string | null, drawer = false, botProject?: string, drawerId?: string) => (
+    <TaskRow
+      key={t.id}
+      t={t}
+      head={head}
+      drawer={drawer}
+      drawerId={drawerId}
+      botProject={botProject}
+      current={t.id === rowSel && !creating && !botsBoard && !listPage}
+      selected={t.id === rowSel}
+      headDrop={!!head && dropOn === head}
+      botDrop={botDrop?.kind === "row" && botDrop.id === t.id ? botDrop.pos : null}
+      jumpN={!drawer ? jumpIndexById.get(t.id) : undefined}
+      armed={delArmed?.startsWith(`${t.id}:`) ? delArmed : null}
+      inbox={t.channel === "inbox" ? inboxSourceOf.get(t.id) : undefined}
+      sides={countSides(t)}
+      now={now}
+      mp={mp}
+      botsMode={botsMode}
+      listTab={listTab}
+      workingTab={workingTab}
+      folderSort={folderSort}
+      query={query}
+      who={who}
+      anyTimerRow={!!t.bot && anyTimerRow}
+      modHold={modHold}
+      on={rowOn}
+    />
+  );
+  // The chrome's handlers (web/SideChrome.tsx, the sidebar's sort, to-dos, setup and account rows, the window's
+  // buttons): one stable object that always calls the newest closure, so the memo chrome keeps its props when only the
+  // task list changed (.claude/rules/desktop-smooth.md, "App chrome").
+  const chromeOn = useStableHandlers({
+    home: goHome,
+    newChat: () => setCreating(true),
+    sideMode: setSideMode,
+    saveSidebar,
+    botSort: (x: Sidebar) => setBotSort(x.sort),
+    toggleSide,
+    back: () => navGo(-1),
+    forward: () => navGo(1),
+    language: changeLanguage,
+    settings: () => openSettingsFull("general"),
+    models: () => setAccounts(true),
+    shortcuts: () => openSettingsFull("keybindings"),
+    tour: () => setTour(true),
+    report: () => void openReport({ task: task?.id ?? null }),
+    signOut: () => servers.add(),
+    setupOpen: openSetupTask,
+    pair: () => setPairOpen(true),
+    install: installMacApp,
+    appsClose: () => {
+      setAppsClosed(true);
+      setSetupForced(false);
+      record(tr("Hid “Set up Dreamshift”"), () => {
+        setAppsClosed(false);
+        setSetupForced(true);
+        return api.saveSettings({ appsBoxClosed: false });
+      });
+      void api.saveSettings({ appsBoxClosed: true }).catch(() => {});
+    },
+    todosPage: showTodos,
+    newBotFolder: (name: string) => addBotFolder("", name),
+    closeBotFolder: () => setNewBotFolderAt(null),
+    recording: openRecordingBox,
+    toggleDrawer,
+    todoOpen: todoProps.onOpen,
+    todoTick: todoProps.onTick,
+    todoError: todoProps.onError,
+  });
+  const botSortSide = useMemo(() => ({ ...sidebarSort, sort: botSort }), [sidebarSort, botSort]);
+  // The sidebar's to-dos row: only the chats with to-dos (the same objects while they do not change).
+  const todoTasks = useSharedList(todoProps.tasks);
+  const todoSideProps = { tasks: todoTasks, onOpen: chromeOn.todoOpen, onTick: chromeOn.todoTick, onError: chromeOn.todoError };
   return (
     <TaskActions.Provider value={taskActions}>
     <div
@@ -8763,19 +8709,7 @@ export function App() {
       <aside className={`side${modHold ? " mod-hold" : ""}`}>
         <div className="side-top">
           {/* The saved servers are in Settings › Environments › Connection only (and ⌥⌘1 – ⌥⌘9, G S): the sidebar's top is the app's name. */}
-          {!phone && (
-            <Button
-              variant="ghost"
-              size="sm"
-              className="side-brand"
-              tip={tr("New chat")}
-              onClick={goHome}
-              onKeyDown={(e) => { if (e.key === "Enter") e.stopPropagation(); }}
-            >
-              <BrandMark brand={brand} className={brand === "dreamshift" ? "side-logo side-logo-ds" : "side-logo"} />
-              <BrandWordmark brand={brand} />
-            </Button>
-          )}
+          {!phone && <SideBrand brand={brand} onHome={chromeOn.home} />}
         </div>
         {phone && phoneTab === "tasks" && (tab === "reminders" || tab === "workflows" || tab === "archived") && (
           // Later, Scheduled or Archived opened from the tiles below the chats: a page with a way back.
@@ -8789,7 +8723,7 @@ export function App() {
         {phone && (
           <div className="phone-head">
             <h1>{tr(phoneTab === "todos" ? "To-dos" : phoneTab === "bots" ? "Bots" : tab === "reminders" || tab === "workflows" || tab === "archived" ? tabName(tab) : "Chats")}</h1>
-            {(phoneTab === "tasks" || phoneTab === "bots") && (phoneTab === "bots" ? <SideSort sidebar={{ ...sidebarSort, sort: botSort }} onChange={(x) => setBotSort(x.sort)} who={who} onWho={setWho} showWho={mp && !onlyMine} bots /> : <SideSort sidebar={sidebarSort} onChange={saveSidebar} who={who} onWho={setWho} showWho={mp && !onlyMine} />)}
+            {(phoneTab === "tasks" || phoneTab === "bots") && (phoneTab === "bots" ? <SideSort sidebar={botSortSide} onChange={chromeOn.botSort} who={who} onWho={setWho} showWho={mp && !onlyMine} bots /> : <SideSort sidebar={sidebarSort} onChange={chromeOn.saveSidebar} who={who} onWho={setWho} showWho={mp && !onlyMine} />)}
           </div>
         )}
         {phone && phoneTab === "tasks" && workingTab && (tab === "input" || tab === "working") && (
@@ -8812,19 +8746,7 @@ export function App() {
           />
         )}
         <div className={`side-actions${phone ? "" : " compact"}`}>
-          {!phone && (
-            <Button
-              variant="primary"
-              size="sm"
-              className={`side-new${creating ? " sel" : ""}`}
-              icon={<I.plus />}
-              onClick={() => setCreating(true)}
-              tip={`${tr("New chat")} · C`}
-              aria-label={tr("New chat")}
-              data-hint="new"
-              aria-keyshortcuts={ariaKeys("C")}
-            />
-          )}
+          {!phone && <SideNewChat creating={creating} onNew={chromeOn.newChat} />}
           <SearchField
             className="side-search"
             size="sm"
@@ -8884,58 +8806,24 @@ export function App() {
             </SidebarRow>
           )}
           {(phone || sideShown("todos")) && <YourTodos
-            {...todoProps}
+            {...todoSideProps}
+            {...(phone && phoneTab === "todos" ? { all: tasks } : {})}
             mode={phone && phoneTab === "todos" ? "list" : "side"}
-            onPage={showTodos}
+            onPage={chromeOn.todosPage}
             sel={todosPage && !creating}
             listen={(!todosPage || (phone && phoneTab === "todos")) && !sideSplit}
           />}
           {!phone && !botsShown && (
             // With Bots off (a feature flag) Chats is the only view: no Chats/Bots switch, the filter sits by the search.
             <span className="side-sort-slot">
-              <SideSort sidebar={sidebarSort} onChange={saveSidebar} who={who} onWho={setWho} showWho={mp && !onlyMine} />
+              <SideSort sidebar={sidebarSort} onChange={chromeOn.saveSidebar} who={who} onWho={setWho} showWho={mp && !onlyMine} />
             </span>
           )}
         </div>
         {!phone && botsShown && (
           <div className="seg-row">
-            <Segmented
-              tabs
-              as="nav"
-              label={tr("Views")}
-              value={botsMode ? "bots" : "chats"}
-              onChange={(v) => setSideMode(v)}
-              options={[
-                {
-                  value: "chats" as const,
-                  tip: `${tr("Chats")} · G I`,
-                  label: (
-                    <>
-                      <I.message />
-                      {tr("Chats")}
-                      {loaded && byTab.input.length > 0 && <Count tone="strong">{byTab.input.length}</Count>}
-                    </>
-                  ),
-                },
-                ...(botsShown
-                  ? [{
-                      value: "bots" as const,
-                      tip: `${tr("Bots")} · G B`,
-                      onPointerEnter: followBotPointer,
-                      onPointerMove: followBotPointer,
-                      onPointerLeave: stopBotPointer,
-                      onPointerCancel: stopBotPointer,
-                      label: (
-                        <>
-                          <BotFace face="g:smile" size={28} mascot rowHover />
-                          {tr("Bots")}
-                        </>
-                      ),
-                    }]
-                  : []),
-              ]}
-            />
-            {botsMode ? <SideSort sidebar={{ ...sidebarSort, sort: botSort }} onChange={(x) => setBotSort(x.sort)} who={who} onWho={setWho} showWho={mp && !onlyMine} bots /> : <SideSort sidebar={sidebarSort} onChange={saveSidebar} who={who} onWho={setWho} showWho={mp && !onlyMine} />}
+            <SideViews bots={botsMode} needs={loaded ? byTab.input.length : 0} onMode={chromeOn.sideMode} />
+            {botsMode ? <SideSort sidebar={botSortSide} onChange={chromeOn.botSort} who={who} onWho={setWho} showWho={mp && !onlyMine} bots /> : <SideSort sidebar={sidebarSort} onChange={chromeOn.saveSidebar} who={who} onWho={setWho} showWho={mp && !onlyMine} />}
           </div>
         )}
         {TABS.find((t) => t.id === tab)?.icon && (
@@ -8963,6 +8851,7 @@ export function App() {
                 flash(un ? tr("Marked as unread") : tr("Marked as read"), { undo: true });
               }}
               onPin={!(t.bot ? isEndedBot(t) : t.status === "archived") && !t.channel ? () => void setPinned(t, !isPinned(t, pinWho())) : null}
+              priority={!t.bot && t.status !== "archived" ? { on: isPriority(t), choices: PRIORITY_CHOICES, onSet: (on, minutes) => void setPriority(t, on, minutes) } : null}
               onLater={
                 t.bot && !isEndedBot(t) && !t.channel
                   ? () => {
@@ -9042,7 +8931,7 @@ export function App() {
             }
           }}
         >
-          <NewBotFolderPopover at={newBotFolderAt} onCreate={(name) => addBotFolder("", name)} onClose={() => setNewBotFolderAt(null)} />
+          <NewBotFolderPopover at={newBotFolderAt} onCreate={chromeOn.newBotFolder} onClose={chromeOn.closeBotFolder} />
           {!loaded ? (
             <SidebarTasksSkeleton rows={6} label={tr("Loading")} />
           ) : botsMode && !query.trim() ? (
@@ -9306,22 +9195,15 @@ export function App() {
                         : undefined
                     }
                   >
-                    <SidebarRow
-                      size="sm"
+                    <DrawerHead
+                      id={g.id}
+                      label={g.label}
+                      keys={g.keys}
                       open={open}
-                      onClick={() => toggleDrawer(g.id)}
-                      tip={g.keys ? `${tr(g.label)} · ${g.keys}` : tr(g.label)}
-                      kbd={g.keys}
-                      trailing={
-                        g.thin ? (
-                          g.count === null && readingArchive ? <Skeleton className="sk-archive-count" /> : g.count !== null && <span className="side-drawer-n">{g.count ?? g.rows.length}</span>
-                        ) : (
-                          g.rows.length > 0 && <span className="side-drawer-n">{g.rows.length}</span>
-                        )
-                      }
-                    >
-                      {tr(g.label)}
-                    </SidebarRow>
+                      n={g.thin ? (g.count === null ? null : (g.count ?? g.rows.length)) : g.rows.length > 0 ? g.rows.length : null}
+                      loading={!!g.thin && g.count === null && readingArchive}
+                      onToggle={chromeOn.toggleDrawer}
+                    />
                     <div className="side-drawer-body" aria-hidden={!open} inert={!open}>
                       <div className="side-drawer-inner">
                         <div className="side-drawer-list">
@@ -9388,20 +9270,11 @@ export function App() {
         {setupShown && !setupTaskOpen && (
           <AppsBox
             head={!showSetup(setupList) ? null : setupList?.agentTask ? tr("The setup agent is working") : tr("Set up Dreamshift: {n} open", { n: progress(setupList?.items ?? []).open })}
-            onOpen={openSetupTask}
+            onOpen={chromeOn.setupOpen}
             rows={appRows}
-            onPair={() => setPairOpen(true)}
-            onInstall={installMacApp}
-            onClose={() => {
-              setAppsClosed(true);
-              setSetupForced(false);
-              record(tr("Hid “Set up Dreamshift”"), () => {
-                setAppsClosed(false);
-                setSetupForced(true);
-                return api.saveSettings({ appsBoxClosed: false });
-              });
-              void api.saveSettings({ appsBoxClosed: true }).catch(() => {});
-            }}
+            onPair={chromeOn.pair}
+            onInstall={chromeOn.install}
+            onClose={chromeOn.appsClose}
           />
         )}
         {server && <SiteLoginRequests prompts={prompts} />}
@@ -9450,13 +9323,13 @@ export function App() {
             connected={connected}
             lang={lang}
             cloudUrl={me?.cloudUrl}
-            onLanguage={changeLanguage}
-            onSettings={() => openSettingsFull("general")}
-            onModels={() => setAccounts(true)}
-            onShortcuts={() => openSettingsFull("keybindings")}
-            onTour={() => setTour(true)}
-            onReport={() => void openReport({ task: task?.id ?? null })}
-            onSignOut={servers.desktop ? servers.add : undefined}
+            onLanguage={chromeOn.language}
+            onSettings={chromeOn.settings}
+            onModels={chromeOn.models}
+            onShortcuts={chromeOn.shortcuts}
+            onTour={chromeOn.tour}
+            onReport={chromeOn.report}
+            onSignOut={servers.desktop ? chromeOn.signOut : undefined}
           />
         </div>
         </div>
@@ -9575,7 +9448,7 @@ export function App() {
                 </Button>
               </header>
             )}
-            {!loaded ? <ChatSkeleton centered label={tr("Loading…")} /> : <>
+            {!loaded || selectedStarting ? <ChatSkeleton centered label={tr("Loading…")} /> : <>
             <h2>{tr(EMPTY[listTab][0])}</h2>
             <p className="muted">{tr(EMPTY[tab][1])}</p>
             {(tab === "input" || tab === "working") && (
@@ -9735,16 +9608,19 @@ export function App() {
           } : undefined}
         />
       )}
-      {railHere && <SetupRail
+      {(railHere || railSheet) && <SetupRail
           flash={flash}
+          sheet={railSheet}
+          onHide={hideSetupList}
           onTerminal={(what, star) => {
             if (what === "github") void startTerm(tr("GitHub: sign in"), () => api.githubLogin(star), true);
           }}
           onOpenSection={(id) => {
             if (id === "add-phone") return openAddPhone();
             // A section of a module that is off (Passwords, a messenger): opening it turns the module on.
-            const f = featureOfSection(id);
-            const offered = id === "passwords" ? server : id === "whatsapp" ? waOn : id === "telegram" ? !!tg : id === "slack" ? !!sl : id === "discord" ? !!dc : id === "email" ? !!em : true;
+            // The messenger item opens the overview (Messenger apps), whose messengers belong to the assistant module.
+            const f = id === "chats" ? "assistant" : featureOfSection(id);
+            const offered = id === "passwords" ? server : id === "chats" ? waOn || !!tg || !!sl || !!dc || !!em : id === "whatsapp" ? waOn : id === "telegram" ? !!tg : id === "slack" ? !!sl : id === "discord" ? !!dc : id === "email" ? !!em : true;
             if (f && f !== "inbox" && offered && !featOn(f)) {
               setFeature(f, true);
               setSettings(id as SettingsId);
@@ -9776,6 +9652,11 @@ export function App() {
       )}
       {switchOpen && <BindSwitchDialog key={switchOpen.mac ?? switchOpen.host} mac={switchOpen.mac} host={switchOpen.host} label={switchOpen.label} flow={switchOpen.flow} onClose={closeSwitch} flash={flash} />}
       {showBrandReveal && <BrandReveal onComplete={completeBrandReveal} />}
+      {bootCover && (!startKnown || tour) && (
+        <div className="boot-cover" role="status">
+          <Shimmer>{tr("Checking…")}</Shimmer>
+        </div>
+      )}
       {tour && startKnown && (
         <Onboarding
           firstRun={firstStart.current}
@@ -9869,7 +9750,7 @@ export function App() {
       )}
       {reconnect && <ReconnectBanner key={reconnect.since} state={reconnect} onRetry={() => retryNowRef.current()} />}
       {!inPractice() && <KeyHint below={!!toast} />}
-      <RecordingPill onOpen={openRecordingBox} />
+      <RecordingPill onOpen={chromeOn.recording} />
       <Peek
         tasks={filterTasks(tasks, who)}
         selected={selected}
@@ -9966,17 +9847,7 @@ export function App() {
       {/* Last in the DOM on purpose: Electron applies drag regions in DOM order, not by z-index, so the
          sidebar's and the heads' drag strips (later in the page) would swallow these buttons' clicks. */}
       {!phone && (
-        <div className="frame-nav">
-          <IconButton label={sideOff ? tr("Show sidebar") : tr("Hide sidebar")} tip={sideOff ? tr("Show sidebar · ⌘B") : tr("Hide sidebar · ⌘B")} onClick={toggleSide}>
-            <I.sidebar />
-          </IconButton>
-          <IconButton label={tr("Back")} tip={tr("Back · ⌘[")} disabled={!navCanBack(nav)} onClick={() => navGo(-1)}>
-            <I.back />
-          </IconButton>
-          <IconButton label={tr("Forward")} tip={tr("Forward · ⌘]")} disabled={!navCanForward(nav)} onClick={() => navGo(1)}>
-            <I.forward />
-          </IconButton>
-        </div>
+        <FrameNav sideOff={sideOff} canBack={navCanBack(nav)} canForward={navCanForward(nav)} onSide={chromeOn.toggleSide} onBack={chromeOn.back} onForward={chromeOn.forward} />
       )}
       {/* Last in the window: the dividers' no-drag strips must come after the headers' window-drag areas, or the
           desktop app (Windows above all) gives their top part to moving the window instead of the drag (#1822). */}
@@ -10081,108 +9952,36 @@ function HostLine({ host }: { host: Place }) {
 const clockAt = (ms: number) => new Date(ms).toLocaleTimeString(uiLocale() ?? [], { hour: "2-digit", minute: "2-digit" });
 
 /** The update channel: Stable, Beta or Edge, the chosen one explained under the label, each in its tooltip. */
-function ChannelPicker({ value, onPick }: { value?: UpdateChannel; onPick: (c: UpdateChannel) => void }) {
+function ChannelPicker({ value, sub, onPick }: { value?: UpdateChannel; /** what follows it, under the label */ sub?: string; onPick: (c: UpdateChannel) => void }) {
   const cur = CHANNEL_CHOICES.find((c) => c.id === (value ?? "stable")) ?? CHANNEL_CHOICES[0];
   return (
-    <SetRow label={tr("Channel")} sub={tr(cur.tip)}>
+    <SetRow label={tr("Channel")} status={sub} tip={tr(cur.tip)}>
       <Segmented as="span" label={tr("Channel")} value={cur.id} options={CHANNEL_CHOICES.map((c) => ({ value: c.id, label: c.label, tip: tr(c.tip) }))} onChange={(id) => id !== cur.id && onPick(id)} />
     </SetRow>
   );
 }
 
-/** One paired computer in Update settings › Your computers: its channel to pick, or why it cannot be picked now. */
-function ComputerChannelRow({ m, onPick, onUpdate, busy }: { m: PairedMacRow; onPick: (c: UpdateChannel) => void; onUpdate: () => void; busy: boolean }) {
+/** One paired computer in Settings › Maintenance › Updates: its version and state. It follows the server's channel by
+ *  itself (server/channelfollow.ts); an Update button only when a newer version of its channel is out. */
+function ComputerUpdateRow({ m, channel, onUpdate, busy }: { m: PairedMacRow; channel?: UpdateChannel; onUpdate: () => void; busy: boolean }) {
   const name = computerLabel(m);
-  if (!m.online) return <SetRow label={name} status={tr("Offline: open Dreamshift there to switch its channel")} />;
-  if (!m.info?.caps?.includes("update-channel")) return <SetRow label={name} status={tr("Dreamshift there is too old to switch its channel from here: update it there first")} />;
-  const cur = CHANNEL_CHOICES.find((c) => c.id === (m.info?.channel ?? "stable")) ?? CHANNEL_CHOICES[0];
-  // Update now on that computer (server/computerupdate.ts): its own install updates, its steps come back here.
+  const own = m.info?.channel ?? "edge";
   const feed = m.info?.update ?? null;
   const step = feed ? updateView(feed) : null;
   const running = !!feed && !ended(feed);
-  const upToDate = m.info?.available === false;
+  const behind = m.info?.available === true;
+  const drift = !!channel && own !== channel;
+  const sub = step ? [step.line, step.detail].filter(Boolean).join(" · ") : !m.online ? (channel ? tr("Offline: follows {channel} when it is back", { channel: tr(channelName(channel)) }) : undefined) : drift && !m.info?.caps?.includes("update-channel") ? tr("Too old to switch from here: update it there once") : drift ? tr("Moves to {channel}…", { channel: tr(channelName(channel)) }) : undefined;
   return (
-    <SetRow label={name} sub={step ? [step.line, step.detail].filter(Boolean).join(" · ") : tr(cur.tip)}>
-      <Segmented as="span" label={tr("Channel of {computer}", { computer: name })} value={cur.id} options={CHANNEL_CHOICES.map((c) => ({ value: c.id, label: tr(c.label), tip: tr(c.tip) }))} onChange={(id) => id !== cur.id && onPick(id)} />
-      {m.info?.caps?.includes("update-now") && (
-        <Button size="sm" variant="outline" disabled={busy || running || upToDate} onClick={onUpdate} tip={upToDate ? tr("Dreamshift there is up to date") : tr("Update Dreamshift on {computer} now, to the newest version of its channel", { computer: name })}>
-          {running ? tr("Updating…") : upToDate ? tr("Up to date") : tr("Update now")}
+    <SetRow label={name} status={sub}>
+      {m.version && <code>{m.version}</code>}
+      {running ? <Badge tone="now">{tr("Updating…")}</Badge> : !m.online ? <Badge tone="neutral">{tr("Offline")}</Badge> : drift ? <Badge tone="warn">{tr(channelName(own))}</Badge> : behind ? <Badge tone="now">{tr("Update ready")}</Badge> : m.info?.available === false ? <Badge tone="ok">{tr("Up to date")}</Badge> : null}
+      {behind && !running && m.info?.caps?.includes("update-now") && (
+        <Button size="sm" variant="outline" disabled={busy} onClick={onUpdate} tip={tr("Update Dreamshift on {computer} now, to the newest version of its channel", { computer: name })}>
+          {tr("Update")}
         </Button>
       )}
     </SetRow>
-  );
-}
-
-function ServerUpdates({ s, onAsk, onNow, busy, desktop, onMatch }: { s: ServerUpdate; onAsk: (r: { now?: true; channel?: UpdateChannel; auto?: boolean }, done: string) => void; onNow: () => void; busy: boolean; desktop?: UpdateChannel | null; onMatch?: (c: UpdateChannel) => void }) {
-  if (!s.installed) {
-    return (
-      <SetGroup title={tr("Server updates")}>
-        <SetRow label={tr("Not set up yet")} tip={tr("Once as root sets up the update timer; after that every update goes through Dreamshift")}>
-          <code>{UPDATE_COMMAND}</code>
-        </SetRow>
-      </SetGroup>
-    );
-  }
-  // The words of the phone apps' Server page (web/serverinfo.ts, the same cases on all three).
-  const state = updateLabel(s)!;
-  return (
-    <SetGroup title={tr("Server updates")}>
-      <SetRow label={tr("This server")} tip={s.message}>
-        <Badge tone={state.tone}>{state.text}</Badge>
-        {s.running && <code>{s.running.slice(0, 7)}</code>}
-        {s.checkedAt && <span className="muted">{tr("checked {t} ago", { t: ago(s.checkedAt) })}</span>}
-      </SetRow>
-      {s.state === "waiting" && (
-        <SetRow label={tr("Why it waits")} tip={tr("The new version restarts the service. While chats work, restarts are bundled: at most one every 15 minutes. The chats resume after the restart")}>
-          {s.working ? tr(s.working === 1 ? "{n} chat working: it updates when it is done" : "{n} chats working: it updates when they are done", { n: s.working }) : tr("It updates when no chat works")}
-          {s.waitUntil ? tr(", by {time} at the latest", { time: clockAt(s.waitUntil) }) : ""}
-        </SetRow>
-      )}
-      {s.state === "failed" && s.message && <SetRow label="Why">{s.message}</SetRow>}
-      <SetRow
-        label={tr("Update now")}
-        tip={s.state === "waiting" ? tr("Updates at once instead of waiting: working chats stop for a moment and resume after the restart") : tr("Optional: the server updates itself. This looks for a new version at once; working chats resume after a restart")}
-      >
-        <Button size="sm" variant={s.state === "waiting" ? "primary" : "outline"} onClick={onNow} tip={busy ? tr("Show the update's progress · ⇧U") : tr("Update now · ⇧U")} kbd="⇧U">
-          {busy ? tr("Show progress") : s.state === "waiting" ? tr("Update now, chats resume") : tr("Update now")}
-        </Button>
-      </SetRow>
-      {s.version?.behind && s.version.behind.commits > 0 && (
-        <SetRow label={tr("Newest")} tip={tr("Compared with the newest Dreamshift on GitHub for this channel")}>
-          <Badge tone={s.version.behind.stale ? "warn" : "ok"}>
-            {behindLabel(s.version.behind)}
-          </Badge>
-          <code>{s.version.behind.latest}</code>
-        </SetRow>
-      )}
-      {s.admin ? (
-        <>
-          <SetSwitch
-            label={tr("Update automatically")}
-            tip={tr("Checks every 5 minutes and installs a new version by itself. While chats work, a restart waits: at most one every 15 minutes")}
-            on={s.auto !== false}
-            onChange={(on) => onAsk({ auto: on }, on ? tr("Automatic updates on") : tr("Automatic updates paused (Update now still works)"))}
-          />
-          <ChannelPicker value={s.channel} onPick={(c) => onAsk({ channel: c }, tr(desktop === undefined ? "Channel: {channel}. The server follows it from the next check (never back to an older version)" : "Channel: {channel}. The server and the desktop app follow it from the next check (never back to an older version)", { channel: tr(channelName(c)) }))} />
-        </>
-      ) : (
-        <SetRow label={tr("Updates")} tip={s.admins?.length ? tr("{names} can change the channel and automatic updates", { names: s.admins.join(", ") }) : tr("An admin of this server can change this")}>
-          {s.auto === false ? tr("Paused") : tr("Automatic")} · {tr(channelName(s.channel))}
-
-          {s.admins?.length ? <span className="muted">{tr("· set by {names}", { names: s.admins.join(", ") })}</span> : null}
-        </SetRow>
-      )}
-      {desktop && trackWarning(s.channel, desktop) && (
-        <SetRow label={tr("Desktop app follows server channel")} tip={tr("Server, desktop app and phone app belong on the same channel. Switching the channel here moves the server and this desktop app together; the phone app is switched in its store")}>
-          <Badge tone="warn">{trackWarning(s.channel, desktop)}</Badge>
-          {s.channel && onMatch && (
-            <Button size="sm" onClick={() => onMatch(s.channel!)}>
-              {tr("Match the server ({channel})", { channel: tr(channelName(s.channel)) })}
-            </Button>
-          )}
-        </SetRow>
-      )}
-    </SetGroup>
   );
 }
 
@@ -10273,7 +10072,8 @@ type NetReport = { verdict: string; title: string; hint: string; at: number; che
  *  this computer is offline or only the server is gone. The desktop app checks for real (network, DNS, internet,
  *  ping, server; electron/netcheck.cjs) every 10 s while it shows; a browser only has navigator.onLine. Reconnect
  *  (R while it shows is the reply key, so the button has no key of its own; Enter on it works). × hides it until the
- *  next outage; the sidebar still shows the server as offline (click it to reconnect). */
+ *  next outage; the sidebar still shows the server as offline (click it to reconnect). While the service restarts
+ *  (it announced it, or its proxy answers 502/503/504) the bar says so calmly for up to 3 min (restartnotice.ts). */
 function ReconnectBanner({ state, onRetry }: { state: { since: number; nextAt: number | null; attempt: number }; onRetry: () => void }) {
   const [now, setNow] = useState(Date.now());
   const [hidden, setHidden] = useState(false);
@@ -10308,10 +10108,11 @@ function ReconnectBanner({ state, onRetry }: { state: { since: number; nextAt: n
     };
   }, [shown]);
   // A browser cannot run DNS or ping, but it can ask the server itself: an HTTP status says the server answered
-  // (restarting, 5xx), no answer at all says the connection to it fails.
+  // (restarting, 5xx), no answer at all says the connection to it fails. The desktop app asks too: a proxy's 502/503
+  // while the service restarts makes the calm "restarting" bar (restartnotice.ts). From the start, so the answer is
+  // there when the bar shows.
   useEffect(() => {
-    const desktop = (window as Window & { dreamshiftApp?: { netCheck?: unknown } }).dreamshiftApp?.netCheck;
-    if (!shown || desktop) return;
+    if (hidden) return;
     let stop = false;
     const run = () =>
       void fetch("/api/version", { cache: "no-store", signal: AbortSignal.timeout(4000) })
@@ -10320,12 +10121,30 @@ function ReconnectBanner({ state, onRetry }: { state: { since: number; nextAt: n
     run();
     const t = setInterval(run, 10_000);
     return () => ((stop = true), clearInterval(t));
-  }, [shown]);
+  }, [hidden]);
   useEffect(() => {
     document.body.classList.toggle("has-netbar", shown);
     return () => document.body.classList.remove("has-netbar");
   }, [shown]);
   if (!shown) return null;
+  // The service restarts (it said so before it stopped, or its proxy answers 502/503/504): for a few minutes a calm
+  // "Updating your server…" with the shimmer of things that wait, not an error. Down longer: the bar below.
+  const calm = calmState({
+    notice: lastRestart(),
+    since: state.since,
+    now,
+    status: typeof serverAnswer === "number" ? serverAnswer : null,
+    offline: browserOffline || (!!net && !["server", "ok"].includes(net.verdict)),
+  });
+  if (calm)
+    return (
+      <div className="netbar calm" role="status" aria-live="polite" data-verdict="restart">
+        <Shimmer className="netbar-title">{calm === "update" ? tr("Updating your server…") : tr("Dreamshift is restarting…")}</Shimmer>
+        <span className="netbar-hint">{tr("It is back in a moment; nothing is lost.")}</span>
+        <span className="netbar-sub">{tr("View only")}</span>
+        <CloseX className="netbar-x" onClick={() => setHidden(true)} label={tr("Hide")} tip={tr("Hide until the next time the connection drops")} />
+      </div>
+    );
   const browserNet: NetReport | null = net
     ? null
     : browserOffline

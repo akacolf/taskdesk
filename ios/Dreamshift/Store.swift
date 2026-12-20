@@ -58,7 +58,11 @@ final class Store: ObservableObject {
     /// The server could not be reached on the last try: the app is view-only (the cached list and chats show,
     /// nothing can be sent or changed) until a list comes in again. Same rule on the Mac (web App.tsx `connected`).
     @Published private(set) var offline = false {
-        didSet { API.viewOnly = offline }
+        didSet {
+            API.viewOnly = offline
+            // While the service restarts (it said so on the push stream) the offline note says so calmly.
+            RestartNotice.outage(offline)
+        }
     }
     /// Where agents can run (from the Mac); loaded when needed.
     @Published var places: [PlaceItem] = []
@@ -402,6 +406,8 @@ final class Store: ObservableObject {
         if !p.isDemo, let api { Task { await PwShared.sendSaves(api) } }
         // The push stream reads the new server (LiveStream.swift).
         if timer != nil { stream.restart(api) }
+        // The first real server is the moment to ask for notifications (once; iOS keeps the answer), then register.
+        if !p.isDemo { Push.shared.start() }
         Task { await loadMe(); await refresh(); if !p.isDemo { await Push.shared.send() } }
     }
 
@@ -541,6 +547,7 @@ final class Store: ObservableObject {
             guard pairing == api.pairing else { return }
             me = m
             if let p = pairing, !p.isDemo, !server.isEmpty { ListCache.save(server, for: p.label, me: m) }
+            if let p = pairing, !p.isDemo, let hub = m.hub, Servers.rename(p.id, to: hub) { servers = Servers.all }
             if let l = m.language, let lang = Lang(rawValue: l) { L10n.shared.set(lang) }
             Host.isServer = m.multiplayer
             Host.person = m.multiplayer ? m.person : nil
@@ -630,7 +637,9 @@ final class Store: ObservableObject {
         #if DEBUG
         if UserDefaults.standard.string(forKey: "demoPair") != nil { return } // walkthroughs: no permission prompt
         #endif
-        if pairing?.isDemo == true { return } // the demo sends no notifications
+        // Only with a real server: the demo sends no notifications, and the setup screens (no server yet) must not open
+        // with iOS's notification prompt; `connect` asks once a server is paired (as Android does, MainActivity).
+        guard pairing?.isDemo == false else { return }
         Push.shared.start()
     }
 
@@ -1135,9 +1144,7 @@ final class Store: ObservableObject {
     /// Mark a task read (looked at) or unread for me; the title turns bold or plain at once.
     func markSeen(_ t: TaskItem, unread: Bool) async {
         if unread == Unread.isUnread(t, pinWho) { return }
-        var seen = t.seen ?? [:]
-        seen[pinWho] = unread ? -1 : Date().timeIntervalSince1970 * 1000
-        let patch = TaskPatch(setSeen: true, seen: seen, seenWho: pinWho)
+        let patch = TaskPatch.seen(for: t, who: pinWho, unread: unread)
         _ = await run(t.id, "seen", body: ["unread": unread], patch: patch)
     }
 
@@ -1259,8 +1266,8 @@ final class Store: ObservableObject {
             guard let l = local[t.id] else { return t }
             if l.patch.deleted { return nil }
             var c = t
-            l.patch.apply(&c)
             c.updatedAt = max(c.updatedAt, l.at.timeIntervalSince1970 * 1000)
+            l.patch.apply(&c)
             // Into another list (unarchive, resume, a reminder…): newest there at once, as the server will put it
             // (store.ts sets viewAt when the view changes), so the row does not move a second time when it confirms.
             if c.view != t.view { c.viewAt = max(c.viewAt ?? 0, l.at.timeIntervalSince1970 * 1000) }

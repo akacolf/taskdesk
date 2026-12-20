@@ -722,6 +722,12 @@ describe('service: server mode refuses requests from this machine', () => {
       r.end();
     });
 
+  test('/api/me names the server (hub): the phone apps show it in their server switcher instead of the host', async () => {
+    const me = (await req({ socketPath: svc.sock }, 'GET', '/api/me', serve(REMOTE))).json();
+    assert.equal(me.person, 'ann');
+    assert.equal(me.hub, "Ann's server");
+  });
+
   test('provider sharing: shared by default, admins can restrict, members can order and select only granted accounts', async (t) => {
     const as = (login: string, method: string, url: string, body?: unknown) => req({ socketPath: svc.sock }, method, url, serve(REMOTE, { 'Tailscale-User-Login': login }), body);
     t.after(() => fs.writeFileSync(path.join(svc.td, 'providers.json'), '[]'));

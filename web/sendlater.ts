@@ -79,7 +79,10 @@ export function pruneItems(items: OutItem[], now: number): OutItem[] {
   // Waiting and sending ones always stay (dropping one would lose a send, or let a retry with its key send it twice);
   // the cap of 500 counts only finished ones, the newest kept.
   const open = (i: OutItem) => i.state === "waiting" || i.state === "sending";
-  const done = items.filter((i) => !open(i) && now - Math.max(i.sentAt ?? 0, i.cancelledAt ?? 0, i.sendAt, i.createdAt) < 7 * DAY);
+  // Queue order and send time can differ, especially for sends scheduled well in advance.
+  const finishedAt = (i: OutItem) => i.cancelledAt ?? i.sentAt ?? Math.max(i.sendAt, i.createdAt);
+  const done = items.filter((i) => !open(i) && now - finishedAt(i) < 7 * DAY);
+  done.sort((a, b) => finishedAt(a) - finishedAt(b));
   const kept = new Set(done.slice(-500));
   return items.filter((i) => open(i) || kept.has(i));
 }

@@ -91,6 +91,9 @@ test('toEvent: timed and all-day events, cancelled left out, a location that is 
   assert.equal(t.join?.kind, 'meet');
   assert.equal(t.url, 'https://www.google.com/calendar/event?eid=x');
   assert.equal(t.tentative, true);
+  // The title is cut at 300: a whole emoji, never half of one.
+  const long = toEvent({ id: 'e3', summary: `${'s'.repeat(299)}📅tail`, start: { dateTime: '2026-12-11T09:00:00+01:00' }, end: { dateTime: '2026-12-11T09:15:00+01:00' } }, 's1', 'me@example.com', tz)!;
+  assert.equal(long.title, 's'.repeat(299));
   const d = toEvent({ id: 'e2', summary: 'Holiday', start: { date: '2026-12-11' }, end: { date: '2026-12-12' } }, 's1', 'me', tz)!;
   assert.equal(d.allDay, true);
   assert.deepEqual([d.start, d.end], dayRange('2026-12-11', tz));
@@ -157,4 +160,35 @@ test('toEvent retains HTTPS event links on the Calendar host', () => {
   assert.equal(urlFor(link.replace('https:', 'http:')), undefined);
   assert.equal(urlFor(link.replace('google.com/', 'google.com.example.org/')), undefined);
   assert.equal(urlFor(link.replace('/calendar/', '/other/')), undefined);
+});
+
+test('toEvent: a location cut at 300 keeps a whole emoji', () => {
+  const t = toEvent({ id: 'e4', summary: 'Meet', location: `${'a'.repeat(299)}📅tail`, start: { dateTime: '2026-12-11T09:00:00+01:00' }, end: { dateTime: '2026-12-11T09:15:00+01:00' } }, 's1', 'me', 'UTC')!;
+  assert.equal(t.location, 'a'.repeat(299));
+});
+
+test('mergeAgenda deduplicates untitled invitations by UID and keeps unrelated untitled events', () => {
+  const day = dayRange('2026-12-11', 'UTC');
+  const start = day[0] + 9 * H;
+  const end = start + H;
+  const invitation = { title: '', iCalUID: 'invite-1' };
+  const work = [ev('work:a', start, end, invitation), ev('work:b', start, end, { title: '' })];
+  const home = [
+    ev('home:a', start, end, { ...invitation, source: 'home' }),
+    ev('home:b', start, end, { title: '', source: 'home' }),
+  ];
+  assert.deepEqual(mergeAgenda([work, home], day).map((e) => e.id), ['work:a', 'work:b', 'home:b']);
+});
+test('dayRange assigns both occurrences of midnight to the day that starts there', () => {
+  const first = Date.UTC(2021, 9, 28, 21);
+  const second = Date.UTC(2021, 9, 28, 22);
+  const previous = dayRange('2021-10-28', 'Asia/Amman');
+  const day = dayRange('2021-10-29', 'Asia/Amman');
+  assert.equal(previous[1], first);
+  assert.equal(day[0], first);
+  assert.equal(day[1] - day[0], 25 * H);
+  for (const start of [first, second]) {
+    assert.equal(onDay({ start, end: start }, previous), false);
+    assert.equal(onDay({ start, end: start }, day), true);
+  }
 });

@@ -1321,26 +1321,56 @@ extension EnvironmentValues {
     @Entry var browserBeside: ((String?) -> Void)? = nil
 }
 
-/// "Open server browser": on an ask card that names a sign-in page, in the task list.
+/// "Open server browser": on an ask card that names a sign-in page, in the task list. `row`: as a row of a card's
+/// list ("Open the server browser" with the site under it; `primary`: the dark first row), web Dock.tsx's browser row.
 struct LiveBrowserButton: View {
     @EnvironmentObject var store: Store
     let url: String?
     var taskId: String? = nil
+    var row = false
+    var primary = false
     @State private var open = false
     @Environment(\.browserBeside) private var beside
 
+    private var host: String? { url.flatMap { URL(string: $0)?.host } }
+
     var body: some View {
-        Button { if let beside { beside(url) } else { open = true } } label: {
-            HStack(spacing: 8) {
-                Image(systemName: "globe")
-                Text(tr("Open server browser")).font(.subheadline.weight(.semibold))
-                Spacer(minLength: 4)
-                if let host = url.flatMap({ URL(string: $0)?.host }) { Text(host).font(.caption).opacity(0.7).lineLimit(1) }
+        Group {
+            if row {
+                Button(action: show) {
+                    HStack(spacing: 8) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            HStack(spacing: 6) {
+                                Image(systemName: "globe").font(.caption.weight(.bold))
+                                Text(tr("Open the server browser")).font(.subheadline.weight(.semibold))
+                                    .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+                            }
+                            if let host { Text(host).font(.caption).opacity(0.72).lineLimit(1) }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .padding(.horizontal, 12).padding(.vertical, 10)
+                    .foregroundStyle(primary ? Palette.onInk : Palette.ink)
+                    .background(primary ? Palette.ink : Color.clear)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(PressableStyle())
+            } else {
+                Button(action: show) {
+                    HStack(spacing: 8) {
+                        Image(systemName: "globe")
+                        Text(tr("Open server browser")).font(.subheadline.weight(.semibold))
+                        Spacer(minLength: 4)
+                        if let host { Text(host).font(.caption).opacity(0.7).lineLimit(1) }
+                    }
+                    .frame(height: 42)
+                }
+                // The shared ink button (Theme.swift), not a hand-made copy (design-lint ink-raw).
+                .buttonStyle(InkButtonStyle())
             }
-            .frame(height: 42)
         }
-        // The shared ink button (Theme.swift), not a hand-made copy (design-lint ink-raw).
-        .buttonStyle(InkButtonStyle())
         .fullScreenCover(isPresented: $open) { if let api = store.api { LiveBrowserView(api: api, url: url, taskId: taskId) } }
     }
+
+    private func show() { if let beside { beside(url) } else { open = true } }
 }

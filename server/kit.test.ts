@@ -41,7 +41,7 @@ else if (cmd === 'gateway' && sub === 'check') { out({ name, ok: false, error: n
 else if (cmd === 'secret' && sub === 'set') { const v = fs.readFileSync(0, 'utf8'); st.secrets.push(name); st.values = { ...st.values, [name]: v }; save(); console.log('Stored ' + name + '.'); }
 else if (cmd === 'secret' && sub === 'rm') { st.secrets = st.secrets.filter((s) => s !== name); save(); console.log('Deleted ' + name); }
 else if (cmd === 'apply') { for (const c of Object.values(st.connectors)) if (c.state === 'waiting') c.state = 'registered'; save(); }
-else if (cmd === 'search') console.log(['linear                             tested    key    Linear · Issues and projects', 'notion                             anthropic login  Notion', '… 3 more'].join('\\n'));
+else if (cmd === 'search') console.log(['linear                             dreamshift key    Linear · Issues and projects', 'com.notion/mcp                     registry   login  Notion', '… 3 more'].join('\\n'));
 else if (cmd === 'add') { if (sub === 'nope') { console.error('Error: No connector "nope" (or more than one).'); process.exit(1); } st.connectors[opt('--name') ?? sub] = { kind: 'key', state: 'waiting', waitsFor: ['LINEAR_API_KEY'] }; save(); console.log('+ ' + sub); }
 else if (cmd === 'remove') { delete st.connectors[sub]; save(); console.log('- ' + sub); }
 else if (cmd === 'hang') setTimeout(() => {}, 60000);
@@ -173,7 +173,7 @@ test('setKey: the value goes on stdin, never into argv; the gateway key is off l
 
 test('search parses the kit lines and never passes a flag', async () => {
   const hits = await kit.searchConnectors(alice, 'linear --all -x');
-  assert.deepEqual(hits[0], { id: 'linear', trust: 'tested', how: 'key', title: 'Linear', description: 'Issues and projects' });
+  assert.deepEqual(hits[0], { id: 'linear', source: 'dreamshift', how: 'key', title: 'Linear', description: 'Issues and projects' });
   assert.equal(hits[1].how, 'login');
   assert.equal(hits.length, 2);
   assert.match(argvLog(), /-- search linear$/m);
@@ -411,13 +411,50 @@ test('gatewayStatus preserves sealed and clear flags for connseal', async () => 
 });
 
 test("the phones' Connect a service says how each service connects and what to add (as the web's Connect)", async () => {
+  // The catalog's most popular entries from our setups and the registry index (here two registry entries: notion and
+  // context7), ranked by the reach of the service behind each.
+  const { ConnectorIndex, setConnectorIndex } = await import('./connectorindex.ts');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'td-picks-'));
+  const file = path.join(dir, 'connector-index.json');
+  const notionEntry = { id: 'notion', title: 'Notion', about: 'Pages', registryName: 'com.notion/mcp', server: { transport: 'http', url: 'https://mcp.notion.com/mcp' }, auth: { kind: 'oauth' }, source: 'registry' };
+  const context7 = { id: 'context7', title: 'Context7', about: 'Docs', registryName: 'io.github.upstash/context7', server: { transport: 'http', url: 'https://mcp.context7.com/mcp' }, auth: { kind: 'oauth' }, source: 'registry' };
+  fs.writeFileSync(file, JSON.stringify({ v: 2, fullAt: null, startedAt: null, entries: [notionEntry, context7] }));
+  const index = new ConnectorIndex({ file, network: false });
+  await index.load();
+  setConnectorIndex(index);
+  // The services' reach: a ranking of their domains (one per line, in rank order), no network.
+  const { PopularityData, setPopularityData } = await import('./connectorpopularity.ts');
+  fs.writeFileSync(path.join(dir, 'connector-domain-ranks.txt'), ['google.com', 'office.com', 'github.com', 'zoom.us', 'slack.com', 'hubspot.com', 'cloudflare.com', 'notion.com', 'box.com', 'mailchimp.com', 'asana.com', 'cal.com'].join('\n') + '\n');
+  const pop = new PopularityData({ dir, network: false });
+  await pop.load();
+  setPopularityData(pop);
+  after(() => {
+    setConnectorIndex(null);
+    setPopularityData(null);
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
   const { catalogFor } = await import('./routes/logins.ts');
-  const list = catalogFor(['notion']);
-  const notion = list.find((e) => e.id === 'notion');
-  assert.deepEqual({ how: notion?.how, add: notion?.add, connected: notion?.connected }, { how: 'login', add: 'com.notion/mcp', connected: 'notion' });
-  const slack = list.find((e) => e.id === 'slack');
-  assert.equal(slack?.how, 'key');
-  assert.equal(slack?.connected, null);
+  const list = catalogFor(['notion', 'google-work']);
+  assert.equal(list.find((e) => e.id === 'google')?.how, 'account');
+  assert.equal(list.find((e) => e.id === 'google')?.connected, 'google-work');
+  const { findPick } = await import('./connectorpicks.ts');
+  assert.equal(findPick('com.notion/mcp')?.id, 'notion');
+  assert.equal(findPick('hubspot')?.how, 'key');
+  assert.equal(findPick('nothing-here'), null);
+  assert.equal(findPick('slack')?.how, 'key', 'a setup outside the short list is still found');
+  assert.deepEqual(list.slice(0, 3).map((e) => e.id), ['google', 'ms365', 'github'], 'the most used services first');
+  assert.ok(list.length <= 10, 'never more than 10');
+  assert.ok(!list.some((e) => e.id === 'context7' || e.id === 'notion'), 'registry-only entries are not offered first');
+  assert.equal(findPick('io.github.upstash/context7')?.id, 'context7', 'any registry name still has a brief');
+  assert.deepEqual(
+    { how: findPick('com.notion/mcp')?.how, add: findPick('com.notion/mcp')?.add },
+    { how: 'login', add: 'com.notion/mcp' },
+  );
+  // A setup for another computer is skipped and the next one comes up; never more than 10.
+  const { popularPicks } = await import('./connectorpicks.ts');
+  assert.ok(!popularPicks('linux').some((p) => p.id === 'cua-driver'));
+  assert.equal(popularPicks('linux').length, 10);
+  assert.equal(popularPicks('darwin').length, 10);
 });
 
 test('gateway sign-in on the own address: the kit gets the client metadata document as --client-id', async () => {

@@ -23,6 +23,38 @@ test('every provider hint has its German, Spanish and French text on the web, th
   }
 });
 
+test('the welcome tour\'s short hints of the catalog have German, Spanish and French on the web, the iPhone and Android', async () => {
+  const fs = await import('node:fs');
+  const { providerCatalog } = await import('./providers.ts');
+  const shorts = new Set(providerCatalog().map((e) => e.short).filter((s): s is string => !!s));
+  // Both words for a local model (this computer, this server) and every agent's line, also when this machine is the other one.
+  shorts.add('Free models on this computer.').add('Free models on this server.');
+  const { AGENTS } = await import('./acpagents.ts');
+  for (const a of AGENTS) shorts.add(a.short);
+  for (const [lang, mod, name] of [['de', '../web/i18n/de/server.ts', 'DE_SERVER'], ['es', '../web/i18n/es/server.ts', 'ES_SERVER'], ['fr', '../web/i18n/fr/server.ts', 'FR_SERVER']] as const) {
+    const tables: [string, Record<string, string>][] = [
+      [`web ${lang}`, (await import(mod))[name]],
+      [`iPhone ${lang}`, JSON.parse(fs.readFileSync(new URL(`../ios/Dreamshift/i18n/i18n-${lang}-server.json`, import.meta.url), 'utf8'))],
+      [`Android ${lang}`, JSON.parse(fs.readFileSync(new URL(`../android/app/src/main/assets/i18n/${lang}-server.json`, import.meta.url), 'utf8'))],
+    ];
+    for (const s of shorts) for (const [where, table] of tables) assert.ok(table[s], `no ${where} text for "${s}"`);
+  }
+});
+
+test('the catalog offers an agent to the tour only when it is here or Dreamshift can install it (a pin with its release day)', async () => {
+  const fs = await import('node:fs');
+  const { providerCatalog } = await import('./providers.ts');
+  const pins = JSON.parse(fs.readFileSync(new URL('../deploy/acp-agents.json', import.meta.url), 'utf8')).agents as Record<string, { published?: string | null }>;
+  const agents = providerCatalog().filter((e) => e.kind === 'acp');
+  assert.ok(agents.length > 5);
+  for (const e of agents) {
+    assert.equal(e.installable, !!e.installed || !!pins[e.agent ?? '']?.published, e.agent);
+    assert.ok(e.short, `${e.agent} has a short line`);
+  }
+  const main = providerCatalog().filter((e) => e.kind !== 'acp');
+  for (const e of main) assert.ok(e.short, `${e.kind} has a short line`);
+});
+
 test('a model-only task uses the one provider that offers the model', () => {
   assert.equal(inferProvider('moonshotai/kimi-k3.1-pro', 'claude', providers), 'openrouter');
   assert.equal(inferProvider(' opus ', 'openrouter', providers), 'claude');
@@ -169,7 +201,7 @@ test("keyCommand: a Windows terminal runs the kit through node (cmd.exe has no s
   const { keyCommand } = await import('./providers.ts');
   const cmd = keyCommand('OPENROUTER_API_KEY');
   assert.ok(cmd.startsWith(`"${process.execPath}" "`), cmd);
-  assert.match(cmd, /bin[\\/]taskdesk" secret set OPENROUTER_API_KEY$/);
+  assert.match(cmd, /bin[\\/]dreamshift" secret set OPENROUTER_API_KEY$/);
   assert.doesNotMatch(cmd, /'/);
 });
 
@@ -280,6 +312,10 @@ test('probeAntigravity runs models before /usage sequentially and skips /usage o
   assert.deepEqual(verify, { ok: false, out: challenge });
 });
 
+test('antigravityErrorStatus cuts a real error line at 160: a whole emoji, never half of one', () => {
+  const out = 'Fetching available models...' + String.fromCharCode(10) + 'x'.repeat(159) + '📅tail';
+  assert.equal(antigravityErrorStatus(out), 'x'.repeat(159));
+});
 test('antigravityErrorStatus only says Not signed in for auth errors or empty output', () => {
   assert.equal(antigravityErrorStatus(''), 'Not signed in: sign in with your Google account');
   assert.equal(antigravityErrorStatus('   \n  '), 'Not signed in: sign in with your Google account');

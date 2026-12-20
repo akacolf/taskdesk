@@ -8,9 +8,13 @@ struct CatalogEntry: Codable, Equatable, Identifiable {
     var agent: String?
     var label: String
     var hint: String
+    /// One short line for the welcome tour's AI account picker (TourModel.swift).
+    var short: String?
     var vendor: String?
     var docs: String?
     var installed: Bool?
+    /// An agent on this machine or one Dreamshift can install; the tour lists only these.
+    var installable: Bool?
     var install: String?
     var multi: Bool
     var account: Bool?
@@ -507,6 +511,8 @@ struct ProviderWizardView: View {
     @EnvironmentObject var store: Store
     @Environment(\.dismiss) private var dismiss
     var onChange: () -> Void = {}
+    /// The entry to open on (`CatalogEntry.id`, "acp:<agent>" for an agent): the welcome tour's picks.
+    var initialKey: String? = nil
 
     @State private var catalog: ProviderCatalog?
     @State private var existing: [ProviderStub] = []
@@ -754,6 +760,7 @@ struct ProviderWizardView: View {
             let c = try await api.providerCatalog()
             catalog = c
             existing = c.existing
+            if let key = initialKey, step == .provider, entry == nil, let e = c.entries.first(where: { $0.id == key }) { choose(e) }
         } catch {
             self.error = error.localizedDescription
             catalog = ProviderCatalog(entries: [], existing: [], admin: store.me?.admin == true, canEdit: !store.multiplayer || store.me?.admin == true, server: false, shared: store.multiplayer)

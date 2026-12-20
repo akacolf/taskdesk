@@ -108,4 +108,7 @@ export const FR_KEYBINDINGS: Record<string, string> = {
   "Load, with a paired computer": "Charge, avec un ordinateur jumelé",
   "Hand over to…: offer the chat to another person; it moves once they accept": "Transférer à… : proposer la discussion à une autre personne ; elle est transférée dès qu’elle accepte",
   "Rename the open chat": "Renommer le chat ouvert",
+  "A card: question or instructions in the reply box": "Une carte : question ou instructions dans le champ de saisie",
+  "A card: skip it (the agent goes on without an answer)": "Une carte : la passer (l’agent continue sans réponse)",
+  "A card with several questions: previous or next question": "Une carte à plusieurs questions : question précédente ou suivante",
 };

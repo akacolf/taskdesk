@@ -277,13 +277,19 @@ mode_exe() {
     *)      die "mode not allowed: $1" ;;
   esac
   [ -x "$exe" ] || die "$1: $exe is not installed for $person"
-  # An agent's fixed environment, and folders before the PATH (pi-acp starts the pinned `pi` next to it).
+  # An agent's fixed environment, and folders before the PATH (pi-acp starts the pinned `pi` next to it). Each agent's
+  # own updater is off, so it stays on its pinned version (server/acpagents.ts env).
   agent_env=() agent_path=
   case "$1" in
+    acp-kiro)      agent_env=(-E KIRO_NO_AUTO_UPDATE=1) ;;
+    acp-opencode)  agent_env=(-E OPENCODE_DISABLE_AUTOUPDATE=1) ;;
+    acp-gemini)    agent_env=(-E GEMINI_CLI_SYSTEM_DEFAULTS_PATH="$AGENTS/gemini/system-defaults.json") ;;
+    acp-github-copilot-cli) agent_env=(-E COPILOT_AUTO_UPDATE=false) ;;
     acp-muse-code) agent_env=(-E MUSE_EXPERIMENTAL_ACP=on -E MUSE_NO_AUTO_UPDATE=1) ;;
     acp-goose)     agent_env=(-E GOOSE_MODE=auto) ;;
     acp-pi-acp)    agent_env=(-E PI_SKIP_VERSION_CHECK=1); agent_path=$AGENTS/pi-acp/path: ;;
     acp-grok-build) agent_env=(-E GROK_DISABLE_AUTOUPDATER=1) ;;
+    acp-qwen-code) agent_env=(-E QWEN_CODE_SKIP_UPDATE_CHECK_ONCE=true) ;;
   esac
   if [ "$1" = claude ] && [ "$exe" = /usr/local/bin/claude ]; then
     # The shared one: root-owned in its install folder (no person may put another program there), and its updater off
@@ -316,6 +322,10 @@ mode_exe() {
     # Nothing in the agent's folder that another user owns or may write (links themselves are always 0777: skipped).
     bad=$(find "$agent_dir" \( \( ! -type l -perm /022 \) -o ! -user 0 \) -print -quit 2>/dev/null) || die "$1: cannot check $agent_dir"
     [ -z "$bad" ] || die "$1: $bad in $agent_dir must be root-owned and not writable by group or others"
+    # Qwen Code's launcher runs a version it once downloaded into ~/.qwen/updates in place of its own file: pinned to
+    # this file, no such version (the pin Qwen sets itself for nested starts).
+    [[ $real != *[\"\\]* && $agent_dir != *[\"\\]* ]] || die "$1: unexpected character in $real"
+    [ "$1" != acp-qwen-code ] || agent_env+=(-E "QWEN_CODE_MANAGED_NPM_PIN={\"bootstrap\":\"$real\",\"updateRoot\":\"$agent_dir/no-updates\",\"version\":null}")
   fi
 }
 mode_exe "$mode"

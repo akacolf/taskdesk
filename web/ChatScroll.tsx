@@ -3,7 +3,7 @@
 // first view. Chat.tsx calls `follow()` where the person sends or picks something, so their own action brings them down.
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
-import { atBottom, cardTop, firstBelow, leavesBottom, newSince, seenUpTo, showsJumpDown } from "./chatscroll.ts";
+import { atBottom, cardTop, firstBelow, leavesBottom, newSince, seenUpTo, showsJumpDown, followsAgainAfterResize, pillCount } from "./chatscroll.ts";
 import { isTyping } from "./typing.ts";
 import { isMacLike } from "./keys.ts";
 import { useOwns } from "./chatowner.ts";
@@ -163,6 +163,8 @@ export function useChatScroll(scrollRef: RefObject<HTMLDivElement | null>, event
         lastTop.current = box.scrollTop;
         return;
       }
+      // Physically at the bottom again (the reply box, step list or a card changed size, no scroll event came): following again.
+      if (followsAgainAfterResize(false, atBottom(box.scrollHeight, box.scrollTop, box.clientHeight))) return setStuck(true);
       const a = anchor.current;
       if (!a || !a.el.isConnected) return remember();
       const now = a.el.getBoundingClientRect().top - box.getBoundingClientRect().top;
@@ -260,7 +262,10 @@ export function useChatScroll(scrollRef: RefObject<HTMLDivElement | null>, event
   }, [toBottom]);
 
   // `seen` is null exactly while the chat follows the bottom.
-  return { stick, onScroll, follow, toBottom, atEnd: seen === null, newCount: newSince(events ?? [], seenUpTo(events ?? [], seen)) };
+  // Never the pill or the ↓ while the chat is physically at its bottom, whatever a stale "left the bottom" mark says.
+  const box = scrollRef.current;
+  const here = !!box && atBottom(box.scrollHeight, box.scrollTop, box.clientHeight);
+  return { stick, onScroll, follow, toBottom, atEnd: seen === null || here, newCount: pillCount(here, newSince(events ?? [], seenUpTo(events ?? [], seen))) };
 }
 
 /** "2 new messages" in the middle above the reply box while the chat is scrolled up; a click goes to the newest. */

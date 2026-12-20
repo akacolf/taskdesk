@@ -388,7 +388,7 @@ else
   fi
   printf '{"name":"taskdesk","productName":"Taskdesk","version":"%s","main":"main.cjs"}\n' "$APP_VERSION" > "$STAGE/Contents/Resources/app/package.json"
   printf '%s\n' "$APP_STAMP" > "$STAGE/Contents/Resources/app/.build"
-  cp assets/Taskdesk.icns "$STAGE/Contents/Resources/electron.icns"
+  cp assets/Dreamshift.icns "$STAGE/Contents/Resources/electron.icns"  # the bundle icon is Dreamshift (scripts/desktop-mac.mjs)
   # The v0.6.0 brand icons the app switches the Dock to after the reveal (electron/brand.cjs brandIconPath): main.cjs
   # looks in <its folder>/../assets, which is Contents/Resources/assets here. Without them the Dock kept Taskdesk.
   mkdir -p "$STAGE/Contents/Resources/assets"

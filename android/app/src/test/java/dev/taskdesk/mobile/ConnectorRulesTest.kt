@@ -3,8 +3,6 @@ package dev.taskdesk.mobile
 import dev.taskdesk.mobile.api.AccountUsage
 import dev.taskdesk.mobile.api.FolderRule
 import dev.taskdesk.mobile.api.FolderServer
-import dev.taskdesk.mobile.api.KitConnector
-import dev.taskdesk.mobile.api.LoginCatalogItem
 import dev.taskdesk.mobile.api.LoginBroken
 import dev.taskdesk.mobile.api.LoginConnector
 import dev.taskdesk.mobile.api.LoginSecret
@@ -91,29 +89,6 @@ class ConnectorRulesTest {
         assertEquals("Remove", more.last().label)
         // A phone-held account is removed in its own section (it lives on the phone).
         assertTrue(ConnectorRules.moreActions(LoginConnector(name = "google-home", group = "protected")).none { it is ConnectorRules.Action.Remove })
-    }
-
-    @Test fun connectAddsALoginAtOnceAndLeavesAKeyToATask() {
-        // The web's Connect (web/Logins.tsx): login and none are added at once, key, app and account go to a task.
-        assertTrue(ConnectorRules.connectsAtOnce(LoginCatalogItem(id = "notion", how = "login", add = "com.notion/mcp")))
-        assertTrue(ConnectorRules.connectsAtOnce(LoginCatalogItem(id = "context7", how = "none", add = "https://mcp.context7.com/mcp")))
-        assertFalse(ConnectorRules.connectsAtOnce(LoginCatalogItem(id = "slack", how = "key", add = "slack")))
-        assertFalse(ConnectorRules.connectsAtOnce(LoginCatalogItem(id = "google", how = "account", add = "google")))
-        // An older server sends no `how`: a task, as before.
-        assertFalse(ConnectorRules.connectsAtOnce(LoginCatalogItem(id = "notion")))
-        assertEquals("notion", ConnectorRules.addedName("notion", listOf("a"), listOf("a", "notion")))
-        assertEquals("notion-work", ConnectorRules.addedName("notion", listOf("a"), listOf("a", "notion-work")))
-        assertNull(ConnectorRules.addedName("x", listOf("a"), listOf("a")))
-    }
-
-    @Test fun afterAddTheKeyOrTheSignInFollows() {
-        assertEquals(ConnectorRules.Next.Key("SLACK_TOKEN"), ConnectorRules.afterAdd(KitConnector(name = "slack", kind = "key", waitsFor = listOf("SLACK_TOKEN"))))
-        assertEquals(ConnectorRules.Next.Waits(listOf("uvx (Python)")), ConnectorRules.afterAdd(KitConnector(name = "x", kind = "local", waitsFor = listOf("uvx (Python)"))))
-        assertEquals(ConnectorRules.Next.SignIn, ConnectorRules.afterAdd(KitConnector(name = "notion", kind = "login")))
-        assertEquals(ConnectorRules.Next.Connected, ConnectorRules.afterAdd(KitConnector(name = "notion", kind = "login", signedIn = true)))
-        assertEquals(ConnectorRules.Next.Connected, ConnectorRules.afterAdd(KitConnector(name = "context7", kind = "open")))
-        assertTrue(ConnectorRules.isUrl(" https://mcp.example.com/mcp"))
-        assertFalse(ConnectorRules.isUrl("linear"))
     }
 
     @Test fun githubSignsInWithItsOwnCode() {

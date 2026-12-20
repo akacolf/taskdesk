@@ -157,6 +157,12 @@ test('the retro runs the memory step every night, and existing retro jobs get th
   store.updateTask(t.id, { workflow: { jobs: [{ ...t.workflow!.jobs![0], prompt: retro.retroRunPromptV1(null) }] } });
   assert.equal(retro.promptFix(store.getTask(t.id), null), true);
   assert.equal(store.getTask(t.id)!.workflow!.jobs![0].prompt, prompts.retroRunPrompt(null));
+  // … and so is the one that still offered "Skip tonight's changes" (before cards had their own Skip) …
+  const v2 = prompts.retroRunPrompt(null).replace(`"Review one by one" (the card's own Skip leaves tonight's changes out).`, `"Review one by one", "Skip tonight's changes".`);
+  assert.notEqual(v2, prompts.retroRunPrompt(null));
+  store.updateTask(t.id, { workflow: { jobs: [{ ...t.workflow!.jobs![0], prompt: v2 }] } });
+  assert.equal(retro.promptFix(store.getTask(t.id), null), true);
+  assert.equal(store.getTask(t.id)!.workflow!.jobs![0].prompt, prompts.retroRunPrompt(null));
   // … one that starts the same but was changed stays as it is.
   const edited = 'Nightly retro run. Follow /opt/taskdesk/kit/retro/NIGHTLY.md exactly (my own steps).';
   store.updateTask(t.id, { workflow: { jobs: [{ ...t.workflow!.jobs![0], prompt: edited }] } });

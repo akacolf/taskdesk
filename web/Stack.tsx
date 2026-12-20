@@ -2,7 +2,7 @@
 // after), the person's questions and the agent's answers (CardQA.tsx), the keys (1–9 pick, ⌥1–9 or "?" a question on
 // an option, ⌘I question or instructions in the reply box, S skip, → next, ← back, Z undo), and a tile per card with
 // its state. The rules (which card, which order) are web/stack.ts; the server checks every pick.
-import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, ApiError, sendKey, type StackCard, type StackSnapshot, type Task } from "./api.ts";
 import { patchStackEvent } from "./eventstore.ts";
 import { Badge, Button, CloseX, IconButton, Kbd, Shimmer } from "./ui.tsx";
@@ -46,6 +46,7 @@ import {
   type StackEv,
 } from "./stack.ts";
 import { I } from "./icons.tsx";
+import { FoldRow } from "./DecisionLook.tsx";
 
 /** A number key (1–9) for the open card (App.tsx sends it; Dock.tsx exports the same name). */
 const DOCK_KEY = "taskdesk:dock-key";
@@ -75,12 +76,26 @@ export function StateBadge({ c }: { c: StackCard }) {
  *  the question and its context, the options (each with its "?"), then centred: "Question or instructions" (⌘I) and
  *  Skip (S), the tiles of every card between ← and →, and one line of status. Every text goes into the chat's reply
  *  box (cardtarget.ts), never into a field on the card. */
-export function StackDock({ task, stack, onClose }: { task: Task; stack: StackEv; onUndo?: () => void; onClose: (stackId: string) => Promise<unknown> }) {
+export function StackDock({ task, stack, onClose }: StackDockProps) {
+  const latest = useRef(onClose);
+  latest.current = onClose;
+  const close = useCallback((stackId: string) => latest.current(stackId), []);
+  return <StackDockCard task={task} stack={stack} onClose={close} />;
+}
+
+type StackDockProps = { task: Task; stack: StackEv; onUndo?: () => void; onClose: (stackId: string) => Promise<unknown> };
+
+/** It draws again only when the stack event or the task changes (events keep their object while unchanged,
+ *  eventstore.ts): the chat draws on every live event and task update while an agent works, and each drew the whole card
+ *  (its markdown, options and tiles) under the person's scroll. It reads only `task.id`; its close action is called
+ *  through a ref (StackDock), so the newest one always runs. A new prop it reads goes into this compare. */
+const StackDockCard = memo(StackDockView, (a, b) => a.task.id === b.task.id && a.stack === b.stack && a.onClose === b.onClose);
+
+function StackDockView({ task, stack, onClose }: StackDockProps) {
   const tr = useT();
   const root = useRef<HTMLDivElement>(null);
   const [at, setAt] = useState<string | null>(null);
   const [flushing, setFlushing] = useState(false);
-  const [clock, setClock] = useState(() => Date.now());
   const [undoing, setUndoing] = useState<string | null>(null);
   const [leftOut, setLeftOut] = useState<number[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -106,13 +121,6 @@ export function StackDock({ task, stack, onClose }: { task: Task; stack: StackEv
   const anyInFlight = inFlightIds.size > 0;
   const unsent = useMemo(() => unsentCards(effectiveStack.cards), [effectiveStack.cards]);
   const dueAt = useMemo(() => graceDueAt(effectiveStack.cards), [effectiveStack.cards]);
-  useEffect(() => {
-    if (dueAt === null) return;
-    setClock(Date.now());
-    const id = window.setInterval(() => setClock(Date.now()), 250);
-    return () => window.clearInterval(id);
-  }, [dueAt]);
-  const graceSec = graceCountdownSec(dueAt, clock);
   const flushNow = async () => {
     if (flushing || anyInFlight || !unsent.length) return;
     setError(null);
@@ -195,13 +203,25 @@ export function StackDock({ task, stack, onClose }: { task: Task; stack: StackEv
   };
 
   /** A question or instructions on the card or one of its options: it goes to the agent, and the person goes on with
-   *  the next card; this one comes back with the answer (web/stack.ts queueOf). */
+   *  the next card; a question comes back with the answer (web/stack.ts queueOf). Instructions on the whole card the
+   *  server decides it with (`decided`, Skip with the text as its note): like a pick, with Undo. */
   const ask = async (asked: StackCard, text: string, index?: number) => {
     const wasWaiting = waitingCard(asked);
     setError(null);
     try {
       const res = await api.stackAsk(task.id, stack.id, asked.id, text, index);
       syncFromPayload(res);
+      if (res.decided) {
+        record(tr("Decided {card}: {label}", { card: asked.id, label: tr("Instructions only") }), async () => {
+          const u = await api.stackUndo(task.id, stack.id, asked.id);
+          syncFromPayload(u);
+          setAt(null);
+          setPin(asked.id);
+        });
+        setInfo(null);
+        if (lastShown.current === asked.id) advanceTo(nextAfter(res.stack ?? effectiveStack, [], asked.id));
+        return true;
+      }
       if (lastShown.current !== asked.id) return true;
       const next = wasWaiting ? nextAfter(effectiveStack, [], asked.id) : null;
       if (next && next !== asked.id) {
@@ -457,6 +477,22 @@ export function StackDock({ task, stack, onClose }: { task: Task; stack: StackEv
     <div ref={root} className="dock-card stack-card" aria-label={tr("Decision stack")}>
       <div className="stack-head">
         <span className="stack-title">{effectiveStack.title}</span>
+        {/* Where the person is, in the corner: "4 / 14" (the tiles show each card's state; the counts are its tooltip),
+            or the decisions that wait to go out. */}
+        <span className="stack-count" role="status" aria-live="polite" data-tip={status}>
+          {sending ? (
+            <>
+              <GraceCountdown dueAt={dueAt} flushing={flushing} />
+              <Button size="sm" variant="ghost" disabled={flushing || anyInFlight} onClick={() => void flushNow()} kbd="⇧↵" tip={tr("Send queued decisions to the agent right away")}>
+                {tr("Send now")}
+              </Button>
+            </>
+          ) : monitorMode ? (
+            tr("All decided")
+          ) : pos ? (
+            `${pos.n} / ${pos.of}`
+          ) : null}
+        </span>
         {!anyInFlight && (
           <CloseX className="stack-close" label={tr("Close decision stack")} tip={tr("Close without deciding the rest")} onClick={() => void closeStack()} />
         )}
@@ -581,20 +617,6 @@ export function StackDock({ task, stack, onClose }: { task: Task; stack: StackEv
             <I.chevron />
           </IconButton>
         </div>
-        <div className="stack-status" role="status" aria-live="polite">
-          <span>{status}</span>
-          {sending && (
-            <>
-              <span>
-                {" · "}
-                {flushing || graceSec <= 0 ? <Shimmer>{tr("Sending to the agent…")}</Shimmer> : tr("Sends in {s} s", { s: graceSec })}
-              </span>
-              <Button size="sm" variant="ghost" disabled={flushing || anyInFlight} onClick={() => void flushNow()} kbd="⇧↵" tip={tr("Send queued decisions to the agent right away")}>
-                {tr("Send now")}
-              </Button>
-            </>
-          )}
-        </div>
       </div>
     </div>
   );
@@ -615,6 +637,18 @@ function Tiles({ stack, current, inFlight, onGo }: { stack: StackEv; current: st
   useEffect(() => {
     box.current?.querySelector<HTMLElement>("[aria-current]")?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }, [current]);
+  // A mouse wheel moves the row sideways (a trackpad already does).
+  useEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    const wheel = (e: WheelEvent) => {
+      if (e.deltaX || !e.deltaY || el.scrollWidth <= el.clientWidth) return;
+      e.preventDefault();
+      el.scrollLeft += e.deltaY;
+    };
+    el.addEventListener("wheel", wheel, { passive: false });
+    return () => el.removeEventListener("wheel", wheel);
+  }, []);
   return (
     <div ref={box} className="stack-tiles" role="group" aria-label={tr("Cards")}>
       {shownCards(stack).map((c, i) => {
@@ -785,21 +819,46 @@ export function StackRow({ stack }: { stack: StackEv }) {
     });
   };
   return (
-    <div className={`stack-row${open ? " open" : ""}`} data-ev={stack.id}>
-      {/* design-lint: allow a whole line that opens, like the folded past cards */}
-      <button type="button" className="stack-row-line" onClick={toggle} aria-expanded={open} data-tip={open ? tr("Fold the card") : tr("Show the whole card")}>
-        <span className="card-icon">
-          <I.listView />
-        </span>
-        <span className="stack-row-title">
-          {tr("Decisions")} · {stack.title}
-        </span>
-        <span className="stack-row-counts">{stack.closed ? `${stackLine(stack)} · ${stack.closed}` : stackLine(stack)}</span>
-        <span className={`chev${open ? " open" : ""}`}>
-          <I.chevron />
-        </span>
-      </button>
+    <div className={`stack-row${open ? " open" : " card-fold"}`} data-ev={stack.id}>
+      {open ? (
+        // design-lint: allow the open stack's head folds it again, like an open past card's head
+        <button type="button" className="stack-row-line" onClick={toggle} aria-expanded data-tip={tr("Fold the card")}>
+          <span className="card-icon">
+            <I.listView />
+          </span>
+          <span className="stack-row-title">
+            {tr("Decisions")} · {stack.title}
+          </span>
+          <span className="chev open">
+            <I.chevron />
+          </span>
+        </button>
+      ) : (
+        <FoldRow icon={<I.listView />} title={`${tr("Decisions")} · ${stack.title}`} answer={stack.closed ? `${stackLine(stack)} · ${stack.closed}` : stackLine(stack)} onOpen={toggle} />
+      )}
       {open && (selected ? <PastStackCard stack={stack} card={selected} onBack={() => setSelectedId(null)} onGo={(id) => setSelectedId(id)} /> : <Overview stack={stack} onGo={(id) => setSelectedId(id)} allowWithdrawn />)}
     </div>
   );
+}
+
+/** "Sends in 4 s" while queued decisions wait out their 5 s. Its clock ticks here, not in the card: a 250 ms tick in
+ *  StackDock drew the whole card (markdown, options, tiles) four times a second for 5 s after every pick, right while
+ *  the next card came in. Here it ticks once a second and only this text draws again. */
+function GraceCountdown({ dueAt, flushing }: { dueAt: number | null; flushing: boolean }) {
+  const tr = useT();
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (dueAt === null) return;
+    setNow(Date.now());
+    let id = 0;
+    const tick = () => {
+      const rem = dueAt - Date.now();
+      setNow(Date.now());
+      if (rem > 0) id = window.setTimeout(tick, Math.max(rem % 1000, 20) + 5);
+    };
+    id = window.setTimeout(tick, Math.max((dueAt - Date.now()) % 1000, 20) + 5);
+    return () => window.clearTimeout(id);
+  }, [dueAt]);
+  const sec = graceCountdownSec(dueAt, now);
+  return flushing || sec <= 0 ? <Shimmer>{tr("Sending to the agent…")}</Shimmer> : <>{tr("Sends in {s} s", { s: sec })}</>;
 }

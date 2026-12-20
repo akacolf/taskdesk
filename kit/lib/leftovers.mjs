@@ -597,6 +597,12 @@ export function clean(items, { config = DEFAULTS, sh = defaultSh, stop = stopPid
     const r = sh('docker', ['stop', i.name], { timeout: 30000 })
     out.push(`  container ${i.name}: ${r.ok ? 'stopped' : 'docker stop failed'}`)
   }
+  const stillIn = wtPath =>
+    uniq(
+      orphans
+        .filter(x => x.kind === 'process' && (x.worktree === wtPath || (x.cwd && within(x.cwd, wtPath))))
+        .flatMap(x => x.pids.filter(pid => failedPids.has(pid))),
+    )
   const pruned = new Set()
   for (const i of orphans.filter(x => x.kind === 'worktree')) {
     if (i.action === 'prune') {
@@ -605,6 +611,11 @@ export function clean(items, { config = DEFAULTS, sh = defaultSh, stop = stopPid
         pruned.add(i.repo)
         out.push(`  ${tilde(i.repo)}: git worktree prune ${r.ok ? 'done' : 'failed'}`)
       }
+      continue
+    }
+    const still = stillIn(i.path)
+    if (still.length) {
+      out.push(`  worktree ${tilde(i.path)}: skipped, process ${still.join(', ')} was not stopped`)
       continue
     }
     const r = sh('git', ['-C', i.repo, 'worktree', 'remove', i.path], { timeout: 30000 })

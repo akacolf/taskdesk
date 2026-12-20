@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import data from './demo.json' with { type: 'json' };
 import { dayIn, finishWork, handle, nextFinish, seed } from './demo.ts';
 import { DEMO_LEAVE_URL, DEMO_OPEN_URL, demoHere, leaveKey, tryKey } from './demolink.ts';
+import { myId, setMe } from './team.ts';
+import { isUnread } from './unread.ts';
 
 const NOW = Date.UTC(2026, 11, 15, 12, 0, 0);
 const RELATIVE = ['ago', 'remindInDays', 'pinnedAgo', 'dueInDays', 'dueTime', 'doneAgo', 'folder'];
@@ -106,6 +108,19 @@ test('new tasks, archive, later, to-dos and issues change the demo; unknown call
   assert.ok(s.issues.every((i) => i.assignee !== 'agent' && !i.agentTask));
   assert.equal(handle(s, 'GET', '/api/terminals', null, NOW).status, 404);
   assert.equal(post(s, '/api/tasks/nope/reply', { text: 'x' }).status, 404);
+});
+
+test('opening a sample chat reads it for the person the app is, so the app does not mark it seen again and again', () => {
+  const s = seed(NOW);
+  setMe(get(s, '/api/me'));
+  // What App.tsx's pinWho() reads.
+  const who = myId() ?? '';
+  const open = () => s.tasks.find((t) => t.id === data.open)!;
+  post(s, `/api/tasks/${data.open}/seen`, { unread: true }, NOW + 1000);
+  assert.equal(isUnread(open(), who), true);
+  post(s, `/api/tasks/${data.open}/seen`, { unread: false }, NOW + 2000);
+  assert.equal(isUnread(open(), who), false);
+  setMe(null);
 });
 
 test('the demo’s ways in and out: D, ⇧⌘L (Ctrl on Windows and Linux), and only the app’s own pages', () => {

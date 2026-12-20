@@ -66,6 +66,16 @@ final class MessageActionsTests: XCTestCase {
         XCTAssertEqual(r.cites["a3"]?.sourceId, nil)
         XCTAssertNil(r.cites["a5"])
         XCTAssertEqual(Cites.resolveAll(team, me: "alice") { $0 == "bob" ? "Bob" : $0 }, r.cites)
+
+        // Two messages with the same first 60 characters: the quote finds the one it came from, not the newer one.
+        let prefix = String(repeating: "a", count: 60)
+        let twins = [
+            ChatEvent(id: "old", at: 1, kind: "user", text: "\(prefix) invoice", by: "person"),
+            ChatEvent(id: "new", at: 2, kind: "user", text: "\(prefix) receipt", by: "person"),
+            ChatEvent(id: "a1", at: 3, kind: "assistant", text: "[Replying to my message]\n> \(prefix) invoice\n\nDone."),
+        ]
+        XCTAssertEqual(Cites.citedEvent(twins, quote: Quote(who: "x", excerpt: "\(prefix) invoice"))?.id, "old")
+        XCTAssertEqual(Cites.resolve(twins, me: nil) { $0 }.replies, ["old": ["a1"]])
     }
 
     func testSpeakableStripsMarkdownAndCites() {

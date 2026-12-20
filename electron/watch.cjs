@@ -16,7 +16,8 @@ function viewOf(t, now = Date.now()) {
   if (!t.asking && (t.busy || t.status === 'working')) return 'working';
   if (t.remindAt && t.remindAt > now) return 'reminders';
   if (needsYou(t)) return 'input';
-  if (workflow && !(t.status === 'input' && t.pending === 'reply')) return 'workflows';
+  // A Bot that is not ended counts like a schedule even without routines (web/view.ts viewOf, rule 5).
+  if ((workflow || !!t.bot) && !(t.status === 'input' && t.pending === 'reply')) return 'workflows';
   return 'input';
 }
 

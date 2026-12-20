@@ -61,6 +61,15 @@ final class ChatCollectionView: UICollectionView {
         chatLayout?.beginLayoutPass()
         super.layoutSubviews()
         chatLayout?.endLayoutPass()
+        // Heights held back by the per-pass cap (a fast fling over many new rows) go in before this frame is drawn:
+        // one more pass, not nested, so no row shows one frame at its estimated height and then jumps. Anything
+        // that pass holds back again waits for the next tick as before.
+        if let chatLayout, chatLayout.hasPendingHeights {
+            chatLayout.flushPendingHeights()
+            chatLayout.beginLayoutPass()
+            super.layoutSubviews()
+            chatLayout.endLayoutPass()
+        }
         if sizeChanged {
             lastBoundsSize = newSize
             if oldSize != .zero {
@@ -74,18 +83,31 @@ final class ChatCollectionView: UICollectionView {
 /// so multi-line SwiftUI text wraps to the column width before self-sizing its height.
 @MainActor
 final class ChatHostedCell: UICollectionViewCell {
+    /// Up to the next whole pixel, ignoring float noise: a plain `ceil` turned 325.0001 into 326, so a row's height
+    /// flipped between 325 and 326 at every layout pass.
+    nonisolated static func pixelCeil(_ h: CGFloat, scale: CGFloat) -> CGFloat {
+        let s = max(scale, 1)
+        return ceil(h * s - 0.01) / s
+    }
+
     override func preferredLayoutAttributesFitting(
         _ layoutAttributes: UICollectionViewLayoutAttributes
     ) -> UICollectionViewLayoutAttributes {
-        let attrs = super.preferredLayoutAttributesFitting(layoutAttributes)
+        // Not `super`: it measures the SwiftUI row once more (at a free width), doubling the work of every row
+        // that comes into view while the person scrolls.
+        guard let attrs = layoutAttributes.copy() as? UICollectionViewLayoutAttributes else {
+            return super.preferredLayoutAttributesFitting(layoutAttributes)
+        }
         let targetWidth = layoutAttributes.size.width
-        guard targetWidth > 0 else { return attrs }
+        guard targetWidth > 0 else { return super.preferredLayoutAttributesFitting(layoutAttributes) }
         let fitted = contentView.systemLayoutSizeFitting(
             CGSize(width: targetWidth, height: UIView.layoutFittingCompressedSize.height),
             withHorizontalFittingPriority: .required,
             verticalFittingPriority: .fittingSizeLevel
         )
-        attrs.frame.size = CGSize(width: targetWidth, height: ceil(fitted.height))
+        // Any safe area that still reaches the cell is not part of the row (see viewSafeAreaInsetsDidChange).
+        let safe = contentView.safeAreaInsets.top + contentView.safeAreaInsets.bottom
+        attrs.frame.size = CGSize(width: targetWidth, height: Self.pixelCeil(max(0, fitted.height - safe), scale: traitCollection.displayScale))
         return attrs
     }
 }
@@ -113,7 +135,9 @@ final class ChatCardHostCell: UICollectionViewCell {
     override func preferredLayoutAttributesFitting(
         _ layoutAttributes: UICollectionViewLayoutAttributes
     ) -> UICollectionViewLayoutAttributes {
-        let attrs = super.preferredLayoutAttributesFitting(layoutAttributes)
+        guard let attrs = layoutAttributes.copy() as? UICollectionViewLayoutAttributes else {
+            return super.preferredLayoutAttributesFitting(layoutAttributes)
+        }
         let targetWidth = layoutAttributes.size.width
         guard targetWidth > 0, hostedView != nil else { return attrs }
         let fitted = contentView.systemLayoutSizeFitting(
@@ -122,7 +146,8 @@ final class ChatCardHostCell: UICollectionViewCell {
             verticalFittingPriority: .fittingSizeLevel
         )
         if fitted.height > 1 {
-            attrs.frame.size = CGSize(width: targetWidth, height: ceil(fitted.height))
+            let safe = contentView.safeAreaInsets.top + contentView.safeAreaInsets.bottom
+            attrs.frame.size = CGSize(width: targetWidth, height: ChatHostedCell.pixelCeil(max(1, fitted.height - safe), scale: traitCollection.displayScale))
         }
         return attrs
     }
@@ -177,10 +202,29 @@ final class ChatListController: UIViewController, UICollectionViewDelegate {
     private var cardInSight = false
     private var readingCard = false
     private var lastOffsetY: CGFloat = 0
+    /// The offset the last time the chat was at the bottom. Leaving the bottom compares with it, not with the last
+    /// scroll event: a slow drag moves less than 0.5 pt per event at 120 Hz and never counted as leaving, so the
+    /// chat stayed in follow and threw the person back to the bottom on the next update.
+    private var bottomRefY: CGFloat = 0
     private var didInitialBottomPin = false
     private var widthResizeAnchor: ChatListCapturedAnchor<AnyHashable>?
     private var ignoringScroll = false
     private var inSwiftUIUpdate = false
+
+    /// The list runs under the status bar and the top bar (its own `topInset` keeps the rows clear of them). Without
+    /// this a cell there gets the part of it under the bars as safe area, and the SwiftUI cell host counts it in the
+    /// row's height: a row grew by up to the bars' height at the top of the screen and shrank step by step while it
+    /// slid down, moving every row under the finger. So nothing inside the list has a safe area.
+    override func viewSafeAreaInsetsDidChange() {
+        super.viewSafeAreaInsetsDidChange()
+        let a = additionalSafeAreaInsets
+        let inherited = UIEdgeInsets(
+            top: view.safeAreaInsets.top - a.top, left: view.safeAreaInsets.left - a.left,
+            bottom: view.safeAreaInsets.bottom - a.bottom, right: view.safeAreaInsets.right - a.right
+        )
+        let cancel = UIEdgeInsets(top: -inherited.top, left: -inherited.left, bottom: -inherited.bottom, right: -inherited.right)
+        if cancel != a { additionalSafeAreaInsets = cancel }
+    }
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -256,7 +300,7 @@ final class ChatListController: UIViewController, UICollectionViewDelegate {
         let targetWidth = layout.geometry.itemWidth
         guard targetWidth > 0 else { return }
         let measured = host.sizeThatFits(in: CGSize(width: targetWidth, height: UIView.layoutFittingExpandedSize.height))
-        let h = max(1, measured.height)
+        let h = max(1, ceil(measured.height))
         let item = ChatListItem.card(cardId)
         heightCache.store(
             item,
@@ -283,8 +327,10 @@ final class ChatListController: UIViewController, UICollectionViewDelegate {
             let actions = input.actions
             let env = input.env
             cell.contentConfiguration = UIHostingConfiguration {
-                ChatCellRoot(env: env) {
-                    ChatRowCell(row: row, inputs: rowInputs, actions: actions)
+                // `.id`: a reused cell starts the row's own SwiftUI state fresh (open folds, measured widths), not
+                // the previous row's.
+                ChatCellRoot(env: env, still: true) {
+                    ChatRowCell(row: row, inputs: rowInputs, actions: actions).id(rowId)
                 }
             }
             .margins(.all, 0)
@@ -313,7 +359,7 @@ final class ChatListController: UIViewController, UICollectionViewDelegate {
             let env = input.env
             let view = input.tail(item)
             cell.contentConfiguration = UIHostingConfiguration {
-                ChatCellRoot(env: env) { view }
+                ChatCellRoot(env: env, still: true) { view.id(item) }
             }
             .margins(.all, 0)
             .minSize(width: 0, height: 0)
@@ -373,8 +419,9 @@ final class ChatListController: UIViewController, UICollectionViewDelegate {
         if itemsChanged {
             let captured = layout.geometry.captureAnchor(mode: erasedMode(mode), offsetY: collectionView.contentOffset.y)
             layout.captureAnchor(mode: erasedMode(mode))
+            let oldMaxY = layout.geometry.maxY
             let heights = input.items.map { initialHeight(for: $0, in: input) }
-            layout.setItems(input.items.map(AnyHashable.init), heights: heights)
+            layout.setItems(input.items.map(AnyHashable.init), heights: heights, measured: measuredFlags(input.items))
 
             var snap = NSDiffableDataSourceSnapshot<Int, ChatListItem>()
             snap.appendSections([0])
@@ -400,8 +447,18 @@ final class ChatListController: UIViewController, UICollectionViewDelegate {
 
             // If UIKit's non-animated apply did not invoke targetContentOffset, apply the captured anchor directly.
             if layout.consumeCapturedAnchor() != nil, didInitialBottomPin {
-                let targetY = layout.geometry.targetOffsetY(for: captured, proposedY: collectionView.contentOffset.y)
-                setOffsetWithoutNotifying(targetY)
+                let moving = layout.interacting
+                let targetY = layout.geometry.targetOffsetY(
+                    for: captured,
+                    proposedY: collectionView.contentOffset.y,
+                    interacting: moving,
+                    oldMaxY: oldMaxY
+                )
+                // While the person drags or the list glides, only shift by what changed (no clamp): a jump to an
+                // absolute place stopped the bounce and threw a slow drag back.
+                if !moving || abs(targetY - collectionView.contentOffset.y) > 0.5 {
+                    setOffsetWithoutNotifying(targetY, clamp: !moving)
+                }
             }
             appliedItems = input.items
         } else {
@@ -463,11 +520,12 @@ final class ChatListController: UIViewController, UICollectionViewDelegate {
         }
 
         updateGeometryCallbacks()
+        debugState()
     }
 
     private func applyInsets(topInset: CGFloat) {
         let top = topInset + layout.geometry.verticalPadding
-        let bottom = layout.geometry.verticalPadding
+        let bottom = layout.geometry.bottom
         let insetChanged = abs(collectionView.contentInset.top - top) > 0.5 || abs(collectionView.contentInset.bottom - bottom) > 0.5
         if insetChanged {
             let captured = didInitialBottomPin
@@ -520,6 +578,14 @@ final class ChatListController: UIViewController, UICollectionViewDelegate {
         return items.filter { $0.isTail && visible.contains($0) }
     }
 
+    /// Which items' heights are real measurements (exact cache hits), so a first measurement at the top of the
+    /// view grows upward (`ChatListGeometry.updateHeight`).
+    private func measuredFlags(_ items: [ChatListItem]) -> [Bool] {
+        let width = layout.geometry.itemWidth
+        let cat = traitCollection.preferredContentSizeCategory
+        return items.map { heightCache.isMeasured($0, width: width, sizeCategory: cat, localeId: lastLocaleId) }
+    }
+
     private func initialHeight(for item: ChatListItem, in input: ChatListInput) -> CGFloat {
         let width = layout.geometry.itemWidth
         let cat = traitCollection.preferredContentSizeCategory
@@ -558,7 +624,7 @@ final class ChatListController: UIViewController, UICollectionViewDelegate {
                 layout.updateContainer(boundsSize: newSize, topInset: input.topInset)
                 if abs(layout.geometry.itemWidth - oldWidth) > 0.5 {
                     let heights = appliedItems.map { initialHeight(for: $0, in: input) }
-                    layout.setItems(appliedItems.map(AnyHashable.init), heights: heights)
+                    layout.setItems(appliedItems.map(AnyHashable.init), heights: heights, measured: measuredFlags(appliedItems))
                 }
             }
         }
@@ -684,10 +750,48 @@ final class ChatListController: UIViewController, UICollectionViewDelegate {
         let newY = scrollView.contentOffset.y
         let isAt = layout.geometry.atBottom(offsetY: newY)
         let byPerson = scrollView.isTracking || scrollView.isDragging || scrollView.isDecelerating
-        if let flipped = ChatScroll.bottomChange(wasAt: atEnd, isAt: isAt, oldY: lastOffsetY, newY: newY, byPerson: byPerson) {
+        let refY = atEnd ? bottomRefY : lastOffsetY
+        if let flipped = ChatScroll.bottomChange(wasAt: atEnd, isAt: isAt, oldY: refY, newY: newY, byPerson: byPerson) {
             setAtEndIfNeeded(flipped)
         }
+        if isAt { bottomRefY = newY }
         lastOffsetY = newY
+        updateGeometryCallbacks()
+        updateAnchorFromScroll()
+        debugState()
+    }
+
+    /// DEBUG: the list's scroll state as the collection view's accessibility value, for the UI tests' logs.
+    private func debugState() {
+        #if DEBUG
+        let g = layout.geometry
+        let m: String
+        switch mode {
+        case .follow: m = "follow"
+        case .hold: m = "hold"
+        case .pinned: m = "pinned"
+        }
+        collectionView.accessibilityValue = String(
+            format: "y=%.0f min=%.0f max=%.0f h=%.0f n=%d meas=%d %@ end=%d drag=%d",
+            collectionView.contentOffset.y, g.minY, g.maxY, g.contentHeight, g.items.count,
+            g.measured.filter { $0 }.count, m, atEnd ? 1 : 0, collectionView.isDragging ? 1 : 0
+        ) + " first=\(g.firstVisibleIndex(offsetY: collectionView.contentOffset.y).map { "\($0)/\(g.items[$0].base)" } ?? "-")"
+            + " log=" + layout.heightLog.suffix(8).joined(separator: " ")
+        #endif
+    }
+
+    /// A tap on the status bar scrolls to the oldest row: that leaves the bottom like a drag does (UIKit's own
+    /// animation is not "by the person" in `scrollViewDidScroll`), so new rows no longer pull the chat back.
+    func scrollViewShouldScrollToTop(_ scrollView: UIScrollView) -> Bool {
+        setAtEndIfNeeded(false)
+        mode = .hold(appliedItems.first ?? .stream)
+        syncLayoutAnchor()
+        return true
+    }
+
+    func scrollViewDidScrollToTop(_ scrollView: UIScrollView) {
+        let isAt = layout.geometry.atBottom(offsetY: scrollView.contentOffset.y)
+        setAtEndIfNeeded(isAt)
         updateGeometryCallbacks()
         updateAnchorFromScroll()
     }
@@ -749,11 +853,12 @@ final class ChatListController: UIViewController, UICollectionViewDelegate {
         }
     }
 
-    private func setOffsetWithoutNotifying(_ y: CGFloat) {
-        let clamped = layout.geometry.clamp(y)
+    private func setOffsetWithoutNotifying(_ y: CGFloat, clamp: Bool = true) {
+        let clamped = clamp ? layout.geometry.clamp(y) : y
         ignoringScroll = true
         collectionView.contentOffset = CGPoint(x: 0, y: clamped)
         lastOffsetY = clamped
+        if layout.geometry.atBottom(offsetY: clamped) { bottomRefY = clamped }
         ignoringScroll = false
     }
 

@@ -140,7 +140,8 @@ export const codexAdapter: EngineAdapter<CodexNativeEvent> = {
             name: 'Bash',
             summary: item.command.split('\n')[0].slice(0, 160),
             input: JSON.stringify({ command: item.command }, null, 2).slice(0, 4000),
-            ...(done ? { result: item.aggregated_output.slice(-4000), isError: failed } : {}),
+            // The kept tail never starts on the second half of an emoji.
+            ...(done ? { result: item.aggregated_output.slice(-4000).replace(/^[\uDC00-\uDFFF]/, ''), isError: failed } : {}),
             status,
             ...(typeof item.exit_code === 'number' ? { exitCode: item.exit_code } : {}),
           });

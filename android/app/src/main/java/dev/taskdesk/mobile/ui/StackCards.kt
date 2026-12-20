@@ -25,11 +25,11 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Icon
@@ -49,6 +49,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
@@ -73,7 +77,8 @@ class StackActions(
     val pick: (stack: ChatEvent, card: StackCard, option: Int, note: String?, skip: List<Int>, done: (Stacks.PickOutcome) -> Unit) -> Unit,
     val undo: (stack: ChatEvent, card: StackCard, done: (String?, String?) -> Unit) -> Unit,
     val openUrl: (String) -> Unit,
-    val ask: (stack: ChatEvent, card: StackCard, text: String, index: Int?, done: (Boolean, String?) -> Unit) -> Unit = { _, _, _, _, _ -> },
+    /** `done(ok, error, decided)`: decided when the server read the text as instructions and decided the card with it. */
+    val ask: (stack: ChatEvent, card: StackCard, text: String, index: Int?, done: (Boolean, String?, Boolean) -> Unit) -> Unit = { _, _, _, _, _ -> },
     val flush: (stack: ChatEvent, done: (Boolean, String?) -> Unit) -> Unit = { _, _ -> },
     val close: (stack: ChatEvent) -> Unit = {},
     /** The app's toast with Undo, after a pick (web: record() in Stack.tsx). */
@@ -84,7 +89,16 @@ class StackActions(
  *  on a card, a question on one of its options, or on the whole stack. The box shows `label` as a chip above the text,
  *  and Send hands the text to `send` instead of sending a message; `done(false)` puts the text back in the box.
  *  `card` is "<stack id>:<card id>" ("<stack id>:" for the stack), so a card that leaves the screen drops its own. */
-class CardTarget(val label: String, val card: String, val send: (text: String, done: (Boolean) -> Unit) -> Unit)
+class CardTarget(
+    val label: String,
+    val card: String,
+    /** A form's field the text goes to (Cards.kt CardForm), else null. */
+    val field: Int? = null,
+    /** Read at Send (web: a `send` that returns "message"): true when the card takes nothing this time and the text goes
+     *  out as a plain message (a done card's Question or instructions with no step ticked). The target is dropped. */
+    val asMessage: () -> Boolean = { false },
+    val send: (text: String, done: (Boolean) -> Unit) -> Unit,
+)
 
 /** The chat's reply box as the stack's card sees it (state kept by the chat screen, in memory only): its target, and its
  *  text, which a pick on the target's card takes along as the note. */
@@ -97,6 +111,12 @@ class ComposerLink(
     val takeDraft: () -> String,
     /** A pick that failed gives its note back to the box, so nothing typed is lost. */
     val restoreDraft: (String) -> Unit,
+    /** Points the box at a card without focusing it (a card that just came in must not take the box). */
+    val point: (CardTarget) -> Unit = { set(it) },
+    /** Puts the text into the box in place of what it holds (a form field moves its value there to edit it). */
+    val putDraft: (String) -> Unit = {},
+    /** The person is writing something in the reply box now: a card that comes in must not take the focus from it. */
+    val typing: () -> Boolean = { false },
 ) {
     /** Takes the target away (`card`: only when it is still that card's). */
     fun clear(card: String? = null) {
@@ -144,7 +164,7 @@ internal fun stackCardText(c: StackCard): String {
 
 /** The decision stack's waiting card at the end of the chat (docs/cards.md "Decision stack", web Stack.tsx StackDock):
  *  the question and its context, the options (each with its "?"), then centred: "Question or instructions" and Skip,
- *  a tile per card between ← and →, and one line of status. Every text is typed in the chat's reply box (`link`), never
+ *  a tile per card between ← and →, and the count ("4 / 14") in the head's corner. Every text is typed in the chat's reply box (`link`), never
  *  in a field on the card: "Question or instructions" and an option's "?" point the box at the card, and an option or
  *  Skip takes the typed text along as its note. */
 @OptIn(ExperimentalLayoutApi::class)
@@ -164,7 +184,6 @@ fun StackDockCard(stack: ChatEvent, a: StackActions, link: ComposerLink? = null)
     val cards = remember(rawCards, pending) { Stacks.applyPendingPicks(rawCards, pending) }
     var at by rememberSaveable(stack.id) { mutableStateOf<String?>(null) }
     var flushing by remember(stack.id) { mutableStateOf(false) }
-    var clock by remember(stack.id) { mutableStateOf(System.currentTimeMillis().toDouble()) }
     var leftOut by rememberSaveable(stack.id) { mutableStateOf(listOf<Int>()) }
     // The card on screen stays there while the stack changes under it (an answer brings another card back to its place).
     var pin by rememberSaveable(stack.id) { mutableStateOf<String?>(null) }
@@ -174,15 +193,6 @@ fun StackDockCard(stack: ChatEvent, a: StackActions, link: ComposerLink? = null)
     val monitorMode = allDecided && at == null
     val unsent = remember(cards) { Stacks.unsent(cards) }
     val dueAt = remember(cards) { Stacks.graceDueAt(cards) }
-    LaunchedEffect(dueAt) {
-        if (dueAt == null) return@LaunchedEffect
-        clock = System.currentTimeMillis().toDouble()
-        while (true) {
-            delay(250)
-            clock = System.currentTimeMillis().toDouble()
-        }
-    }
-    val graceSec = Stacks.graceCountdownSec(dueAt, clock)
     val pinned = pin?.takeIf { id -> cards.any { it.id == id && Stacks.waiting(it) } }
     val card = Stacks.current(cards, emptyList(), at ?: pinned)
     LaunchedEffect(card?.id, card?.state) { if (card != null && Stacks.waiting(card) && card.id != pin) pin = card.id }
@@ -285,17 +295,24 @@ fun StackDockCard(stack: ChatEvent, a: StackActions, link: ComposerLink? = null)
         go(order[((index + direction) % order.size + order.size) % order.size].id)
     }
     /** A question or instructions on the card or one of its options: it goes to the agent, and the person goes on with
-     *  the next card; this one comes back with the answer (Stacks.queue). */
+     *  the next card; a question comes back with the answer (Stacks.queue). Instructions on the whole card the server
+     *  decides it with (`decided`, Skip with the text as its note): like a pick, with Undo. */
     fun ask(asked: StackCard, text: String, index: Int?, done: (Boolean) -> Unit) {
         val wasWaiting = Stacks.waiting(asked)
         error = null
-        a.ask(stack, asked, text, index) { ok, err ->
+        a.ask(stack, asked, text, index) { ok, err, decided ->
             if (!ok) {
                 if (nowShown == asked.id) error = err ?: tr("Did not go through.")
                 done(false)
                 return@ask
             }
             done(true)
+            if (decided) {
+                a.toast(tr("Decided {card}: {label}", "card" to asked.id, "label" to tr("Instructions only"))) { takeBack(nowCards.firstOrNull { it.id == asked.id } ?: asked) }
+                info = null
+                if (nowShown == asked.id) advanceTo(Stacks.next(nowCards, emptyList(), asked.id))
+                return@ask
+            }
             if (nowShown != asked.id) return@ask
             val next = if (wasWaiting) Stacks.next(nowCards, emptyList(), asked.id) else null
             if (next != null && next != asked.id) {
@@ -337,8 +354,30 @@ fun StackDockCard(stack: ChatEvent, a: StackActions, link: ComposerLink? = null)
         Modifier.fillMaxWidth().background(p.surface, RoundedCornerShape(12.dp)).border(1.dp, p.line, RoundedCornerShape(12.dp)).padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
+        val status = listOf(
+            if (monitorMode) tr("All decided") else card?.let { c -> Stacks.position(cards, c.id).let { (n, of) -> tr("Card {n} of {of}", "n" to n, "of" to of) } } ?: "",
+            if (!monitorMode && counts.waiting > 0) tr("{n} wait", "n" to counts.waiting) else "",
+            if (counts.running > 0) tr("{n} running", "n" to counts.running) else "",
+            if (counts.done > 0) tr("{n} done", "n" to counts.done) else "",
+            if (counts.failed > 0) tr("{n} failed", "n" to counts.failed) else "",
+        ).filter { it.isNotEmpty() }.joinToString(" · ")
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(stack.title ?: tr("Decisions"), fontWeight = FontWeight.SemiBold, color = p.ink, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            // Where the person is, in the corner: "4 / 14" (the full status is its accessibility label), or the
+            // decisions that wait to go out with Send now.
+            val small = MaterialTheme.typography.bodySmall
+            if (unsent.isNotEmpty()) {
+                GraceCountdown(dueAt, flushing, small)
+                TextButton(
+                    onClick = ::flushNow,
+                    enabled = !flushing && inFlight.isEmpty(),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                    modifier = Modifier.heightIn(min = 32.dp),
+                ) { Text(tr("Send now"), style = small) }
+            } else {
+                val corner = if (monitorMode) tr("All decided") else card?.let { c -> Stacks.position(cards, c.id).let { (n, of) -> "$n / $of" } }
+                corner?.let { Text(it, style = small, color = p.inkFaint, maxLines = 1, modifier = Modifier.semantics { contentDescription = status }) }
+            }
             if (inFlight.isEmpty()) {
                 IconButton(onClick = { a.close(stack) }) {
                     Icon(Icons.Filled.Close, tr("Close decision stack"), Modifier.size(IconSize.inline), tint = p.inkFaint)
@@ -447,28 +486,39 @@ fun StackDockCard(stack: ChatEvent, a: StackActions, link: ComposerLink? = null)
             undo = if (decidedView && card != null) Stacks.undoKind(card) else null,
             undoEnabled = card != null && undoing != card.id && phase != "saving",
             targetHere = link?.target()?.card == "${stack.id}:${shownId ?: ""}",
-            status = listOf(
-                if (monitorMode) tr("All decided") else card?.let { c -> Stacks.position(cards, c.id).let { (n, of) -> tr("Card {n} of {of}", "n" to n, "of" to of) } } ?: "",
-                if (!monitorMode && counts.waiting > 0) tr("{n} wait", "n" to counts.waiting) else "",
-                if (counts.running > 0) tr("{n} running", "n" to counts.running) else "",
-                if (counts.done > 0) tr("{n} done", "n" to counts.done) else "",
-                if (counts.failed > 0) tr("{n} failed", "n" to counts.failed) else "",
-            ).filter { it.isNotEmpty() }.joinToString(" · "),
-            sending = unsent.isNotEmpty(),
-            graceSec = graceSec,
-            flushing = flushing,
             onTarget = { openTarget() },
             onSkip = ::skip,
             onUndo = { card?.let(::takeBack) },
             onNavigate = ::navigate,
             onGo = { go(it) },
-            onFlush = ::flushNow,
         )
     }
 }
 
+/** "Sends in 4 s" while queued decisions wait out their 5 s. Its own composable with its own clock: the clock in
+ *  StackDockCard ticked the whole card (its Markdown, options and tiles) 4 times a second for the 5 s after every pick,
+ *  right while the next card came in. Here it ticks once a second and only this text recomposes. */
+@Composable
+private fun GraceCountdown(dueAt: Double?, flushing: Boolean, style: androidx.compose.ui.text.TextStyle) {
+    val p = LocalPalette.current
+    var now by remember { mutableStateOf(System.currentTimeMillis().toDouble()) }
+    LaunchedEffect(dueAt) {
+        if (dueAt == null) return@LaunchedEffect
+        now = System.currentTimeMillis().toDouble()
+        while (true) {
+            val rem = dueAt - System.currentTimeMillis()
+            if (rem <= 0) break
+            delay((rem % 1000).toLong().coerceAtLeast(20) + 5)
+            now = System.currentTimeMillis().toDouble()
+        }
+    }
+    val sec = Stacks.graceCountdownSec(dueAt, now)
+    if (flushing || sec <= 0) ShimmerText(tr("Sending to the agent…"), style = style)
+    else Text(tr("Sends in {s} s", "s" to sec), style = style, color = p.inkFaint)
+}
+
 /** The card's foot, centred: "Question or instructions" and Skip (or "Change answer" on a decided card), the tiles
- *  between ← and →, and one status line with the 5 s before queued decisions go out. */
+ *  between ← and →. The count and the 5 s before queued decisions go out sit in the head's corner. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun StackFoot(
@@ -481,30 +531,18 @@ private fun StackFoot(
     undo: String?,
     undoEnabled: Boolean,
     targetHere: Boolean,
-    status: String,
-    sending: Boolean,
-    graceSec: Int,
-    flushing: Boolean,
     onTarget: () -> Unit,
     onSkip: () -> Unit,
     onUndo: () -> Unit,
     onNavigate: (Int) -> Unit,
     onGo: (String) -> Unit,
-    onFlush: () -> Unit,
 ) {
     val p = LocalPalette.current
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            OutlinedButton(
-                onClick = onTarget,
-                modifier = if (targetHere) Modifier.border(1.dp, p.ink, RoundedCornerShape(50)) else Modifier,
-            ) {
-                Text(if (monitorMode) tr("Question on the stack") else tr("Question or instructions"))
-            }
-            if (!monitorMode && waits) OutlinedButton(onClick = onSkip, enabled = !busy) { Text(tr("Skip")) }
-            if (undo != null) OutlinedButton(onClick = onUndo, enabled = undoEnabled) {
-                Text(if (undo == "undo") tr("Change answer") else tr("Ask to undo"))
-            }
+        CardFootRow {
+            CardButton(if (monitorMode) tr("Question on the stack") else tr("Question or instructions"), onTarget, picked = targetHere)
+            if (!monitorMode && waits) CardButton(tr("Skip"), onSkip, enabled = !busy)
+            if (undo != null) CardButton(if (undo == "undo") tr("Change answer") else tr("Ask to undo"), onUndo, enabled = undoEnabled)
         }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center, modifier = Modifier.fillMaxWidth()) {
             IconButton(onClick = { onNavigate(-1) }, modifier = Modifier.size(36.dp)) { // design-lint: allow 36 dp arrows beside the tiles, the same size on every app
@@ -513,23 +551,6 @@ private fun StackFoot(
             StackTiles(cards, current, inFlight, onGo, Modifier.weight(1f, fill = false))
             IconButton(onClick = { onNavigate(1) }, modifier = Modifier.size(36.dp)) { // design-lint: allow 36 dp arrows beside the tiles, the same size on every app
                 Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, tr("Next card"), tint = p.inkMuted, modifier = Modifier.size(IconSize.row))
-            }
-        }
-        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally), verticalArrangement = Arrangement.Center) {
-            val small = MaterialTheme.typography.bodySmall
-            Text(status, style = small, color = p.inkFaint, textAlign = TextAlign.Center, modifier = Modifier.align(Alignment.CenterVertically))
-            if (sending) {
-                Row(Modifier.align(Alignment.CenterVertically), verticalAlignment = Alignment.CenterVertically) {
-                    if (status.isNotEmpty()) Text(" · ", style = small, color = p.inkFaint)
-                    if (flushing || graceSec <= 0) ShimmerText(tr("Sending to the agent…"), style = small)
-                    else Text(tr("Sends in {s} s", "s" to graceSec), style = small, color = p.inkFaint)
-                }
-                TextButton(
-                    onClick = onFlush,
-                    enabled = !flushing && inFlight.isEmpty(),
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                    modifier = Modifier.heightIn(min = 32.dp).align(Alignment.CenterVertically),
-                ) { Text(tr("Send now"), style = small) }
             }
         }
     }
@@ -551,10 +572,22 @@ private fun StackTiles(cards: List<StackCard>, current: String?, inFlight: Set<S
         if (!whole) state.animateScrollToItem((i - 2).coerceAtLeast(0))
     }
     LazyRow(
-        modifier.semantics { contentDescription = tr("Cards") },
+        modifier.semantics { contentDescription = tr("Cards") }.drawWithContent {
+            drawContent()
+            // A thin scrollbar under the tiles, so a long row shows that it scrolls sideways.
+            val info = state.layoutInfo
+            val total = info.totalItemsCount
+            val seen = info.visibleItemsInfo
+            if (total > 0 && seen.isNotEmpty() && seen.size < total) {
+                val first = seen.first()
+                val len = (size.width * seen.size / total.toFloat()).coerceAtLeast(24.dp.toPx())
+                val x = (size.width - len) * (first.index.toFloat() / (total - seen.size).coerceAtLeast(1)).coerceIn(0f, 1f)
+                drawRoundRect(p.line, Offset(x, size.height - 3.dp.toPx()), Size(len, 3.dp.toPx()), CornerRadius(2.dp.toPx()))
+            }
+        },
         state = state,
         horizontalArrangement = Arrangement.spacedBy(4.dp),
-        contentPadding = PaddingValues(horizontal = 3.dp, vertical = 3.dp),
+        contentPadding = PaddingValues(start = 3.dp, end = 3.dp, top = 3.dp, bottom = 8.dp),
     ) {
         itemsIndexed(shown, key = { _, c -> c.id }) { i, c ->
             val phase = Stacks.decisionPhase(c, inFlight)
@@ -724,8 +757,11 @@ private fun PastStackCard(cards: List<StackCard>, card: StackCard, openUrl: (Str
     }
 }
 
-/** Where the stack stays in the chat once finished or closed: one line with the counts; a tap shows every card and lets
- *  the person inspect each card in full. */
+/** The decision stack's icon on its fold row (FoldRow): a list. */
+val STACK_ICON: androidx.compose.ui.graphics.vector.ImageVector get() = Icons.AutoMirrored.Filled.List
+
+/** Where the stack stays in the chat once finished or closed: the one fold row of every card (FoldRow) with the counts
+ *  on the right; a tap shows every card and lets the person inspect each card in full. */
 @Composable
 fun StackRow(e: ChatEvent, openUrl: (String) -> Unit = {}) {
     val p = LocalPalette.current
@@ -733,22 +769,26 @@ fun StackRow(e: ChatEvent, openUrl: (String) -> Unit = {}) {
     var selectedId by rememberSaveable(e.id) { mutableStateOf<String?>(null) }
     val cards = e.cards.orEmpty()
     val selected = selectedId?.let { id -> cards.firstOrNull { it.id == id } }
+    val title = tr("Decisions") + " · " + e.title.orEmpty()
+    val counts = Stacks.shownLine(cards) + (e.closed?.takeIf { it.isNotEmpty() }?.let { " · $it" } ?: "")
+    if (!open) {
+        FoldRow(STACK_ICON, title, counts, onOpen = { open = true })
+        return
+    }
     Column(Modifier.fillMaxWidth().background(p.surface, RoundedCornerShape(12.dp)).border(0.5.dp, p.line, RoundedCornerShape(12.dp)).padding(horizontal = 12.dp, vertical = 9.dp)) {
         Row(
             Modifier.fillMaxWidth().clickable {
-                if (open) selectedId = null
-                open = !open
+                selectedId = null
+                open = false
             },
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Text(tr("Decisions") + " · " + e.title.orEmpty(), fontWeight = FontWeight.SemiBold, color = p.ink, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-            Text(Stacks.shownLine(cards) + (e.closed?.takeIf { it.isNotEmpty() }?.let { " · $it" } ?: ""), style = MaterialTheme.typography.bodySmall, color = p.inkFaint, maxLines = 1)
-            Icon(if (open) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown, null, tint = p.inkFaint, modifier = Modifier.size(18.dp))
+            Text(title, fontWeight = FontWeight.SemiBold, color = p.ink, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            Text(counts, style = MaterialTheme.typography.bodySmall, color = p.inkFaint, maxLines = 1)
+            Icon(Icons.Filled.KeyboardArrowUp, null, tint = p.inkFaint, modifier = Modifier.size(18.dp))
         }
-        if (open) {
-            if (selected != null) PastStackCard(cards, selected, openUrl, onBack = { selectedId = null }, onGo = { selectedId = it })
-            else StackOverview(cards, onGo = { selectedId = it }, allowWithdrawn = true)
-        }
+        if (selected != null) PastStackCard(cards, selected, openUrl, onBack = { selectedId = null }, onGo = { selectedId = it })
+        else StackOverview(cards, onGo = { selectedId = it }, allowWithdrawn = true)
     }
 }

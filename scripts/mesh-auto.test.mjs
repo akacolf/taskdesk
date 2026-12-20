@@ -109,6 +109,21 @@ test('Headscale itself on 443 (a half-done setup) is no conflict', () => {
   assert.equal(run(setup({ ss: 'LISTEN 0 4096 *:443 *:* users:(("headscale",pid=9,fd=7))' })).ran, true)
 })
 
+test("Dreamshift's own old tailscale serve on 443 is turned off; one with another handler there is not", () => {
+  const old = (handlers) => {
+    const t = setup()
+    const off = path.join(t.dir, 'off')
+    const serve = JSON.stringify({ TCP: { 443: { HTTPS: true } }, Web: { 'srv.example.ts.net:443': { Handlers: handlers } } })
+    fs.writeFileSync(path.join(t.dir, 'bin', 'ss'), `#!/usr/bin/env bash\n[ -f '${off}' ] || echo 'LISTEN 0 4096 100.64.0.5:443 0.0.0.0:* users:(("tailscaled",pid=7,fd=9))'\n`, { mode: 0o755 })
+    fs.writeFileSync(path.join(t.dir, 'bin', 'tailscale'), `#!/usr/bin/env bash\ncase "$*" in 'serve status --json') echo '${serve}' ;; 'serve --https=443 off') touch '${off}' ;; *) exit 1 ;; esac\n`, { mode: 0o755 })
+    return run(t)
+  }
+  assert.equal(old({ '/': { Proxy: 'unix:/run/taskdesk/http.sock' } }).ran, true)
+  const mixed = old({ '/': { Proxy: 'unix:/run/taskdesk/http.sock' }, '/grafana': { Proxy: 'http://127.0.0.1:3000' } })
+  assert.equal(mixed.ran, false)
+  assert.equal(mixed.out.reason, 'port443')
+})
+
 test('no public IPv4: not run, reason noip; a kept TASKDESK_MESH_HOST needs none', () => {
   const r = run(setup({ ip: '' }))
   assert.equal(r.ran, false)

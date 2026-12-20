@@ -48,5 +48,25 @@
     { "name": "an older server without the version", "in": { "version": null, "commit": "abcdef123456" }, "out": "abcdef1" },
     { "name": "no commit", "in": { "version": "0.3.3", "commit": null }, "out": "0.3.3" },
     { "name": "nothing", "in": { "version": null, "commit": null }, "out": null }
+  ],
+  "badge": [
+    {"name":  "nothing known", "in":  {}, "out":  null},
+    {"name":  "up to date", "in":  {"update":  {"installed":  true, "state":  "current"}, "behind":  {"commits":  0}}, "out":  {"text":  "Up to date", "tone":  "ok"}},
+    {"name":  "up to date, newer version out", "in":  {"update":  {"installed":  true, "state":  "current"}, "behind":  {"commits":  3}}, "out":  {"text":  "3 changes behind", "tone":  "now"}},
+    {"name":  "paused and behind", "in":  {"update":  {"installed":  true, "state":  "off", "auto":  false}, "behind":  {"commits":  1}}, "out":  {"text":  "1 change behind", "tone":  "now"}},
+    {"name":  "waiting keeps its state", "in":  {"update":  {"installed":  true, "state":  "waiting"}, "behind":  {"commits":  2}}, "out":  {"text":  "New version waits", "tone":  "now"}},
+    {"name":  "failed keeps its state", "in":  {"update":  {"installed":  true, "state":  "failed"}, "behind":  {"commits":  2}}, "out":  {"text":  "Last update failed", "tone":  "warn"}}
+  ],
+  "updateNow": [
+    {"name":  "nothing known", "in":  {}, "out":  null},
+    {"name":  "not set up", "in":  {"update":  {"installed":  false}, "behind":  {"commits":  4}}, "out":  null},
+    {"name":  "up to date: no button", "in":  {"update":  {"installed":  true, "state":  "current"}, "behind":  {"commits":  0}}, "out":  null},
+    {"name":  "up to date, behind unknown: no button", "in":  {"update":  {"installed":  true, "state":  "current"}}, "out":  null},
+    {"name":  "newer version out", "in":  {"update":  {"installed":  true, "state":  "current"}, "behind":  {"commits":  3}}, "out":  "Update now"},
+    {"name":  "paused and behind", "in":  {"update":  {"installed":  true, "state":  "off", "auto":  false}, "behind":  {"commits":  1}}, "out":  "Update now"},
+    {"name":  "waits for chats", "in":  {"update":  {"installed":  true, "state":  "waiting"}}, "out":  "Update now, chats resume"},
+    {"name":  "failed", "in":  {"update":  {"installed":  true, "state":  "failed"}}, "out":  "Try again"},
+    {"name":  "already updating", "in":  {"update":  {"installed":  true, "state":  "updating"}, "behind":  {"commits":  3}}, "out":  null},
+    {"name":  "asked, not picked up yet", "in":  {"update":  {"installed":  true, "state":  "current", "pending":  true}, "behind":  {"commits":  3}}, "out":  null}
   ]
 }

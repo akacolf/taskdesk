@@ -3,11 +3,13 @@
 // or copies the claude.ai sign-in of a Chrome profile into it (desktop app, through window.dreamshiftApp;
 // only the Mac's Chrome profiles can be read: Chrome on Windows binds its cookies to Chrome itself).
 // claude.ai blocks iframes (CSP frame-ancestors), so outside the desktop app "View" opens a new browser tab.
-import { createElement, useEffect, useMemo, useRef, useState } from "react";
+import { createElement, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api, type Link } from "./api.ts";
 import { I } from "./icons.tsx";
 import { Button, Dot, Empty, IconButton, Select, Kbd } from "./ui.tsx";
 import { Omnibox } from "./Omnibox.tsx";
+import { HeadMenu } from "./HeadMenu.tsx";
+import { foldLevel, useWidth } from "./fold.ts";
 import { addressOrSearch, looksLikeUrl, matches, recordVisit, searchUrl, type HistEntry } from "./omnibox.ts";
 import { Button as UiButton } from "./components/ui/button.tsx";
 import { Textarea } from "./components/ui/textarea.tsx";
@@ -27,6 +29,7 @@ import { quietInPage } from "./quiet.ts";
 import { isTyping } from "./typing.ts";
 import { t, useT, useTN } from "./i18n.ts";
 import { localBrowserAddress, localBrowserFailure, restartAsk } from "./localbrowser.ts";
+import { claudeSignInPage, isArtifact } from "./artifacts.ts";
 import { devFixAsk, devServerFor, devStartTarget, isNotListeningDetail, logTail, shareErrorDetail, type DevServer } from "./devservers.ts";
 
 /** A picked element for a task's reply box (Chat listens): `{ taskId, pick, file }`, `file` its screenshot or null. */
@@ -104,10 +107,7 @@ function ChromeSignIn({ onDone }: { onDone: (profile: string) => void }) {
   );
 }
 
-const ARTIFACT_RE =
-  /^https:\/\/(?:claude\.ai\/(?:artifact|artifacts|public\/artifacts)\/|(?:[\w-]+\.)?claude\.site\/artifacts?\/)[\w-]+/i;
-
-export const isArtifact = (url: string) => ARTIFACT_RE.test(url);
+export { isArtifact };
 
 /** In an <iframe> (not the desktop app's webview): a task's files everywhere, share links in a browser. */
 /** A share link of the server (server/meshshare.ts) on this page's own origin: `/s/<id>/`, which the server sends on to
@@ -267,6 +267,8 @@ export function ArtifactPane({ preview: given, onClose, hidden, onFail, onLoadin
   const tr = useT();
   const tn = useTN();
   const ref = useRef<WebviewEl | null>(null);
+  const headRef = useRef<HTMLDivElement>(null);
+  const headW = useWidth(headRef);
   const [title, setTitle] = useState(preview.label || t(isArtifact(preview.url) ? "Claude artifact" : "Local browser"));
   const shown = canPreview(preview.url);
   // A task's files: an <iframe> that talks with the page's own script (framehost.ts), not a webview.
@@ -740,7 +742,15 @@ export function ArtifactPane({ preview: given, onClose, hidden, onFail, onLoadin
     };
     const onTitle = (e: Event) => {
       const t = String((e as Event & { title?: string }).title ?? "");
-      const login = /anmeld|log ?in|sign ?in/i.test(t);
+      let at = "";
+      try {
+        at = wv.getURL();
+      } catch {
+        // not attached yet
+      }
+      // Only a claude.ai artifact (or a claude.ai page) asks for the claude.ai sign-in; any other site's sign-in page
+      // (a Google sign-in of the person's own app) is that site's own business.
+      const login = claudeSignInPage(t, preview.url, at);
       setSignIn(login);
       if (t && !login && !/^claude( artifact)?$/i.test(t.trim())) setTitle(t.replace(/\s*[|–-]\s*Claude$/, ""));
     };
@@ -1144,9 +1154,51 @@ export function ArtifactPane({ preview: given, onClose, hidden, onFail, onLoadin
 
   // A widget page (the agent's `widget` tool): its title instead of the address bar and no back/forward (one page).
   const widgetPage = isWidgetPreview(preview.url);
+  // The bar's buttons after Back and Forward, in order. A narrow pane folds them into ⋯ (HeadMenu, fold.ts): first
+  // the rarer ones (`group` 1), at the pane's minimum width also Pick and Screenshot (2); a lit one stays on the bar.
+  type BarButton = { id: string; group: 1 | 2; icon: () => ReactNode; label: string; tip: string; keys?: string; on?: boolean; off?: boolean; run: () => void };
+  const buttons: BarButton[] = [];
+  if (!widgetPage) buttons.push({ id: "home", group: 1, icon: I.home, label: tr("Back to the page the agent opened"), tip: tr("Back to the page the agent opened · ⌘↑"), keys: "⌘↑", off: !nav.away, run: () => go("start") });
+  if (desktop && !framed && isArtifact(preview.url)) buttons.push({ id: "account", group: 1, icon: I.user, label: tr("Change claude.ai account"), tip: tr("Change claude.ai account"), on: account, run: () => setAccount((a) => !a) });
+  if (shown)
+    buttons.push({
+      id: "pick",
+      group: 2,
+      icon: I.pick,
+      label: picking ? tr("Stop picking") : tr("Pick an element"),
+      tip: picking ? tr("Stop picking · esc") : tr("Pick an element · P"),
+      keys: picking ? "esc" : "P",
+      on: picking,
+      off: !ready || (framed && !talks),
+      run: togglePick,
+    });
+  if (shown && canShot)
+    buttons.push({
+      id: "shot",
+      group: 2,
+      icon: I.camera,
+      label: tr("Screenshot"),
+      tip: marking ? tr("Cancel the screenshot · esc") : tr("Screenshot of an area, into the chat · ⇧⌘S"),
+      keys: marking ? "esc" : "⇧⌘S",
+      on: marking,
+      off: !ready || shooting,
+      run: startShot,
+    });
+  if (dev) buttons.push({ id: "dev", group: 1, icon: I.server, label: tr("Restart server"), tip: tr("Restart server “{name}” · ⌥⇧R", { name: dev.name }), keys: "⌥⇧R", off: !!devBusy, run: () => void runDev("restart") });
+  buttons.push({ id: "copy", group: 1, icon: I.copy, label: tr("Copy link"), tip: tr("Copy link"), run: () => void copyPreviewLink() });
+  buttons.push({ id: "reload", group: 1, icon: I.reload, label: tr("Reload"), tip: tr("Reload"), off: !shown, run: () => reload() });
+  buttons.push({ id: "external", group: 1, icon: I.external, label: tr("Open in your browser"), tip: tr("Open in your browser"), run: () => openExternal(current()) });
+  // List or icon, address field at a usable width, paddings: the rest of the bar (fold.ts).
+  const fold = foldLevel(headW, {
+    fixed: 220,
+    shown: buttons.length + (widgetPage ? 0 : 2),
+    first: buttons.filter((b) => b.group === 1).length,
+    second: buttons.filter((b) => b.group === 2 && !b.on).length,
+  });
+  const bar = buttons.map((b) => ({ ...b, folded: !b.on && b.group <= fold }));
   return (
     <aside className={`preview${full ? " full" : ""}`} hidden={hidden}>
-      <div className="preview-head">
+      <div className="preview-head" ref={headRef}>
         {onList ? (
           <IconButton size="sm" onClick={onList} tip={tr("All pages and dev servers of this chat")} label={tr("All pages and dev servers of this chat")}>
             <I.listView />
@@ -1184,67 +1236,20 @@ export function ArtifactPane({ preview: given, onClose, hidden, onFail, onLoadin
         <IconButton disabled={!nav.forward} onClick={() => go("forward")} tip={tr("Forward · ⌘] or ⌘→")} label={tr("Forward")}>
           <I.forward />
         </IconButton>
-        <IconButton
-          
-          disabled={!nav.away}
-          onClick={() => go("start")}
-          tip={tr("Back to the page the agent opened · ⌘↑")} label={tr("Back to the page the agent opened")}
-        >
-          <I.home />
-        </IconButton>
         </>)}
-        {desktop && !framed && isArtifact(preview.url) && (
-          <IconButton on={account} className={account ? "on" : undefined} onClick={() => setAccount((a) => !a)} label={tr("Change claude.ai account")}>
-            <I.user />
-          </IconButton>
+        {bar.map((b) =>
+          b.folded ? null : (
+            <IconButton key={b.id} on={b.on} className={b.on ? "on" : undefined} disabled={b.off} onClick={b.run} tip={b.tip} label={b.label}>
+              <b.icon />
+            </IconButton>
+          ),
         )}
-        {shown && (
-          <IconButton
-            on={picking}
-            className={picking ? "on" : undefined}
-            disabled={!ready || (framed && !talks)}
-            onClick={togglePick}
-            tip={picking ? tr("Stop picking · esc") : tr("Pick an element · P")}
-            label={picking ? tr("Stop picking") : tr("Pick an element")}
-          >
-            <I.pick />
-          </IconButton>
+        {fold > 0 && (
+          <HeadMenu
+            className="preview-more"
+            items={bar.filter((b) => b.folded).map((b) => ({ icon: b.icon, label: b.label, keys: b.keys, off: b.off, run: b.run }))}
+          />
         )}
-        {shown && canShot && (
-          <IconButton
-            on={marking}
-            className={marking ? "on" : undefined}
-            disabled={!ready || shooting}
-            onClick={startShot}
-            tip={marking ? tr("Cancel the screenshot · esc") : tr("Screenshot of an area, into the chat · ⇧⌘S")}
-            label={tr("Screenshot")}
-          >
-            <I.camera />
-          </IconButton>
-        )}
-        {dev && (
-          <IconButton
-            disabled={!!devBusy}
-            onClick={() => void runDev("restart")}
-            tip={tr("Restart server “{name}” · ⌥⇧R", { name: dev.name })}
-            label={tr("Restart server")}
-          >
-            <I.server />
-          </IconButton>
-        )}
-        <IconButton tip={tr("Copy link")} label={tr("Copy link")} onClick={() => void copyPreviewLink()}>
-          <I.copy />
-        </IconButton>
-        <IconButton disabled={!shown} onClick={() => reload()} tip={tr("Reload")} label={tr("Reload")}>
-          <I.reload />
-        </IconButton>
-        <IconButton
-          
-          onClick={() => openExternal(current())}
-          tip={tr("Open in your browser")} label={tr("Open in your browser")}
-        >
-          <I.external />
-        </IconButton>
       </div>
       {picking && (
         <div className="preview-note pick-note">

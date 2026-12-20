@@ -1,9 +1,10 @@
 // Where the data is, at a glance (the first server screen, web/ServerWizard.tsx): your devices ⇄ your server → your AI
 // account, with dots that move along the links. Few words on purpose: people decide here where their data goes, so the
 // picture says it (everything lives on the server; devices reach it encrypted; the AI account gets only what a task
-// sends; Dreamshift the company keeps nothing). Moving dots stop with prefers-reduced-motion (web/css/setup-wizard.css).
+// sends; Dreamshift the company keeps nothing — "Your server" uses a generic server icon rather than the Dreamshift
+// brand mark so it never implies data lives with Dreamshift). Moving dots stop with prefers-reduced-motion.
 import { I } from './icons.tsx';
-import { DreamshiftMark, Logo } from './Logo.tsx';
+import { Logo } from './Logo.tsx';
 import { useT } from './i18n.ts';
 
 export function DataFlow() {
@@ -28,8 +29,9 @@ export function DataFlow() {
           </small>
         </div>
         <div className="df-node main">
-          <span className="df-icons df-brand">
-            <DreamshiftMark className="df-mark" />
+          <span className="df-icons">
+            <I.server />
+            <span className="df-live" />
           </span>
           <b>{tr('Your server')}</b>
         </div>

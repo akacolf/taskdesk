@@ -1,7 +1,7 @@
 // A Bots folder's heading actions, the same in the sidebar and on the Bots page: on hover + (new subfolder) and ⋯
 // (New subfolder, Rename, Delete folder), the ⋯ menu also on right-click; + and Rename open a small form beside the
 // heading. A folder is a project (bot.company) or a subfolder in it (bot.unit), its path "Dreamshift / Growth / SEO".
-import { useState, type ReactNode } from "react";
+import { memo, useState, type ReactNode } from "react";
 import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from "./components/ui/popover.tsx";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "./components/ui/dropdown-menu.tsx";
 import { Input } from "./components/ui/input.tsx";
@@ -121,7 +121,7 @@ export function FolderHead({
 }
 
 /** Creates a top-level folder from a right-click in the empty Bots sidebar area. */
-export function NewBotFolderPopover({
+export const NewBotFolderPopover = memo(function NewBotFolderPopover({
   at,
   onCreate,
   onClose,
@@ -163,7 +163,7 @@ export function NewBotFolderPopover({
       </PopoverContent>
     </Popover>
   );
-}
+});
 
 /** Sticky "New Folder" button below the last chat or Bot when folders are active; anchors its popover directly to the button. */
 export function NewFolderButton({

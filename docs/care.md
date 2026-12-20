@@ -127,23 +127,29 @@ Like the web, Update settings also has:
 
 - **Versions:** the Dreamshift version and update channel of each of the person's devices heard from in 30 days
   (`GET /api/devices`, the rows of `deviceRows` in `web/devices.ts`; cases `devices`).
-- **Your computers** (on a server): the update channel of Dreamshift on each paired computer, picked here and switched by
-  the computer itself (`POST /api/mac/update-channel {channel, mac?}`, below). Offline or too old a computer says so.
-  Each also has **Update now** (below), with the computer's own steps under it; off while it runs, when the computer
-  says it is up to date, and offline.
+- **Your computers** (on a server, inside the Updates card): each paired computer's version and state (Updating…,
+  Offline, Update ready, Up to date). There is no channel per computer: the server's one channel moves them all (below).
+  A computer that is behind gets **Update** (below), with its own steps under it.
 - **Update progress:** Update now shows the update's steps, a progress bar, what happens now and the time, read every
   2 s from `GET /api/server-update` (`updateView` and `serverFeed` of `web/updateprogress.ts`; cases `progress` and
   `feed`). A failure stays with Try again; an end goes after 2 s.
 - **Bug reports › Sending reports:** "Off on your Dreamshift" when `TASKDESK_REPORT_URL=off` (also on the web).
 
-## A computer's own update channel
+## One channel for the server and every computer
+
+Settings › Maintenance › Updates has one Channel picker. On a server it is the server's channel, and every paired
+computer of every person follows it (`server/channelfollow.ts`): when an admin switches it (`POST /api/server-update
+{channel}`), each connected computer is switched at once; a computer that was offline (or whose channel drifted) is
+switched a moment after it is ready again (`onMacReady`). The desktop app on the computer that switches follows too
+(`matchDesktop` in `web/App.tsx`). Update now shows only when there is something to install (`updateNowLabel` in
+`web/serverinfo.ts`, cases `updateNow`; the badge says how far behind, `updateBadge`, cases `badge`).
 
 A paired computer (a Mac's service, the desktop app on Windows and Linux) says its channel and the cap `update-channel`
-in its hello and stats. `POST /api/mac/update-channel {channel: stable|beta|edge, mac?}` (the person's own click only,
-403 for agents) sends `update-channel` over the computer channel; the computer writes `~/.taskdesk/update-channel`
-itself (`channelHere` in `server/macagent.ts`, `channelAnswer` in `electron/computeragent.cjs`) and follows it from its
-next update. It is no job, so the computer guard asks nothing. 409 when the computer is offline or too old; a computer
-that runs a checkout by hand (no channel file) refuses. The phone listener allows it and `GET /api/devices`.
+in its hello and stats. The server switches it with `update-channel` over the computer channel (`setChannelOn` in
+`server/macchannel.ts`); the computer writes `~/.taskdesk/update-channel` itself (`channelHere` in `server/macagent.ts`,
+`channelAnswer` in `electron/computeragent.cjs`) and follows it from its next update. It is no job, so the computer
+guard asks nothing. A computer too old for the cap, or one that runs a checkout by hand (no channel file), keeps its
+own; its row says so. `POST /api/mac/update-channel {channel, mac?}` stays for older phone apps.
 
 ## Update now on a paired computer
 

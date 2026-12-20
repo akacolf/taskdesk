@@ -29,4 +29,18 @@ final class CardPartsTests: XCTestCase {
         for f in c.fields { XCTAssertEqual(CardParts.fieldsReply(f.fields, f.values), f.reply, f.name) }
         for r in c.rowUrls { XCTAssertEqual(CardParts.linkRowUrls([r.text]).sorted(), r.urls, r.name) }
     }
+
+    /// The form's focus rules (web Dock.tsx CardFieldRow: first empty field, ↵ moves on).
+    func testFormFocus() {
+        XCTAssertEqual(CardParts.firstEmptyField(["a", " ", ""]), 1)
+        XCTAssertNil(CardParts.firstEmptyField(["a", "b"]))
+        XCTAssertEqual(CardParts.autofocusField(["a", ""], typing: false), 1)
+        XCTAssertNil(CardParts.autofocusField(["a", ""], typing: true), "no focus while the person types elsewhere")
+        XCTAssertNil(CardParts.autofocusField(["a", "b"], typing: false))
+        XCTAssertEqual(CardParts.afterField(0, values: ["a", "", "c", ""], hasOptions: false), .field(1))
+        XCTAssertEqual(CardParts.afterField(1, values: ["a", "b", "c", ""], hasOptions: false), .field(3))
+        XCTAssertEqual(CardParts.afterField(1, values: ["a", "b", "c", "d"], hasOptions: false), .field(2))
+        XCTAssertEqual(CardParts.afterField(2, values: ["a", "b", "c"], hasOptions: false), .send)
+        XCTAssertEqual(CardParts.afterField(2, values: ["a", "b", "c"], hasOptions: true), .done)
+    }
 }

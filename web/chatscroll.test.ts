@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import { atBottom, cardTop, firstBelow, leavesBottom, newSince, pillText, seenUpTo, showsJumpDown } from "./chatscroll.ts";
+import { atBottom, cardTop, firstBelow, leavesBottom, newSince, pillText, seenUpTo, showsJumpDown, pillCount, followsAgainAfterResize } from "./chatscroll.ts";
 
 const cases = JSON.parse(fs.readFileSync(new URL("./chatscroll.cases.json", import.meta.url), "utf8"));
 
@@ -49,4 +49,20 @@ test("leavesBottom: only a move up leaves the bottom, growth below keeps followi
   assert.equal(leavesBottom(1400, 1399, 1400), true);
   // Content got shorter and took the chat up with it: still at the bottom.
   assert.equal(leavesBottom(1400, 1370, 1370), false);
+});
+
+test("pill and ↓ never show while the chat stands at its bottom, a stale mark or not", () => {
+  const ev = [{ id: "a", kind: "assistant" }, { id: "b", kind: "assistant" }];
+  const n = newSince(ev, seenUpTo(ev, "a"));
+  assert.equal(n, 1);
+  assert.equal(pillCount(true, n), 0);
+  assert.equal(pillCount(false, n), 1);
+  assert.equal(showsJumpDown(true, pillCount(true, 0)), false);
+  assert.equal(showsJumpDown(false, pillCount(false, 0)), true);
+});
+
+test("a resize without a scroll event that leaves the chat at its bottom follows again; scrolled up it does not", () => {
+  assert.equal(followsAgainAfterResize(false, true), true);
+  assert.equal(followsAgainAfterResize(false, false), false);
+  assert.equal(followsAgainAfterResize(true, true), false);
 });

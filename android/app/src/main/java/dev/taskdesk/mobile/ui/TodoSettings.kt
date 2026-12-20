@@ -221,7 +221,7 @@ internal fun TodosSettingsPage(call: SettingsCall, multi: Boolean, offline: Bool
             SettingsRow(tr(t.SHOW_DONE), value = tr(IssueRules.DONE_WINDOWS.first { it.id == window }.name), enabled = personal.ready && !offline, chevron = false) { pickDone = true }
             DropdownMenu(pickDone, onDismissRequest = { pickDone = false }, modifier = Modifier.align(Alignment.TopEnd)) {
                 IssueRules.DONE_WINDOWS.forEach { w ->
-                    DropdownMenuItem(text = { Text(tr(w.name)) }, onClick = { pickDone = false; scope.launch { personal.put("doneWindow", w.id) } })
+                    DropdownMenuItem(text = { Text(tr(w.name)) }, leadingIcon = { StatusGlyph("done", size = 16) }, onClick = { pickDone = false; scope.launch { personal.put("doneWindow", w.id) } })
                 }
             }
         }
@@ -597,7 +597,7 @@ private fun CsvImport(call: SettingsCall, offline: Boolean, ran: (Note) -> Unit,
     TwoLineRow(
         f?.first ?: tr("CSV file"),
         when {
-            pv != null -> tr("{open} open of {rows} rows, into {groups}.", "open" to pv.open, "rows" to pv.rows, "groups" to (pv.groups.joinToString(", ").ifEmpty { "—" }))
+            pv != null -> tr(if (pv.rows == 1) "{open} open of 1 row, into {groups}." else "{open} open of {rows} rows, into {groups}.", "open" to pv.open, "rows" to pv.rows, "groups" to (pv.groups.joinToString(", ").ifEmpty { "—" }))
             f != null -> tr("Reading the file…")
             else -> null
         },

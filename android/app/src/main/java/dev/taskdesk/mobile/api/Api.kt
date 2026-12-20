@@ -1,5 +1,6 @@
 package dev.taskdesk.mobile.api
 
+import dev.taskdesk.mobile.ChatPerf
 import dev.taskdesk.mobile.ErrorLog
 import dev.taskdesk.mobile.MeshNode
 import dev.taskdesk.mobile.Pairing
@@ -43,8 +44,6 @@ class Api(private val pairing: Pairing) {
         val http: OkHttpClient get() = client
         /** The Mac guard pairing waits for the person's click on the computer (up to 5 minutes). */
         private val pairClient = client.newBuilder().readTimeout(340, TimeUnit.SECONDS).build()
-        /** A preview's files: redirects stay with the WebView, bigger files take longer. */
-        private val previewClient = client.newBuilder().followRedirects(false).followSslRedirects(false).readTimeout(30, TimeUnit.SECONDS).build()
         /** The Dreamshift network's proxy says why it answered 502 (meshclient ErrorHeader): "unreachable" or "broken". */
         const val NET_ERROR_HEADER = "X-Taskdesk-Net-Error"
         /** The phone listener dedups sends with an Idempotency-Key (server/idempotency.ts). */
@@ -71,34 +70,21 @@ class Api(private val pairing: Pairing) {
         return Request.Builder().url(base() + path).authorized().build()
     }
 
-    /**
-     * One file of a task's preview (`/preview/<token>/…`, server/preview.ts), for the WebView's own requests
-     * (ui/PreviewScreen.kt): with the bearer token (the server checks that the person may read the task) and on the
-     * Dreamshift network the node's secret. Redirects come back as they are (the preview turns them into a page).
-     * Blocking: the WebView asks on a thread of its own. The caller closes the response.
-     */
-    fun localBrowserFile(path: String, headers: Map<String, String>): okhttp3.Response {
-        require(path.startsWith("/local-browser/") || path.startsWith("/preview/"))
-        val b = Request.Builder().url(kotlinx.coroutines.runBlocking { base() } + path).authorized()
-        for ((k, v) in headers) b.header(k, v)
-        return previewClient.newCall(b.build()).execute()
+    /** True on the Dreamshift network (the local browser's listeners are the node's). */
+    val hasMesh: Boolean get() = pairing.mesh != null
+
+    /** The node's loopback listeners for the local browser (PreviewSession); null without the Dreamshift network. */
+    fun previewNode(): dev.taskdesk.mobile.PreviewNode? = pairing.mesh?.let { dev.taskdesk.mobile.MeshPreviewNode(it, pairing.token) }
+
+    /** A connector's icon in the catalog (`/connectors/<file>` built in, `/connector-icons/<hash>.<ext>` fetched by the
+     *  server, server/connectoricons.ts), from the same server as the catalog. */
+    suspend fun iconRequest(path: String): Request {
+        require((path.startsWith("/connectors/") || path.startsWith("/connector-icons/")) && ".." !in path && "?" !in path)
+        return Request.Builder().url(base() + path).authorized().build()
     }
 
     /** Where links of this pairing open (NetLinks.kt): over the Dreamshift network or not, and the server's names. */
     val netCtx: dev.taskdesk.mobile.NetLinks.Ctx get() = dev.taskdesk.mobile.NetLinks.ctxOf(pairing)
-
-    /**
-     * One request of a shared page (`/s/<id>/…`, server/meshshare.ts), for the WebView's own requests on the share's
-     * origin (ui/PreviewScreen.kt): the phone listener proxies it to the shared page's root, with the bearer token as
-     * every call and on the Dreamshift network the node's secret. Only GET and HEAD: `shouldInterceptRequest` gives no
-     * request body. Redirects come back as they are. Blocking; the caller closes the response.
-     */
-    fun shareFile(path: String, method: String, headers: Map<String, String>): okhttp3.Response {
-        require(path.startsWith("/s/") && (method == "GET" || method == "HEAD"))
-        val b = Request.Builder().url(kotlinx.coroutines.runBlocking { base() } + path).authorized().method(method, null)
-        for ((k, v) in headers) b.header(k, v)
-        return previewClient.newCall(b.build()).execute()
-    }
 
     /**
      * Shares a port of the server with this phone (`POST /api/mesh/shares` {port, label}, Dreamshift network only) and
@@ -191,6 +177,7 @@ class Api(private val pairing: Pairing) {
                     } else {
                         if (mesh != null) MeshNode.answered()
                         if (res.header(IDEMPOTENT_HEADER) == "1") SendKeys.serverDedups = true
+                        dev.taskdesk.mobile.RestartNotice.noteHeader(res.header(dev.taskdesk.mobile.RestartNotice.HEADER))
                         if (sendKey != null) SendKeys.answered(method, path, keyBody)
                         return@withContext res.use { r -> answer(r, where, ifNoneMatch, seen) }
                     }
@@ -311,15 +298,34 @@ class Api(private val pairing: Pairing) {
     /** Export as Markdown: the chat as the server renders it (GET /api/tasks/:id/export.md, web/exportmd.ts). */
     suspend fun exportMarkdown(id: String): String = send("/api/tasks/$id/export.md")
 
-    suspend fun events(id: String, folded: Boolean = false): List<ChatEvent> =
-        json.decodeFromString(ListSerializer(ChatEvent.serializer()), send("/api/tasks/$id/events" + if (folded) "?folded=1" else ""))
+    /** The whole chat, decoded off the main thread: the poll calls it from the main dispatcher, and a long chat's JSON
+     *  took several frames there on every load (the open chat stuttered while the agent worked). */
+    suspend fun events(id: String, folded: Boolean = false): List<ChatEvent> = events(id, folded, etag = null).first!!
+    /** The open chat's poll, like the iPhone's `API.events(_:etag:)`: `etag` is the chat the app has, and an unchanged
+     *  chat answers 304 (the events routes answer through jsonVersioned, web `routes/tasks.ts` and the phone listener
+     *  `mobile.ts`): null events then, nothing downloaded and nothing decoded. Returns the events (null for a 304) and
+     *  the ETag of what the server has. */
+    suspend fun events(id: String, folded: Boolean, etag: String?): Pair<List<ChatEvent>?, String?> {
+        val seen = mutableMapOf<String, String>()
+        val text = sendRaw("/api/tasks/$id/events" + if (folded) "?folded=1" else "", "GET", null, ifNoneMatch = etag, seen = seen)
+        if (seen["status"] == "304") return null to (seen["etag"] ?: etag)
+        return withContext(Dispatchers.Default) { ChatPerf.decode { json.decodeFromString(ListSerializer(ChatEvent.serializer()), text) } } to seen["etag"]
+    }
     /** The hidden events of one server-folded finished turn (loaded on demand when the user expands the fold). */
-    suspend fun foldEvents(id: String, fold: String): List<ChatEvent> =
-        json.decodeFromString(ListSerializer(ChatEvent.serializer()), send("/api/tasks/$id/events?fold=" + enc(fold)))
+    suspend fun foldEvents(id: String, fold: String): List<ChatEvent> {
+        val text = send("/api/tasks/$id/events?fold=" + enc(fold))
+        return withContext(Dispatchers.Default) { ChatPerf.decode { json.decodeFromString(ListSerializer(ChatEvent.serializer()), text) } }
+    }
     /** One tool step's raw JSON input for "Copy the input as JSON" (mobile.ts slimEvents omits large inputs). */
     suspend fun toolInput(taskId: String, eventId: String): String {
         val raw = send("/api/tasks/${enc(taskId)}/events/${enc(eventId)}/input")
         return json.parseToJsonElement(raw).jsonObject["input"]?.jsonPrimitive?.content ?: ""
+    }
+    /** A file path tapped in the chat (ChatPath, web/chatpath.ts): the server checks it and serves it in the local browser
+     *  (server/openpath.ts) and keeps it in the chat's pages; throws when it cannot (404: not found there). */
+    suspend fun openPath(taskId: String, path: String): TaskItem.PreviewRef {
+        val raw = send("/api/tasks/${enc(taskId)}/open-path", "POST", mapOf("path" to path))
+        return json.decodeFromJsonElement(TaskItem.PreviewRef.serializer(), json.parseToJsonElement(raw).jsonObject["page"]!!)
     }
     suspend fun me(): Me = json.decodeFromString(Me.serializer(), send("/api/me"))
 

@@ -1,10 +1,10 @@
 import SwiftUI
 
 /// Settings › Maintenance, its first blocks (SettingsTree.Care, web/settings.cases.json): the updates (on a server
-/// their state and Update now; on a single computer the care run's line), then Update settings (for an admin automatic
-/// updates and the channel; the version and how far it is behind), then for a server's admin Server security
-/// (ServerSecuritySections). Above them, when this app is not on the server's
-/// channel, One track. Sections only: CareView puts them on top of its Form. Android's CarePage (ui/CarePage.kt) shows
+/// their state and Update now when there is something to install; on a single computer the care run's line), then
+/// Update settings (the one channel for the server and every paired computer, automatic updates; the version), Your
+/// computers (each one's version and state), then for a server's admin Server security (ServerSecuritySections).
+/// Above them, when this app is not on the server's channel, One track. Sections only: CareView puts them on top of its Form. Android's CarePage (ui/CarePage.kt) shows
 /// the same blocks; the words come from ServerInfo (web/serverinfo.ts).
 struct ServerUpdatesSections: View {
     @EnvironmentObject var store: Store
@@ -16,7 +16,7 @@ struct ServerUpdatesSections: View {
     @Environment(\.openURL) private var openURL
     @State private var busy = false
     @State private var note: (ok: Bool, text: String)?
-    /// Update settings › Versions (GET /api/devices) and Your computers (GET /api/mac's paired computers).
+    /// Versions (GET /api/devices) and Your computers (GET /api/mac's paired computers).
     @State private var devices: [SeenDevice]?
     @State private var computers: [MacPage.Paired] = []
     /// The computer whose Update now was just asked for (its answer, with the guard's approval, can take a while).
@@ -175,67 +175,70 @@ struct ServerUpdatesSections: View {
         }
     }
 
-    /// Update settings › Your computers: the update channel of Dreamshift on each paired computer (a Mac's service, the
-    /// desktop app on Windows and Linux); the person picks it here, the computer switches it itself.
+    /// Your computers: each paired computer's Dreamshift version and state. They follow the server's channel by
+    /// themselves (server/channelfollow.ts), so there is no channel to pick per computer; an Update button only when a
+    /// newer version of its channel is out (the web's ComputerUpdateRow, Android's computer rows).
     @ViewBuilder private var computersSection: some View {
         if Host.isServer, !computers.isEmpty {
             Section {
-                ForEach(computers) { m in
-                    if m.canSwitchChannel {
-                        Picker(m.label, selection: Binding(get: { ServerInfo.channelId(m.info?.channel) }, set: { c in
-                            if c != ServerInfo.channelId(m.info?.channel) { Task { await pickChannel(m, c) } }
-                        })) {
-                            ForEach(ServerInfo.channels, id: \.id) { c in Text(c.label).tag(c.id) }
-                        }
-                        .disabled(busy || store.offline)
-                        if m.canUpdate { computerUpdateRow(m) }
-                    } else {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(m.label)
-                            Text(m.online == true ? tr("Dreamshift there is too old to switch its channel from here: update it there first") : tr("Offline: open Dreamshift there to switch its channel"))
-                                .font(.footnote).foregroundStyle(.secondary)
-                        }
-                    }
-                }
-            } header: { Text(tr("Your computers")) } footer: {
-                Text(tr("The update channel of Dreamshift on each of your computers; the computer switches it itself"))
-            }
+                ForEach(computers) { m in computerRow(m) }
+            } header: { Text(tr("Your computers")) }
         }
     }
 
-    /// Update now on that computer: its own install updates to the newest version of its channel; the steps show
-    /// here as the computer reports them. Off while it runs, when it is up to date, and offline.
-    @ViewBuilder private func computerUpdateRow(_ m: MacPage.Paired) -> some View {
+    /// One paired computer: its name and version, its state (Updating…, Offline, another channel, Update ready, Up to
+    /// date), the step of an update that runs there, and Update when a newer version is out.
+    @ViewBuilder private func computerRow(_ m: MacPage.Paired) -> some View {
         let feed = m.info?.update
         let running = feed.map { !CareRules.ended($0) } ?? false
-        let upToDate = m.info?.available == false
+        let online = m.online == true
+        let ready = m.info?.available == true
+        let server = update?.channel.map { ServerInfo.channelId($0) }
+        let own = m.info?.channel.map { ServerInfo.channelId($0) }
+        let drift = online && server != nil && own != nil && own != server
         VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                if let f = feed {
-                    let v = CareRules.updateView(f)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(v.line).font(.subheadline)
-                        if let d = v.detail, !d.isEmpty { Text(d).font(.caption).foregroundStyle(.secondary) }
-                    }
-                } else if upToDate {
-                    Text(tr("Dreamshift there is up to date")).font(.subheadline).foregroundStyle(.secondary)
+            HStack(alignment: .firstTextBaseline) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(m.label)
+                    if let v = m.version, !v.isEmpty { Text(v).font(.caption.monospaced()).foregroundStyle(.secondary) }
                 }
                 Spacer()
-                Button {
-                    Task { await updateComputer(m) }
-                } label: {
-                    Text(running ? tr("Updating…") : upToDate ? tr("Up to date") : tr("Update now"))
+                if running {
+                    Text(tr("Updating…")).font(.subheadline).foregroundStyle(Palette.live)
+                } else if !online {
+                    Text(tr("Offline")).font(.subheadline).foregroundStyle(.secondary)
+                } else if drift {
+                    Text(ServerInfo.channelName(own)).font(.subheadline).foregroundStyle(Color.orange)
+                } else if ready {
+                    Text(tr("Update ready")).font(.subheadline).foregroundStyle(Palette.live)
+                } else if m.info?.available == false {
+                    Text(tr("Up to date")).font(.subheadline).foregroundStyle(.green)
                 }
-                .buttonStyle(.bordered)
-                .busy(updatingMac == m.id)
-                .disabled(busy || store.offline || running || upToDate || updatingMac != nil)
+                if ready, !running, m.canUpdate {
+                    Button(tr("Update")) { Task { await updateComputer(m) } }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .busy(updatingMac == m.id)
+                        .disabled(busy || store.offline || updatingMac != nil)
+                }
             }
-            if let f = feed, running {
+            if let f = feed {
                 let v = CareRules.updateView(f)
-                ProgressView(value: v.percent, total: 100)
-                    .tint(v.tone == "failed" ? .red : Palette.live)
-                    .opacity(v.moving ? 0.7 : 1)
-                    .accessibilityLabel(tr("Update progress"))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(v.line).font(.footnote)
+                    if let d = v.detail, !d.isEmpty { Text(d).font(.caption).foregroundStyle(.secondary) }
+                }
+                if running {
+                    ProgressView(value: v.percent, total: 100)
+                        .tint(v.tone == "failed" ? .red : Palette.live)
+                        .opacity(v.moving ? 0.7 : 1)
+                        .accessibilityLabel(tr("Update progress"))
+                }
+            } else if !online, let c = server {
+                Text(tr("Offline: follows {channel} when it is back", ["channel": ServerInfo.channelName(c)])).font(.footnote).foregroundStyle(.secondary)
+            } else if drift, let c = server {
+                Text(m.canSwitchChannel ? tr("Moves to {channel}…", ["channel": ServerInfo.channelName(c)]) : tr("Too old to switch from here: update it there once"))
+                    .font(.footnote).foregroundStyle(.secondary)
             }
         }
     }
@@ -291,20 +294,9 @@ struct ServerUpdatesSections: View {
         }
     }
 
-    private func pickChannel(_ m: MacPage.Paired, _ c: String) async {
-        guard let api = store.api else { return }
-        busy = true
-        defer { busy = false }
-        do {
-            let now = try await api.setComputerChannel(c, mac: m.id)
-            note = (true, tr("{computer} follows {channel} from its next update (never back to an older version)", ["computer": m.label, "channel": ServerInfo.channelName(now)]))
-            await load()
-        } catch {
-            note = (false, error.localizedDescription)
-        }
-    }
-
-    /// Update settings: for an admin automatic updates and the channel, for everyone the version and how far it is behind.
+    /// Update settings: the one channel (on a server it moves the server and every paired computer,
+    /// server/channelfollow.ts) and automatic updates for an admin, read-only for everyone else; the version this
+    /// server runs and this app's.
     @ViewBuilder private var updateSettings: some View {
         let v = version ?? update?.version
         let u = Host.isServer ? update : nil
@@ -312,21 +304,34 @@ struct ServerUpdatesSections: View {
             Section {
                 if let u, u.installed {
                     if u.admin == true {
+                        Picker(selection: Binding(get: { ServerInfo.channelId(u.channel) }, set: { c in
+                            if c != ServerInfo.channelId(u.channel) {
+                                Task { await ask(["channel": c], done: tr("Channel: {channel}. The server and all your computers follow it from the next check (never back to an older version)", ["channel": ServerInfo.channelName(c)])) }
+                            }
+                        })) {
+                            ForEach(ServerInfo.channels, id: \.id) { c in Text(c.label).tag(c.id) }
+                        } label: {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(tr("Channel"))
+                                Text(tr("This server and all your computers")).font(.footnote).foregroundStyle(.secondary)
+                            }
+                        }
+                        .disabled(busy || store.offline)
                         Toggle(tr("Update automatically"), isOn: Binding(get: { u.auto != false }, set: { on in
                             Task { await ask(["auto": on], done: on ? tr("Automatic updates on") : tr("Automatic updates paused (Update now still works)")) }
                         }))
                         .tint(Palette.live)
                         .disabled(busy || store.offline)
-                        Picker(tr("Channel"), selection: Binding(get: { ServerInfo.channelId(u.channel) }, set: { c in
-                            if c != ServerInfo.channelId(u.channel) {
-                                Task { await ask(["channel": c], done: tr("Channel: {channel}. The server follows it from the next check.", ["channel": ServerInfo.channelName(c)])) }
-                            }
-                        })) {
-                            ForEach(ServerInfo.channels, id: \.id) { c in Text(c.label).tag(c.id) }
-                        }
-                        .disabled(busy || store.offline)
                     } else {
-                        LabeledContent(tr("Update automatically"), value: u.auto == false ? tr("Paused") : tr("On"))
+                        LabeledContent {
+                            Text(ServerInfo.channelName(u.channel) + " · " + (u.auto == false ? tr("Paused") : tr("Automatic"))) // i18n-ignore: joins translated words
+                        } label: {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(tr("Channel"))
+                                Text(u.admins?.isEmpty == false ? tr("Set by {names} for this server and all computers", ["names": u.admins!.joined(separator: ", ")]) : tr("An admin of this server sets it for this server and all computers"))
+                                    .font(.footnote).foregroundStyle(.secondary)
+                            }
+                        }
                     }
                 }
                 if let v, let c = v.commit {
@@ -337,11 +342,10 @@ struct ServerUpdatesSections: View {
                         }
                     }
                     if let app = ServerInfo.thisApp { LabeledContent(tr("This app"), value: app) }
-                    // When the person can switch the channel above, don't show a duplicate display-only Channel row (#1325).
-                    if !(Host.isServer && ServerInfo.canSwitchChannel(update)) {
+                    // Not on a server with updates set up: the channel row above says it already.
+                    if u?.installed != true {
                         LabeledContent(tr("Channel"), value: ServerInfo.channelName(update?.channel ?? v.channel))
                     }
-                    LabeledContent(tr("Newest"), value: ServerInfo.behindLabel(v.behind?.commits) ?? tr("Up to date"))
                 }
             } header: { Text(tr(C.updateSettings)) } footer: {
                 Text(updateSettingsNote(u, v))
@@ -351,12 +355,8 @@ struct ServerUpdatesSections: View {
 
     private func updateSettingsNote(_ u: ServerUpdate?, _ v: VersionInfo?) -> String {
         var parts: [String] = []
-        if let u, u.installed {
-            if u.admin == true {
-                parts.append(tr("Checks every 5 minutes and installs a new version by itself. While chats work, a restart waits: at most one every 15 minutes") + ". " + (ServerInfo.channels.first { $0.id == ServerInfo.channelId(u.channel) }?.tip ?? ""))
-            } else {
-                parts.append(u.admins?.isEmpty == false ? tr("{admins} can change the channel and automatic updates.", ["admins": u.admins!.joined(separator: ", ")]) : tr("An admin of the server can change the channel and automatic updates."))
-            }
+        if let u, u.installed, u.admin == true {
+            parts.append(tr("Checks every 5 minutes and installs a new version by itself. While chats work, a restart waits: at most one every 15 minutes") + ". " + (ServerInfo.channels.first { $0.id == ServerInfo.channelId(u.channel) }?.tip ?? ""))
         }
         if let b = v?.behind, b.commits > 0, let latest = b.latest {
             parts.append(tr("Compared with the newest Dreamshift of its channel on GitHub ({latest}).", ["latest": latest]))
@@ -364,44 +364,43 @@ struct ServerUpdatesSections: View {
         return parts.joined(separator: " ")
     }
 
-    /// The updates of a server, first on the page: their state and Update now (everyone of the server). Automatic updates
-    /// and the channel are in Update settings.
+    /// The updates of a server, first on the page: the state (how far it is behind when a newer version is out), that
+    /// it updates itself or why it waits, and Update now only when there is something to install (ServerInfo's
+    /// updateBadge and updateNowLabel, web/serverinfo.ts). The channel and automatic updates are in Update settings.
     @ViewBuilder private func updates(_ u: ServerUpdate) -> some View {
+        let behind = (u.version ?? version)?.behind?.commits
+        let now = ServerInfo.updateNowLabel(u, behind: behind)
         Section {
-            if let l = ServerInfo.updateLabel(u) {
+            if let l = ServerInfo.updateBadge(u, behind: behind) {
                 LabeledContent(tr(C.updates)) {
                     Text(l.text).foregroundStyle(l.tone == "warn" ? Color.orange : l.tone == "now" ? Palette.live : .secondary)
                 }
             }
-            // Says that nobody has to update by hand (web: the Updates row of Settings › Maintenance).
-            if u.installed && u.auto != false && u.state != "failed" {
-                Text(tr("Updates itself")).font(.footnote).foregroundStyle(.secondary)
-            }
             if u.state == "waiting" {
-                LabeledContent(tr("Why it waits"), value: waitLine(u))
+                Text(waitLine(u)).font(.footnote).foregroundStyle(.secondary)
+            } else if u.installed && u.auto != false && u.state != "failed" {
+                // Says that nobody has to update by hand (web: the Updates row of Settings › Maintenance).
+                Text(tr("Updates itself")).font(.footnote).foregroundStyle(.secondary)
             }
             if u.state == "failed", let m = u.message, !m.isEmpty {
                 Text(m).font(.footnote).foregroundStyle(.secondary)
             }
-            if let at = u.checkedAt {
-                LabeledContent(tr("Last check")) { Text(Date(timeIntervalSince1970: at / 1000), style: .relative) }
-            }
-            if u.installed {
+            if let label = now {
                 Button {
                     startUpdate()
                 } label: {
                     HStack {
-                        Text(u.state == "waiting" ? tr("Update now, chats resume") : tr("Update now"))
+                        Text(label)
                         Spacer()
                     }
                 }
                 .shimmer(busy)
-                .disabled(busy || store.offline || u.pending == true || u.state == "updating" || (progress.map { !CareRules.ended($0) } ?? false))
+                .disabled(busy || store.offline || (progress.map { !CareRules.ended($0) } ?? false))
             }
         } footer: {
             if !u.installed {
                 Text(tr("Automatic updates are not set up on this server yet. Once as root on the server: sudo /opt/taskdesk-deploy/scripts/update-server.sh. After that every update goes through Dreamshift."))
-            } else if u.admin != true {
+            } else if u.admin != true, now != nil {
                 Text(tr("Everyone of the server can update it now."))
             }
         }

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { changesFold, chatOf, endSync, finishSync, hasChat, setOlder, liveEvent, loadedChats, resetChats, setChat, startSync, updateChat, withLiveEvent } from './eventstore.ts';
+import { changesFold, chatOf, endSync, finishSync, hasChat, setOlder, liveEvent, loadedChats, patchStackEvent, resetChats, setChat, startSync, updateChat, withLiveEvent } from './eventstore.ts';
 import type { ChatEvent } from './api.ts';
 
 const ev = (id: string, text = id): ChatEvent => ({ id, at: 1, kind: 'assistant', text });
@@ -103,4 +103,14 @@ test('a live message hidden again before the answer does not keep the missed one
   liveEvent('t', ev('d'), 'p.4'); // cancelled at p.5: the answer says so before its live event comes
   finishSync('t', sync, { events: [ev('b'), ev('c')], removed: ['d'], version: 'p.5' });
   assert.deepEqual(chatOf('t')?.map((e) => e.id), ['a', 'b', 'c']);
+});
+
+test('a reopened stack loses its closed field', () => {
+  resetChats();
+  const stack: ChatEvent = { id: 's1', at: 1, kind: 'stack', title: 'PRs', cards: [], closed: 'Done.' };
+  setChat('t1', [stack]);
+  patchStackEvent('t1', 's1', { stack: { id: 's1', title: 'PRs', cards: [] } as never });
+  const reopened = chatOf('t1')![0] as { closed?: string };
+  assert.equal(reopened.closed, undefined);
+  assert.equal('closed' in reopened, false, 'the field goes, not just its value');
 });

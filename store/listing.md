@@ -6,9 +6,9 @@ no claims we cannot show. Name the thing (card, Face ID, server, browser), say w
 
 ## App Store
 
-**Name** (30): `Dreamshift: AI Agents`
+**Name** (30): `Dreamshift: AI Workspace`
 
-**Subtitle** (30): `Your agents ask. You decide.`
+**Subtitle** (30): `Open-Source AI Agents`
 
 **Promotional text** (170, can change at any time):
 
@@ -52,9 +52,9 @@ No server yet? Tap "Try the demo" to see the app with sample chats. Nothing leav
 
 ## Google Play
 
-**App name** (30): `Dreamshift: AI Agents`
+**App name** (30): `Dreamshift: AI Workspace`
 
-**Short description** (80): `Your AI agents work on your own server. Answer and approve them from your phone.`
+**Short description** (80): `Open-source AI agents on your server. Answer and approve them from your phone.`
 
 **Full description:**
 

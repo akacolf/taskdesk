@@ -8,6 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { until } from './testuntil.ts';
+import { SessionState, steerDecision } from './sessionstate.ts';
 import { AppServerMapper, AppServerUnavailable, appServerThread, appServerVersion, codexTransport, isPermanentCodexSteerError, sdkItem, serverRequestAnswer, versionAtLeast, type CodexTurnEvent } from './codexturn.ts';
 
 const FIX = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures/codex-appserver');
@@ -202,6 +203,15 @@ test('appServerThread: a process that dies in the turn fails it with its stderr'
   assert.match(String((error as Error)?.message), /^Codex Exec exited with code 3: fake: the turn broke/);
 });
 
+test('appServerThread: the stderr in its error is cut without half an emoji', async () => {
+  // The kept tail is 4,000 units and the error takes its last 500: the emoji sits at that second cut.
+  const script = `process.stderr.write('x'.repeat(3501) + '📅' + 'y'.repeat(499)); process.exit(2)`;
+  const thread = appServerThread(() => spawn(process.execPath, ['-e', script], { stdio: ['pipe', 'pipe', 'pipe'] }), opts);
+  const { error } = await collect((await thread.runStreamed('hi')).events);
+  assert.ok(error);
+  assert.ok(!/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test((error as Error).message), 'no half of a surrogate pair');
+});
+
 test('appServerThread: a request from the app-server gets a refusal', async () => {
   const f = fake('plain', { FAKE_ASK: 'item/commandExecution/requestApproval' });
   const { error } = await collect((await appServerThread(f.spawnChild, opts).runStreamed('hi')).events);
@@ -299,11 +309,61 @@ test('appServerThread: Dreamshift\'s hooks and the folder\'s are trusted by hash
   assert.ok(!g.sent().some((m) => m.method === 'turn/start'));
 });
 
-test('isPermanentCodexSteerError distinguishes permanent vs transient steer rejections', () => {
-  assert.equal(isPermanentCodexSteerError(-32601, 'Method not found'), true);
-  assert.equal(isPermanentCodexSteerError(-32000, 'ActiveTurnNotSteerable: compact turn'), true);
-  assert.equal(isPermanentCodexSteerError(-32000, 'NoActiveTurn'), false);
-  assert.equal(isPermanentCodexSteerError(-32000, 'ExpectedTurnMismatch'), false);
+// The app-server's answer to a `turn/steer` into a compact or review turn (codex 0.178): its words name no kind, the turn
+// error in `data` does.
+const NOT_STEERABLE = { code: -32600, message: 'cannot steer a compact turn', data: { message: 'cannot steer a compact turn', codexErrorInfo: { activeTurnNotSteerable: { turnKind: 'compact' } }, additionalDetails: null } };
+
+test('isPermanentCodexSteerError: by the structured answer, never by its words', () => {
+  assert.equal(isPermanentCodexSteerError(-32601), true, 'an app-server without turn/steer');
+  assert.equal(isPermanentCodexSteerError(NOT_STEERABLE.code, NOT_STEERABLE.data), true);
+  assert.equal(isPermanentCodexSteerError(-32600, { codexErrorInfo: { activeTurnNotSteerable: { turnKind: 'review' } } }), true);
+  assert.equal(isPermanentCodexSteerError(-32000), false, 'NoActiveTurn');
+  assert.equal(isPermanentCodexSteerError(-32000, { codexErrorInfo: 'other' }), false, 'ExpectedTurnMismatch');
+});
+
+test('appServerThread: a steer into a turn that is not steerable waits for the turn\'s end; the session state says so', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'td-cas-nosteer-'));
+  const script = path.join(dir, 'server.mjs');
+  fs.writeFileSync(
+    script,
+    `import readline from 'node:readline';
+const out = (m) => process.stdout.write(JSON.stringify(m) + '\\n');
+readline.createInterface({ input: process.stdin }).on('line', (line) => {
+  const m = JSON.parse(line);
+  if (m.method === 'initialize') out({ id: m.id, result: { userAgent: 'codex_cli_rs/0.178.0 (Linux; x86_64)' } });
+  else if (m.method === 'thread/start') out({ id: m.id, result: { thread: { id: 'thr-1' } } });
+  else if (m.method === 'turn/start') {
+    out({ id: m.id, result: { turn: { id: 'turn-1' } } });
+    out({ method: 'turn/started', params: { threadId: 'thr-1', turn: { id: 'turn-1' } } });
+    out({ method: 'item/started', params: { threadId: 'thr-1', turnId: 'turn-1', item: { id: 'cmd-1', type: 'commandExecution', command: 'echo hi', status: 'inProgress' } } });
+  } else if (m.method === 'turn/steer') {
+    out({ id: m.id, error: ${JSON.stringify(NOT_STEERABLE)} });
+    out({ method: 'turn/completed', params: { threadId: 'thr-1', turn: { id: 'turn-1', status: 'completed' } } });
+  }
+});
+process.stdin.on('end', () => process.exit(0));
+`,
+  );
+  const session = new SessionState();
+  const states: string[] = [];
+  session.subscribe(() => states.push(`${session.state}${session.now.steerable ? '' : ' (not steerable)'}`));
+  const thread = appServerThread(() => spawn(process.execPath, [script], { stdio: ['pipe', 'pipe', 'pipe'] }), { ...opts, session });
+  const got: { steer?: ReturnType<typeof thread.steer> } = {};
+  const { error } = await collect((await thread.runStreamed('first turn')).events, (e) => {
+    if (e.type === 'item.started' && e.item.type === 'command_execution') {
+      assert.equal(steerDecision(session.now), 'steer');
+      got.steer = thread.steer('nudge mid-turn', 'ev-1');
+    }
+  });
+  assert.equal(error, null);
+  const r = await got.steer!;
+  assert.ok(!r.ok);
+  // Permanent for this turn: the runner sends it and every later one with the next turn (createSteerController 'unsupported').
+  assert.equal(r.permanent, true);
+  assert.deepEqual(states.slice(0, 3), ['prompting', 'prompting (not steerable)', 'idle']);
+  assert.equal(steerDecision({ phase: 'prompting', asks: new Map(), steerable: false }), 'next-turn');
+  assert.equal(session.state, 'ended');
+  fs.rmSync(dir, { recursive: true, force: true });
 });
 
 test('appServerThread: turn/steer injects into an active turn and nextTurn reuses the same process', async () => {

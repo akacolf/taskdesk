@@ -57,7 +57,9 @@ test("phasePercent and mb", () => {
 test("parseMacProgress: the script's file, never trusted as is", () => {
   assert.deepEqual(parseMacProgress('{"phase":"downloading","percent":12,"at":1000}', 0), { where: "mac", phase: "downloading", percent: 12, at: 1_000_000 });
   assert.equal(parseMacProgress('{"phase":"rm -rf"}'), null);
-  assert.equal(parseMacProgress("not json"), null);
+  for (const text of ['not json', 'null', '[]', '{"phase":"constructor"}', '{"phase":["ready"]}']) {
+    assert.equal(parseMacProgress(text), null, text);
+  }
   assert.equal(parseMacProgress(null), null);
   // From an earlier update: left out.
   assert.equal(parseMacProgress('{"phase":"ready","at":1000}', 2_000_000), null);

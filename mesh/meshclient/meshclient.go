@@ -89,6 +89,7 @@ type Node struct {
 	http        *http.Server
 	sshLn       net.Listener
 	Addr        string // "127.0.0.1:<port>"
+	target      string // the server's "host:port" the proxy and the previews go to
 	SSHAddr     string // "127.0.0.1:<port>" when SSHListen is set, else ""
 	Secret      string // must come with every proxied request
 }
@@ -156,7 +157,7 @@ func Start(ctx context.Context, cfg Config) (*Node, error) {
 			return nil, err
 		}
 	}
-	n := &Node{ts: ts, sshLn: sshLn, Addr: ln.Addr().String(), Secret: newSecret()}
+	n := &Node{ts: ts, sshLn: sshLn, Addr: ln.Addr().String(), Secret: newSecret(), target: cfg.Target}
 	n.http = &http.Server{Handler: n.handler(cfg.Target), ReadHeaderTimeout: 30 * time.Second}
 	n.watchRemoved()
 	go serve(n.http, ln, n.closed.Load, logf)

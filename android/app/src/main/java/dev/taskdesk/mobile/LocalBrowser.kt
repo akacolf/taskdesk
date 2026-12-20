@@ -18,8 +18,8 @@ object Previews {
         ON_COMPUTER,
         /** Anything else (file:, a broken address). */
         NONE,
-        /** A share link (NetLinks `Share`): a page on the server shared with the phone, loaded through the app's
-         *  connection on its own origin (`<id>.share.taskdesk.invalid`, [shareOrigin]). */
+        /** A share link (NetLinks `Share`): a page on the server shared with the phone, loaded from the node's loopback listener
+         *  (the page is opened on a loopback listener, see PreviewSession). */
         SHARE,
         /** Dreamshift network only: a page of the server on another port (NetLinks `Port`): the preview shares the port
          *  first (`POST /api/mesh/shares`), then loads the share. */
@@ -49,105 +49,36 @@ object Previews {
         else -> Kind.NONE
     }
 
-    /**
-     * The WebView's own origin for a task's files. Nothing goes there over the network: the preview answers every
-     * request to it itself (`shouldInterceptRequest` in ui/PreviewScreen.kt) through the app's connection (Api
-     * `previewFile`), with the bearer token and, on the Dreamshift network, the node's secret, which a WebView could not
-     * add to the page's own requests. Relative links and a page's pictures, scripts and styles stay on it. The iPhone
-     * does the same with its own scheme (ios/Dreamshift/Previews.swift `PreviewScheme`).
-     */
-    const val ORIGIN = "https://preview.taskdesk.invalid"
-    private const val HOST = "preview.taskdesk.invalid"
-
     /** What the preview says for a page on the person's computer (localhost), which the phone cannot reach. */
     const val ON_COMPUTER = "This page runs on your computer, which the phone cannot reach. Open it there."
 
     /**
-     * A share's own origin in the preview: one per share, so a shared app's cookies, storage and root-relative links
-     * (`/login`, `/assets/…`) stay its own. Like [ORIGIN] nothing goes there over the network: the preview answers
-     * each request through the app's connection (Api `shareFile`, the phone listener's `/s/<id>/…`).
+     * The address in the app's own form for a page: a task's file as its server path (`/local-browser/<token>/…`), a
+     * share as its link (`taskdesk://netshare/<id>/…`), a web page as it is, nothing for a page on the computer or one
+     * the preview must share first (PORT) or cannot open (SERVER). This is the form shown, copied and shared; what
+     * the WebView loads is a loopback address of the node's listeners ([PreviewAddress], PreviewSession).
      */
-    const val SHARE_SUFFIX = ".share.taskdesk.invalid"
-    fun shareOrigin(id: String) = "https://$id$SHARE_SUFFIX"
-
-    /** The address the WebView loads: a task's file on the preview's own origin, a share on its own one, a web page as
-     *  it is, nothing for a page on the computer or one the preview must share first (PORT) or cannot open (SERVER). */
     fun resolve(url: String, net: NetLinks.Ctx = NetLinks.NO_CTX): String? = when (val r = NetLinks.routeLink(url, net)) {
-        is NetLinks.Link.Share -> shareOrigin(r.id) + r.path
-        is NetLinks.Link.LocalBrowser -> ORIGIN + r.path
+        is NetLinks.Link.Share -> NetLinks.shareLink(r.id, r.path)
+        is NetLinks.Link.LocalBrowser -> r.path
         else -> when (kindOf(url, net)) {
-            Kind.TASK_FILE -> ORIGIN + url
+            Kind.TASK_FILE -> url
             Kind.WEB -> url
             else -> null
         }
     }
 
-    /** The share's id of an address on a share's origin (https, no port), else null. */
-    fun shareIdOf(address: String): String? {
-        val u = runCatching { URI(address) }.getOrNull() ?: return null
-        val host = u.host?.lowercase() ?: return null
-        if (u.scheme != "https" || u.port != -1 || !host.endsWith(SHARE_SUFFIX)) return null
-        return host.removeSuffix(SHARE_SUFFIX).takeIf { NetLinks.SHARE_ID.matches(it) }
-    }
-
-    /**
-     * The phone listener's path for an address on a share's origin: `/s/<id>/<path>` with the query, only ever for
-     * that share. Null for anything else, and for a path with a `.` or `..` segment (raw or percent-encoded) or an
-     * encoded slash or backslash in a segment: nothing may leave the share.
-     */
-    fun sharePath(address: String): String? {
-        val id = shareIdOf(address) ?: return null
-        val u = runCatching { URI(address) }.getOrNull() ?: return null
-        val path = u.rawPath.orEmpty().ifEmpty { "/" }
-        if (!path.startsWith("/")) return null
-        for (seg in path.split('/')) {
-            val plain = runCatching { java.net.URLDecoder.decode(seg.replace("+", "%2B"), "UTF-8") }.getOrNull() ?: return null
-            if (plain == "." || plain == ".." || plain.contains('/') || plain.contains('\\')) return null
-        }
-        return "/s/$id$path" + (u.rawQuery?.let { "?$it" } ?: "")
-    }
-
-    /** The server's path (with the query) for an address on the preview's origin; null for anything but `/preview/…` there. */
-    fun serverPath(address: String): String? {
-        val u = runCatching { URI(address) }.getOrNull() ?: return null
-        if (u.scheme != "https" || u.host != HOST || u.port != -1) return null
-        val path = u.rawPath ?: return null
-        if (!(path.startsWith("/local-browser/") || path.startsWith("/preview/")) || path.contains("/../") || path.endsWith("/..")) return null
-        return path + (u.rawQuery?.let { "?$it" } ?: "")
-    }
-
-    /**
-     * A WebView takes no redirect from `shouldInterceptRequest`: a page that goes on at once instead (the server
-     * redirects a folder's address to the one with a slash, so its relative links work). Only within the preview's origin.
-     */
-    fun redirectPage(location: String, from: String): String? {
-        val next = runCatching { URI(from).resolve(location.trim()) }.getOrNull() ?: return null
-        // A share's root-relative redirect (`Location: /login`) stays on its own origin; never to another share.
-        val inShare = sharePath(next.toString()) != null && shareIdOf(next.toString()) == shareIdOf(from)
-        if (serverPath(next.toString()) == null && !inShare) return null
-        return "<!doctype html><meta http-equiv=\"refresh\" content=\"0;url=" + next.toString().replace("\"", "%22") + "\">"
-    }
-
-    /** The headers that go to the server: what says which part and kind of file the page wants (server/preview.ts renders Markdown and text only as a page). */
-    fun forwarded(headers: Map<String, String>, mainFrame: Boolean): Map<String, String> {
-        val want = listOf("Range", "Accept", "If-None-Match", "If-Modified-Since")
-        val out = LinkedHashMap<String, String>()
-        for ((k, v) in headers) want.firstOrNull { it.equals(k, ignoreCase = true) }?.let { out[it] = v }
-        out["Sec-Fetch-Dest"] = if (mainFrame) "document" else "empty"
-        return out
-    }
-
     /** Where the page is, short: the file's name of a task's file, else the host (with a port). */
     fun whereOf(address: String): String {
-        // A share (its link or its origin in the preview): "Shared page", or the page in it.
-        if (shareIdOf(address) != null || kindOf(address) == Kind.SHARE) {
+        // A share (its link): "Shared page", or the page in it.
+        if (kindOf(address) == Kind.SHARE) {
             val page = (NetLinks.routeLink(address, NetLinks.NO_CTX) as? NetLinks.Link.Share)?.path
                 ?: runCatching { URI(address).rawPath }.getOrNull().orEmpty()
             val path = page.substringBefore('?').substringBefore('#')
             return if (path.isEmpty() || path == "/") tr("Shared page") else path
         }
         // A page of the task's files the person went on to: its file's name, like the agent's page.
-        val url = if (address.startsWith("$ORIGIN/local-browser/") || address.startsWith("$ORIGIN/preview/")) address.removePrefix(ORIGIN) else address
+        val url = (NetLinks.routeLink(address, NetLinks.NO_CTX) as? NetLinks.Link.LocalBrowser)?.path ?: address
         if (kindOf(url) == Kind.TASK_FILE) {
             val path = url.substringBefore('?').substringBefore('#').trimEnd('/')
             return java.net.URLDecoder.decode(path.substringAfterLast('/').replace("+", "%2B"), "UTF-8")
@@ -185,6 +116,61 @@ object Previews {
 }
 
 /**
+ * The two-way map between the app's own addresses and the loopback listeners the WebView loads from (the node's
+ * `mobile.PreviewFiles` / `PreviewShare`, mesh/meshclient/preview.go): a task's files on `http://127.0.0.1:<files>/…`,
+ * each share on `http://127.0.0.1:<its port>/…` after its one-time open address. The address the person sees, copies
+ * and shares is always the app's own form, never a loopback one. Pure, tested in PreviewsTest.
+ */
+object PreviewAddress {
+    /** The path on a share's listener that sets its cookie and goes on to `to` (meshclient `previewOpenPath`). */
+    const val OPEN = "/__td/open/"
+
+    private val LOOPBACK_HOSTS = setOf("127.0.0.1", "localhost", "[::1]", "::1", "0.0.0.0")
+
+    /** The address of a task's file on the files listener (`path` as the server has it, with the query). */
+    fun fileUrl(port: Int, path: String): String = "http://127.0.0.1:$port$path"
+
+    /** The first address of a share: sets the listener's cookie, then goes on to `page` (a path with query and fragment). */
+    fun openUrl(port: Int, token: String, page: String): String {
+        val p = if (page.startsWith("/")) page else "/$page"
+        return "http://127.0.0.1:$port$OPEN$token?to=" + java.net.URLEncoder.encode(p, "UTF-8").replace("+", "%20")
+    }
+
+    private fun parsed(address: String): URI? = runCatching { URI(address) }.getOrNull()
+
+    /** The port of an address on 127.0.0.1 over http, else null. */
+    fun loopbackPort(address: String): Int? {
+        val u = parsed(address) ?: return null
+        if (u.scheme?.lowercase() != "http" || u.host != "127.0.0.1" || u.port < 1) return null
+        return u.port
+    }
+
+    /** True for any address that names this phone (127.0.0.1, localhost, ::1, 0.0.0.0, any port, http or https). */
+    fun isLoopback(address: String): Boolean {
+        val host = parsed(address)?.host?.lowercase() ?: return false
+        return host in LOOPBACK_HOSTS || host.endsWith(".localhost")
+    }
+
+    /**
+     * The app's own form of a loopback address: a file of the task as its server path, a page of a share (with its open
+     * address resolved to the page it leads to) as the share's link; anything else unchanged.
+     */
+    fun toApp(address: String, files: Int?, shares: Map<Int, String>): String {
+        val port = loopbackPort(address) ?: return address
+        val u = parsed(address) ?: return address
+        val tail = u.rawPath.orEmpty().ifEmpty { "/" } + (u.rawQuery?.let { "?$it" } ?: "") + (u.rawFragment?.let { "#$it" } ?: "")
+        if (port == files) return tail
+        val id = shares[port] ?: return address
+        var page = tail
+        if (u.rawPath.orEmpty().startsWith(OPEN)) {
+            val to = u.rawQuery.orEmpty().split('&').firstOrNull { it.startsWith("to=") }?.removePrefix("to=")
+            page = to?.let { runCatching { java.net.URLDecoder.decode(it.replace("+", "%2B"), "UTF-8") }.getOrNull() }?.takeIf { it.startsWith("/") && !it.startsWith("//") } ?: "/"
+        }
+        return NetLinks.shareLink(id, page)
+    }
+}
+
+/**
  * Which of a task's pages the person has not opened yet on this phone (#1413): the agent's newest page, until it is
  * opened (the chat's "Open preview" row, the Preview button, a link or beside the chat). Kept on this device per task
  * as the time of the newest page opened; pages from before this app version count as seen (`since`), so old tasks do
@@ -193,9 +179,12 @@ object Previews {
 object PreviewSeen {
     /** The newest page when it is newer than the one opened last (and than `since`), else null. */
     fun unseen(previews: List<dev.taskdesk.mobile.api.TaskItem.PreviewRef>, seen: Double?, since: Double): dev.taskdesk.mobile.api.TaskItem.PreviewRef? {
-        val p = previews.firstOrNull() ?: return null
+        val p = newest(previews) ?: return null
         return if (p.at > maxOf(seen ?: 0.0, since)) p else null
     }
+
+    /** The agent's newest page: a page the person opened themselves (`byPerson`, a path tapped in the chat) is no news. */
+    fun newest(previews: List<dev.taskdesk.mobile.api.TaskItem.PreviewRef>): dev.taskdesk.mobile.api.TaskItem.PreviewRef? = previews.firstOrNull { !it.byPerson }
 
     private fun prefs(ctx: android.content.Context) = ctx.applicationContext.getSharedPreferences("previewSeen", 0)
 
@@ -214,6 +203,74 @@ object PreviewSeen {
     fun mark(ctx: android.content.Context, task: String, at: Double) {
         if (at <= (seen(ctx, task) ?: 0.0)) return
         prefs(ctx).edit().putLong("t.$task", at.toLong()).apply()
+    }
+}
+
+/**
+ * A file path in the chat's inline code (web/chatpath.ts `chatPathOf`; the same cases in web/chatpath.cases.json,
+ * ChatPathTest): a tap opens it in the local browser (POST /api/tasks/<id>/open-path, server/openpath.ts). Markdown gives
+ * such code a link of [SCHEME]; ChatScreen's `openLink` asks the server. The iPhone has the same (`ChatPath`).
+ */
+object ChatPath {
+    data class Hit(val path: String, val line: Int? = null)
+    const val SCHEME = "dreamshift-path"
+
+    private val group = Regex("""^\([A-Za-z0-9_.-]+\)[A-Za-z0-9_.-]*$""")
+    private val shellChar = Regex("""[<>|"'`*?{}()$;,\\]""")
+    private val dollarName = Regex("""\$(?=[A-Za-z_])""")
+    private val url = Regex("""^[A-Za-z][A-Za-z0-9+.-]*://""")
+    private val lineTail = Regex("""^(.*?)(?::(\d+)(?:-\d+)?)?(?::\d+)?$""")
+    private val named = Regex("""^[^.].*\.[A-Za-z0-9]{1,10}$""")
+    private val dotName = Regex("""^\.[A-Za-z0-9][A-Za-z0-9_.-]*$""")
+    private val known = Regex("""^(Makefile|Dockerfile|LICENSE|README|Procfile|Gemfile)$""")
+    private val version = Regex("""^v?\d+(\.\d+)+$""")
+    private val single = Regex("""^[^.]{2,}.*\.[A-Za-z]{1,5}$""")
+    private val domain = Regex("""\.(com|org|net|edu|gov|de|io|dev|ai|co|me|eu|id|us|uk|fr|ch|at|nl)$""", RegexOption.IGNORE_CASE)
+
+    /** A path part that is a shell word or a call, not a name (route folders like "(marketing)" stay). */
+    fun unfit(part: String): Boolean {
+        val name = if (group.matches(part)) part.replace("(", "").replace(")", "") else part
+        return shellChar.containsMatchIn(dollarName.replace(name, ""))
+    }
+
+    fun of(text: String): Hit? {
+        var s = text.trim()
+        if (s.isEmpty() || s.length > 500 || s.any { it.isWhitespace() }) return null
+        if (s.lowercase().startsWith("file://")) {
+            s = s.substring(7).let { if (it.lowercase().startsWith("localhost/")) it.substring(9) else it }
+            s = decode(s) ?: return null
+        } else if (url.containsMatchIn(s)) return null
+        val m = lineTail.matchEntire(s) ?: return null
+        var p = m.groupValues[1]
+        val line = m.groupValues[2].takeIf { it.isNotEmpty() }?.toIntOrNull()
+        if (p.startsWith("./")) p = p.substring(2)
+        if (p.isEmpty() || ':' in p || p.startsWith("//") || p.startsWith("$") || (p.startsWith("~") && !p.startsWith("~/"))) return null
+        val home = p.startsWith("~/")
+        val abs = p.startsWith("/")
+        val body = if (home) p.substring(2) else if (abs) p.substring(1) else p
+        val folder = body.endsWith("/")
+        val parts = (if (folder) body.dropLast(1) else body).split("/")
+        if (parts.any { it.isEmpty() || it == "." || it == ".." } || parts.any { unfit(it) }) return null
+        // A folder: only with its full path ("~/site/", "/tmp/out/").
+        if (folder) return if ((abs || home) && line == null) Hit(p) else null
+        val last = parts.last()
+        if (!named.matches(last) && !dotName.matches(last) && !known.matches(last)) return null
+        if (parts.size == 1 && !abs && !home) {
+            if (version.matches(last)) return null
+            if (line == null && (!single.matches(last) || domain.containsMatchIn(last))) return null
+        }
+        return Hit(p, line)
+    }
+
+    /** Percent-decoding as JavaScript's decodeURIComponent (a "+" stays a "+"); null when it is broken. */
+    private fun decode(s: String): String? = runCatching { java.net.URLDecoder.decode(s.replace("+", "%2B"), "UTF-8") }.getOrNull()
+
+    /** The link Markdown puts on such inline code (`dreamshift-path:open?p=<path>`), and the path back from it. */
+    fun link(path: String): String = "$SCHEME:open?p=" + java.net.URLEncoder.encode(path, "UTF-8").replace("+", "%20")
+
+    fun pathOf(url: String): String? {
+        if (!url.startsWith("$SCHEME:open?p=")) return null
+        return decode(url.substring("$SCHEME:open?p=".length))
     }
 }
 

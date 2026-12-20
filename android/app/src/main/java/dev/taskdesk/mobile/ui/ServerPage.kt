@@ -103,12 +103,12 @@ fun appBuild(context: android.content.Context): Long = runCatching {
 /** The saved servers for a switcher (Settings › Environments, the task list's top bar): their labels (Servers.labels), the
  *  current one and what a pick does. */
 class ServerChoice(val entries: List<Entry>, val current: String?, val onSwitch: (String) -> Unit, val onAdd: () -> Unit) {
-    class Entry(val id: String, val label: String, val host: String)
+    class Entry(val id: String, val label: String, val host: String, val name: String = "")
     val currentLabel: String? get() = entries.firstOrNull { it.id == current }?.label
 
     companion object {
         fun of(list: List<ServerEntry>, current: String?, onSwitch: (String) -> Unit, onAdd: () -> Unit) =
-            ServerChoice(list.zip(Servers.labels(list.map { it.saved })).map { (e, l) -> Entry(e.id, l, e.host) }, current, onSwitch, onAdd)
+            ServerChoice(list.zip(Servers.labels(list.map { it.saved })).map { (e, l) -> Entry(e.id, l, e.shownHost, e.name) }, current, onSwitch, onAdd)
     }
 }
 
@@ -305,8 +305,11 @@ internal fun LazyListScope.trackBlock(up: ServerUpdates, offline: Boolean) {
     item { SetFoot(if (s.update?.admin == true) tr("Server, desktop app and phone app belong on the same channel.") else tr("Server, desktop app and phone app belong on the same channel. Only an admin can switch the server and the desktop app.")) }
 }
 
-/** Updates, the first block of Maintenance: the state, why it waits, the last check and Update now. `fallback`: the
- *  care status's line while the server's own state is not there (a single computer answers no /api/server-update). */
+/** Updates, the first block of Maintenance (the web's updatesGroup): the state as one badge (ServerInfo.updateBadge),
+ *  "Updates itself" or why it waits, a failure's message, Update now only when there is something to install
+ *  (ServerInfo.updateNowLabel), then the one channel (on a server it moves the server and every paired computer,
+ *  server/channelfollow.ts) and automatic updates. `fallback`: the care status's line while the server's own state is
+ *  not there (a single computer answers no /api/server-update). */
 internal fun LazyListScope.updatesBlock(up: ServerUpdates, offline: Boolean, fallback: String?) {
     val s = up.state
     val u = s?.update
@@ -316,43 +319,40 @@ internal fun LazyListScope.updatesBlock(up: ServerUpdates, offline: Boolean, fal
         item { if (fallback != null) InfoRow(tr(SettingsTree.Care.UPDATES), fallback) else if (!up.loaded) SkeletonRows(2, trailing = SkeletonTrailing.VALUE) }
         return
     }
-    item { InfoRow(tr(SettingsTree.Care.UPDATES), u?.let { ServerInfo.updateLabel(it)?.text } ?: ServerInfo.behindLabel(v?.behind?.commits) ?: fallback ?: tr("Up to date")) }
+    val su = u?.takeIf { it.installed }
+    val behind = su?.version?.behind?.commits
+    val badge = if (su != null) ServerInfo.updateBadge(su, behind) else u?.let { ServerInfo.updateLabel(it) }
+    item { InfoRow(tr(SettingsTree.Care.UPDATES), badge?.text ?: ServerInfo.behindLabel(v?.behind?.commits) ?: fallback ?: tr("Up to date")) }
     if (u == null) return
-    // Says that nobody has to update by hand (web: the Updates row of Settings › Maintenance).
-    if (u.installed && u.auto != false && u.state != "failed") item { Plain(tr("Updates itself")) }
-    if (u.state == "waiting") item { InfoRow(tr("Why it waits"), waitLine(u)) }
-    if (u.state == "failed" && !u.message.isNullOrEmpty()) item { Plain(u.message) }
-    u.checkedAt?.let { at -> item { InfoRow(tr("Last check"), DateFormat.getTimeInstance(DateFormat.SHORT, dev.taskdesk.mobile.I18n.locale).format(Date(at.toLong()))) } }
-    if (u.installed && up.canAsk) item {
+    when {
+        u.state == "waiting" -> item { Plain(waitLine(u)) }
+        u.state == "failed" && !u.message.isNullOrEmpty() -> item { Plain(u.message) }
+        // Says that nobody has to update by hand (web: the Updates row of Settings › Maintenance).
+        u.installed && u.auto != false && u.state != "failed" -> item { Plain(tr("Updates itself")) }
+    }
+    // The one button, only when it has something to do; a failed run's Try again already shows with its steps.
+    val now = ServerInfo.updateNowLabel(su, behind)
+    if (now != null && up.canAsk && up.progress?.phase != "failed") item {
         SettingsRow(
-            if (u.state == "waiting") tr("Update now, chats resume") else tr("Update now"),
+            now,
             value = if (up.busy) "…" else null, chevron = false,
-            enabled = !up.busy && !offline && u.pending != true && u.state != "updating" && (up.progress?.let { CareRules.ended(it) } ?: true),
+            enabled = !up.busy && !offline && (up.progress?.let { CareRules.ended(it) } ?: true),
         ) { if (up.canFollow) up.updateNow() else up.ask(mapOf("now" to true), tr("Update started. Working chats resume after the restart.")) }
     }
-    if (!u.installed) item { SetFoot(tr("Automatic updates are not set up on this server yet. Once as root on the server: sudo /opt/taskdesk-deploy/scripts/update-server.sh. After that every update goes through Dreamshift.")) }
-}
-
-/** Update settings: automatic updates and the channel (an admin changes them), the versions of the server and this app. */
-internal fun LazyListScope.updateSettingsBlock(up: ServerUpdates, offline: Boolean) {
-    val s = up.state ?: return
-    val u = s.update
-    val v = u?.version ?: s.version
-    val canSwitch = ServerInfo.canSwitchChannel(u)
-    if (v?.commit == null && u?.installed != true) return
-    item { Head(tr(SettingsTree.Care.UPDATE_SETTINGS)) }
-    if (u != null && u.admin == true && u.installed && up.canAsk) {
-        item {
-            SwitchRow(tr("Update automatically"), null, u.auto != false, !up.busy && !offline) { on ->
-                up.ask(mapOf("auto" to on), if (on) tr("Automatic updates on") else tr("Automatic updates paused (Update now still works)"))
-            }
-        }
+    if (!u.installed) {
+        item { SetFoot(tr("Automatic updates are not set up on this server yet. Once as root on the server: sudo /opt/taskdesk-deploy/scripts/update-server.sh. After that every update goes through Dreamshift.")) }
+        return
+    }
+    if (u.admin == true && up.canAsk) {
         item {
             val p = LocalPalette.current
             var channelOpen by remember { mutableStateOf(false) }
             val currentChannel = ServerInfo.channelId(u.channel)
             Box {
-                SettingsRow(tr("Channel"), value = ServerInfo.channelName(u.channel), enabled = !up.busy && !offline) { channelOpen = true }
+                Column(Modifier.fillMaxWidth()) {
+                    SettingsRow(tr("Channel"), value = ServerInfo.channelName(u.channel), enabled = !up.busy && !offline) { channelOpen = true }
+                    Text(tr("This server and all your computers"), style = MaterialTheme.typography.bodySmall, color = p.inkFaint, modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp))
+                }
                 DropdownMenu(channelOpen, onDismissRequest = { channelOpen = false }, modifier = Modifier.align(Alignment.TopEnd)) {
                     ServerInfo.channels.forEach { (id, label, tip) ->
                         DropdownMenuItem(
@@ -364,30 +364,57 @@ internal fun LazyListScope.updateSettingsBlock(up: ServerUpdates, offline: Boole
                             },
                             onClick = {
                                 channelOpen = false
-                                if (id != currentChannel) up.ask(mapOf("channel" to id), tr("Channel: {name}. The server follows it from the next check.", "name" to label))
+                                if (id != currentChannel) up.ask(mapOf("channel" to id), tr("Channel: {channel}. The server and all your computers follow it from the next check (never back to an older version)", "channel" to label))
                             },
                         )
                     }
                 }
             }
         }
-    } else if (u?.installed == true) {
-        item { InfoRow(tr("Automatic updates"), (if (u.auto == false) tr("Paused") else tr("Automatic")) + " · " + ServerInfo.channelName(u.channel)) }
+        item {
+            SwitchRow(tr("Update automatically"), null, u.auto != false, !up.busy && !offline) { on ->
+                up.ask(mapOf("auto" to on), if (on) tr("Automatic updates on") else tr("Automatic updates paused (Update now still works)"))
+            }
+        }
+        item {
+            SetFoot(
+                tr("Checks every 5 minutes and installs a new version by itself. While chats work, a restart waits: at most one every 15 minutes") + ". " +
+                    (ServerInfo.channels.firstOrNull { it.first == ServerInfo.channelId(u.channel) }?.third ?: ""),
+            )
+        }
+    } else {
+        // Read-only for everyone else: the channel and whether it updates by itself, and who sets it.
+        item {
+            val p = LocalPalette.current
+            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(tr("Channel"), color = p.ink, modifier = Modifier.padding(end = 12.dp))
+                    Text(
+                        ServerInfo.channelName(u.channel) + " · " + (if (u.auto == false) tr("Paused") else tr("Automatic")), // i18n-ignore: a product name and translated words
+                        style = MaterialTheme.typography.bodySmall, color = p.inkFaint, modifier = Modifier.weight(1f), textAlign = androidx.compose.ui.text.style.TextAlign.End,
+                    )
+                }
+                Text(
+                    u.admins?.takeIf { it.isNotEmpty() }?.let { tr("Set by {names} for this server and all computers", "names" to it.joinToString(", ")) }
+                        ?: tr("An admin of this server sets it for this server and all computers"),
+                    style = MaterialTheme.typography.bodySmall, color = p.inkFaint,
+                )
+            }
+        }
     }
-    if (v?.commit != null) {
-        item { InfoRow(tr("Running"), (ServerInfo.serverVersion(v.version, v.commit) ?: v.commit.take(7)) + (v.at?.let { " · " + DateFormat.getDateInstance(DateFormat.MEDIUM, dev.taskdesk.mobile.I18n.locale).format(Date(it.toLong())) } ?: "")) }
-        item { appVersionLabel(androidx.compose.ui.platform.LocalContext.current)?.let { a -> InfoRow(tr("This app"), a) } }
-        // When the person can switch the channel above, no second display-only Channel row (#1325).
-        if (!canSwitch && u?.installed != true) item { InfoRow(tr("Channel"), ServerInfo.channelName(u?.channel ?: v.channel)) }
-        item { InfoRow(tr("Newest"), ServerInfo.behindLabel(v.behind?.commits) ?: tr("Up to date")) }
-    }
-    if (u != null && u.installed) item {
-        SetFoot(
-            if (u.admin == true) tr("Checks every 5 minutes and installs a new version by itself. While chats work, a restart waits: at most one every 15 minutes") + ". " +
-                (ServerInfo.channels.firstOrNull { it.first == ServerInfo.channelId(u.channel) }?.third ?: "")
-            else u.admins?.takeIf { it.isNotEmpty() }?.let { tr("{names} can change the channel and automatic updates.", "names" to it.joinToString(", ")) } ?: tr("An admin of the server can change the channel and automatic updates."),
-        )
-    }
+}
+
+/** Update settings: the versions of the server and this app (the channel and automatic updates are in Updates above). */
+internal fun LazyListScope.updateSettingsBlock(up: ServerUpdates, offline: Boolean) {
+    val s = up.state ?: return
+    val u = s.update
+    val v = u?.version ?: s.version
+    if (v?.commit == null) return
+    item { Head(tr(SettingsTree.Care.UPDATE_SETTINGS)) }
+    item { InfoRow(tr("Running"), (ServerInfo.serverVersion(v.version, v.commit) ?: v.commit.take(7)) + (v.at?.let { " · " + DateFormat.getDateInstance(DateFormat.MEDIUM, dev.taskdesk.mobile.I18n.locale).format(Date(it.toLong())) } ?: "")) }
+    item { appVersionLabel(androidx.compose.ui.platform.LocalContext.current)?.let { a -> InfoRow(tr("This app"), a) } }
+    // A server without the update timer: no channel row in Updates, so its channel shows here.
+    if (u?.installed != true) item { InfoRow(tr("Channel"), ServerInfo.channelName(u?.channel ?: v.channel)) }
 }
 
 /**

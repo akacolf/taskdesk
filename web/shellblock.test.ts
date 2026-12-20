@@ -41,3 +41,13 @@ test("shellTokens colors program, sudo, flags, strings, operators and comments",
   assert.deepEqual(k('FOO=1 git commit -m "fix it" && npm test # run'), ["var:FOO=1", "cmd:git", "flag:-m", 'str:"fix it"', "op:&&", "cmd:npm", "com:# run"]);
   assert.equal(shellTokens("a  b").map((t) => t.t).join(""), "a  b");
 });
+
+test("a backslash in single quotes is plain text, so the string ends at the next quote", () => {
+  const k = (l: string) => shellTokens(l).filter((t) => t.k).map((t) => `${t.k}:${t.t}`);
+  assert.deepEqual(k("tr '\\' '/' | sort -u # unique"), ["cmd:tr", "str:'\\'", "str:'/'", "op:|", "cmd:sort", "flag:-u", "com:# unique"]);
+  // $'…' and double quotes do have escapes.
+  assert.deepEqual(k("echo $'it\\'s' | cat"), ["cmd:echo", "str:'it\\'s'", "op:|", "cmd:cat"]);
+  assert.deepEqual(k('echo "a \\" b" | cat'), ["cmd:echo", 'str:"a \\" b"', "op:|", "cmd:cat"]);
+  // The comment after such a string is seen as one: its "\\" does not pull the output into the command Run starts.
+  assert.equal(commandOf("$ tr '\\' / < paths.txt # ends in \\\na/b", "console"), "tr '\\' / < paths.txt # ends in \\");
+});

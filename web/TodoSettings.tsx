@@ -16,6 +16,7 @@ import { Switch } from "./components/ui/switch.tsx";
 import { AGENT_TODO_MODES, DONE_WINDOWS, STATUS_NAMES, agentTodosOf, doneWindowOf, todoStyleOf, type AgentTodos, type DoneWindow, type TodoStyle } from "./issues.ts";
 import { GROUP_COLORS } from "./todos.ts";
 import { TODOS_EVENT } from "./Todos.tsx";
+import { StatusIcon } from "./Issues.tsx";
 import { undoable } from "./undo.ts";
 import { agoText } from "./ago.ts";
 import { isMultiplayer } from "./team.ts";
@@ -113,7 +114,7 @@ export function TodosSettingsPage({ flash, onImport, inSidebar, onSidebar }: { f
           {style ? <Segmented as="span" label={tr("To-do style")} value={style} options={[{ value: "simple", label: tr("Simple") }, { value: "advanced", label: tr("Advanced") }]} onChange={saveStyle} /> : settingsError ? <span className="hint">{settingsError}</span> : <Skeleton className="set-skel-val" />}
         </SetRow>
         <SetRow label={tr("Show done ones")} tip={tr("How long done to-dos stay on the board and in the list")}>
-          {doneWindow ? <Select ariaLabel={tr("Show done ones")} value={doneWindow} onChange={(v) => saveDone(v as DoneWindow)} options={DONE_WINDOWS.map((w) => ({ value: w.id, label: tr(w.name) }))} /> : settingsError ? <span className="hint">{settingsError}</span> : <Skeleton className="set-skel-val" />}
+          {doneWindow ? <Select withIcon ariaLabel={tr("Show done ones")} value={doneWindow} onChange={(v) => saveDone(v as DoneWindow)} options={DONE_WINDOWS.map((w) => ({ value: w.id, label: tr(w.name), icon: <StatusIcon s="done" /> }))} /> : settingsError ? <span className="hint">{settingsError}</span> : <Skeleton className="set-skel-val" />}
         </SetRow>
       </SetGroup>
       <SetGroup title={tr("AI agents")}>
@@ -535,7 +536,7 @@ function CsvImport({ onDone, flash }: { onDone: () => void; flash: Flash }) {
   return (
     <>
       <SetGroup foot={tr("An export of Jira, Asana, Trello, ClickUp, Notion, Linear or any table with a title column. Dreamshift finds the columns itself and shows them first.")}>
-        <SetRow label={file ? file.name : tr("CSV file")} status={preview ? tr("{open} open of {rows} rows, into {groups}.", { open: preview.open, rows: preview.rows, groups: preview.groups.join(", ") || "—" }) : file ? tr("Reading the file…") : undefined}>
+        <SetRow label={file ? file.name : tr("CSV file")} status={preview ? tr(preview.rows === 1 ? "{open} open of 1 row, into {groups}." : "{open} open of {rows} rows, into {groups}.", { open: preview.open, rows: preview.rows, groups: preview.groups.join(", ") || "—" }) : file ? tr("Reading the file…") : undefined}>
           <label className="tds-file">
             <input type="file" accept=".csv,.tsv,text/csv,text/tab-separated-values" onChange={(e) => (pick(e.target.files?.[0]), (e.target.value = ""))} />
             <span>{file ? tr("Other file") : tr("Choose a CSV file")}</span>

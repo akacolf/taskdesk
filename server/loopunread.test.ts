@@ -22,13 +22,20 @@ let status = 200;
 let usage = true;
 /** Calls that still work before `status` counts. */
 let fine = 0;
+/** While set, the model holds its answers until it settles: a Stop can come while it works. */
+let hold: Promise<void> | null = null;
+/** Steps the model was asked for: one is under way once this grows. */
+let asked = 0;
 /** The person's and Dreamshift's messages in the last request the model answered. */
 let read = '';
 const model = http.createServer((q, res) => {
   let body = '';
   q.on('data', (d) => (body += d));
-  q.on('end', () => {
+  q.on('end', async () => {
     if (!q.url?.includes('chat/completions')) return void res.end('{"parameters": "num_ctx 200000"}');
+    if (JSON.parse(body).tools) asked++;
+    if (hold) await hold;
+    if (res.destroyed) return;
     const j = JSON.parse(body) as { messages: { role: string; content: unknown }[]; tools?: unknown[] };
     const step = fine > 0 && !!j.tools;
     if (step) fine--;
@@ -43,8 +50,9 @@ await new Promise<void>((r) => model.listen(0, '127.0.0.1', r));
 
 const store = await import('./store.ts');
 const providers = await import('./providers.ts');
-const { cancelQueued, isRunning, send } = await import('./runner.ts');
-const p = providers.addProvider({ kind: 'ollama', name: 'Loop', baseUrl: `http://127.0.0.1:${(model.address() as AddressInfo).port}`, models: ['mock'] });
+const { cancelQueued, isRunning, send, stop } = await import('./runner.ts');
+// LM Studio: an OpenAI-compatible local server (Ollama runs on its own native API, ollamaloop.test.ts).
+const p = providers.addProvider({ kind: 'lmstudio', name: 'Loop', baseUrl: `http://127.0.0.1:${(model.address() as AddressInfo).port}`, models: ['mock'] });
 
 after(() => void model.close());
 
@@ -107,4 +115,24 @@ test('a model without token counts that answered has read the message', async ()
   await tell('go on');
   usage = true;
   assert.equal(times('delete the old logs'), 1);
+});
+
+test('a Stop before the model answered: the messages the turn carried reach the agent once, and are not queued again', async () => {
+  // The turn of 'check the size' carries the waiting message; the loop's session holds both before the model answers.
+  const c = await failed(400);
+  status = 200;
+  let answer = () => {};
+  hold = new Promise((r) => (answer = r));
+  const before = asked;
+  const turn = send(c.id, 'check the size', 'wait', 'person'); // it ends with the turn: not awaited before the Stop
+  await until('the model works on it', () => asked > before && isRunning(c.id));
+  stop(c.id);
+  await turn;
+  await until('the turn ends', () => !isRunning(c.id) && store.getTask(c.id)?.status === 'input');
+  hold = null;
+  answer();
+  // It is in the session: the chat does not offer it as waiting (a Delete there would not keep it from the agent).
+  assert.equal(c.queued(), false);
+  await c.tell('what did you find');
+  assert.deepEqual([times('delete the old logs'), times('check the size'), times('what did you find')], [1, 1, 1]);
 });

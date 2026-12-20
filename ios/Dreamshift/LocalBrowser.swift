@@ -1,6 +1,7 @@
 import SwiftUI
 import UIKit
 import WebKit
+import Combine
 
 // The preview on the phone: the pages an agent opened "in the preview next to the chat" (`ui` open_artifact). The
 // server keeps them on the task (`previews`, newest first; server/store.ts addPreview); the desktop app shows them in
@@ -11,18 +12,20 @@ import WebKit
 // (TaskDetailView).
 //
 // Where a page can load from the phone (`PreviewLink.resolve`, tested in PreviewLinkTests):
-// - `/preview/<token>/…`: a task's files Dreamshift serves itself (server/preview.ts). The web view asks for them at
-//   `taskdesk-preview://task/preview/…` and `PreviewScheme` fetches each one (the page, its pictures, scripts and
-//   relative links) through the app's own connection: the bearer token, and on the Dreamshift network the node's proxy
-//   with its per-start secret (MeshNet.swift). The server's headers (the sandbox CSP) come along; the phone listener
-//   checks the person may read the task.
+// - `/local-browser/<token>/…` (legacy `/preview/…`): a task's files. The web view loads them from the app's own
+//   loopback listener, `http://127.0.0.1:<port>/local-browser/…` (mesh/meshclient/preview.go, `MeshNet.previewFiles`),
+//   with its own network stack: cache, `Range` for video, relative links and assets. The listener adds the bearer token
+//   and the node's secret that a web view cannot send; the page's own token in the path is the key.
 // - an https page (claude.ai, a public site): straight in the web view.
 // - localhost / 127.0.0.1: runs on the person's computer, out of the phone's reach: a note.
-// - a share link (`taskdesk://netshare/<id>`, `/s/<id>/…`; NetLinks.swift, the web's netlinks.ts): `ShareScheme` loads
-//   it at `taskdesk-share://<id>/…` (an origin of its own per share) from the server's `/s/<id>/…` through the app's
-//   connection. On the Dreamshift network a page of the server on another port is shared first (`POST
+// - a share link (`taskdesk://netshare/<id>`, `/s/<id>/…`; NetLinks.swift, the web's netlinks.ts): every share has a
+//   loopback listener of its own (`MeshNet.previewShare`), so its page has an origin of its own and its root-relative
+//   links and redirects work. The first address is `http://127.0.0.1:<port>/__td/open/<token>?to=<page>`, which sets
+//   the listener's cookie. On the Dreamshift network a page of the server on another port is shared first (`POST
 //   /api/mesh/shares`), and any other page of the server gets a note: the phone reaches only the server's Dreamshift.
 //   `NetOpen` opens these from anywhere (a deep link, a card's or a message's link).
+// The pure part (addresses, mapping back to the app's links, what a listener's error says) is PreviewListeners.swift.
+// The address bar, Copy link and the capture name the app's own link, never a loopback address.
 
 extension EnvironmentValues {
     /// Set where the screen shows two pages (the open iPhone Duo, an iPad; TaskListView): the open task's previews
@@ -37,9 +40,12 @@ struct TaskPreview: Codable, Equatable, Hashable {
     var at: Double
     /// A file preview's file or folder on the server (server/tools.ts `sourcePath`); older servers leave it out.
     var path: String?
+    /// The person opened it (a path tapped or clicked in the chat, server/openpath.ts), not the agent: it never counts
+    /// as the agent's new page (`PreviewSeen.unseen`, web `pageToOpen`).
+    var byPerson: Bool = false
 
-    init(url: String, label: String, at: Double, path: String? = nil) { self.url = url; self.label = label; self.at = at; self.path = path }
-    private enum CodingKeys: String, CodingKey { case url, label, at, path }
+    init(url: String, label: String, at: Double, path: String? = nil, byPerson: Bool = false) { self.url = url; self.label = label; self.at = at; self.path = path; self.byPerson = byPerson }
+    private enum CodingKeys: String, CodingKey { case url, label, at, path, byPerson }
     /// Lenient: a row without a label or time still reads (a bad row must never fail the whole task list).
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -47,6 +53,7 @@ struct TaskPreview: Codable, Equatable, Hashable {
         label = (try? c.decodeIfPresent(String.self, forKey: .label)) ?? ""
         at = (try? c.decodeIfPresent(Double.self, forKey: .at)) ?? 0
         path = try? c.decodeIfPresent(String.self, forKey: .path)
+        byPerson = (try? c.decodeIfPresent(Bool.self, forKey: .byPerson)) ?? false
     }
 }
 
@@ -57,9 +64,12 @@ struct TaskPreview: Codable, Equatable, Hashable {
 enum PreviewSeen {
     /// The newest page when it is newer than the one opened last (and than `since`), else nil.
     static func unseen(_ previews: [TaskPreview], seen: Double?, since: Double) -> TaskPreview? {
-        guard let p = previews.first, p.at > max(seen ?? 0, since) else { return nil }
+        guard let p = newest(previews), p.at > max(seen ?? 0, since) else { return nil }
         return p
     }
+
+    /// The agent's newest page: a page the person opened themselves (`byPerson`) is no news.
+    static func newest(_ previews: [TaskPreview]) -> TaskPreview? { previews.first { !$0.byPerson } }
 
     private static let sinceKey = "previewSeenSince"
     private static func key(_ task: String) -> String { "previewSeen." + task }
@@ -137,30 +147,119 @@ enum PreviewTap: Equatable {
     private static func base(_ s: String) -> String { s.split(separator: "/").last.map(String.init) ?? "" }
 }
 
+/// A file path in the chat's inline code (web/chatpath.ts `chatPathOf`; the same cases in web/chatpath.cases.json,
+/// ChatPathTests): a tap opens it in the local browser (POST /api/tasks/<id>/open-path, server/openpath.ts). Markdown
+/// gives such code a link of `scheme`; TaskDetailView `openLink` asks the server.
+enum ChatPath {
+    struct Hit: Equatable { var path: String; var line: Int? }
+    static let scheme = "dreamshift-path"
+
+    private static func re(_ p: String) -> NSRegularExpression { try! NSRegularExpression(pattern: p) }
+    private static func has(_ r: NSRegularExpression, _ s: String) -> Bool { r.firstMatch(in: s, range: NSRange(s.startIndex..., in: s)) != nil }
+    private static let group = re(#"^\([A-Za-z0-9_.-]+\)[A-Za-z0-9_.-]*$"#)
+    private static let shellChar = re(#"[<>|"'`*?{}()$;,\\]"#)
+    private static let dollarName = re(#"\$(?=[A-Za-z_])"#)
+    private static let url = re(#"^[A-Za-z][A-Za-z0-9+.-]*://"#)
+    private static let lineTail = re(#"^(.*?)(?::(\d+)(?:-\d+)?)?(?::\d+)?$"#)
+    private static let named = re(#"^[^.].*\.[A-Za-z0-9]{1,10}$"#)
+    private static let dotName = re(#"^\.[A-Za-z0-9][A-Za-z0-9_.-]*$"#)
+    private static let known = re(#"^(Makefile|Dockerfile|LICENSE|README|Procfile|Gemfile)$"#)
+    private static let version = re(#"^v?\d+(\.\d+)+$"#)
+    private static let single = re(#"^[^.]{2,}.*\.[A-Za-z]{1,5}$"#)
+    private static let domain = re(#"\.(com|org|net|edu|gov|de|io|dev|ai|co|me|eu|id|us|uk|fr|ch|at|nl)$"#)
+
+    /// A path part that is a shell word or a call, not a name (route folders like "(marketing)" stay).
+    static func unfit(_ part: String) -> Bool {
+        let name = has(group, part) ? part.replacingOccurrences(of: "(", with: "").replacingOccurrences(of: ")", with: "") : part
+        let plain = dollarName.stringByReplacingMatches(in: name, range: NSRange(name.startIndex..., in: name), withTemplate: "")
+        return has(shellChar, plain)
+    }
+
+    static func of(_ text: String) -> Hit? {
+        var s = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if s.isEmpty || s.utf16.count > 500 || s.contains(where: { $0.isWhitespace }) { return nil }
+        if s.lowercased().hasPrefix("file://") {
+            s = String(s.dropFirst("file://".count))
+            if s.lowercased().hasPrefix("localhost/") { s = String(s.dropFirst("localhost".count)) }
+            guard let d = s.removingPercentEncoding else { return nil }
+            s = d
+        } else if has(url, s) { return nil }
+        let ns = s as NSString
+        guard let m = lineTail.firstMatch(in: s, range: NSRange(location: 0, length: ns.length)) else { return nil }
+        var p = ns.substring(with: m.range(at: 1))
+        let line: Int? = m.range(at: 2).location == NSNotFound ? nil : Int(ns.substring(with: m.range(at: 2)))
+        if p.hasPrefix("./") { p = String(p.dropFirst(2)) }
+        if p.isEmpty || p.contains(":") || p.hasPrefix("//") || p.hasPrefix("$") || (p.hasPrefix("~") && !p.hasPrefix("~/")) { return nil }
+        let home = p.hasPrefix("~/")
+        let abs = p.hasPrefix("/")
+        let body = home ? String(p.dropFirst(2)) : abs ? String(p.dropFirst(1)) : p
+        let folder = body.hasSuffix("/")
+        let parts = (folder ? String(body.dropLast()) : body).split(separator: "/", omittingEmptySubsequences: false).map(String.init)
+        if parts.contains(where: { $0.isEmpty || $0 == "." || $0 == ".." }) || parts.contains(where: unfit) { return nil }
+        // A folder: only with its full path ("~/site/", "/tmp/out/").
+        if folder { return (abs || home) && line == nil ? Hit(path: p, line: nil) : nil }
+        let last = parts[parts.count - 1]
+        guard has(named, last) || has(dotName, last) || has(known, last) else { return nil }
+        if parts.count == 1 && !abs && !home {
+            if has(version, last) { return nil }
+            if line == nil && (!has(single, last) || has(domain, last.lowercased())) { return nil }
+        }
+        return Hit(path: p, line: line)
+    }
+
+    /// The link Markdown puts on such inline code (`dreamshift-path:open?p=<path>`), and the path back from it.
+    static func link(_ path: String) -> URL? {
+        var c = URLComponents()
+        c.scheme = scheme
+        c.path = "open"
+        c.queryItems = [URLQueryItem(name: "p", value: path)]
+        return c.url
+    }
+
+    static func path(of url: URL) -> String? {
+        guard url.scheme == scheme else { return nil }
+        return URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "p" }?.value
+    }
+}
+
 enum PreviewLink: Equatable {
-    /// Loads in the web view.
+    /// A page on the web: loads in the web view as it is.
     case web(URL)
+    /// A task's file (`/local-browser/…`, with query and fragment): loads from the files listener.
+    case files(String)
+    /// A share's page: loads from the share's own listener.
+    case share(id: String, page: String)
     /// Cannot load on the phone: why, in words.
     case note(String)
     /// Dreamshift network: a page of the server on this port; it is shared first (`API.shareMeshPort`), then the share
     /// opens at `path`.
     case port(Int, String)
 
+    /// What the web view loads for this link (nil: a note, or a page of the server that is shared first).
+    var target: PreviewTarget? {
+        switch self {
+        case let .web(u): return .web(u)
+        case let .files(p): return .files(p)
+        case let .share(id, page): return .share(id: id, page: page)
+        case .note, .port: return nil
+        }
+    }
+
     static let onComputer = "This page runs on your computer, which the phone cannot reach. Open it there."
     static let unknown = "This page cannot open here. Open it on your computer."
     static let serverPage = "This page runs on the server. Open it in the desktop app, or in a browser on the server's network."
 
-    /// Where `raw` loads from the phone. `paired`: the app has a server (its files and shares come through
-    /// `PreviewScheme` and `ShareScheme`). `net`: the pairing (NetLinks: the Dreamshift network, the server's names).
+    /// Where `raw` loads from the phone. `paired`: the app has a server (its files and shares come through the
+    /// loopback listeners of its node). `net`: the pairing (NetLinks: the Dreamshift network, the server's names).
     static func resolve(_ raw: String, paired: Bool, net: NetCtx = .none) -> PreviewLink {
         let s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         switch NetLinks.route(s, net) {
         case let .share(id, path):
-            guard paired, let u = ShareScheme.url(id: id, path: path) else { return .note(unknown) }
-            return .web(u)
+            guard paired, NetLinks.isShareId(id), PreviewListeners.safePath(PreviewListeners.split(path).path) else { return .note(unknown) }
+            return .share(id: id, page: path)
         case let .localBrowser(path):
-            guard paired, let u = PreviewScheme.url(path) else { return .note(unknown) }
-            return .web(u)
+            guard paired, PreviewListeners.fileURL(port: 1, link: path) != nil else { return .note(unknown) }
+            return .files(path)
         case let .port(port, path):
             return paired ? .port(port, path) : .note(unknown)
         case .server:
@@ -567,7 +666,7 @@ struct PreviewPage: View {
     var back: (() -> Void)? = nil
     @StateObject private var web = PreviewWeb()
     /// Dreamshift network, a page on another port of the server: its share, once made (or why it could not be).
-    @State private var portShare: URL?
+    @State private var portShare: PreviewTarget?
     @State private var portError: String?
     @State private var address = ""
     @State private var editingAddress = false
@@ -576,10 +675,9 @@ struct PreviewPage: View {
     @State private var captureError = false
 
     private var link: PreviewLink { PreviewLink.resolve(preview.url, paired: api != nil, net: NetCtx.current) }
-    private var start: URL? {
-        if case .web(let u) = link { return u }
+    private var start: PreviewTarget? {
         if case .port = link { return portShare }
-        return nil
+        return link.target
     }
     private var title: String {
         let t = web.title.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -612,7 +710,7 @@ struct PreviewPage: View {
         .alert(tr("Address"), isPresented: $editingAddress) {
             TextField(tr("Search Google or type an address"), text: $address)
                 .textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
-            Button(tr("Go")) { if let destination { web.open(destination) } }.disabled(destination == nil)
+            Button(tr("Go")) { if let destination { web.attach(api); web.open(destination) } }.disabled(destination == nil)
             Button(tr("Cancel"), role: .cancel) {}
         }
         .alert(tr("Nothing to pick there."), isPresented: $captureError) { Button(tr("OK")) {} }
@@ -621,24 +719,24 @@ struct PreviewPage: View {
         }
     }
 
-    private var destination: URL? {
-        guard let s = PreviewAddress.parse(address),
-              case .web(let u) = PreviewLink.resolve(s, paired: api != nil, net: NetCtx.current) else { return nil }
-        return u
+    private var destination: PreviewTarget? {
+        guard let s = PreviewAddress.parse(address) else { return nil }
+        return PreviewLink.resolve(s, paired: api != nil, net: NetCtx.current).target
     }
 
+    /// The address the person sees and copies: the app's own link for a page on a listener, else the web address.
     private var shownAddress: String {
-        guard let url = web.url, url.scheme != PreviewScheme.scheme, url.scheme != ShareScheme.scheme else { return appLink(web.url) }
+        guard let url = web.url, !web.isListener(url) else { return appLink(web.url) }
         return url.absoluteString
     }
 
     @ViewBuilder private var content: some View {
         switch link {
-        case .web(let u):
-            webContent(u)
+        case .web, .files, .share:
+            if let t = link.target { webContent(t) }
         case let .port(port, path):
-            if let u = portShare {
-                webContent(u)
+            if let t = portShare {
+                webContent(t)
             } else if let e = portError {
                 ContentUnavailableView {
                     Label(tr("The page did not load"), systemImage: "exclamationmark.triangle")
@@ -669,7 +767,7 @@ struct PreviewPage: View {
         }
     }
 
-    private func webContent(_ u: URL) -> some View {
+    private func webContent(_ t: PreviewTarget) -> some View {
         PreviewWebView(web: web, api: api)
             .overlay { if let e = web.failed { failure(e) } }
             .overlay(alignment: .top) {
@@ -683,7 +781,7 @@ struct PreviewPage: View {
                     }
                 }
             }
-            .onAppear { web.attach(api); web.open(u) }
+            .onAppear { web.attach(api); web.open(t) }
     }
 
     /// Dreamshift network: shares the server's port for this phone, then opens the share at `path`.
@@ -691,8 +789,8 @@ struct PreviewPage: View {
         guard let api else { portError = PreviewLink.noteShown(PreviewLink.unknown); return }
         do {
             let id = try await api.shareMeshPort(port)
-            guard let u = ShareScheme.url(id: id, path: path) else { throw URLError(.badServerResponse) }
-            portShare = u
+            guard NetLinks.isShareId(id) else { throw URLError(.badServerResponse) }
+            portShare = .share(id: id, page: path)
         } catch {
             portError = error.localizedDescription
         }
@@ -701,7 +799,7 @@ struct PreviewPage: View {
     /// The link to copy for a page no browser can open: a share's own link (`taskdesk://netshare/<id>`, opens in the
     /// apps), else the link the agent gave.
     private func appLink(_ u: URL?) -> String {
-        if let u, u.scheme == ShareScheme.scheme, let id = u.host, NetLinks.isShareId(id) { return NetLinks.shareLink(id) }
+        if let u, case let .share(id)? = web.owner(of: u), NetLinks.isShareId(id) { return NetLinks.shareLink(id) }
         return preview.url
     }
 
@@ -725,13 +823,13 @@ struct PreviewPage: View {
                 }
                 Divider()
             }
-            if let u = web.url ?? start, u.scheme != PreviewScheme.scheme, u.scheme != ShareScheme.scheme,
+            if let u = web.url ?? start?.webURL, !web.isListener(u),
                NetLinks.route(u.absoluteString, NetCtx.current) == .web {
                 ShareLink(item: u) { Label(tr("Share"), systemImage: "square.and.arrow.up") }
                 Button { UIApplication.shared.open(u) } label: { Label(tr("Open in browser"), systemImage: "safari") }
                 Button { UIPasteboard.general.url = u } label: { Label(tr("Copy link"), systemImage: "doc.on.doc") }
             } else {
-                Button { UIPasteboard.general.string = appLink(web.url ?? start) } label: { Label(tr("Copy link"), systemImage: "doc.on.doc") }
+                Button { UIPasteboard.general.string = appLink(web.url ?? start?.webURL) } label: { Label(tr("Copy link"), systemImage: "doc.on.doc") }
             }
         } label: { Label(tr("More"), systemImage: "ellipsis.circle") }
     }
@@ -749,7 +847,7 @@ struct PreviewPage: View {
         .keyboardShortcut("r", modifiers: .command)
         Spacer()
         // The page the agent opened, after the person navigated away from it.
-        Button { if let start { web.open(start) } } label: { Label(tr("Start page"), systemImage: "house") }
+        Button { if let start { web.attach(api); web.open(start, again: true) } } label: { Label(tr("Start page"), systemImage: "house") }
             .disabled(!web.awayFrom(start))
             .keyboardShortcut("h", modifiers: [.command, .shift])
     }
@@ -771,13 +869,39 @@ struct PreviewPage: View {
     }
 }
 
-/// The web view and what the toolbar shows of it (title, address, back/forward, loading).
+/// How many web views show each share: its listener ends with the last one (`MeshNet.previewCloseShare`). Every call
+/// is made on the main actor, and the node's calls run in order on its queue, so a share opened again right after
+/// the last view closed gets a new listener, never the one that is ending.
+@MainActor enum PreviewShares {
+    private static var held: [String: Int] = [:]
+    static func hold(_ id: String) { held[id, default: 0] += 1 }
+    static func release(_ id: String) {
+        guard let n = held[id] else { return }
+        if n <= 1 { held[id] = nil; MeshNet.previewCloseShare(id) } else { held[id] = n - 1 }
+    }
+}
+
+/// The shares one web view holds (`PreviewShares`); they are let go when the web view goes.
+private final class ShareHolds: @unchecked Sendable {
+    private var ids: Set<String> = []
+    /// true when this view did not hold `id` yet.
+    func add(_ id: String) -> Bool { ids.insert(id).inserted }
+    deinit {
+        let all = ids
+        if !all.isEmpty { Task { @MainActor in for id in all { PreviewShares.release(id) } } }
+    }
+}
+
+/// Why a page cannot be loaded from the listeners at all.
+private struct PreviewLoadError: LocalizedError {
+    let errorDescription: String?
+}
+
+/// The web view and what the toolbar shows of it (title, address, back/forward, loading). It loads the app's own
+/// terms (`PreviewTarget`) from the loopback listeners of the node (PreviewListeners.swift); nothing but those ports
+/// loads from the phone's loopback.
 @MainActor final class PreviewWeb: NSObject, ObservableObject, WKNavigationDelegate, WKUIDelegate {
     let view: WKWebView
-    /// Loads `taskdesk-preview://` (a task's files) through the app's connection.
-    private let files = PreviewScheme()
-    /// Loads `taskdesk-share://<id>/…` (a shared page) through the app's connection.
-    private let shares = ShareScheme()
     @Published var title = ""
     @Published var url: URL?
     @Published var canGoBack = false
@@ -786,7 +910,22 @@ struct PreviewPage: View {
     @Published var progress = 0.0
     @Published var failed: String?
     private var watches: [NSKeyValueObservation] = []
-    private var opened: URL?
+    private var cancels: [AnyCancellable] = []
+    private var opened: PreviewTarget?
+    private var api: API?
+    /// The listeners this web view asked for (their ports are the only loopback ports that load).
+    private var ports = PreviewListeners.Ports()
+    private var shareTokens: [String: String] = [:]
+    private let holds = ShareHolds()
+    /// A pairing without a node (the screenshot harness's test server): the page loads straight from there.
+    private var directHost: (host: String, port: Int?)?
+    private var loadTask: Task<Void, Never>?
+    private var generation = 0
+    /// The page failed for a reason that passes once the node is back: it loads again then (`nodeMayBeBack`).
+    private var reloadWhenBack = false
+    /// Tries left to bring a listener back by itself: the system closes a suspended app's listening sockets, and the
+    /// page then only says "could not connect" until the listeners are asked again (they start again on the same port).
+    private var connectRetries = 2
     /// A page's <video> or <audio> with sound holds the app's audio session while it plays, so it is heard also with
     /// the silent switch on (the web view plays through the app's session; MediaAudio, #1271).
     private let sound: VideoSound
@@ -803,8 +942,6 @@ struct PreviewPage: View {
                                                            forMainFrameOnly: false, in: .defaultClient))
         c.userContentController.add(media, contentWorld: .defaultClient, name: "taskdeskMedia")
         c.websiteDataStore = .nonPersistent() // nothing of a page stays on the phone
-        c.setURLSchemeHandler(files, forURLScheme: PreviewScheme.scheme)
-        c.setURLSchemeHandler(shares, forURLScheme: ShareScheme.scheme)
         view = WKWebView(frame: .zero, configuration: c)
         sound = VideoSound()
         view.allowsBackForwardNavigationGestures = true
@@ -823,39 +960,191 @@ struct PreviewPage: View {
             view.observe(\.isLoading) { [weak self] v, _ in MainActor.assumeIsolated { self?.loading = v.isLoading } },
             view.observe(\.estimatedProgress) { [weak self] v, _ in MainActor.assumeIsolated { self?.progress = v.estimatedProgress } },
         ]
+        // The node stops in the background and starts with the next request of the app; the web view's own requests to
+        // the listeners do not start it. So the app asks for it when it comes back and when the network changed.
+        cancels = [
+            NotificationCenter.default.publisher(for: MeshNet.changed),
+            NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification),
+        ].map { $0.receive(on: DispatchQueue.main).sink { [weak self] _ in MainActor.assumeIsolated { self?.nodeMayBeBack() } } }
     }
 
-    /// The connection the task's files come through.
-    func attach(_ api: API?) { files.api = api; shares.api = api }
+    /// The connection the page comes through (the bearer token for the listeners, the node).
+    func attach(_ api: API?) { self.api = api }
 
-    /// Opens `u` once (the view appears again after a push back), or again when asked (the start page button).
-    func open(_ u: URL) {
-        if opened != nil, u == opened, view.url != nil, !awayFrom(u) { return }
-        opened = u
+    /// Whether `u` is an address of one of the listeners (not a page the person should see or copy as it is).
+    func isListener(_ u: URL) -> Bool { ports.owner(of: u) != nil }
+
+    func owner(of u: URL) -> PreviewListeners.Owner? { ports.owner(of: u) }
+
+    /// Opens `t` once (the view appears again after a push back), or again when asked (the start page button).
+    func open(_ t: PreviewTarget, again: Bool = false) {
+        if !again, opened == t, view.url != nil, !awayFrom(t) { return }
+        connectRetries = 2
+        opened = t
+        load(t)
+    }
+
+    private func load(_ t: PreviewTarget) {
         failed = nil
-        view.load(URLRequest(url: u))
+        reloadWhenBack = false
+        generation += 1
+        let gen = generation
+        loadTask?.cancel()
+        loadTask = Task { [weak self] in
+            guard let self else { return }
+            do {
+                let u = try await self.resolve(t)
+                guard gen == self.generation, !Task.isCancelled else { return }
+                self.view.load(URLRequest(url: u))
+            } catch {
+                guard gen == self.generation, !Task.isCancelled else { return }
+                self.fail(error)
+            }
+        }
     }
 
+    /// Reload, also after a failure. The listeners are asked again first (a new bearer token, the node back after a
+    /// stop, a share listener that ended): when their ports and tokens are the same the page the person is on reloads,
+    /// else the start page loads anew.
     func reload() {
+        guard let opened else { view.reload(); return }
         failed = nil
-        if view.url == nil, let opened { view.load(URLRequest(url: opened)) } else { view.reload() }
+        reloadWhenBack = false
+        generation += 1
+        let gen = generation
+        loadTask?.cancel()
+        loadTask = Task { [weak self] in
+            guard let self else { return }
+            let before = (self.ports, self.shareTokens)
+            do {
+                let start = try await self.resolve(opened)
+                guard gen == self.generation, !Task.isCancelled else { return }
+                if let now = self.view.url, before.0 == self.ports, before.1 == self.shareTokens, !self.isStale(now) {
+                    self.view.reload()
+                } else {
+                    self.view.load(URLRequest(url: start))
+                }
+            } catch {
+                guard gen == self.generation, !Task.isCancelled else { return }
+                self.fail(error)
+            }
+        }
+    }
+
+    /// A page on a loopback port that no listener of this web view has (any more).
+    private func isStale(_ u: URL) -> Bool {
+        guard let h = u.host?.lowercased(), PreviewLink.isLocal(h) else { return false }
+        return ports.owner(of: u) == nil && !isDirect(u)
+    }
+
+    private func isDirect(_ u: URL) -> Bool {
+        guard let d = directHost else { return false }
+        return u.host?.lowercased() == d.host && u.port == d.port
+    }
+
+    /// The address the web view loads for `t`: starts the node, asks it for the listener (the bearer token goes to
+    /// it, so a changed token reaches it with every load), and records its port.
+    private func resolve(_ t: PreviewTarget) async throws -> URL {
+        switch t {
+        case let .web(u):
+            return u
+        case let .files(link):
+            guard let api else { throw APIError.notPaired }
+            guard api.pairing.mesh != nil else {
+                // No node: straight to the server (debug builds' test server).
+                guard let base = api.pairing.baseURL, let u = URL(string: link, relativeTo: base)?.absoluteURL else { throw URLError(.badURL) }
+                directHost = (u.host?.lowercased() ?? "", u.port)
+                return u
+            }
+            try await api.ready()
+            let port = try await MeshNet.previewFiles(bearer: api.pairing.token)
+            ports.files = port
+            guard let u = PreviewListeners.fileURL(port: port, link: link) else { throw URLError(.badURL) }
+            return u
+        case let .share(id, page):
+            guard let api, api.pairing.mesh != nil else { throw PreviewLoadError(errorDescription: PreviewLink.noteShown(PreviewLink.unknown)) }
+            try await api.ready()
+            if holds.add(id) { PreviewShares.hold(id) }
+            let r = try await MeshNet.previewShare(id: id, bearer: api.pairing.token)
+            ports.shares[id] = r.port
+            shareTokens[id] = r.token
+            guard let u = PreviewListeners.openURL(port: r.port, token: r.token, page: page) else { throw URLError(.badURL) }
+            return u
+        }
+    }
+
+    /// The app is in front again or the phone's network changed: start the node (a page of the listeners needs it) and,
+    /// when the page failed for that reason, load it again.
+    private func nodeMayBeBack() {
+        guard opened != nil, let api, api.pairing.mesh != nil, !ports.isEmpty || reloadWhenBack else { return }
+        Task { [weak self] in
+            do { try await api.ready(within: 20) } catch { return }
+            guard let self else { return }
+            if self.reloadWhenBack { self.reload() } else { await self.reviveListeners() }
+        }
+    }
+
+    /// The app is back in front: ask the listeners for their ports again (one the system closed starts again on the
+    /// same port, or on another one), so the page's later requests (a video's next range) do not hit a dead socket.
+    /// When a port or token is not the same any more, the start page loads anew.
+    private func reviveListeners() async {
+        guard let opened else { return }
+        let before = (ports, shareTokens)
+        guard let start = try? await resolve(opened) else { return }
+        if before.0 != ports || before.1 != shareTokens { view.load(URLRequest(url: start)) }
     }
 
     /// The person left the page the agent opened (another page, not only another #anchor).
-    func awayFrom(_ start: URL?) -> Bool {
-        guard let start, let now = url else { return false }
+    func awayFrom(_ t: PreviewTarget?) -> Bool {
+        guard let t, let now = url else { return false }
         func plain(_ u: URL) -> String {
             var c = URLComponents(url: u, resolvingAgainstBaseURL: true)
             c?.fragment = nil
             return c?.string ?? u.absoluteString
         }
-        return plain(now) != plain(start)
+        switch t {
+        case let .web(u):
+            return plain(now) != plain(u)
+        case let .files(link):
+            guard let port = ports.files, let cur = PreviewListeners.filePath(of: now, port: port) else { return true }
+            let want = PreviewListeners.fileURL(port: port, link: link).flatMap { PreviewListeners.filePath(of: $0, port: port) }
+            return cur != want
+        case let .share(id, page):
+            guard let port = ports.shares[id], let cur = PreviewListeners.sharePage(of: now, port: port) else { return true }
+            let want = PreviewListeners.pageURL(port: port, page: page).flatMap { PreviewListeners.sharePage(of: $0, port: port) }
+            return cur != want
+        }
     }
 
     func webView(_ w: WKWebView, didFail n: WKNavigation!, withError e: Error) { fail(e) }
     func webView(_ w: WKWebView, didFailProvisionalNavigation n: WKNavigation!, withError e: Error) { fail(e) }
-    func webView(_ w: WKWebView, didCommit n: WKNavigation!) { failed = nil; silence() } // a new page plays nothing yet
+    func webView(_ w: WKWebView, didCommit n: WKNavigation!) { failed = nil; connectRetries = 2; silence() } // a new page plays nothing yet
     func webViewWebContentProcessDidTerminate(_ w: WKWebView) { silence() }
+
+    /// Only the listeners' own ports load from the phone's loopback (another port, or another loopback name, is
+    /// nothing of the app's and nothing the page may probe). A tapped link that is one of the app's own kinds (a share
+    /// link, a task's file by its server address) opens like such a link anywhere (`NetOpen`).
+    func webView(_ w: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        guard let u = action.request.url else { return decisionHandler(.allow) }
+        if isDirect(u) { return decisionHandler(.allow) }
+        if PreviewListeners.policy(for: u, ports: ports) == .block { return decisionHandler(.cancel) }
+        if action.navigationType == .linkActivated, action.targetFrame?.isMainFrame ?? true, ports.owner(of: u) == nil,
+           NetLinks.route(u.absoluteString, NetCtx.current) != .web, NetOpen.open(u.absoluteString) {
+            return decisionHandler(.cancel)
+        }
+        decisionHandler(.allow)
+    }
+
+    /// A listener's own error answer (the node is stopped or cannot reach the server; a share that is gone) is no page:
+    /// the failure view says it, and it loads again once the node is back.
+    func webView(_ w: WKWebView, decidePolicyFor response: WKNavigationResponse, decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
+        guard response.isForMainFrame, let http = response.response as? HTTPURLResponse, let u = http.url, ports.owner(of: u) != nil,
+              let why = PreviewListeners.failure(of: http) else { return decisionHandler(.allow) }
+        decisionHandler(.cancel)
+        reloadWhenBack = why.transient
+        failed = why.text
+        if why == .removed { ErrorLog.add("Preview: this device was removed from the Dreamshift network") }
+    }
 
     private func silence() {
         media.reset()
@@ -892,7 +1181,27 @@ struct PreviewPage: View {
         let ns = e as NSError
         // A stopped load or a page that replaced itself is no failure.
         if ns.domain == NSURLErrorDomain && ns.code == NSURLErrorCancelled { return }
-        if ns.domain == "WebKitErrorDomain" && ns.code == 102 { return } // frame load interrupted (a download)
+        if ns.domain == "WebKitErrorDomain" && ns.code == 102 { return } // frame load interrupted (a download, or a listener's error answer)
+        // The node or the phone's network is away: the page loads again when they are back.
+        if let a = e as? APIError {
+            switch a {
+            case .offline, .mesh: reloadWhenBack = true
+            default: break
+            }
+        }
+        if ns.domain == NSURLErrorDomain, [NSURLErrorCannotConnectToHost, NSURLErrorNetworkConnectionLost, NSURLErrorTimedOut,
+                                           NSURLErrorNotConnectedToInternet].contains(ns.code), opened != nil, !ports.isEmpty {
+            reloadWhenBack = true
+            // The listener's socket may be gone (the app was suspended): ask for it again, which starts it again.
+            if connectRetries > 0 {
+                connectRetries -= 1
+                Task { [weak self] in
+                    try? await Task.sleep(nanoseconds: 300_000_000)
+                    self?.reload()
+                }
+                return
+            }
+        }
         failed = e.localizedDescription
     }
 
@@ -943,329 +1252,6 @@ private struct PreviewWebView: UIViewRepresentable {
     let api: API?
     func makeUIView(context: Context) -> WKWebView { web.attach(api); return web.view }
     func updateUIView(_ v: WKWebView, context: Context) {}
-}
-
-// MARK: - Video and sound in the preview
-
-/// A video or sound in the web view asks for its file in parts (`Range: bytes=…`; the first request is often
-/// `bytes=0-`, the whole file). The scheme handlers used to download a part completely before answering, so playback
-/// started only after the whole file had come through the phone's connection and a seek waited for the next full
-/// download: stutter and stalls, while the same page plays on the desktop app. A part with a known length now goes on
-/// to the web view as it arrives. Anything else (pages, pictures, compressed text, redirects, errors) is read whole as
-/// before. Tested in `WebStreamTests`.
-enum WebStream {
-    /// Whether the request names a part of the file (`Range`, in any case).
-    nonisolated static func asksForPart(_ headers: [String: String]) -> Bool {
-        headers.keys.contains { $0.lowercased() == "range" }
-    }
-
-    /// The answer for the web view when `r` can go on piece by piece (a 2xx answer, not compressed, with its length:
-    /// URLSession unpacks a compressed body, so only an uncompressed one keeps the length the server named); else nil.
-    nonisolated static func response(_ r: HTTPURLResponse, url: URL) -> HTTPURLResponse? {
-        var f: [String: String] = [:]
-        for (k, v) in r.allHeaderFields { if let k = k as? String, let v = v as? String { f[k.lowercased()] = v } }
-        guard (200 ..< 300).contains(r.statusCode), f["content-encoding"] == nil, let n = f["content-length"], Int(n) != nil else { return nil }
-        f["transfer-encoding"] = nil
-        f["set-cookie"] = nil
-        return HTTPURLResponse(url: url, statusCode: r.statusCode, httpVersion: "HTTP/1.1", headerFields: f)
-    }
-
-    /// Hands the body on chunk by chunk as URLSession delivers it and finishes the task; stops quietly when the web view
-    /// has stopped it.
-    @MainActor static func pour(_ chunks: AsyncThrowingStream<Data, Error>, to t: WKURLSchemeTask) async throws {
-        for try await c in chunks {
-            if Task.isCancelled { return }
-            t.didReceive(c)
-        }
-        if Task.isCancelled { return }
-        t.didFinish()
-    }
-
-    /// The whole body, for an answer that cannot go on in pieces.
-    static func collect(_ chunks: AsyncThrowingStream<Data, Error>) async throws -> Data {
-        var data = Data()
-        for try await c in chunks { data.append(c) }
-        return data
-    }
-}
-
-// MARK: - A task's files through the app's connection
-
-/// `taskdesk-preview://task/preview/<token>/…`: each request of the web view (the page, its pictures, scripts, styles,
-/// relative links) goes to the server's `/preview/…` through `API.previewFile`: the bearer token, and on the Dreamshift
-/// network the node's proxy and secret, which a web view cannot add itself. The server's answer goes back with its
-/// headers (the sandbox CSP, the type), so the page runs as on the web: without an origin of its own, no storage,
-/// no requests out but to its own files.
-@MainActor final class PreviewScheme: NSObject, WKURLSchemeHandler {
-    static let scheme = "taskdesk-preview"
-    static let host = "task"
-    var api: API?
-    private var running: [ObjectIdentifier: Task<Void, Never>] = [:]
-
-    /// The web view's address for a `/local-browser/…` (or legacy `/preview/…`) path.
-    nonisolated static func url(_ path: String) -> URL? {
-        guard path.hasPrefix("/local-browser/") || path.hasPrefix("/preview/") else { return nil }
-        return URL(string: "\(scheme)://\(host)\(path)")
-    }
-
-    /// The server's path (with the query) for a web view address; nil for anything but `/local-browser/…` or `/preview/…` of this scheme.
-    nonisolated static func serverPath(_ u: URL) -> String? {
-        guard u.scheme == scheme, u.host == host, let c = URLComponents(url: u, resolvingAgainstBaseURL: false),
-              (c.percentEncodedPath.hasPrefix("/local-browser/") || c.percentEncodedPath.hasPrefix("/preview/")), !c.percentEncodedPath.contains("/../") else { return nil }
-        return c.percentEncodedPath + (c.percentEncodedQuery.map { "?" + $0 } ?? "")
-    }
-
-    /// A web view cannot be handed a redirect by a scheme handler: a page that goes on at once instead (the server
-    /// redirects a folder's address to the one with a slash, so its relative links work).
-    nonisolated static func redirectPage(to location: String, from: URL) -> Data? {
-        guard let next = URL(string: location, relativeTo: from)?.absoluteURL, next.scheme == scheme else { return nil }
-        let to = next.absoluteString.replacingOccurrences(of: "\"", with: "%22")
-        return Data("<!doctype html><meta http-equiv=\"refresh\" content=\"0;url=\(to)\">".utf8)
-    }
-
-    /// The headers that go to the server: what says which part and kind of file the page wants.
-    nonisolated static func forwarded(_ r: URLRequest) -> [String: String] {
-        var h: [String: String] = [:]
-        for k in ["Range", "Accept", "If-None-Match", "If-Modified-Since"] { if let v = r.value(forHTTPHeaderField: k) { h[k] = v } }
-        // The page itself or one of its fetches (server/preview.ts renders Markdown and text only as a page).
-        h["Sec-Fetch-Dest"] = r.url == r.mainDocumentURL ? "document" : "empty"
-        return h
-    }
-
-    func webView(_ w: WKWebView, start t: WKURLSchemeTask) {
-        let id = ObjectIdentifier(t)
-        guard let url = t.request.url, let path = Self.serverPath(url), let api else {
-            t.didFailWithError(URLError(.unsupportedURL))
-            return
-        }
-        let headers = Self.forwarded(t.request)
-        running[id] = Task { @MainActor [weak self] in
-            defer { self?.running[id] = nil }
-            do {
-                var data: Data
-                let resp: HTTPURLResponse
-                if WebStream.asksForPart(headers) {
-                    // A part of a file (a video or sound asks in parts): handed on as it arrives.
-                    let (bytes, r) = try await api.localBrowserStream(path, headers: headers)
-                    guard !Task.isCancelled else { return }
-                    if let out = WebStream.response(r, url: url) {
-                        t.didReceive(out)
-                        try await WebStream.pour(bytes, to: t)
-                        return
-                    }
-                    data = try await WebStream.collect(bytes)
-                    resp = r
-                } else {
-                    let got = try await api.localBrowserFile(path, headers: headers)
-                    data = got.0
-                    resp = got.1
-                }
-                guard !Task.isCancelled else { return }
-                var fields: [String: String] = [:]
-                for (k, v) in resp.allHeaderFields { if let k = k as? String, let v = v as? String { fields[k.lowercased()] = v } }
-                var code = resp.statusCode
-                if (300 ..< 400).contains(code), let loc = fields["location"], let page = Self.redirectPage(to: loc, from: url) {
-                    data = page
-                    code = 200
-                    fields = ["content-type": "text/html; charset=utf-8", "cache-control": "no-store"]
-                }
-                // URLSession has already unpacked a compressed body.
-                fields["content-encoding"] = nil
-                fields["transfer-encoding"] = nil
-                fields["content-length"] = String(data.count)
-                guard let out = HTTPURLResponse(url: url, statusCode: code, httpVersion: "HTTP/1.1", headerFields: fields) else {
-                    throw URLError(.badServerResponse)
-                }
-                t.didReceive(out)
-                t.didReceive(data)
-                t.didFinish()
-            } catch {
-                guard !Task.isCancelled else { return }
-                t.didFailWithError(error)
-            }
-        }
-    }
-
-    func webView(_ w: WKWebView, stop t: WKURLSchemeTask) {
-        running.removeValue(forKey: ObjectIdentifier(t))?.cancel()
-    }
-}
-
-// MARK: - A shared page through the app's connection
-
-/// `taskdesk-share://<id>/…`: a share link's page (server/meshshare.ts) in the preview. Each request of the web view
-/// (the page, its scripts, pictures, fetches and form posts) goes to the server's `/s/<id>/…` through
-/// `API.shareFile`: the bearer token, and on the Dreamshift network the node's proxy and secret. The server hands it to
-/// the shared page at its root, so the page's own root-relative links and redirects (`Location: /login`) stay inside
-/// the share here. Every share has an origin of its own (the id is the host), so one share's storage and cookies are
-/// never another's, and none reaches the app's API: only `/s/<that id>/…` is ever asked for, never a path with `.` or
-/// `..` segments (also percent-encoded). Cookies the page sets are kept here per share, in memory, as long as the
-/// web view lives (the phone's own cookie store stays out of it).
-@MainActor final class ShareScheme: NSObject, WKURLSchemeHandler {
-    static let scheme = "taskdesk-share"
-    var api: API?
-    private var running: [ObjectIdentifier: Task<Void, Never>] = [:]
-    private var jars: [String: [HTTPCookie]] = [:]
-
-    /// The web view's address of a share's page (`path` with its query and fragment, as NetLinks gives it).
-    nonisolated static func url(id: String, path: String) -> URL? {
-        guard NetLinks.isShareId(id) else { return nil }
-        let p = path.hasPrefix("/") ? path : "/" + path
-        let allowed = CharacterSet.urlQueryAllowed.union(CharacterSet(charactersIn: "%#"))
-        return URL(string: "\(scheme)://\(id)\(p.addingPercentEncoding(withAllowedCharacters: allowed) ?? p)")
-    }
-
-    /// The server's path (with the query) for a web view address: `/s/<id>/…`; nil for anything else, and for a path
-    /// with a `.` or `..` segment (raw or percent-encoded) or an encoded slash.
-    nonisolated static func serverPath(_ u: URL) -> String? {
-        guard u.scheme == scheme, let id = u.host, NetLinks.isShareId(id),
-              let c = URLComponents(url: u, resolvingAgainstBaseURL: false) else { return nil }
-        let path = c.percentEncodedPath.isEmpty ? "/" : c.percentEncodedPath
-        guard path.hasPrefix("/") else { return nil }
-        for seg in path.split(separator: "/", omittingEmptySubsequences: false) {
-            guard let d = String(seg).removingPercentEncoding else { return nil }
-            if d == "." || d == ".." || d.contains("/") || d.contains("\\") { return nil }
-        }
-        return "/s/\(id)\(path)" + (c.percentEncodedQuery.map { "?" + $0 } ?? "")
-    }
-
-    /// Where a redirect of the shared page goes in the web view: a root-relative or relative `Location` inside the same
-    /// share; an absolute one to the server's own loopback (a dev server's `http://localhost:5173/login`) too. nil:
-    /// anywhere else (the web view gets the answer as it is).
-    nonisolated static func redirectTarget(_ location: String, from: URL) -> URL? {
-        guard let id = from.host, let next = URL(string: location, relativeTo: from)?.absoluteURL else { return nil }
-        if next.scheme == scheme { return next.host == id ? next : nil }
-        guard let s = next.scheme?.lowercased(), s == "http" || s == "https", let h = next.host, PreviewLink.isLocal(h.lowercased()),
-              let c = URLComponents(url: next, resolvingAgainstBaseURL: false) else { return nil }
-        let page = (c.percentEncodedPath.isEmpty ? "/" : c.percentEncodedPath) + (c.percentEncodedQuery.map { "?" + $0 } ?? "")
-            + (c.percentEncodedFragment.map { "#" + $0 } ?? "")
-        return URL(string: "\(scheme)://\(id)\(page)")
-    }
-
-    /// The headers that go to the server: the page's own, without what the app sets itself (the token, the node's
-    /// secret, cookies) or what names this scheme (Origin, Referer).
-    nonisolated static func forwarded(_ r: URLRequest) -> [String: String] {
-        let drop: Set<String> = ["authorization", "cookie", "host", "connection", "content-length", "origin", "referer",
-                                 MeshNet.header.lowercased(), "accept-encoding"]
-        var h: [String: String] = [:]
-        for (k, v) in r.allHTTPHeaderFields ?? [:] where !drop.contains(k.lowercased()) { h[k] = v }
-        return h
-    }
-
-    /// A request's body: WebKit hands a form post's or a fetch's body over as data or as a stream.
-    nonisolated static func body(_ r: URLRequest) -> Data? {
-        if let b = r.httpBody { return b }
-        guard let s = r.httpBodyStream else { return nil }
-        s.open()
-        defer { s.close() }
-        var out = Data()
-        var buf = [UInt8](repeating: 0, count: 64 * 1024)
-        while true {
-            let n = s.read(&buf, maxLength: buf.count)
-            if n <= 0 { break }
-            out.append(buf, count: n)
-        }
-        return out
-    }
-
-    /// The address the share's cookies are kept for (HTTPCookie needs an http one).
-    private static func cookieURL(_ id: String, _ u: URL) -> URL? {
-        let path = URLComponents(url: u, resolvingAgainstBaseURL: false)?.percentEncodedPath ?? "/"
-        return URL(string: "http://\(id).share.invalid\(path.isEmpty ? "/" : path)")
-    }
-
-    private func cookieHeader(_ id: String, _ u: URL) -> String? {
-        let now = Date()
-        jars[id] = jars[id]?.filter { ($0.expiresDate ?? .distantFuture) > now }
-        guard let at = Self.cookieURL(id, u), let jar = jars[id], !jar.isEmpty else { return nil }
-        let path = at.path.isEmpty ? "/" : at.path
-        let fit = jar.filter { path.hasPrefix($0.path.isEmpty ? "/" : $0.path) }
-        return HTTPCookie.requestHeaderFields(with: fit)["Cookie"]
-    }
-
-    private func keep(_ setCookie: String?, _ id: String, _ u: URL) {
-        guard let setCookie, let at = Self.cookieURL(id, u) else { return }
-        let got = HTTPCookie.cookies(withResponseHeaderFields: ["Set-Cookie": setCookie], for: at)
-        var jar = jars[id] ?? []
-        for c in got {
-            jar.removeAll { $0.name == c.name && $0.path == c.path }
-            if (c.expiresDate ?? .distantFuture) > Date() { jar.append(c) }
-        }
-        jars[id] = jar
-    }
-
-    func webView(_ w: WKWebView, start t: WKURLSchemeTask) {
-        let key = ObjectIdentifier(t)
-        guard let url = t.request.url, let id = url.host, let path = Self.serverPath(url), let api else {
-            t.didFailWithError(URLError(.unsupportedURL))
-            return
-        }
-        let method = (t.request.httpMethod ?? "GET").uppercased()
-        var headers = Self.forwarded(t.request)
-        if let c = cookieHeader(id, url) { headers["Cookie"] = c }
-        let body = method == "GET" || method == "HEAD" ? nil : Self.body(t.request)
-        running[key] = Task { @MainActor [weak self] in
-            defer { self?.running[key] = nil }
-            do {
-                var data: Data
-                let resp: HTTPURLResponse
-                if method == "GET", WebStream.asksForPart(headers) {
-                    // A part of a file (a video or sound asks in parts): handed on as it arrives.
-                    let (bytes, r) = try await api.shareStream(path, headers: headers)
-                    guard !Task.isCancelled else { return }
-                    self?.keep(r.value(forHTTPHeaderField: "Set-Cookie"), id, url)
-                    if let out = WebStream.response(r, url: url) {
-                        t.didReceive(out)
-                        try await WebStream.pour(bytes, to: t)
-                        return
-                    }
-                    data = try await WebStream.collect(bytes)
-                    resp = r
-                } else {
-                    let got = try await api.shareFile(path, method: method, body: body, headers: headers)
-                    data = got.0
-                    resp = got.1
-                }
-                guard !Task.isCancelled else { return }
-                self?.keep(resp.value(forHTTPHeaderField: "Set-Cookie"), id, url)
-                var fields: [String: String] = [:]
-                for (k, v) in resp.allHeaderFields { if let k = k as? String, let v = v as? String { fields[k.lowercased()] = v } }
-                var code = resp.statusCode
-                if let shareErr = fields["x-taskdesk-share-error"],
-                   t.request.mainDocumentURL == nil || t.request.mainDocumentURL == url,
-                   shareErr == "not_found" || shareErr == "not_listening" {
-                    let msg = shareErr == "not_found" ? tr("This preview link is no longer active") : tr("This page's server is not running")
-                    t.didFailWithError(NSError(domain: "TaskdeskShare", code: code, userInfo: [NSLocalizedDescriptionKey: msg]))
-                    return
-                }
-                // A scheme handler cannot hand the web view a redirect: a page that goes on at once instead.
-                if (300 ..< 400).contains(code), code != 304, let loc = fields["location"], let next = Self.redirectTarget(loc, from: url) {
-                    let to = next.absoluteString.replacingOccurrences(of: "\"", with: "%22")
-                    data = Data("<!doctype html><meta http-equiv=\"refresh\" content=\"0;url=\(to)\">".utf8)
-                    code = 200
-                    fields = ["content-type": "text/html; charset=utf-8", "cache-control": "no-store"]
-                }
-                // URLSession has already unpacked a compressed body; the cookies are kept above.
-                fields["content-encoding"] = nil
-                fields["transfer-encoding"] = nil
-                fields["set-cookie"] = nil
-                fields["content-length"] = String(data.count)
-                guard let out = HTTPURLResponse(url: url, statusCode: code, httpVersion: "HTTP/1.1", headerFields: fields) else {
-                    throw URLError(.badServerResponse)
-                }
-                t.didReceive(out)
-                t.didReceive(data)
-                t.didFinish()
-            } catch {
-                guard !Task.isCancelled else { return }
-                t.didFailWithError(error)
-            }
-        }
-    }
-
-    func webView(_ w: WKWebView, stop t: WKURLSchemeTask) {
-        running.removeValue(forKey: ObjectIdentifier(t))?.cancel()
-    }
 }
 
 // MARK: - Opening a share or a server page from anywhere

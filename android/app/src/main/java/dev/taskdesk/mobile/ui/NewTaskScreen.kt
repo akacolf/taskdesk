@@ -306,7 +306,7 @@ fun NewTaskScreen(
                     if (projectCwd != null) tr("Starts in the project's folder: {path}", "path" to projectCwd) else tr("Dreamshift picks the folder from the chat, or makes a new one."),
                     style = MaterialTheme.typography.bodySmall, color = p.inkFaint,
                 ) else Text(cwd, style = MaterialTheme.typography.bodySmall, color = p.inkFaint)
-                if (places.isNotEmpty()) Picker(tr("Runs on"), places.map { it.id to it.name }, place ?: "") { place = it }
+                if (places.isNotEmpty()) Picker(tr("Runs on"), places.map { it.id to it.name }, place ?: "", icon = { id -> PlaceIcon(places.firstOrNull { it.id == id }) }) { place = it }
                 else if (loading) Skeleton(height = 56.dp, radius = 4.dp)
                 ModelField(model, traits, models, providers) { picking = true }
             }
@@ -426,7 +426,7 @@ data class NewTask(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun Picker(label: String, items: List<Pair<String, String>>, value: String, onPick: (String) -> Unit) {
+private fun Picker(label: String, items: List<Pair<String, String>>, value: String, icon: (@Composable (String) -> Unit)? = null, onPick: (String) -> Unit) {
     var open by rememberSaveable { mutableStateOf(false) }
     ExposedDropdownMenuBox(expanded = open, onExpandedChange = { open = it }) {
         OutlinedTextField(
@@ -434,11 +434,13 @@ private fun Picker(label: String, items: List<Pair<String, String>>, value: Stri
             onValueChange = {},
             readOnly = true,
             label = { Text(label) },
+            // Each place with its kind icon, as on Environments (red while it cannot be reached).
+            leadingIcon = icon?.let { i -> { i(value) } },
             trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(open) },
             modifier = Modifier.fillMaxWidth().menuAnchor(MenuAnchorType.PrimaryNotEditable),
         )
         ExposedDropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-            items.forEach { (id, name) -> DropdownMenuItem(text = { Text(name) }, onClick = { onPick(id); open = false }) }
+            items.forEach { (id, name) -> DropdownMenuItem(text = { Text(name) }, leadingIcon = icon?.let { i -> { i(id) } }, onClick = { onPick(id); open = false }) }
         }
     }
 }

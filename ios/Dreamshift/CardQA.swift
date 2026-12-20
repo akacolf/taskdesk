@@ -76,57 +76,62 @@ struct QuestionThread: View {
     }
 }
 
-/// A small dot that pulses while the agent writes its answer.
+/// A small dot that pulses while the agent writes its answer. A Core Animation on the dot's layer (as `WorkWave` and
+/// the shimmer): a SwiftUI `repeatForever` ran on the main thread on every frame, inside the open card, while the
+/// person scrolled the chat. Reduce Motion: a still dot.
 private struct PulseDot: View {
-    @State private var on = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var body: some View {
-        Dot(tone: .info, size: .sm)
-            .opacity(on ? 1 : 0.3)
-            .onAppear { withAnimation(.easeInOut(duration: 0.8).repeatForever(autoreverses: true)) { on = true } }
+        PulseLayer(color: UIColor(PartColor.of(DotTone.info.token) ?? Palette.inkFaint), still: reduceMotion)
+            .frame(width: Dot.side(.sm), height: Dot.side(.sm))
+            .accessibilityHidden(true)
     }
 }
 
-/// The field to ask a question on an option or a card: return or Send sends (empty text: the default "Explain" question
-/// when `emptyOk`), × closes.
-struct AskField: View {
-    var placeholder: String? = nil
-    var emptyOk = true
-    let onSend: (String) -> Void
-    let onClose: () -> Void
-    @State private var text = ""
-    @FocusState private var focused: Bool
+private struct PulseLayer: UIViewRepresentable {
+    let color: UIColor
+    let still: Bool
 
-    private var trimmed: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
-    private var ready: Bool { emptyOk || !trimmed.isEmpty }
+    func makeUIView(context: Context) -> PulseView { PulseView() }
+    func updateUIView(_ view: PulseView, context: Context) { view.update(color: color, still: still) }
 
-    var body: some View {
-        HStack(spacing: 6) {
-            TextField(placeholder ?? tr("Your question on this option. Empty asks for an explanation"), text: $text)
-                .font(.callout)
-                .focused($focused)
-                .submitLabel(.send)
-                .onSubmit(send)
-                .padding(.horizontal, 10).padding(.vertical, 8)
-                .background(Palette.surface, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(focused ? Palette.inkFaint : Palette.line, lineWidth: focused ? 1 : 0.5))
-                .accessibilityIdentifier("ask-field-input")
-            Button(action: send) { Image(systemName: "paperplane.fill") }
-            .buttonStyle(IconButtonStyle(tint: ready ? Palette.ink : Palette.inkFaint))
-            .disabled(!ready)
-            .accessibilityLabel(tr("Send"))
-            .accessibilityIdentifier("ask-field-send")
-            Button(action: onClose) { Image(systemName: "xmark") }
-            .buttonStyle(IconButtonStyle(tint: Palette.inkFaint))
-            .accessibilityLabel(tr("Close"))
+    final class PulseView: UIView {
+        private static let key = "pulse"
+        private var still = false
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            layer.cornerRadius = bounds.height / 2
         }
-        .padding(.horizontal, 12).padding(.vertical, 6)
-        .task { focused = true }
-    }
 
-    private func send() {
-        guard ready else { return }
-        onSend(trimmed)
-        text = ""
-        onClose()
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            animate()
+        }
+
+        /// The color is a dynamic UIColor on `backgroundColor`, so dark mode resolves it by itself.
+        func update(color: UIColor, still: Bool) {
+            backgroundColor = color
+            self.still = still
+            animate()
+        }
+
+        private func animate() {
+            guard window != nil, !still else {
+                layer.removeAnimation(forKey: Self.key)
+                layer.opacity = 1
+                return
+            }
+            guard layer.animation(forKey: Self.key) == nil else { return }
+            let pulse = CABasicAnimation(keyPath: "opacity")
+            pulse.fromValue = 0.3
+            pulse.toValue = 1
+            pulse.duration = 0.8
+            pulse.autoreverses = true
+            pulse.repeatCount = .infinity
+            pulse.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            layer.add(pulse, forKey: Self.key)
+        }
     }
 }
+

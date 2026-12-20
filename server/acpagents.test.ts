@@ -18,8 +18,58 @@ import { reasoningOf } from '../web/modeloptions.ts';
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const pins = JSON.parse(fs.readFileSync(path.join(root, 'deploy/acp-agents.json'), 'utf8')) as {
   checked: string;
-  agents: Record<string, { version: string; published: string | null; cmd: string; binary?: Record<string, { archive: string; sha256: string }>; npm?: { package: string; version: string; integrity: string }[]; pathBins?: string[] }>;
+  agents: Record<string, { version: string; published: string | null; cmd: string; binary?: Record<string, { archive: string; sha256: string }>; npm?: { package: string; version: string; integrity: string }[]; pathBins?: string[]; settings?: Record<string, unknown> }>;
 };
+
+// Each agent's own updater, off in its fixed env (#5800: a pinned agent must not update itself past its pin). The switch
+// was found in the pinned version's package and checked by running it (a sign-in terminal or an ACP session, strace).
+// null: the agent has no updater that runs by itself in what Dreamshift starts (`acp`, the sign-in, the status check).
+const UPDATE_SWITCHES: Record<string, Record<string, string> | null> = {
+  kiro: { KIRO_NO_AUTO_UPDATE: '1' },
+  opencode: { OPENCODE_DISABLE_AUTOUPDATE: '1' },
+  // Only its interactive chat updates (`--disable-auto-update`); acp, login and status never do.
+  cursor: null,
+  gemini: { GEMINI_CLI_SYSTEM_DEFAULTS_PATH: `${AGENTS_ROOT}/gemini/system-defaults.json` },
+  'github-copilot-cli': { COPILOT_AUTO_UPDATE: 'false' },
+  'grok-build': { GROK_DISABLE_AUTOUPDATER: '1' },
+  'pi-acp': { PI_SKIP_VERSION_CHECK: '1' },
+  'muse-code': { MUSE_NO_AUTO_UPDATE: '1' },
+  // Only `goose update` by hand.
+  goose: null,
+  'qwen-code': { QWEN_CODE_SKIP_UPDATE_CHECK_ONCE: 'true' },
+};
+
+test('every agent starts with its own updater off, also in the wrapper and the sign-in terminal', () => {
+  assert.deepEqual(Object.keys(UPDATE_SWITCHES).sort(), AGENTS.map((a) => a.id).sort(), 'a new agent: find its update switch');
+  for (const a of AGENTS) {
+    for (const [k, v] of Object.entries(UPDATE_SWITCHES[a.id] ?? {})) {
+      assert.equal(a.env?.[k], v, `${a.id}: ${k}`);
+      // The sign-in terminal (acpLoginCommand) puts the table's env in front of the command; the wrapper's mode has
+      // the same env (the test above).
+      assert.equal(agentEnv(a, '/usr/bin')[k], v, `${a.id}: ${k}`);
+    }
+  }
+});
+
+test('a settings file the env names is in the pin, as JSON the installer writes', () => {
+  for (const a of AGENTS) {
+    for (const v of Object.values(a.env ?? {})) {
+      if (!v.startsWith(`${AGENTS_ROOT}/`)) continue;
+      assert.ok(v.startsWith(`${AGENTS_ROOT}/${a.id}/`), `${a.id}: ${v} is not in its own folder`);
+      const name = v.slice(`${AGENTS_ROOT}/${a.id}/`.length);
+      assert.ok(pins.agents[a.id].settings?.[name], `${a.id}: ${name} is not in the pin's settings`);
+    }
+    for (const name of Object.keys(pins.agents[a.id].settings ?? {})) assert.match(name, /^[A-Za-z0-9_-][A-Za-z0-9._-]{0,59}\.json$/, a.id);
+  }
+  // Gemini CLI: auto update and its check off.
+  assert.deepEqual(pins.agents.gemini.settings?.['system-defaults.json'], { general: { enableAutoUpdate: false, enableAutoUpdateNotification: false } });
+});
+
+test('the wrapper keeps Qwen Code on its own file, never a version it downloaded before', () => {
+  const line = wrapper.split('\n').find((l) => l.includes('QWEN_CODE_MANAGED_NPM_PIN'));
+  assert.ok(line, 'the pin line');
+  assert.match(line!, /^\s*\[ "\$1" != acp-qwen-code \] \|\| agent_env\+=\(-E "QWEN_CODE_MANAGED_NPM_PIN=\{\\"bootstrap\\":\\"\$real\\",\\"updateRoot\\":\\"\$agent_dir\/no-updates\\",\\"version\\":null\}"\)$/);
+});
 const wrapper = fs.readFileSync(path.join(root, 'deploy/taskdesk-as'), 'utf8');
 
 test('the agent table: unique registry ids, a fixed root-owned path each, a vendor the web knows', () => {
@@ -76,7 +126,7 @@ test('the wrapper has one mode per agent with exactly its file and env, and no o
   // Each agent's fixed env in the wrapper is the table's.
   for (const a of AGENTS) {
     const line = wrapper.match(new RegExp(`^\\s*acp-${a.id}\\)\\s+agent_env=\\(([^)]*)\\)`, 'm'));
-    const env = Object.fromEntries([...(line?.[1] ?? '').matchAll(/-E (\w+)=(\S+)/g)].map((m) => [m[1], m[2]]));
+    const env = Object.fromEntries([...(line?.[1] ?? '').matchAll(/-E (\w+)=(\S+)/g)].map((m) => [m[1], m[2].replace(/^"(.*)"$/, '$1').replace('$AGENTS', AGENTS_ROOT)]));
     assert.deepEqual(env, a.env ?? {}, `${a.id}: env`);
   }
   // Each agent's PATH folders in the wrapper are the table's: only a folder the installer makes from the pin's
@@ -153,7 +203,7 @@ test('the acp engine: runs as the owner on a shared server, on other places and 
 test('agentEnv: fixed env and PATH folders first', () => {
   const pi = agentSpec('pi-acp')!;
   assert.deepEqual(agentEnv(pi, '/usr/bin'), { PI_SKIP_VERSION_CHECK: '1', PATH: `${AGENTS_ROOT}/pi-acp/path:/usr/bin` });
-  assert.deepEqual(agentEnv(agentSpec('opencode')!, '/usr/bin'), {});
+  assert.deepEqual(agentEnv(agentSpec('cursor')!, '/usr/bin'), {});
 });
 
 /** A session as Kiro V3 reports one (model, effort, agent mode, autopilot). */

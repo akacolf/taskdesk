@@ -13,24 +13,28 @@ export type CardTarget = {
   label: string;
   /** The card it is about, so a card that leaves the screen drops its own target. */
   card: string;
-  /** Sends the typed text; false keeps the text in the box (the card shows why). */
-  send: (text: string) => Promise<boolean>;
+  /** A form's field the text goes to (CardFields in Dock.tsx). */
+  field?: number;
+  /** Sends the typed text; false keeps the text in the box (the card shows why); "message": the card takes nothing, the
+   *  text goes out as a plain message (a done card's question or instructions with no step ticked). */
+  send: (text: string) => Promise<boolean | "message">;
 };
 
 const CHANGED = "taskdesk:card-target";
 const targets = new Map<string, CardTarget>();
-type DraftBox = { get: () => string; clear: () => void; put: (text: string) => void; focus: () => void };
+type DraftBox = { get: () => string; clear: () => void; put: (text: string) => void; set?: (text: string) => void; focus: () => void };
 const drafts = new Map<string, DraftBox>();
 
 function emit(task: string) {
   window.dispatchEvent(new CustomEvent(CHANGED, { detail: task }));
 }
 
-/** Points the reply box of `t.task` at a card and focuses it. */
-export function setCardTarget(t: CardTarget) {
+/** Points the reply box of `t.task` at a card and focuses it (`focus: false`: only points it, a card that just came in
+ *  must not take the box). */
+export function setCardTarget(t: CardTarget, opts?: { focus?: boolean }) {
   targets.set(t.task, t);
   emit(t.task);
-  drafts.get(t.task)?.focus();
+  if (opts?.focus !== false) drafts.get(t.task)?.focus();
 }
 
 /** Takes the target away (`card`: only when it is still that card's). */
@@ -75,8 +79,17 @@ export function takeTargetDraft(task: string): string {
   return text;
 }
 
-
 /** A pick that failed gives its note back to the reply box, so nothing typed is lost. */
 export function restoreTargetDraft(task: string, text: string) {
   if (text) drafts.get(task)?.put(text);
+}
+
+/** Puts `text` into the reply box in place of what it holds (a card's form field moves its value there to edit it). */
+export function setTargetDraft(task: string, text: string) {
+  const box = drafts.get(task);
+  if (box?.set) box.set(text);
+  else if (box) {
+    box.clear();
+    if (text) box.put(text);
+  }
 }

@@ -40,25 +40,4 @@ final class NetLinksTests: XCTestCase {
         XCTAssertEqual(NetLinks.route("DreamShift://share/\(id)", .none), .share(id: id, path: "/"))
         XCTAssertEqual(NetLinks.route("dreamshift://share?id=7D9F3A2E-1C4B-4E8A-9F00-123456789ABC", .none), .web)
     }
-
-    /// The share loader asks only for `/s/<that id>/…`, never a path that climbs out of it.
-    func testShareScheme() throws {
-        let id = "0123456789abcdef"
-        let u = try XCTUnwrap(ShareScheme.url(id: id, path: "/app/a b?x=1#top"))
-        XCTAssertEqual(u.scheme, ShareScheme.scheme)
-        XCTAssertEqual(u.host, id)
-        XCTAssertEqual(ShareScheme.serverPath(u), "/s/\(id)/app/a%20b?x=1")
-        XCTAssertEqual(ShareScheme.serverPath(URL(string: "taskdesk-share://\(id)")!), "/s/\(id)/")
-        XCTAssertNil(ShareScheme.url(id: "not-an-id", path: "/"))
-        for bad in ["/a/%2e%2e/api", "/a/.%2E/x", "/a/%2E", "/a%2f..%2fb", "/a%5c..%5cb"] {
-            XCTAssertNil(ShareScheme.serverPath(URL(string: "taskdesk-share://\(id)\(bad)")!), bad)
-        }
-        // Raw dot segments: refused, or (where URL itself already removed them) still inside the share.
-        for bad in ["/../api/tasks", "/./a", "/a/../../api"] {
-            guard let u = URL(string: "taskdesk-share://\(id)\(bad)"), let p = ShareScheme.serverPath(u) else { continue }
-            XCTAssertTrue(p.hasPrefix("/s/\(id)/") && !p.contains("/../") && !p.contains("/./"), bad)
-        }
-        XCTAssertNil(ShareScheme.serverPath(URL(string: "taskdesk-share://not-an-id/")!))
-        XCTAssertNil(ShareScheme.serverPath(URL(string: "taskdesk-preview://\(id)/")!))
-    }
 }

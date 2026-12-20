@@ -16,7 +16,7 @@ process.env.TASKDESK_CLAUDE = path.join(dir, 'no-claude');
 
 const store = await import('./store.ts');
 const { addQuestion, answerFromChat, answerQuestion, hasOpenQuestion, MAX_QUESTIONS, defaultQuestion } = await import('./cardqa.ts');
-const { askOnCard, answerOnCard, fillFromChat, openQuestionsOf } = await import('./cardqaflow.ts');
+const { askOnCard, answerOnCard, fillFromChat, openQuestionsOf, stackTextAsks } = await import('./cardqaflow.ts');
 const { changeStack } = await import('./stackflow.ts');
 const { applyChange, stackSummary } = await import('./stack.ts');
 const { send, openAsks } = await import('./runner.ts');
@@ -249,4 +249,19 @@ test('askOnCard and answerOnCard keep emoji whole at done title and open questio
     assert.ok(miss.error.includes(`(${'q'.repeat(79)})`));
     assert.ok(!miss.error.includes('\ud83d'));
   }
+});
+
+test('text on a whole stack card: the small model reads question or decision in any language; "?" and no reading need none', async () => {
+  const card = { question: 'Replace the question word list?', options: [{ label: 'With a model' }, { label: 'Later' }] };
+  const asked: string[] = [];
+  const says = (word: string) => async (_system: string, prompt: string) => (asked.push(prompt), word);
+  assert.equal(await stackTextAsks(card, 'Ja, dann mach bitte ohne Wortliste. Mit Model', says('DECISION')), false);
+  assert.match(asked[0], /Replace the question word list\?[\s\S]*With a model \| Later[\s\S]*ohne Wortliste/);
+  assert.equal(await stackTextAsks(card, 'Explícame primero qué cambia', says('QUESTION')), true);
+  assert.equal(await stackTextAsks(card, 'Why not now?', says('DECISION')), true, 'a "?" asks without a model');
+  assert.equal(asked.length, 2);
+  // No reading (an error, too late, an unclear word): the server's word rule decides.
+  assert.equal(await stackTextAsks(card, 'Ja, folg deiner Empfehlung', async () => { throw new Error('no model'); }), false);
+  assert.equal(await stackTextAsks(card, 'Ich verstehe es nicht, warum', async () => 'maybe'), true);
+  assert.equal(await stackTextAsks(card, 'Go ahead', () => new Promise(() => {}), 10), false);
 });

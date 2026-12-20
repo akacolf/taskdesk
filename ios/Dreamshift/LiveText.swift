@@ -6,11 +6,11 @@ import Foundation
 final class LiveText: ObservableObject {
     static let shared = LiveText()
 
-    /// Language of the live text: "auto" (German and English side by side, the better fit shows), "en-US" or "de-DE".
+    /// Language of the live text: "auto" (German and English side by side, the better fit shows) or one of the app's languages.
     @Published var language: String = UserDefaults.standard.string(forKey: "liveLocale") ?? "auto" {
         didSet { UserDefaults.standard.set(language, forKey: "liveLocale") }
     }
-    static var languages: [(id: String, name: String)] { [("auto", tr("German + English")), ("de-DE", tr("German")), ("en-US", tr("English"))] }
+    static var languages: [(id: String, name: String)] { [("auto", tr("German + English")), ("de-DE", tr("German")), ("en-US", tr("English")), ("es-ES", tr("Spanish")), ("fr-FR", tr("French"))] }
     /// nil: German and English at once.
     var locale: Locale? { language == "auto" ? nil : Locale(identifier: language) }
 

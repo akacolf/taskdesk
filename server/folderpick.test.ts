@@ -104,6 +104,9 @@ test('aboutFolder reads package.json, else the README', () => {
   assert.equal(aboutFolder(dir), 'A tool that does a useful thing for people.');
   fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ description: 'From package.json' }));
   assert.equal(aboutFolder(dir), 'From package.json');
+  // Cut at 160: a whole emoji, never half of one.
+  fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ description: `${'d'.repeat(159)}📅tail` }));
+  assert.equal(aboutFolder(dir), 'd'.repeat(159));
 });
 
 test('aboutFolder never follows a README link out of the folder', () => {

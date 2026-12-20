@@ -15,7 +15,8 @@ import { isServer } from '../mode.ts';
 import { actingPerson } from '../authz.ts';
 import { getPerson, isMultiplayer } from '../people.ts';
 import { githubLogin } from '../github.ts';
-import { computerChannel, serverUpdate } from '../serverupdate.ts';
+import { serverUpdate } from '../serverupdate.ts';
+import { thisComputerChannel } from '../devices.ts';
 import { versionInfo } from '../serverversion.ts';
 import { nightlyStatus, setNightly } from '../retro.ts';
 import { CARE_REPORTS, careReportsOf, loadCare, patchFailure, summary, withCare, type CareReports, type Failure } from '../care.ts';
@@ -44,7 +45,7 @@ export function careStatus(person: string | null, days = 7) {
   return {
     settings: { repair: s.careRepair, reports: s.careReports },
     nightly: { ...nightlyStatus(person), ...(file.nightly ? { summary: file.nightly.summary, summaryAt: file.nightly.at } : {}) },
-    update: isServer() ? { mode: 'server' as const, ...serverUpdate(), version: versionInfo(serverUpdate().channel) } : { mode: 'computer' as const, version: versionInfo(computerChannel() ?? 'edge') },
+    update: isServer() ? { mode: 'server' as const, ...serverUpdate(), version: versionInfo(serverUpdate().channel) } : { mode: 'computer' as const, version: versionInfo(thisComputerChannel()) },
     summary: summary(file, now, days),
     failures,
     repo: reportRepo(),

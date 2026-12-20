@@ -189,6 +189,18 @@ enum PlatformIcon {
     }
 }
 
+extension PlaceItem {
+    /// The place's kind icon, as Settings › Environments draws it (EnvDeviceLabel; web Places.tsx placeIcon): SSH a
+    /// terminal, a linked computer (or this computer when Dreamshift is no server) a laptop, a server the rack; Auto
+    /// the sparkles.
+    var symbol: String {
+        if isAuto { return "sparkles" }
+        if let ssh, !ssh.isEmpty { return "terminal" }
+        if mac == true || (id == "mac" && !Host.isServer) { return "laptopcomputer" }
+        return "server.rack"
+    }
+}
+
 /// A place to run on (web Places.tsx): its name, under it only what is wrong (not reachable, red); on the right its
 /// free memory and its chats as small numbers (Auto: a sparkle, it picks per chat), their words on a long press.
 struct PlaceRowLabel: View {
@@ -196,6 +208,9 @@ struct PlaceRowLabel: View {
     var body: some View {
         let s = place.status
         HStack(spacing: 6) {
+            // Its kind, red while it is not reachable.
+            Image(systemName: place.symbol).foregroundStyle(s?.ok == false && !place.isAuto ? Palette.danger : Palette.inkMuted)
+                .frame(width: 24).accessibilityHidden(true)
             IconColWho(name: place.name, sub: s?.ok == false ? (s?.error ?? tr("Not reachable")) : nil, bad: true)
             if place.isAuto {
                 IconCell(symbol: "sparkles", tip: tr("Picks per chat"), width: 52)

@@ -31,6 +31,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -52,6 +54,29 @@ object Checklist {
     fun open(state: String): Boolean = state == "todo" || state == "running"
     /** Done, skipped, declined or not here: muted. */
     fun muted(state: String): Boolean = state == "skipped" || state == "declined" || state == "na"
+    /** Shown in the sheet: not an item this server cannot have (`na`, e.g. WhatsApp turned off), as on the web and the iPhone. */
+    fun shown(state: String): Boolean = state != "na"
+    /** Done of all items for the top bar's ring and "3/13", counted as the web does (web/setupItems.ts `progress`):
+     *  not-applicable and turned-down items left out. */
+    fun progress(states: List<String>): Pair<Int, Int> {
+        val counted = states.filter { it != "na" && it != "declined" }
+        return counted.count { it == "done" } to counted.size
+    }
+}
+
+/** The setup's progress as a small ring (the setup chat's top bar button; web `SetupRing`, iPhone `SetupRing`). */
+@Composable
+fun SetupRing(done: Int, total: Int, size: androidx.compose.ui.unit.Dp = 16.dp) {
+    val p = LocalPalette.current
+    val part = if (total > 0) (done.toFloat() / total).coerceAtMost(1f) else 0f
+    androidx.compose.foundation.Canvas(Modifier.size(size)) {
+        val w = 2.5.dp.toPx()
+        val inset = w / 2 + 1.dp.toPx()
+        val arc = androidx.compose.ui.geometry.Size(this.size.width - inset * 2, this.size.height - inset * 2)
+        val at = androidx.compose.ui.geometry.Offset(inset, inset)
+        drawArc(p.line, 0f, 360f, false, at, arc, style = androidx.compose.ui.graphics.drawscope.Stroke(w))
+        drawArc(p.live, -90f, 360f * part, false, at, arc, style = androidx.compose.ui.graphics.drawscope.Stroke(w, cap = androidx.compose.ui.graphics.StrokeCap.Round))
+    }
 }
 
 /**
@@ -68,7 +93,15 @@ fun SetupChecklistButton(api: Api, taskId: String) {
     val pg = page ?: return
     if (pg.str("setupTask") != taskId) return
     val n = pg["open"]?.let { runCatching { (it as kotlinx.serialization.json.JsonPrimitive).content.toInt() }.getOrNull() } ?: 0
-    TextButton(onClick = { open = true }) { Text(if (n > 0) tr("Setup · {n} open", "n" to n) else tr("Setup")) }
+    // A ring and "3/13", like the web's top bar button; the label says how many are open.
+    val (done, total) = Checklist.progress(pg.objs("items").map { it.str("state") })
+    val label = if (n > 0) tr("Setup · {n} open", "n" to n) else tr("Setup")
+    TextButton(onClick = { open = true }, modifier = Modifier.semantics { contentDescription = label }) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            SetupRing(done, total)
+            Text("$done/$total", style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"))
+        }
+    }
     if (open) ChecklistSheet(api, pg, reload = { load() }) { open = false }
 }
 
@@ -91,7 +124,7 @@ private fun ChecklistSheet(api: Api, page: JsonObject, reload: suspend () -> Uni
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).navigationBarsPadding(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(tr("Setup"), style = MaterialTheme.typography.titleLarge, color = p.ink, fontWeight = FontWeight.SemiBold)
             error?.let { Text(it, color = p.danger) }
-            page.objs("items").forEachIndexed { i, item ->
+            page.objs("items").filter { Checklist.shown(it.str("state")) }.forEachIndexed { i, item ->
                 if (i > 0) HorizontalDivider(color = p.line)
                 Item(api, item, busy == item.str("id"), ::act)
             }

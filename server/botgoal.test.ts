@@ -254,3 +254,18 @@ test('the tracking job title cut at 48 keeps a whole emoji', () => {
   assert.ok(!('error' in job));
   assert.equal(job.title, 'm'.repeat(47));
 });
+
+test('goal text limits keep whole emoji after normalizing whitespace', () => {
+  const crossing = (limit: number) => 'x'.repeat(limit - 1) + '📅';
+  const input = { ...proposal, metric: crossing(80), unit: crossing(16), source: crossing(240), description: crossing(240), note: crossing(180) };
+  const g = ok(changeGoal(undefined, [], input, false, 'UTC')).goal!;
+  assert.equal(g.metric, 'x'.repeat(79));
+  assert.equal(g.unit, 'x'.repeat(15));
+  assert.equal(g.source, 'x'.repeat(239));
+  assert.equal(g.description, 'x'.repeat(239));
+  assert.equal(g.readings[0].note, 'x'.repeat(179));
+
+  const exact = 'x'.repeat(13) + ' 📅';
+  const fit = ok(changeGoal(undefined, [], { ...proposal, unit: '  ' + 'x'.repeat(13) + '   📅  ' }, false, 'UTC')).goal!;
+  assert.equal(fit.unit, exact);
+});

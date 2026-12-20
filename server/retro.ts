@@ -20,7 +20,8 @@ import { isServer } from './mode.ts';
 import { linkedServer } from './linkedserver.ts';
 import { careForJob, loadCare } from './care.ts';
 import { dayMessages } from './memoryday.ts';
-import { computerChannel, serverUpdate } from './serverupdate.ts';
+import { serverUpdate } from './serverupdate.ts';
+import { thisComputerChannel } from './devices.ts';
 import { versionInfo } from './serverversion.ts';
 import { fileURLToPath } from 'node:url';
 import { defaultProvider, looksReady } from './modelready.ts';
@@ -172,9 +173,12 @@ export function promptFix(task: Task | undefined, owner: string | null): boolean
   const jobs = task?.workflow?.jobs;
   if (!task || !jobs) return false;
   const want = retroRunPrompt(owner, retroKit());
+  // The prompt before cards had their own Skip (19.12.2026): it offered "Skip tonight's changes" as an option.
+  const v2 = want.replace(`"Review one by one" (the card's own Skip leaves tonight's changes out).`, `"Review one by one", "Skip tonight's changes".`);
+  const ours = new Set([retroRunPromptV1(owner), retroRunPromptV1(null), v2]);
   let changed = false;
   const next = jobs.map((j) => {
-    if (j.prompt === want || (j.prompt !== retroRunPromptV1(owner) && j.prompt !== retroRunPromptV1(null))) return j;
+    if (j.prompt === want || !ours.has(j.prompt)) return j;
     changed = true;
     return { ...j, prompt: want };
   });
@@ -283,7 +287,7 @@ export function nightSignals(owner: string | null, lastRunAt: number | undefined
     if (isServer()) {
       const u = serverUpdate();
       updateProblem = u.state === 'failed' || !!versionInfo(u.channel).behind?.stale;
-    } else updateProblem = !!versionInfo(computerChannel() ?? 'edge').behind?.stale;
+    } else updateProblem = !!versionInfo(thisComputerChannel()).behind?.stale;
   } catch {
     // no version info: nothing to say
   }

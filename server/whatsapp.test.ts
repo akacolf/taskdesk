@@ -112,11 +112,14 @@ test('shared line: a guest joins with a one-time code and then writes to their o
   assert.throws(() => wa.invite({ ...bob, via: 'abcd1234' }, 'carol'), /Only the person/);
   const { code } = wa.invite(bob, 'alice');
   const cfg = wa.readConfig('bob');
-  assert.deepEqual(wa.whoWrites(cfg, 'bob', '15550123', 'hi'), { person: 'bob' });
-  assert.equal(wa.whoWrites(cfg, 'bob', '15550199', 'hi'), null);
-  assert.deepEqual(wa.whoWrites(cfg, 'bob', '15550199', `activate ${code.toLowerCase()}`), { person: 'alice', joined: true });
-  assert.equal(wa.whoWrites(cfg, 'bob', '15550199', `${code}`, Date.now() + 25 * 3600_000), null);
-  assert.deepEqual(wa.whoWrites({ ...cfg, guests: { '15550199': 'alice' } }, 'bob', '15550199', 'hi'), { person: 'alice' });
+  // Alice put her own number on her own allowlist (Settings › WhatsApp); the code joins only that number.
+  const allowOf = (p: string) => (p === 'alice' ? ['15550199'] : []);
+  assert.deepEqual(wa.whoWrites(cfg, 'bob', '15550123', 'hi', Date.now(), allowOf), { person: 'bob' });
+  assert.equal(wa.whoWrites(cfg, 'bob', '15550199', 'hi', Date.now(), allowOf), null);
+  assert.deepEqual(wa.whoWrites(cfg, 'bob', '15550199', `activate ${code.toLowerCase()}`, Date.now(), allowOf), { person: 'alice', joined: true });
+  assert.equal(wa.whoWrites(cfg, 'bob', '15550198', `${code}`, Date.now(), allowOf), null);
+  assert.equal(wa.whoWrites(cfg, 'bob', '15550199', `${code}`, Date.now() + 25 * 3600_000, allowOf), null);
+  assert.deepEqual(wa.whoWrites({ ...cfg, guests: { '15550199': 'alice' } }, 'bob', '15550199', 'hi', Date.now(), allowOf), { person: 'alice' });
 });
 
 test('replyRef: a leading [re #n] marks the message an answer quotes', () => {

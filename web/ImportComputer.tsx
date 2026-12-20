@@ -27,6 +27,7 @@ const stateBadge = { done: "ok", skipped: "neutral", failed: "bad" } as const;
 
 export function ImportComputer({
   onOpen,
+  canOpen,
   bindKeys,
   serverHost,
   onControls,
@@ -35,8 +36,11 @@ export function ImportComputer({
   /** The tour: only a read of this visit counts. An older read the server still has (Settings shows it as "Read
    *  {when}") is never shown as the tour's result: the screen starts unread. */
   fresh?: boolean;
-  /** Opens a step of this server (an account, GitHub's sign-in, passwords, Your computer); none in the tour. */
+  /** Opens a step of this server (an account, GitHub's sign-in, passwords, Your computer). */
   onOpen?: (what: ImportOpen) => void;
+  /** Which of them `onOpen` can open (default: all). The tour opens only its own earlier screens (the AI account,
+   *  GitHub); the rest reads "Later in the setup". */
+  canOpen?: (what: ImportOpen) => boolean;
   /** The tour owns the keys: it hands them on through this. Without it the list listens itself. */
   bindKeys?: (fn: ((e: KeyboardEvent) => boolean) | null) => void;
   /** This server's address for the `taskdesk export-to` fallback. */
@@ -228,7 +232,7 @@ export function ImportComputer({
           const sub = r ? tr(r.detail) : badge === "none" ? tr("Nothing found on {name}", { name: computer.name }) : p.why && p.why !== p.detail ? `${tr(p.detail)} · ${tr(p.why)}` : tr(p.detail);
           return (
             <Fragment key={p.id}>
-            <SetRow label={tr(p.title)} status={r || badge === "none" ? sub : undefined} tip={r || badge === "none" ? undefined : compact ? tr(p.detail) : sub}>
+            <SetRow label={tr(p.title)} status={r || badge === "none" || (p.here && !compact) ? sub : undefined} tip={r || badge === "none" || (p.here && !compact) ? undefined : compact ? tr(p.detail) : sub}>
               {r ? (
                 <Badge tone={stateBadge[r.state]}>{tr(stateWord[r.state])}</Badge>
               ) : results && p.importable ? (
@@ -246,7 +250,7 @@ export function ImportComputer({
                 </Button>
               ) : p.here ? (
                 <Badge tone="ok">{tr("Ready here")}</Badge>
-              ) : p.guide && onOpen ? (
+              ) : p.guide && onOpen && (canOpen?.(p.guide.open) ?? true) ? (
                 <Button size="sm" onClick={() => onOpen(p.guide!.open)}>
                   {tr(p.guide.label)} ›
                 </Button>

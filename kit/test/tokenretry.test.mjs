@@ -66,6 +66,9 @@ test('no answer counts as temporary, a refused sign-in is never tried again', as
   assert.equal(net.kind, 'temporary')
   assert.equal(net.network, true)
   assert.equal(net.why, 'fetch failed')
+  // The reason kept is cut at 60 characters: a whole emoji, never half of one.
+  const long = await R.retryToken(async () => { throw new Error(`${'x'.repeat(59)}📅tail`) }, t2)
+  assert.equal(long.why, `${'x'.repeat(59)}📅`)
 })
 
 test('a hung try that took the whole budget is not repeated', async () => {

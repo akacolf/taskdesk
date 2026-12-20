@@ -371,8 +371,9 @@ jobs:
     name: Chat Web UI e2e
     needs: changes
     if: (github.event_name != 'push' || needs.changes.outputs.core == 'true') && needs.changes.outputs.chat_e2e == 'true'
-    # GitHub's ubuntu-24.04 runner ships google-chrome preinstalled (scripts/headless.mjs).
-    runs-on: ubuntu-24.04
+    # Depot's and GitHub's ubuntu-24.04 images ship google-chrome preinstalled (scripts/headless.mjs); a fork's PR stays on
+    # GitHub's runner, Depot takes no fork jobs (#2033).
+    runs-on: ${{ vars.RUNNERS != 'github' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'depot-ubuntu-24.04' || 'ubuntu-24.04' }}
     timeout-minutes: 10
     env:
       ELECTRON_SKIP_BINARY_DOWNLOAD: '1'

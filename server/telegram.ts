@@ -15,6 +15,7 @@ import { addChannelApi } from './routes/channels.ts';
 import { getPerson, isMultiplayer } from './people.ts';
 import { asideUrls, botTaken, claimCode, dropCodes, inOrder, inbound, keyOf, linkCode, ownWords, personOfKey, registerChannel, saveFile, say, store, type Channel } from './channels.ts';
 import { serverTextIn } from '../web/i18n/server.ts';
+import { clip } from '../web/imagerefs.ts';
 
 /** The bot's command menu (setMyCommands); German comes from web/i18n/de/server.ts. */
 const TG_COMMANDS = [
@@ -318,7 +319,7 @@ export const telegramChannel: Channel = {
       const body: Record<string, unknown> = { chat_id: chat, text: part, parse_mode: 'HTML', link_preview_options: { is_disabled: true } };
       const q = msg.quote as { chat: number; id: number } | undefined;
       if (i === 0 && q && String(q.chat) === chat) body.reply_parameters = { message_id: q.id, allow_sending_without_reply: true };
-      if (last && msg.choices?.length) body.reply_markup = { inline_keyboard: msg.choices.map((c, n) => [{ text: `${n + 1}. ${c.label}`.slice(0, 60), callback_data: msg.card ? `${msg.card}:${n + 1}` : String(n + 1) }]) };
+      if (last && msg.choices?.length) body.reply_markup = { inline_keyboard: msg.choices.map((c, n) => [{ text: clip(`${n + 1}. ${c.label}`, 60), callback_data: msg.card ? `${msg.card}:${n + 1}` : String(n + 1) }]) };
       try {
         await call(sec.token, 'sendMessage', body);
       } catch (e) {

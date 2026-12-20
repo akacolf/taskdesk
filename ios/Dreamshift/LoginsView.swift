@@ -14,6 +14,15 @@ struct LoginsView: View {
     @State private var page: LoginsPage?
     @State private var error: String?
     @State private var note: (ok: Bool, text: String)?
+    /// The kit's sign-in command under the note it belongs to (a Dreamshift for one person answers Connect with it):
+    /// a code line with Copy, as on the web.
+    @State private var noteCommand: (text: String, command: String)?
+    @State private var commandCopied = false
+    /// `-demoConnect <id>` (the shots): Connect that catalog entry once it is there, as a tap on its row.
+    @State private var demoConnect = UserDefaults.standard.string(forKey: "demoConnect")
+    /// A connector Connect added whose sign-in did not start: "Do it for me" under the note finishes it (the catalog
+    /// id and the connector's name).
+    @State private var finish: (id: String, title: String, name: String)?
     @State private var busy: String?
     @State private var replacing: LoginSecret?
     @State private var value = ""
@@ -26,9 +35,14 @@ struct LoginsView: View {
     @State private var codeCopied = false
     /// The server connector whose Remove waits for its confirmation.
     @State private var removing: String?
-    /// Search all connectors: the text and its results (nil: none shown).
-    @State private var query = ""
-    @State private var hits: [KitSearchHit]?
+    /// Connect a service: the whole catalog (ConnectorCatalogView.swift), the entry whose sheet is open, and a pasted
+    /// address (Paste an address or a manifest).
+    @StateObject private var catalog = CatalogModel()
+    @State private var catalogOpen: CatalogOpen?
+    @State private var pasteOpen = false
+    @State private var pasted = ""
+    /// `-demoCatalogEntry <id>` (the shots): that entry's sheet opens once the catalog is there.
+    @State private var demoEntry = UserDefaults.standard.string(forKey: "demoCatalogEntry")
     /// Connectors › Per folder (FolderConnectorsView).
     @State private var foldersOpen = false
     /// GitHub's own sign-in (git, gh and the github connector): signed in on the server (nil: not known yet), and a
@@ -45,34 +59,112 @@ struct LoginsView: View {
 
     var body: some View {
         // The spec's blocks (SettingsTree.Connectors, web/settings.cases.json): Needs you, Connected (with Keys and
-        // tokens), Connect a service, then the phone's own: the requests of connectors at "Asks you", the accesses now
-        // and earlier (ConnectorGrantSections in VaultView.swift).
+        // tokens), Connect a service (the catalog), then the phone's own: the requests of connectors at "Asks you", the
+        // accesses now and earlier (ConnectorGrantSections in VaultView.swift).
+        ScrollViewReader { proxy in
         List {
             if let note {
-                Section { ResultLabel(text: note.text, ok: note.ok) }
+                Section {
+                    ResultLabel(text: note.text, ok: note.ok)
+                    if let c = noteCommand, c.text == note.text {
+                        HStack(spacing: 8) {
+                            Text(verbatim: c.command).font(.footnote.monospaced()).textSelection(.enabled).lineLimit(3)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            Button {
+                                UIPasteboard.general.string = c.command
+                                commandCopied = true
+                            } label: { Label(commandCopied ? tr("Copied") : tr("Copy"), systemImage: commandCopied ? "checkmark" : "doc.on.doc") }
+                                .buttonStyle(.borderless).font(.caption)
+                        }
+                    }
+                    if let f = finish {
+                        Button(tr("Do it for me")) { Task { await doItForMe(id: f.id, title: f.title, name: f.name) } }
+                            .disabled(busy != nil)
+                    }
+                }
             }
             if let error {
                 Section { Text(error).foregroundStyle(.red).font(.subheadline) }
             }
+            // Paste an address or Do it for me: its wait shows on top until the server answers.
+            if busy == "paste" || busy?.hasPrefix("connect:") == true {
+                Section { ShimmerText(busy == "paste" ? tr("Connecting…") : tr("Starting a chat…")) }
+            }
             if let s = codeSignIn { codeSection(s.name, s.state) }
             if let g = githubCode { githubCodeSection(g.state) }
             if let page, !page.available {
+                // A Dreamshift for one person: no per-person connectors, but the catalog connects with the computer's
+                // own sign-ins (Connect answers the kit's sign-in command).
                 Section { Text(tr("Connectors are per person on a shared server. This Dreamshift uses the computer's own sign-ins.")).foregroundStyle(.secondary) }
+                catalogSections
             } else if let page {
                 if !page.broken.isEmpty { needsYouSection(page) }
                 connectedSection(page)
                 signInsSection
-                if let catalog = page.catalog, !catalog.isEmpty { connectSection(catalog) }
-                searchSection(page)
+                catalogSections
             } else if error == nil {
                 Section { SkeletonRows(count: 4, leading: .icon, trailing: .chevron) }
             }
             if let vault { ConnectorGrantSections(page: vault, reload: { await load() }) { asksSection(vault) } }
         }
+        // The catalog loads with every new search or filter (a moment after the last key), and again while the
+        // service still reads the MCP Registry.
+        .task(id: catalog.key) {
+            guard let api = store.api else { return }
+            if catalog.answer != nil { try? await Task.sleep(for: .milliseconds(300)) }
+            guard !Task.isCancelled else { return }
+            await catalog.load(api)
+            // The shots: `-demoCatalog 1` scrolls to the catalog; with `-demoCatalogSearch <text>` (the model starts with
+            // that search, so the official MCP Registry's group shows) it scrolls to the last result.
+            if UserDefaults.standard.string(forKey: "demoCatalogSearch") != nil, let id = catalog.entries.last?.id {
+                try? await Task.sleep(for: .milliseconds(400))
+                proxy.scrollTo(id, anchor: .bottom)
+            } else if UserDefaults.standard.bool(forKey: "demoCatalog") {
+                try? await Task.sleep(for: .milliseconds(400))
+                proxy.scrollTo("catalog", anchor: .top)
+            }
+            if let id = demoEntry, let e = catalog.entry(id) {
+                demoEntry = nil
+                catalogOpen = CatalogOpen(entry: e)
+            }
+            if let id = demoConnect, let e = catalog.entry(id) {
+                demoConnect = nil
+                await connectAtOnce(e)
+            }
+        }
+        .task(id: catalog.answer?.indexing == true) {
+            guard let api = store.api else { return }
+            while catalog.answer?.indexing == true && !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(8))
+                if Task.isCancelled { return }
+                await catalog.load(api)
+            }
+        }
+        }
         .navigationTitle(tr(SettingsTree.entry("connectors").key))
         .navigationBarTitleDisplayMode(.inline)
-        .refreshable { await load() }
+        .refreshable {
+            await load()
+            if let api = store.api { await catalog.load(api) }
+        }
         .task { await load() }
+        .sheet(item: $catalogOpen) { o in
+            CatalogEntrySheet(open: o, asksYou: page?.available == true, connected: { e, r in
+                catalogOpen = nil
+                Task { await afterConnect(e.id, e.title, r) }
+            }, doItForMe: { e in
+                catalogOpen = nil
+                Task { await doItForMe(id: e.id, title: e.title, name: nil) }
+            })
+            .environmentObject(store)
+        }
+        .alert(tr("Paste an address or a manifest"), isPresented: $pasteOpen) {
+            TextField("https://", text: $pasted).textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
+            Button(tr("Add")) { Task { await connectAddress(pasted) } }
+            Button(tr("Cancel"), role: .cancel) {}
+        } message: {
+            Text(tr("The https address of an MCP server, or of a connector manifest."))
+        }
         // The code's poll stops while the page is away (Keys pushed on top, or closed) and goes on when it shows again.
         .onDisappear { codePoll?.cancel(); githubPoll?.cancel() }
         .onAppear {
@@ -314,101 +406,6 @@ struct LoginsView: View {
         } header: { Text(tr(C.needsYou)) }
     }
 
-    /// Connect a service (the same words as the web's Connectors page): a Dreamshift task connects it with you and opens.
-    @ViewBuilder private func connectSection(_ catalog: [LoginCatalogItem]) -> some View {
-        Section {
-            ForEach(catalog) { e in
-                HStack(spacing: 10) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(e.title).font(.subheadline.weight(.medium))
-                        Text(tr(e.about)).font(.caption).foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    // How it signs in, as the connector rows' access column shows it (web ConnectorCatalog `HOW_ICON`).
-                    if let how = e.how { IconCell(symbol: Self.catalogIcon(how), tip: Self.catalogTip(how)) }
-                    if e.connected != nil {
-                        Badge(tr("Connected"), tone: .ok, size: .sm)
-                    } else if busy == "connect:\(e.id)" {
-                        ShimmerMark()
-                    } else {
-                        Button(tr("Connect")) { Task { await connect(e) } }
-                            .buttonStyle(InkButtonStyle(small: true))
-                            .disabled(busy != nil)
-                    }
-                }
-            }
-        } header: { Text(tr(C.connectService)) } footer: {
-            Text(tr("A browser login or a service without sign-in is added at once; one with a key or an account a Dreamshift chat connects with you."))
-        }
-    }
-
-    /// Search all connectors (GET /api/connectors/search: every catalog), or add a pasted connector URL at once.
-    @ViewBuilder private func searchSection(_ page: LoginsPage) -> some View {
-        Section {
-            HStack(spacing: 10) {
-                TextField(tr("A service, or a connector URL"), text: $query)
-                    .textInputAutocapitalization(.never).autocorrectionDisabled().submitLabel(.search)
-                    .onSubmit { Task { await searchAll() } }
-                    .onChange(of: query) { _, q in if q.trimmingCharacters(in: .whitespaces).isEmpty { hits = nil } }
-                if busy == "search" || (busy?.hasPrefix("add:http") ?? false) {
-                    ShimmerMark()
-                } else {
-                    Button(isURL(query) ? tr("Add this URL") : tr("Search")) { Task { await searchAll() } }
-                        .buttonStyle(InkButtonStyle(small: true))
-                        .disabled(busy != nil || query.trimmingCharacters(in: .whitespaces).isEmpty)
-                }
-            }
-            if let hits {
-                if hits.isEmpty { Text(tr("Nothing found. A connector's URL works too.")).font(.caption).foregroundStyle(.secondary) }
-                ForEach(hits.prefix(8)) { h in
-                    HStack(spacing: 10) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text((h.title ?? "").isEmpty ? h.id : h.title!).font(.subheadline.weight(.medium))
-                            Text([h.trust ?? "", h.description ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary).lineLimit(2)
-                        }
-                        Spacer()
-                        if page.connectors.contains(where: { $0.name == h.id }) {
-                            Badge(tr("Added"), size: .sm)
-                        } else if busy == "add:\(h.id)" {
-                            ShimmerMark()
-                        } else {
-                            Button(tr("Add")) { Task { await add(h.id) } }.buttonStyle(InkButtonStyle(small: true)).disabled(busy != nil)
-                        }
-                    }
-                }
-            }
-        } header: { Text(tr("Search all connectors")) } footer: {
-            Text(tr("Every connector in Dreamshift's list, Anthropic's directory and the MCP Registry."))
-        }
-    }
-
-    private func isURL(_ s: String) -> Bool { s.trimmingCharacters(in: .whitespaces).range(of: "^https?://", options: [.regularExpression, .caseInsensitive]) != nil }
-
-    private func searchAll() async {
-        let text = query.trimmingCharacters(in: .whitespaces)
-        guard !text.isEmpty, let api = store.api else { return }
-        if isURL(text) { return await add(text) }
-        busy = "search"
-        defer { busy = nil }
-        do {
-            let r = try await api.kitSearch(text)
-            if query.trimmingCharacters(in: .whitespaces) == text { hits = r }
-        } catch { note = (false, error.localizedDescription) }
-    }
-
-    private func add(_ input: String) async {
-        guard let api = store.api else { return }
-        busy = "add:\(input)"
-        defer { busy = nil }
-        do {
-            _ = try await api.kitAdd(input)
-            hits = nil
-            query = ""
-            note = (true, tr("Added. Your chats get it from their next turn; a key or sign-in it needs shows in its row."))
-        } catch { note = (false, "\(input): \(error.localizedDescription)") }
-        await load()
-    }
-
     private func removeConnector(_ name: String) async {
         guard let api = store.api else { return }
         removing = nil
@@ -491,23 +488,6 @@ struct LoginsView: View {
                 .accessibilityLabel(tr("More for {name}", ["name": c.name]))
             }
         }
-    }
-
-    /// How a catalog entry signs in (web/ConnectorCatalog.tsx `HOW_ICON`, `SHORT_HOW` and connectorCatalog.ts `HOW_TEXT`).
-    static func catalogIcon(_ how: String) -> String {
-        switch how {
-        case "login": return "globe"
-        case "key": return "key"
-        case "app": return "square.grid.2x2"
-        case "account": return "person.crop.circle"
-        default: return "nosign"
-        }
-    }
-    static func catalogTip(_ how: String) -> String {
-        let short: [String: String] = ["login": "Sign-in", "key": "API key", "app": "Own app", "account": "Account", "none": "No sign-in"] // i18n-ignore: tr() below
-        let long: [String: String] = ["login": "Sign in in a small window", "key": "A Dreamshift chat gets the API key for you", "app": "A Dreamshift chat sets up the sign-in for you", "account": "A Dreamshift chat signs in the account with you", "none": "No sign-in needed"] // i18n-ignore: tr() below
-        guard let s = short[how], let l = long[how] else { return "" }
-        return "\(tr(s)) · \(tr(l))"
     }
 
     /// How a connector gets in, as an icon (web `ACCESS_ICON`): a browser sign-in, a key, an account, the phone, the server.
@@ -700,50 +680,96 @@ struct LoginsView: View {
         if let d = try? await api.send("/api/vault", timeout: 20), let v = try? JSONDecoder().decode(VaultPage.self, from: d) { vault = v }
     }
 
-    /// Connect a service, as the web's: a browser login or a service without sign-in is added at once, then what it
-    /// still needs follows (the key field, or the sign-in). A key, an own OAuth app or an account needs more than a tap:
-    /// the same task as the web's starts and opens (the task list closes Settings, like a tapped notification).
-    private func connect(_ e: LoginCatalogItem) async {
-        guard let api = store.api else { return }
-        // GitHub is one sign-in for git, gh and its connector (kit/lib/github.mjs): never a key; the sign-in adds the row.
-        if e.id == "github" { return await githubSignIn() }
-        busy = "connect:\(e.id)"
-        defer { busy = nil }
-        guard e.connectsAtOnce, let input = e.add else {
-            do {
-                let t = try await api.newTask(prompt: try await api.connectPrompt(e.id), cwd: "~")
-                store.add(t)
-                Push.shared.openTask = t.id
-            } catch {
-                note = (false, "\(e.title): \(error.localizedDescription)")
-            }
+    /// Connect a service: the catalog (ConnectorCatalogView.swift), on a shared server and on a computer for one person.
+    private var catalogSections: some View {
+        CatalogSections(model: catalog, busy: busy?.hasPrefix("add:") == true ? String(busy!.dropFirst(4)) : nil,
+                        open: { catalogOpen = CatalogOpen(entry: $0) },
+                        connect: { e in Task { await connectAtOnce(e) } },
+                        paste: { pasted = ""; pasteOpen = true })
+    }
+
+    /// After Connect (the catalog's form or a pasted address): the lists again, then what the new connector still
+    /// needs: its sign-in in the in-app browser, a Microsoft or GitHub code, or a note.
+    private func afterConnect(_ id: String, _ title: String, _ r: ConnectResult) async {
+        finish = nil
+        await load()
+        if let api = store.api { await catalog.load(api) }
+        guard r.next == "signin" else {
+            note = (true, tr("{name} is connected. Your chats get it from their next turn.", ["name": title]))
             return
         }
+        if let url = r.url {
+            // The sheet goes away first: the sign-in window shows over the page.
+            try? await Task.sleep(for: .milliseconds(450))
+            await signIn(r.name, LoginStart(url: url, callbackScheme: r.callbackScheme))
+        } else if r.device == "microsoft" {
+            await codeLogin(r.name)
+        } else if r.device == "github" {
+            await githubSignIn()
+        } else if let e = r.error {
+            note = (false, tr("{name} was added, but its sign-in did not start: {error}", ["name": title, "error": e]))
+            finish = (id, title, r.name)
+        } else if let c = r.command {
+            let text = CatalogRules.commandNote(title: title, isServer: Host.isServer)
+            note = (true, text)
+            noteCommand = (text, c)
+            commandCopied = false
+        } else {
+            note = (true, tr("{name} was added. Sign it in from its row.", ["name": title]))
+        }
+    }
+
+    /// Connect from a catalog row (an entry set up by Dreamshift or the team that asks for nothing): at once, at
+    /// "Fills at once"; what it still needs opens its sheet.
+    private func connectAtOnce(_ e: ConnectorEntry) async {
+        guard let api = store.api, busy == nil else { return }
+        busy = "add:\(e.id)"
+        defer { busy = nil }
         do {
-            let before = (page?.connectors ?? []).map(\.name)
-            let after = try await api.kitAdd(input, name: e.id).map(\.name)
-            await load()
-            let added: String? = after.contains(e.id) ? e.id : after.first(where: { !before.contains($0) })
-            let listed: String? = page?.catalog?.first(where: { $0.id == e.id })?.connected
-            guard let name = added ?? listed else {
-                throw APIError.http(0, tr("{name} was added, but its name is not clear; it shows in the list below.", ["name": e.title]))
-            }
-            let kc = try await api.kitConnectors().first { $0.name == name }
-            let waits = kc?.waitsFor ?? []
-            if let key = waits.first(where: { $0.range(of: "^[A-Z][A-Z0-9_]*$", options: .regularExpression) != nil }) {
-                value = ""
-                replacing = missingSecret("taskdesk/\(key)")
-            } else if !waits.isEmpty {
-                note = (false, tr("{name} waits for: {what}.", ["name": e.title, "what": waits.joined(separator: ", ")]))
-            } else if kc?.kind == "login" && kc?.signedIn != true {
-                busy = nil
-                await loginAgain(name)
-            } else {
-                note = (true, tr("{name} is connected. Your chats get it from their next turn.", ["name": e.title]))
+            switch try await api.connectCatalog(["id": e.id, "app": true, "level": "free"]) {
+            case .added(let r): await afterConnect(e.id, e.title, r)
+            case .needs(let m): catalogOpen = CatalogOpen(entry: e, missing: m)
             }
         } catch {
-            let m = error.localizedDescription
-            note = (false, "\(e.title): \(m.isEmpty ? tr("It did not connect.") : m)")
+            note = (false, "\(e.title): \(error.localizedDescription)")
+        }
+    }
+
+    /// Paste an address or a manifest: Connect with the address itself; what it still needs opens in the form.
+    private func connectAddress(_ text: String) async {
+        let address = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let api = store.api, !address.isEmpty else { return }
+        guard address.lowercased().hasPrefix("https://"), URL(string: address)?.host != nil else {
+            note = (false, tr("Paste an https address: of an MCP server or of a connector manifest."))
+            return
+        }
+        busy = "paste"
+        defer { busy = nil }
+        do {
+            switch try await api.connectCatalog(["id": address, "app": true]) {
+            case .added(let r): await afterConnect(address, URL(string: address)?.host ?? address, r)
+            case .needs(let m): catalogOpen = CatalogOpen(entry: CatalogRules.pasted(address, m), missing: m)
+            }
+        } catch {
+            note = (false, "\(address): \(error.localizedDescription)")
+        }
+    }
+
+    /// Do it for me: the server's agent brief for the catalog entry (GET /api/connectors/prompt, every catalog id;
+    /// `name` finishes a connector that is added already); a new chat connects it with the person and opens (the task
+    /// list closes Settings, like a tapped notification). An error of the server shows as the note.
+    private func doItForMe(id: String, title: String, name: String?) async {
+        guard let api = store.api else { return }
+        busy = "connect:\(id)"
+        defer { busy = nil }
+        do {
+            let prompt = try await api.connectPrompt(id, name: name)
+            let t = try await api.newTask(prompt: prompt, cwd: "~")
+            finish = nil
+            store.add(t)
+            Push.shared.openTask = t.id
+        } catch {
+            note = (false, "\(title): \(error.localizedDescription)")
         }
     }
 
@@ -753,6 +779,21 @@ struct LoginsView: View {
         defer { busy = nil }
         do {
             let start = try await api.loginAgain(name)
+            busy = nil
+            await signIn(name, start)
+            return
+        } catch {
+            note = (false, "\(name): \(error.localizedDescription)")
+        }
+        await load()
+    }
+
+    /// A sign-in in the in-app browser (ASWebAuthenticationSession): the server finishes it and sends the browser to
+    /// the app's address, which closes it.
+    private func signIn(_ name: String, _ start: LoginStart) async {
+        busy = name
+        defer { busy = nil }
+        do {
             guard let url = URL(string: start.url) else { throw APIError.http(0, tr("No sign-in address")) }
             let back = try await webAuth.authenticate(using: url, callbackURLScheme: start.callbackScheme ?? "taskdesk", preferredBrowserSession: .shared)
             let q = URLComponents(url: back, resolvingAgainstBaseURL: false)?.queryItems ?? []

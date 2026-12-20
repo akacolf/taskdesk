@@ -147,7 +147,7 @@ export function engineKeys() {
     const re = /(?:\bbusy: |\berror: |onStep\(|ProviderError\('\w+', |const SPEC = )'((?:[^'\\]|\\.)+)'/g;
     for (const m of src.matchAll(re)) keys.add(m[1].replace(/\\'/g, "'"));
   }
-  const bodies = [{}, { message: 'x' }, { error: { code: 'limit_exceeded' } }, { error: { code: 'resource_unavailable' } }, { error: { code: 'payment_required' } }];
+  const bodies = [{}, { message: 'x' }, { error: { code: 'limit_exceeded' } }, { error: { code: 'resource_unavailable' } }, { error: { code: 'payment_required' } }, { error: { code: 'resource_limit_exceeded', message: 'Primary IP limit exceeded' } }];
   for (const p of Object.keys(cc.PROVIDERS)) for (const st of [0, 401, 403, 412, 429, 500]) for (const b of bodies) keys.add(cc.plainError(p, st, b).key);
   return [...keys].sort();
 }

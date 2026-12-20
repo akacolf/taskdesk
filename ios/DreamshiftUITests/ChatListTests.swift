@@ -24,17 +24,26 @@ final class ChatListTests: XCTestCase {
     }
 
     private func visibleTexts(_ app: XCUIApplication) -> [String: CGFloat] {
-        guard let root = try? app.snapshot() else { return [:] }
+        // A snapshot can fail while the chat streams; try again a few times before giving up.
+        var snap: XCUIElementSnapshot?
+        for _ in 0 ..< 4 where snap == nil {
+            snap = try? app.snapshot()
+            if snap == nil { usleep(300_000) }
+        }
+        guard let root = snap else { return [:] }
         let screen = root.frame
         var identified: XCUIElementSnapshot?
+        var scrolls: [XCUIElementSnapshot] = []
         func find(_ e: XCUIElementSnapshot) {
             if e.identifier == "chatList", (e.elementType == .collectionView || e.elementType == .scrollView) {
                 identified = e
             }
+            if e.elementType == .scrollView || e.elementType == .collectionView { scrolls.append(e) }
             e.children.forEach(find)
         }
         find(root)
-        guard let chat = identified else { return [:] }
+        // The stack list (`-chatListLazy 0`) has no `chatList` id: its chat is the tallest scroll view.
+        guard let chat = identified ?? scrolls.max(by: { $0.frame.height < $1.frame.height }) else { return [:] }
         var seen: [String: CGFloat] = [:]
         var twice = Set<String>()
         func walk(_ e: XCUIElementSnapshot) {
@@ -118,6 +127,86 @@ final class ChatListTests: XCTestCase {
         }
         XCTAssertTrue(moved.isEmpty, "reading position shifted when earlier row grew: \(moved.prefix(3).joined(separator: "; "))")
         XCTAssertGreaterThan(same, 0)
+    }
+
+    // T10: Scrolling up through rows not measured yet moves the text exactly with the finger, every drag the same.
+    // Rows that come into view at the top are measured then; their size change must go upward, never push the rows
+    // in view. Run at the middle of the screen (on the messages) and at the left edge (beside them), and in the old
+    // stack list for comparison.
+    func testT10ScrollUpMovesWithFinger() { checkScrollUp(list: "1", x: 0.5, name: "lazy-middle") }
+    func testT10bScrollUpBesideRows() { checkScrollUp(list: "1", x: 0.02, name: "lazy-edge") }
+    func testT10cScrollUpStack() { checkScrollUp(list: "0", x: 0.5, name: "stack-middle") }
+
+    /// Texts that occur once in the long demo chat (`-demoLong`, Demo.swift): the section counter, the change count
+    /// and the pull request number. Most other texts ("CHANGELOG.md", "Updated", the area bullets) repeat every
+    /// section or every eight, so a drag could match one copy before and another copy after it.
+    private func uniqueTexts(_ texts: [String: CGFloat]) -> [String: CGFloat] {
+        texts.filter { $0.key.range(of: #"Section \d+ of \d+ is written|\d+ changes since v2\.4|#1[0-9]{3}"#, options: .regularExpression) != nil }
+    }
+
+    private func checkScrollUp(list: String, x: CGFloat, name: String) {
+        let app = XCUIApplication()
+        app.launchArguments = ["-demoApp", "1", "-chatListLazy", list, "-demoLong", "1", "-demoLongCount", "230", "-demoOpen", "t9"]
+        app.launch()
+        let box = app.textFields["composer-input"]
+        XCTAssertTrue(box.waitForExistence(timeout: 30), "long chat opened")
+        let w = app.windows.firstMatch
+        let dragPt = w.frame.height * 0.25
+        var shifts: [CGFloat] = []
+        var spreads: [CGFloat] = []
+        var trace: [String] = []
+        let listView = app.collectionViews["chatList"]
+        func state() -> String { listView.exists ? ((listView.value as? String) ?? "?") : "-" }
+        for i in 0 ..< 8 {
+            let before = uniqueTexts(visibleTexts(app))
+            let s0 = state()
+            w.coordinate(withNormalizedOffset: CGVector(dx: x, dy: 0.35))
+                .press(forDuration: 0.05, thenDragTo: w.coordinate(withNormalizedOffset: CGVector(dx: x, dy: 0.60)), withVelocity: .slow, thenHoldForDuration: 0.3)
+            sleep(1)
+            let after = uniqueTexts(visibleTexts(app))
+            let pairs = before.compactMap { label, y in after[label].map { (label, $0 - y) } }
+            let deltas = pairs.map(\.1).sorted()
+            trace.append("#\(i) [\(s0)] -> [\(state())] " + pairs.map { "\($0.0.prefix(18))=\(Int($0.1))" }.joined(separator: ","))
+            guard !deltas.isEmpty else { continue }
+            shifts.append(deltas[deltas.count / 2])
+            spreads.append((deltas.last ?? 0) - (deltas.first ?? 0))
+        }
+        let log = "\(name): drag \(Int(dragPt)) pt, shifts \(shifts.map { Int($0) }), spreads \(spreads.map { Int($0) }), trace \(trace)"
+        print("T10 " + log)
+        XCTAssertGreaterThanOrEqual(shifts.count, 4, "enough drags with the same unique text before and after: " + log)
+        guard !shifts.isEmpty else { return }
+        for sp in spreads { XCTAssertLessThan(sp, 4, "rows in view moved apart: " + log) }
+        // Every drag moves the text by the drag (the finger's path), within a few points of touch slop.
+        for s in shifts { XCTAssertLessThan(abs(s - dragPt), 32, "text did not move with the finger: " + log) }
+    }
+
+    // T11: A slow drag away from the bottom (less than 0.5 pt per frame) leaves the bottom: the streaming text that
+    // comes in afterwards must not pull the chat back down.
+    func testT11SlowDragLeavesBottom() {
+        // The stream starts 20 s after launch: after the chat opened (slow on CI) and the 6 s drag ended. It runs 10 s.
+        let app = launchLazy(["-demoLong", "1", "-demoOpen", "t9", "-demoStreamGrow", "20"])
+        let launched = Date()
+        openLong(app)
+        let w = app.windows.firstMatch
+        // Beside the rows (left margin): a slow start on a message is a long press that opens its menu.
+        w.coordinate(withNormalizedOffset: CGVector(dx: 0.02, dy: 0.40))
+            .press(
+                forDuration: 0.05,
+                thenDragTo: w.coordinate(withNormalizedOffset: CGVector(dx: 0.02, dy: 0.52)),
+                withVelocity: XCUIGestureVelocity(20),
+                thenHoldForDuration: 0.5
+            )
+        let state = app.staticTexts["chatScrollState"]
+        XCTAssertTrue(state.label.contains("atEnd=false"), "a slow drag up leaves the bottom: \(state.label)")
+        let before = visibleTexts(app)
+        XCTAssertFalse(before.isEmpty, "visible texts after the drag")
+        XCTAssertLessThan(Date().timeIntervalSince(launched), 19, "the drag ended before the stream started")
+        // Until the stream has run for a while.
+        sleep(UInt32(max(0, 26 - Date().timeIntervalSince(launched))))
+        XCTAssertTrue(state.label.contains("atEnd=false"), "still reading after the stream grew: \(state.label)")
+        let after = visibleTexts(app)
+        let moved = before.filter { label, y in after[label].map { abs($0 - y) > 3 } ?? true }
+        XCTAssertTrue(moved.isEmpty, "the chat moved while reading: \(moved.keys.prefix(3).map { String($0.prefix(32)) })")
     }
 
     // T4: Quote jump into unmeasured top of a 1,150-row chat

@@ -1,8 +1,8 @@
 import SwiftUI
 
-// A card with several questions (ask_user `more`), like the web's DockPages (web/multiask.ts): one page per question
-// ("1 of 3"), radio buttons or tick boxes, "Other" with a text field, Skip, and Next / Submit. All answers go to the
-// agent as one message in the web's format. The rules run every case of web/multiask.cases.json (MultiAskTests).
+// A card with several questions (ask_user `more`), like the web's DockPages (web/multiask.ts): one page per question,
+// radio buttons or tick boxes, "Other" (its text typed in the reply box), Skip, Next / Submit and a tile per question.
+// All answers go to the agent as one message in the web's format. The rules run every case of web/multiask.cases.json (MultiAskTests).
 
 /// One question of the card (ask_user `more`, and the card's own question as page 1).
 struct AskPage: Codable, Hashable {
@@ -100,15 +100,23 @@ enum MultiAsk {
     }
 }
 
-/// The pages of a several-questions card in the dock: the question, "‹ 1 of 3 ›", the options as radio buttons or
-/// tick boxes, Other with a text field, Skip, and Next / Submit. Submit sends once.
+/// The pages of a several-questions card in the dock (web Dock.tsx DockPages): the question, its options as radio
+/// buttons or tick boxes and Other, then the decision stack's foot: Skip and Next / Submit, ← a tile per question →
+/// (answered ones filled, the shown one framed); "2 / 3" sits in the question's corner. Other's text is typed in the
+/// chat's reply box (CardTarget "Your answer · …"): sending it writes it as that question's answer and moves on (or
+/// submits on the last one). Submit sends once.
 struct DockPages: View {
     let event: ChatEvent
     let send: (String) -> Void
+    /// The reply box's target key of the card (DockAskCard.key).
+    var key: String = ""
+    /// Points the reply box at the card (Other's own answer).
+    var setTarget: (CardTarget) -> Void = { _ in }
+    /// Takes the target away (only while it is still this card's).
+    var clearTarget: (String?) -> Void = { _ in }
     @State private var at = 0
     @State private var states: [AskPageState] = []
     @State private var sent = false
-    @FocusState private var otherFocused: Bool
 
     private var pages: [AskPage] { MultiAsk.pages(event) }
 
@@ -117,51 +125,23 @@ struct DockPages: View {
         let idx = min(at, pages.count - 1)
         let page = pages[idx]
         let st = states[safe: idx] ?? AskPageState()
-        let last = idx == pages.count - 1
         VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
+            // The question, and where the person is in the corner ("2 / 3").
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
                 Text(Markdown.inline(page.question)).font(.body.weight(.semibold)).foregroundStyle(Palette.ink)
                     .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                Button { go(-1) } label: { Image(systemName: "chevron.left").frame(width: 32, height: 32).contentShape(Rectangle()) }
-                    .disabled(idx == 0).opacity(idx == 0 ? 0.3 : 1).accessibilityLabel(tr("Previous question"))
-                Text(tr("{n} of {count}", ["n": idx + 1, "count": pages.count])).font(.caption.monospacedDigit()).foregroundStyle(Palette.inkMuted)
-                Button { go(1) } label: { Image(systemName: "chevron.right").frame(width: 32, height: 32).contentShape(Rectangle()) }
-                    .disabled(last).opacity(last ? 0.3 : 1).accessibilityLabel(tr("Next question"))
+                Text("\(idx + 1) / \(pages.count)").font(.caption.monospacedDigit()).foregroundStyle(Palette.inkFaint)
+                    .fixedSize()
+                    .accessibilityLabel(tr("Question {n} of {of}", ["n": idx + 1, "of": pages.count]))
             }
-            .foregroundStyle(Palette.ink)
             VStack(alignment: .leading, spacing: 6) {
                 ForEach(Array(page.options.enumerated()), id: \.offset) { k, o in
                     row(page, st, k, label: o.label, description: o.description)
                 }
-                row(page, st, -1, label: tr("Other"), description: nil)
-                if st.other != nil {
-                    // Bound to this page's index, and one field per page: the keyboard commits its text once more when
-                    // the field loses focus (Next), and that late write must not land on the next page as its Other.
-                    TextField(tr("Write your own answer"), text: Binding(get: { states[safe: idx]?.other ?? "" }, set: { v in update(page: idx) { $0.other = v } }), axis: .vertical)
-                        .id(idx)
-                        .lineLimit(1...6)
-                        .focused($otherFocused)
-                        .padding(.horizontal, 10).padding(.vertical, 8)
-                        .background(Palette.surface, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Palette.line, lineWidth: 1))
-                        .onAppear { otherFocused = true }
-                }
+                row(page, st, -1, label: tr("Other"), description: otherText(st))
             }
-            HStack(spacing: 8) {
-                Spacer()
-                Button { next(skip: true) } label: {
-                    CapsuleLabel(tr("Skip"))
-                }
-                .buttonStyle(PressableStyle())
-                .disabled(sent)
-                    .accessibilityHint(tr("Skip this question"))
-                Button { next(skip: false) } label: {
-                    CapsuleLabel(sent ? tr("Sent") : last ? tr("Submit") : tr("Next##step"), primary: true)
-                }
-                .buttonStyle(PressableStyle())
-                .disabled(!MultiAsk.answered(st) || sent)
-            }
+            foot(idx, last: idx == pages.count - 1, ok: MultiAsk.answered(st))
         }
         .onAppear {
             guard states.count != pages.count else { return }
@@ -177,6 +157,13 @@ struct DockPages: View {
         .onChange(of: at) { _, _ in keepDraft() }
     }
 
+    /// Under Other: its text, or where to type it.
+    private func otherText(_ st: AskPageState) -> String? {
+        guard let o = st.other else { return nil }
+        let t = o.trimmingCharacters(in: .whitespacesAndNewlines)
+        return t.isEmpty ? tr("Type it in the reply box below") : t
+    }
+
     private func keepDraft() {
         guard states.count == pages.count else { return }
         let touched = at > 0 || states.contains { $0.skipped || !$0.picked.isEmpty || $0.other != nil }
@@ -186,7 +173,7 @@ struct DockPages: View {
     @ViewBuilder private func row(_ page: AskPage, _ st: AskPageState, _ k: Int, label: String, description: String?) -> some View {
         let on = k < 0 ? st.other != nil : st.picked.contains(k)
         let multi = page.multi == true
-        Button { withAnimation(.snappy) { update { $0 = MultiAsk.pick(page, $0, k) } } } label: {
+        Button { choose(page, st, k) } label: {
             HStack(alignment: .center, spacing: 10) {
                 if multi { Checkbox(on: on, style: .title3) } else {
                     Image(systemName: on ? "largecircle.fill.circle" : "circle").font(.title3).foregroundStyle(on ? Palette.ink : Palette.inkFaint)
@@ -211,28 +198,119 @@ struct DockPages: View {
         .accessibilityAddTraits(on ? .isSelected : [])
     }
 
-    /// Changes the shown page's state (from the newest state: two quick taps in a row both count).
-    /// `page`: that page instead of the shown one (a text field's write that comes after the page changed).
-    private func update(page: Int? = nil, _ f: (inout AskPageState) -> Void) {
-        let n = pages.count
-        if states.count != n { states = Array(repeating: AskPageState(), count: n) }
-        let i = min(page ?? at, n - 1)
-        // A late write of a field whose page no longer shows Other (or was skipped) changes nothing.
-        if page != nil, page != at, states[i].other == nil { return }
-        f(&states[i])
+    /// Centred under the question: Skip and Next / Submit, the tiles between ← and →, and where the person is.
+    private func foot(_ idx: Int, last: Bool, ok: Bool) -> some View {
+        VStack(spacing: 10) {
+            HStack(spacing: 8) {
+                Button { next(skip: true) } label: { CardFootLabel(tr("Skip")) }
+                    .cardFoot()
+                    .disabled(sent)
+                    .accessibilityHint(tr("Skip this question"))
+                Button { next(skip: false) } label: { CardFootLabel(sent ? tr("Sent") : last ? tr("Submit") : tr("Next##step")) }
+                    .cardFoot(primary: true)
+                    .disabled(!ok || sent)
+                    .accessibilityHint(last ? tr("Send all answers") : tr("Next question"))
+            }
+            HStack(spacing: 4) {
+                navButton("chevron.left", label: tr("Previous question"), off: idx == 0) { go(idx - 1) }
+                tiles(idx)
+                navButton("chevron.right", label: tr("Next question"), off: last) { go(idx + 1) }
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.top, 10)
+        .overlay(alignment: .top) { CardRowLine() }
     }
 
-    private func go(_ dir: Int) {
-        otherFocused = false
-        at = max(0, min(pages.count - 1, at + dir))
+    private func navButton(_ icon: String, label: String, off: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: icon).font(.body.weight(.semibold))
+                .frame(width: 36, height: 36)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(PressableStyle())
+        .foregroundStyle(Palette.inkMuted)
+        .disabled(off).opacity(off ? 0.3 : 1)
+        .accessibilityLabel(label)
+    }
+
+    /// One tile per question: answered ones filled (a skipped one faint), the shown one framed. A tap shows it.
+    private func tiles(_ idx: Int) -> some View {
+        let pages = pages
+        let row = HStack(spacing: 4) {
+            ForEach(Array(pages.enumerated()), id: \.offset) { i, p in
+                let s = states[safe: i] ?? AskPageState()
+                let done = MultiAsk.answered(s)
+                let cur = i == idx
+                let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
+                Button { withAnimation(Motion.tap) { go(i) } } label: {
+                    Text(String(i + 1)).font(.caption.weight(.semibold).monospacedDigit())
+                        .foregroundStyle(done && s.skipped ? Palette.inkFaint : Palette.ink)
+                        .frame(width: 28, height: 28)
+                        .background(done ? Palette.surfaceStrong : Palette.surface, in: shape)
+                        .overlay(shape.strokeBorder(cur ? Palette.ink : Palette.line, lineWidth: cur ? 2 : 1))
+                        .contentShape(shape)
+                }
+                .buttonStyle(PressableStyle())
+                .accessibilityLabel(tr("Question {n}", ["n": i + 1]))
+                .accessibilityHint(FoldedCard.plainLine(p.question))
+                .accessibilityAddTraits(cur ? .isSelected : [])
+            }
+        }
+        .padding(.vertical, 2)
+        return ViewThatFits(in: .horizontal) {
+            row
+            ScrollView(.horizontal, showsIndicators: false) { row.padding(.horizontal, 2) }
+        }
+    }
+
+    /// Picks option `k` (or Other, k = -1) on the shown page, from the newest state (two quick taps both count). Other
+    /// points the reply box at the card for its own answer; taking it off takes that away.
+    private func choose(_ page: AskPage, _ st: AskPageState, _ k: Int) {
+        let idx = min(at, pages.count - 1)
+        let s = MultiAsk.pick(page, states[safe: idx] ?? st, k)
+        withAnimation(.snappy) { update { $0 = MultiAsk.pick(page, $0, k) } }
+        guard k < 0 else { return }
+        if s.other != nil { writeOther(idx) } else { clearTarget(key) }
+    }
+
+    /// Other's own answer is typed in the chat's reply box: sending it writes it here and moves on.
+    private func writeOther(_ n: Int) {
+        guard let p = pages[safe: n] else { return }
+        let q = String(p.question.replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression).prefix(48))
+        setTarget(CardTarget(label: tr("Your answer · {q}", ["q": q]), card: key) { text in
+            finish(n, AskPageState(picked: p.multi == true ? (states[safe: n]?.picked ?? []) : [], other: text, skipped: false))
+            return .taken
+        })
+    }
+
+    /// Changes the shown page's state (from the newest state: two quick taps in a row both count).
+    private func update(_ f: (inout AskPageState) -> Void) {
+        let n = pages.count
+        if states.count != n { states = Array(repeating: AskPageState(), count: n) }
+        f(&states[min(at, n - 1)])
+    }
+
+    private func go(_ to: Int) {
+        at = max(0, min(pages.count - 1, to))
+    }
+
+    /// Moves on from page `from` with its state `s`; on the last page the answers go out together.
+    private func finish(_ from: Int, _ s: AskPageState) {
+        guard !sent else { return }
+        let pages = pages
+        var all = states.count == pages.count ? states : Array(repeating: AskPageState(), count: pages.count)
+        guard all.indices.contains(from) else { return }
+        all[from] = s
+        states = all
+        if from < pages.count - 1 { go(from + 1); return }
+        sent = true
+        clearTarget(key)
+        send(MultiAsk.text(pages, all))
     }
 
     private func next(skip: Bool) {
-        guard !sent else { return }
-        if skip { update { $0 = AskPageState(skipped: true) } }
-        if at < pages.count - 1 { go(1); return }
-        sent = true
-        otherFocused = false
-        send(MultiAsk.text(pages, states))
+        let idx = min(at, pages.count - 1)
+        finish(idx, skip ? AskPageState(skipped: true) : (states[safe: idx] ?? AskPageState()))
     }
 }

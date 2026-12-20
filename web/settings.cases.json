@@ -98,7 +98,8 @@
         { "label": "Language", "on": ["web", "ios", "android"] },
         { "label": "Appearance", "on": ["web", "ios", "android"] },
         { "label": "Developer tools" },
-        { "label": "Agents may use the clipboard", "on": ["web", "ios", "android"] }
+        { "label": "Agents may use the clipboard", "on": ["web", "ios", "android"] },
+        { "label": "Start at sign-in", "on": ["web"], "why": "the phones have no start at sign-in", "approved": true }
       ] },
       { "title": "Sidebar", "rows": [
         { "label": "Later" },

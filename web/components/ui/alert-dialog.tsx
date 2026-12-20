@@ -48,10 +48,10 @@ export const AlertDialogFooter = ({ className, ...props }: ComponentProps<"div">
 export const AlertDialogTitle = ({ className, ...props }: ComponentProps<typeof DialogPrimitive.Title>) => <DialogPrimitive.Title data-slot="alert-dialog-title" className={cn("m-0 text-base font-semibold", className)} {...props} />;
 export const AlertDialogDescription = ({ className, ...props }: ComponentProps<typeof DialogPrimitive.Description>) => <DialogPrimitive.Description data-slot="alert-dialog-description" className={cn("m-0 text-13 text-ink-muted", className)} {...props} />;
 
-export function AlertDialogAction({ className, variant = "default", ...props }: ComponentProps<typeof DialogPrimitive.Close> & { variant?: "default" | "destructive" }) {
+export function AlertDialogAction({ className, variant = "default", ...props }: ComponentProps<typeof DialogPrimitive.Close> & { variant?: "default" | "destructive" | "outline" }) {
   return <DialogPrimitive.Close data-slot="alert-dialog-action" className={cn(buttonVariants({ variant, size: "sm" }), className)} {...props} />;
 }
 
-export function AlertDialogCancel({ className, ...props }: ComponentProps<typeof DialogPrimitive.Close>) {
-  return <DialogPrimitive.Close data-slot="alert-dialog-cancel" className={cn(buttonVariants({ variant: "outline", size: "sm" }), className)} {...props} />;
+export function AlertDialogCancel({ className, variant = "outline", ...props }: ComponentProps<typeof DialogPrimitive.Close> & { variant?: "outline" | "default" }) {
+  return <DialogPrimitive.Close data-slot="alert-dialog-cancel" className={cn(buttonVariants({ variant, size: "sm" }), className)} {...props} />;
 }

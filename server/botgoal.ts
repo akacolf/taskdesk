@@ -27,7 +27,7 @@ export function reached(g: Goal) {
 type Change = { goal?: Goal; jobs: WorkflowJob[] } | { error: string };
 type Reading = Goal['readings'][number];
 const MAX_READINGS = 90;
-const clean = (s: unknown, n: number) => (typeof s === 'string' ? s.replace(/\s+/g, ' ').trim().slice(0, n) : '');
+const clean = (s: unknown, n: number) => (typeof s === 'string' ? clip(s.replace(/\s+/g, ' ').trim(), n) : '');
 
 function boundReadings(readings: Reading[]): Reading[] {
   return readings.length <= MAX_READINGS ? readings : [readings[0], ...readings.slice(-(MAX_READINGS - 1))];

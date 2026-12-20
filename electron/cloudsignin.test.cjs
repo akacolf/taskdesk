@@ -164,7 +164,8 @@ function harness(cloud, { join = async () => true, active } = {}) {
     join: async (code) => (joins.push(code), join(code)),
     setTimer: (fn) => (timers.push(fn), timers.length),
     clearTimer: () => {},
-    name: 'test-computer',
+    // Cut at 80: never half of an emoji.
+    name: `${'n'.repeat(79)}📅tail`,
     ...(active ? { active } : {}),
   });
   return { flow, views, opened, joins, timers, logs, last: () => views[views.length - 1], restore: () => (console.log = log) };
@@ -188,7 +189,7 @@ test('against a fake cloud: sign in, exchange with the verifier, wait while inst
     // The token request carried the verifier for the challenge the browser got, and this computer's name.
     const tokenReq = JSON.parse(cloud.seen.find((r) => r.url === '/api/desktop/token').body);
     assert.equal(cs.challengeOf(tokenReq.code_verifier), new URL(h.opened[0]).searchParams.get('code_challenge'));
-    assert.equal(tokenReq.name, 'test-computer');
+    assert.equal(tokenReq.name, 'n'.repeat(79));
     assert.equal(h.last().step, 'installing');
     assert.equal(h.last().signedIn, true);
     assert.equal(h.timers.length, 1, 'asks again in 10 s');

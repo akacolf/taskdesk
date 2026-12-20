@@ -477,6 +477,13 @@ function post(c: Config, env: ApnsEnv, token: string, payload: object, collapseI
   });
 }
 
+/** A failure answer comes late: by then the phone may have signed up again (a new relay handle, or it moved between
+ *  the relay and its own token). Only the registration the send used may be dropped or changed. */
+function stillCurrent(d: Device): boolean {
+  const now = loadDevices().find((x) => x.token === d.token);
+  return !!now && now.relay?.handle === d.relay?.handle;
+}
+
 /** Sends to one phone. A token from the other environment (a development build vs. TestFlight) is tried there once. */
 async function sendTo(d: Device, payload: object, collapseId: string, type: 'alert' | 'background' = 'alert'): Promise<boolean> {
   // Every push says which server it is from, and groups per server (a phone with several servers).
@@ -493,7 +500,7 @@ async function sendTo(d: Device, payload: object, collapseId: string, type: 'ale
     if (type === 'alert' && !(payload as { aps?: { alert?: unknown } }).aps?.alert) return true;
     const r = await fcmSend(f, d.token, fcmData(payload as Record<string, unknown>), collapseId);
     if (r.ok) return true;
-    if (r.gone) removeDevice(d.token);
+    if (r.gone && stillCurrent(d)) removeDevice(d.token);
     console.error(`[push] ${d.name ?? d.token.slice(0, 8)}: FCM ${r.status} ${r.reason ?? ''}`.trim());
     return false;
   }
@@ -511,7 +518,8 @@ async function sendTo(d: Device, payload: object, collapseId: string, type: 'ale
   }
   if (r.status === 200) return true;
   // The app was deleted or the token is gone: forget the phone.
-  if (r.status === 410 || (r.status === 400 && (r.reason === 'BadDeviceToken' || r.reason === 'DeviceTokenNotForTopic'))) removeDevice(d.token);
+  const gone = r.status === 410 || (r.status === 400 && (r.reason === 'BadDeviceToken' || r.reason === 'DeviceTokenNotForTopic'));
+  if (gone && stillCurrent(d)) removeDevice(d.token);
   console.error(`[push] ${d.name ?? d.token.slice(0, 8)}: ${r.status} ${r.reason ?? ''}`.trim());
   return false;
 }
@@ -524,9 +532,10 @@ async function sendViaRelay(d: Device, relay: NonNullable<Device['relay']>, payl
   if (!body) return true;
   const r = await relaySend(relay.url, relay, body);
   if (r.ok) return true;
-  if (r.gone) removeDevice(d.token);
+  const current = (r.gone || r.unknown) && stillCurrent(d);
+  if (r.gone && current) removeDevice(d.token);
   // The relay forgot the phone (unused for 90 days): it signs up again at the app's next start.
-  else if (r.unknown) saveDevices(loadDevices().map((x) => (x.token === d.token ? { ...x, relay: undefined } : x)));
+  else if (r.unknown && current) saveDevices(loadDevices().map((x) => (x.token === d.token ? { ...x, relay: undefined } : x)));
   console.error(`[push] ${d.name ?? d.token.slice(0, 8)}: relay ${r.status} ${r.reason ?? ''}`.trim());
   return false;
 }

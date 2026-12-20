@@ -92,6 +92,9 @@ test('everywhere else ${VAR} comes only from the environment sessions get: the s
 test('expandVars: defaults, a missing env, names on the prototype', () => {
   assert.equal(expandVars('${A}-${B:-b}-${C}', { A: 'a' }), 'a-b-');
   assert.equal(expandVars('${A:-x}', null), 'x');
+  // An empty value takes the default, as in the shell (${A:-x} with A=""), but a plain ${A} stays empty.
+  assert.equal(expandVars('${A:-x}', { A: '' }), 'x');
+  assert.equal(expandVars('${A}', { A: '' }), '');
   assert.equal(expandVars('${toString}', {}), '');
 });
 

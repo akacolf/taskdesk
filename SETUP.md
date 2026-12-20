@@ -14,7 +14,7 @@ Rules while you work:
 ## Contents
 
 - [1. What the Mac needs](#1-what-the-mac-needs)
-- [2. Install Dreamshift](#2-install-taskdesk)
+- [2. Install Dreamshift](#2-install-dreamshift)
 - [3. taskdesk: accounts and connectors (recommended)](#3-taskdesk-accounts-and-connectors-recommended)
 - [4. Chrome](#4-chrome)
 - [5. Dictation (optional, like Wispr Flow)](#5-dictation-optional-like-wispr-flow)
@@ -23,10 +23,11 @@ Rules while you work:
 - [6b1. Android app (optional)](#6b1-android-app-optional)
 - [6b2. Windows desktop app (optional)](#6b2-windows-desktop-app-optional)
 - [6b3. Linux desktop app (optional)](#6b3-linux-desktop-app-optional)
+- [6b4. macOS app from the download (optional)](#6b4-macos-app-from-the-download-optional)
 - [6c. Keep awake (on by default)](#6c-keep-awake-on-by-default)
 - [7. First start](#7-first-start)
 - [8. Hand over](#8-hand-over)
-- [Server: Dreamshift on a Linux server (optional)](#server-taskdesk-on-a-linux-server-optional)
+- [Server: Dreamshift on a Linux server (optional)](#server-dreamshift-on-a-linux-server-optional)
   - [What the server needs](#what-the-server-needs)
   - [Several Claude accounts](#several-claude-accounts)
   - [Server browser (⇧B)](#server-browser-b)
@@ -35,6 +36,7 @@ Rules while you work:
   - [Optional server scripts](#optional-server-scripts)
   - [Browser exits](#browser-exits)
   - [Backups and restore](#backups-and-restore)
+  - [Local speech to text on an existing server](#local-speech-to-text-on-an-existing-server)
   - [More keys in /etc/taskdesk/env (optional)](#more-keys-in-etctaskdeskenv-optional)
 
 ## 1. What the Mac needs
@@ -159,7 +161,7 @@ Building it with your own Apple team, step by step (free or paid, push optional)
    - To set these once: put the `KEY=value` lines (`TASKDESK_BUNDLE_ID`, `TASKDESK_PAIR`, `TASKDESK_TEAM`, `TASKDESK_DEVICE`, `TASKDESK_PUSH`) into `~/.taskdesk/mobile.env`. `TASKDESK_PUSH=off` builds without push at once (default `auto`: with push, else without). The environment wins over the file. With a custom bundle id, push notifications on the server need `TASKDESK_APNS_TOPIC=<that id>`.
 3. Another iPhone, or pair again: make a phone code (Settings › Environments › Add › Add phone, or `⇧I`) and scan it on the app's pairing screen (or with the Camera app). A code is good for one phone for 30 minutes; never share it before it is used.
 
-Dictation (the mic button): the server makes the text (a cloud key, or a local model that fits: `WITH_DICTATION=1` builds whisper.cpp), then the AI clean-up. While you speak, the text box shows a quick preview from the iPhone's own speech recognizer (Settings › Voice › Live text: German + English, German or English; with German + English, English goes to Apple's speech server). The final text replaces it; when Dreamshift cannot transcribe, the preview stays. Send during dictation waits for the final text.
+Dictation (the mic button): the server makes the text (a cloud key, or a local model that fits: `WITH_DICTATION=1` builds whisper.cpp), then the AI clean-up. While you speak, the text box shows a quick preview from the iPhone's own speech recognizer (Settings › Voice › Live text: German + English, German, English, Spanish or French; with German + English, English goes to Apple's speech server). The final text replaces it; when Dreamshift cannot transcribe, the preview stays. Send during dictation waits for the final text.
 
 With a free Apple ID the app runs for 7 days; then run `pnpm mobile:install` again. To update the app: `git pull`, then `pnpm mobile:install`. The app polls while it is open.
 
@@ -182,7 +184,7 @@ Check: the app shows the same chats as the desktop app.
 The desktop app also runs on Windows (and Linux, 6b3), as a window on a Dreamshift server: the service itself runs on a
 Mac or a Linux server, not on Windows.
 
-**Install:** download [TaskdeskSetup.exe](https://github.com/dreamshiftdev/dreamshift/releases/download/desktop/TaskdeskSetup.exe)
+**Install:** download [DreamshiftSetup.exe](https://github.com/dreamshiftdev/dreamshift/releases/download/desktop/DreamshiftSetup.exe)
 and run it. It installs Dreamshift for you alone (no admin) into `%LOCALAPPDATA%\taskdesk`, with a Start menu and a
 desktop shortcut; Apps & features uninstalls it. It is code-signed; while the certificate is still new to
 SmartScreen, it may ask once: More info › Run anyway. The first page asks for your server's invite link (`taskdesk://join?…`, the one its setup gave you; a new one from
@@ -215,7 +217,7 @@ under X11 (XWayland).
 ```powershell
 pnpm install --frozen-lockfile --ignore-scripts
 node node_modules/electron/install.js
-node scripts/build-desktop.mjs --zip --installer   # dist-desktop\Taskdesk-win32-x64\Taskdesk.exe, the .zip, dist-desktop\installer\TaskdeskSetup.exe
+node scripts/build-desktop.mjs --zip --installer   # dist-desktop\Taskdesk-win32-x64\Taskdesk.exe, the .zip, dist-desktop\installer\DreamshiftSetup.exe
 ```
 
 The zip (also the `Taskdesk-win32-x64` artifact of every CI run, "Desktop app (Windows)") is the same app without an
@@ -223,7 +225,7 @@ installer: unzip it anywhere and start `Taskdesk.exe`; it does not update itself
 
 **Code signing** (`scripts/windows-sign.mjs`, with the Windows SDK's signtool 10.0.22621 or newer): the build signs
 every .exe and .dll of the app that has no signature yet, and with `--installer` also Squirrel's Update.exe, its stubs
-and TaskdeskSetup.exe, all timestamped. Two ways:
+and DreamshiftSetup.exe, all timestamped. Two ways:
 
 - Azure Artifact Signing: `AZURE_SIGNING_ENDPOINT` (the region's endpoint, e.g. `https://weu.codesigning.azure.net`
   for West Europe), `AZURE_SIGNING_ACCOUNT`, `AZURE_SIGNING_PROFILE` and `AZURE_SIGNING_DLIB` (the x64
@@ -245,11 +247,12 @@ brings its own Node.js; the tour installs Claude Code into your home when it is 
 beta and stable release `vX.Y.Z…` and, under fixed names, on the release `desktop`:
 
 - **AppImage** (recommended, updates itself):
-  [Taskdesk-x86_64.AppImage](https://github.com/dreamshiftdev/dreamshift/releases/download/desktop/Taskdesk-x86_64.AppImage)
-  or [Taskdesk-aarch64.AppImage](https://github.com/dreamshiftdev/dreamshift/releases/download/desktop/Taskdesk-aarch64.AppImage).
+  [Dreamshift-x86_64.AppImage](https://github.com/dreamshiftdev/dreamshift/releases/download/desktop/Dreamshift-x86_64.AppImage)
+  or [Dreamshift-aarch64.AppImage](https://github.com/dreamshiftdev/dreamshift/releases/download/desktop/Dreamshift-aarch64.AppImage).
   Put it where it stays (for example `~/Applications`), `chmod +x` it and start it. On its first start it adds itself
   to the app menu (`~/.local/share/applications/taskdesk.desktop`, with the icon and the `taskdesk://` handler) and to
-  the sign-in start (`~/.config/autostart/taskdesk.desktop`); both follow the file when you move it. It needs FUSE
+  the sign-in start (`~/.config/autostart/taskdesk.desktop`); both follow the file when you move it. Settings › App ›
+  Start at sign-in turns the sign-in start off and on again (on the Mac and Windows too). It needs FUSE
   (`fuse3` or `libfuse2`, there on most desktops). Where the system forbids unprivileged user namespaces (Ubuntu 24.04+)
   it starts without Chromium's sandbox, since an AppImage cannot carry the setuid helper; the .deb/.rpm keep it.
   Its files exist only while it runs: Claude Code's hooks, status line and connectors and the `taskdesk` command go
@@ -260,28 +263,28 @@ beta and stable release `vX.Y.Z…` and, under fixed names, on the release `desk
   ```bash
   sudo curl -fsSLo /usr/share/keyrings/taskdesk-archive-keyring.asc https://dreamshift.dev/linux/taskdesk.asc
   sudo curl -fsSLo /etc/apt/sources.list.d/taskdesk.sources https://dreamshift.dev/linux/taskdesk.sources
-  sudo apt update && sudo apt install taskdesk
+  sudo apt update && sudo apt install dreamshift
   ```
 
-  Or download [taskdesk_amd64.deb](https://github.com/dreamshiftdev/dreamshift/releases/download/desktop/taskdesk_amd64.deb)
-  ([arm64](https://github.com/dreamshiftdev/dreamshift/releases/download/desktop/taskdesk_arm64.deb)) and
-  `sudo apt install ./taskdesk_amd64.deb`: the package brings the same two files, so the repository is set up either way.
+  Or download [dreamshift_amd64.deb](https://github.com/dreamshiftdev/dreamshift/releases/download/desktop/dreamshift_amd64.deb)
+  ([arm64](https://github.com/dreamshiftdev/dreamshift/releases/download/desktop/dreamshift_arm64.deb)) and
+  `sudo apt install ./dreamshift_amd64.deb`: the package brings the same two files, so the repository is set up either way.
 - **dnf** (Fedora, RHEL and the like; x86_64 and aarch64):
 
   ```bash
   sudo curl -fsSLo /etc/yum.repos.d/taskdesk.repo https://dreamshift.dev/linux/taskdesk.repo
   sudo curl -fsSLo /etc/pki/rpm-gpg/RPM-GPG-KEY-taskdesk https://dreamshift.dev/linux/taskdesk.asc
-  sudo dnf install taskdesk
+  sudo dnf install dreamshift
   ```
 
-  Or `sudo dnf install ./taskdesk-x86_64.rpm` from
-  [taskdesk-x86_64.rpm](https://github.com/dreamshiftdev/dreamshift/releases/download/desktop/taskdesk-x86_64.rpm)
-  ([aarch64](https://github.com/dreamshiftdev/dreamshift/releases/download/desktop/taskdesk-aarch64.rpm)), which brings
+  Or `sudo dnf install ./dreamshift-x86_64.rpm` from
+  [dreamshift-x86_64.rpm](https://github.com/dreamshiftdev/dreamshift/releases/download/desktop/dreamshift-x86_64.rpm)
+  ([aarch64](https://github.com/dreamshiftdev/dreamshift/releases/download/desktop/dreamshift-aarch64.rpm)), which brings
   the repository too. openSUSE: `sudo zypper addrepo https://dreamshift.dev/linux/taskdesk.repo`
   after `sudo rpm --import https://dreamshift.dev/linux/taskdesk.asc`.
 
-The packages install to `/opt/Taskdesk` with the menu entry, the icon, the `taskdesk://` handler and the launcher
-`taskdesk-desktop` (not `taskdesk`: that is the command line of section 3). A server's address: the start page's
+The packages install to `/opt/Dreamshift` with the menu entry, the icon, the `taskdesk://` handler and the launcher
+`dreamshift-desktop` (`taskdesk-desktop` until 2027-03-31; not `dreamshift` or `taskdesk`: those are the command line of section 3). A server's address: the start page's
 "Connect to a server instead", `--server=https://…` once, or later File › Server › Add Server…, Settings › Environments › Connection ›
 Connection or ⌘K (on every computer, the Mac too). The app's own service runs only while no server is set;
 `TASKDESK_LOCAL_SERVICE=0` turns it off.
@@ -327,8 +330,8 @@ repositories (`createrepo-c` for dnf).
 ## 6b4. macOS app from the download (optional)
 
 Instead of a checkout and `./scripts/install.sh` (sections 1–2), the Mac can take the signed app:
-[Apple silicon](https://github.com/dreamshiftdev/dreamshift/releases/download/desktop/Taskdesk-arm64.dmg) or
-[Intel](https://github.com/dreamshiftdev/dreamshift/releases/download/desktop/Taskdesk-x64.dmg). Open it and drag Dreamshift into Applications (the app offers to move itself there when started from elsewhere).
+[Apple silicon](https://github.com/dreamshiftdev/dreamshift/releases/download/desktop/Dreamshift-arm64.dmg) or
+[Intel](https://github.com/dreamshiftdev/dreamshift/releases/download/desktop/Dreamshift-x64.dmg). Open it and drag Dreamshift into Applications (the app offers to move itself there when started from elsewhere).
 It carries the service and its own Node.js: on the first start it sets up the launchd job `dev.taskdesk.service`
 (macOS only: launchd keeps the service running when the app is closed; data in `~/.taskdesk`, log
 `~/.taskdesk/service.log`) and opens the welcome tour, which asks where agents run and installs what Dreamshift needs when it is missing: Claude Code,

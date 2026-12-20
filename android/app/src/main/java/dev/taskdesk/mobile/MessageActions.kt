@@ -69,15 +69,20 @@ object Cites {
     fun normText(s: String): String =
         s.replace(REPLY_HEAD, "").replace(STRIP_MARKS, "").replace(SPACES, " ").trim().lowercase()
 
-    /** The newest person message before `before` whose normalised text contains the quote's first words (web/cite.ts citedEvent). */
+    /** The newest person message before `before` whose normalised text contains the whole quote, else its first words
+     *  (web/cite.ts citedEvent). Two messages can share their first 60 characters, and the newest of them is not always
+     *  the one the agent quoted; the short key stays as the fallback for an edited message. */
     fun citedEvent(events: List<ChatEvent>, quote: Quote, before: Int = events.size): ChatEvent? {
-        val key = normText(quote.excerpt.replace(TRAILING_ELLIPSIS, "")).take(60)
+        val full = normText(quote.excerpt.replace(TRAILING_ELLIPSIS, ""))
+        val key = full.take(60)
         if (key.length < 3) return null
         val limit = minOf(before, events.size)
-        for (i in limit - 1 downTo 0) {
-            val e = events[i]
-            if (e.kind == "user" && e.hidden == null && (e.by == null || e.by == "person" || e.by == "coordinator") && normText(e.text.orEmpty()).contains(key)) {
-                return e
+        for (needle in if (full.length > key.length) listOf(full, key) else listOf(key)) {
+            for (i in limit - 1 downTo 0) {
+                val e = events[i]
+                if (e.kind == "user" && e.hidden == null && (e.by == null || e.by == "person" || e.by == "coordinator") && normText(e.text.orEmpty()).contains(needle)) {
+                    return e
+                }
             }
         }
         return null
