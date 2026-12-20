@@ -21,6 +21,15 @@ const writeAccounts = (active, emails) =>
   fs.writeFileSync(path.join(process.env.TASKDESK_KIT_HOME, 'accounts.json'), JSON.stringify({ active, accounts: emails.map(email => ({ email })) }))
 const clear = () => fs.rmSync(limits.LIMITS_FILE, { force: true })
 
+test('parseReset rejects malformed clocks and dates instead of scheduling a different reset', () => {
+  const now = Date.parse('2026-01-01T12:00:00Z')
+  for (const when of ['4:500pm', '4:5pm', '13pm', '0am', 'Feb 30 at 3am', 'Feb 29, 2026 at 3am']) {
+    assert.equal(limits.parseReset(`resets ${when} (UTC)`, now), null, when)
+  }
+  assert.equal(limits.parseReset('resets 16:50 (UTC)', now), Date.parse('2026-01-01T16:50:00Z'))
+  assert.equal(limits.parseReset('resets Feb 29, 2028 at 3am (UTC)', now), Date.parse('2028-02-29T03:00:00Z'))
+})
+
 test('parseReset reads the reset time of Claude Code limit messages', () => {
   const now = Date.parse('2026-11-17T14:00:00Z') // 15:00 in Berlin
   const iso = t => new Date(t).toISOString()

@@ -1,5 +1,8 @@
 ---
 paths:
+  - "kit/lib/limits.mjs"
+  - "kit/lib/watch.mjs"
+  - "kit/test/limits.test.mjs"
   - "server/accounts.ts"
   - "server/claudefromcomputer.ts"
   - "server/tokenstore.ts"
@@ -20,3 +23,5 @@ A switch saves the live login it leaves (`saveCurrent` in `kit/lib/accounts.mjs`
 The Keychain reads of Claude Code's login and the saved logins (`readItem` in `server/accounts.ts`) are async with a 30 s timeout, never sync: a connector request reads the login each time, and a sync `security` stops every task (#3391). `updateLive` runs one update after the other, since two at once would each write back the other's old copy. Still sync: the setup-token accounts' tokens (`readLocalToken`, the kit's `keychainRead`), the kit's `renewSaved` that `refreshSlot` calls, and the write in `writeItem`. Tests `server/keychainreads.test.ts`, `server/localaccounts.test.ts` (a fake `security` first on PATH keeps the single-computer tests off the real Keychain).
 
 A person's own Claude subscription (moved from their computer, `adoptMovedAccount`; "Use Claude from {computer}", `adoptComputerAccount`; the Claude sign-in after the move, `startAddAccount` with `own`) is stored with owner the person and `sharedWith: []`: no teammate's task picks it or gets its token, and `sharedLogin` skips it. Only an admin changes its sharing (⇧A). Tests `server/joinhandover.test.ts`.
+
+Claude Code limit messages (`kit/lib/limits.mjs`, `parseReset`): the watcher uses a complete valid reset clock and date. If they are malformed or missing, it estimates from the fullest known usage window, then from the default wait if no window has a reset time. Tests `kit/test/limits.test.mjs`.
