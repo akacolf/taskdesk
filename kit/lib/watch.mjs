@@ -177,8 +177,8 @@ async function onLimit(where, message, { early = false } = {}) {
   return 'shown'
 }
 
-/** Early warning: once per window and reset time; tried again while another dialog is open. */
-async function checkUsage(now = Date.now()) {
+/** Early warning: once per window and reset time; tried again while another dialog is open or in cooldown. */
+async function checkUsage(now = Date.now(), notifyLimit = onLimit) {
   if (dialogOpen) return
   let over
   try {
@@ -195,7 +195,7 @@ async function checkUsage(now = Date.now()) {
     // A value the coordinator reported from the desktop app gets the app's dialog (switches both).
     const where = w.source === 'desktop' ? 'desktop' : 'cli'
     log(`usage (${where}): ${w.message}`)
-    if ((await onLimit(where, w.message, { early: true })) !== 'busy') warned.add(key)
+    if ((await notifyLimit(where, w.message, { early: true })) === 'shown') warned.add(key)
   }
 }
 
