@@ -619,3 +619,14 @@ test('Excel hour-only clocks omit minutes and honor the hour token width', () =>
   assert.equal(formatNumber(morning + 0.5, 'h'), '18');
   assert.equal(formatNumber(morning + 0.5, 'hh AM/PM'), '06 PM');
 });
+
+test('xlsx: inline and shared strings leave phonetic readings out of the cell value', () => {
+  const string = '<r><t>東</t></r><r><t>京</t></r><rPh sb="0" eb="2"><t>とうきょう</t></rPh><phoneticPr fontId="0"/>';
+  const buf = zip({
+    'xl/workbook.xml': '<workbook><sheets><sheet name="Places" sheetId="1" r:id="rId1"/></sheets></workbook>',
+    'xl/_rels/workbook.xml.rels': '<Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>',
+    'xl/sharedStrings.xml': '<sst><si>' + string + '</si></sst>',
+    'xl/worksheets/sheet1.xml': '<worksheet><sheetData><row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1" t="inlineStr"><is>' + string + '</is></c></row></sheetData></worksheet>',
+  });
+  assert.match(xlsxPage('places.xlsx', buf, ''), /<th>1<\/th><td>東京<\/td><td>東京<\/td>/);
+});

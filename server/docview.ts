@@ -666,7 +666,7 @@ export function xlsxPage(name: string, buf: Buffer, shim: string): string {
   const shared: string[] = [];
   const ssPart = [...wbRels.values()].find((r) => r.type.endsWith('/sharedStrings'))?.target ?? 'xl/sharedStrings.xml';
   const ss = zip.text(ssPart);
-  if (ss) for (const si of findAll(parseXml(ss), 'si')) shared.push(textOf(si, new Set(['rPh', 'phoneticPr'])));
+  if (ss) for (const si of findAll(parseXml(ss), 'si')) shared.push(cellString(si));
   const styles: XfStyle[] = [];
   const stPart = [...wbRels.values()].find((r) => r.type.endsWith('/styles'))?.target ?? 'xl/styles.xml';
   const st = zip.text(stPart);
@@ -726,10 +726,9 @@ export function xlsxPage(name: string, buf: Buffer, shim: string): string {
   return tabbed(name, sheets, shim);
 }
 
-function textOf(n: XmlNode, skip: Set<string> = new Set()): string {
-  let s = n.name === 't' ? n.text : '';
-  for (const c of n.children) if (!skip.has(c.name)) s += textOf(c, skip);
-  return s;
+/** Shared and inline strings use direct text elements and rich-text runs for the cell value. */
+function cellString(n: XmlNode): string {
+  return n.children.map((c) => c.name === 't' ? c.text : c.name === 'r' ? child(c, 't')?.text ?? '' : '').join('');
 }
 
 function sheetHtml(t: XmlNode, shared: string[], styles: XfStyle[], date1904: boolean): string {
@@ -759,7 +758,7 @@ function sheetHtml(t: XmlNode, shared: string[], styles: XfStyle[], date1904: bo
       let text = '';
       let num = false;
       if (type === 's') text = formatCellText(shared[Number(v)] ?? '', style?.fmt);
-      else if (type === 'inlineStr') text = formatCellText(textOf(child(c, 'is') ?? c), style?.fmt);
+      else if (type === 'inlineStr') text = formatCellText(cellString(child(c, 'is') ?? c), style?.fmt);
       else if (type === 'b') text = v === '1' ? 'TRUE' : 'FALSE';
       else if (type === 'str') text = formatCellText(v, style?.fmt);
       else if (type === 'e') text = v;
