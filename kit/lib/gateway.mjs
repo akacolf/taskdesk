@@ -839,9 +839,15 @@ export function takeCred(person, body) {
   if (typeof id !== 'string' || !/^[a-z0-9_-]{6,80}$/i.test(id) || typeof token !== 'string' || token.length < 10 || typeof name !== 'string' || !cred || typeof cred !== 'object') throw new Error('bad grant')
   const end = Math.min(Number(until) || 0, Date.now() + 24 * 3600_000)
   if (end <= Date.now()) throw new Error('the approval has ended')
-  creds.set(`${person}/${id}`, { token, name, cred, until: end })
-  const t = setTimeout(() => creds.delete(`${person}/${id}`), end - Date.now())
-  t.unref?.()
+  const key = `${person}/${id}`
+  const prev = creds.get(key)
+  if (prev?.timer) clearTimeout(prev.timer)
+  const entry = { token, name, cred, until: end }
+  creds.set(key, entry)
+  entry.timer = setTimeout(() => {
+    if (creds.get(key) === entry) creds.delete(key)
+  }, end - Date.now())
+  entry.timer.unref?.()
 }
 
 /** A call whose access token ends within this margin is not passed on: Dreamshift gets a new one first. */
@@ -988,7 +994,10 @@ export function serve({ hosts, port = gatewayPort(), single, runCommand = () => 
         const j = JSON.parse(Buffer.concat(chunks).toString('utf8'))
         // The approval ended: its credential and its own server go now.
         if (j?.drop === true && typeof j.id === 'string') {
-          creds.delete(`${store.name}/${j.id}`)
+          const key = `${store.name}/${j.id}`
+          const prev = creds.get(key)
+          if (prev?.timer) clearTimeout(prev.timer)
+          creds.delete(key)
           for (const [k, slot] of locals) if (k.startsWith(`${store.name}/`) && k.endsWith(`#${j.id}`)) slot.l.stop()
           return send(res, 200, { ok: true })
         }

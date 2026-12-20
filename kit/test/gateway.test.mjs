@@ -1123,6 +1123,21 @@ test('sealedCall: a remote connector runs with the minted access token alone and
   }
 })
 
+test('takeCred: renewing a grant keeps the new credential after the old expiry passes', async () => {
+  const f = async (_url, init = {}) => Response.json({ jsonrpc: '2.0', id: 1, result: { auth: init.headers?.authorization ?? '' } })
+  const { g, u } = await start({ iso: { type: 'http', url: 'https://iso.example.com/mcp', level: 'approval', sealed: true } }, { f })
+  try {
+    const tok = 'r'.repeat(20)
+    gw.takeCred('alice', { id: 'grant_renew', token: tok, name: 'iso', cred: { v: 1, minted: { accessToken: 'old-tok', expiresAt: Date.now() + 3600_000 } }, until: Date.now() + 60 })
+    gw.takeCred('alice', { id: 'grant_renew', token: tok, name: 'iso', cred: { v: 1, minted: { accessToken: 'new-tok', expiresAt: Date.now() + 3600_000 } }, until: Date.now() + 60_000 })
+    await new Promise(r => setTimeout(r, 120))
+    const res = await (await post(`${u}/mcp/iso`, { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'x' } }, TOKEN, { 'x-taskdesk-grant': 'grant_renew', 'x-taskdesk-grant-token': tok, 'x-taskdesk-grant-mode': 'write' })).json()
+    assert.equal(res.result?.auth, 'Bearer new-tok')
+  } finally {
+    await g.close()
+  }
+})
+
 test('gateway login: finishing one sign-in keeps another one that started meanwhile (#1869)', async () => {
   fs.mkdirSync(process.env.TASKDESK_KIT_HOME, { recursive: true })
   const svc = { type: 'http', url: 'https://par.example.com/mcp', oauthClient: { id: 'app' } }
