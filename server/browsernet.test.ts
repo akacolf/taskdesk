@@ -110,6 +110,9 @@ test('routes: listed sites use their own exit, local hosts go direct, everything
   assert.equal(find('http://localhost:3000/', 'localhost'), 'DIRECT');
   assert.equal(find('http://100.64.0.12/', '100.64.0.12'), 'DIRECT');
   assert.equal(find('http://127.0.0.1:8080/', '127.0.0.1'), 'DIRECT');
+  assert.equal(find('http://172.16.0.1/', '172.16.0.1'), 'DIRECT');
+  assert.equal(find('https://127.0.0.1.example.com/', '127.0.0.1.example.com'), 'SOCKS5 127.0.0.1:25345');
+  assert.equal(find('https://10.example.com/', '10.example.com'), 'SOCKS5 127.0.0.1:25345');
   const direct = Buffer.from(browserNetworkArgs({ TASKDESK_BROWSER_PROXY_ROUTES: env.TASKDESK_BROWSER_PROXY_ROUTES })[0].split('base64,')[1], 'base64').toString();
   assert.match(direct, /return "DIRECT";\n}$/);
 });
