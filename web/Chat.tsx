@@ -97,7 +97,7 @@ import { activityItem, type ActIcon } from "./activityitem.ts";
 import { stepNote } from "./stepnote.ts";
 import { FIRST_PAINT, MORE, countFor, firstId, grownInFront, liveCount, moreCount, openCount, rowOf, wantsMore } from "./chatwindow.ts";
 import { useOlder } from "./eventstore.ts";
-import { cachedRows, newRowCache, type RowCache } from "./chatrows.ts";
+import { cachedRows, newRowCache, rowNoticeStamp, type RowCache } from "./chatrows.ts";
 import { useHasStream, useStream } from "./streamstore.ts";
 import { StackRow } from "./Stack.tsx";
 import { QuestionThread } from "./CardQA.tsx";
@@ -1712,6 +1712,7 @@ type RowActions = {
   onArchive: () => void;
   onOpenTask?: (id: string) => boolean | void;
   onOpenDiff?: (path: string) => void;
+  onNoticeAction: (action: NoticeAction) => void;
 };
 
 /** Only show rejected or expiring accounts this person can sign in again directly (one-click browser OAuth). */
@@ -2021,6 +2022,7 @@ export const Chat = memo(function Chat(props: {
       discardVoice: (id) => latest.current?.discardVoice(id),
       onArchive: () => latest.current?.onArchive(),
       onOpenTask: (id) => latest.current?.onOpenTask?.(id),
+      onNoticeAction: (action) => latest.current?.onNoticeAction(action),
     }),
     [],
   );
@@ -2940,7 +2942,7 @@ export const Chat = memo(function Chat(props: {
   // stutter. A row drawn earlier keeps its handlers, so they call the newest version of each action through `latest`.
   latest.current = {
     editQueued, cancelQueued, jumpToQuote, react, scrollToEvent, sendNow, startQuote, fork,
-    onCommand: props.onCommand, onRetryUnsent: props.onRetryUnsent, discardVoice: (id) => props.onDiscardUnsent?.(id), onArchive: props.onArchive, onOpenTask: props.onOpenTask,
+    onCommand: props.onCommand, onRetryUnsent: props.onRetryUnsent, discardVoice: (id) => props.onDiscardUnsent?.(id), onArchive: props.onArchive, onOpenTask: props.onOpenTask, onNoticeAction: handleNoticeAction,
   };
   const withMark = (it: ChatItem): ReactNode => {
     const key = itemKey(it);
@@ -3151,7 +3153,7 @@ export const Chat = memo(function Chat(props: {
     case "compact":
       return <CompactRow key={ev.id} ev={ev} />;
     case "status":
-      return <NoteRow key={ev.id} ev={ev} canAct={activeNoticeIds.has(ev.id)} onAction={handleNoticeAction} />;
+      return <NoteRow key={ev.id} ev={ev} canAct={activeNoticeIds.has(ev.id)} onAction={stable.onNoticeAction} />;
     case "slash":
       // A slash command's printed result (server/slashout.ts), like Claude Code's output under the prompt.
       return (
@@ -3161,7 +3163,7 @@ export const Chat = memo(function Chat(props: {
         </div>
       );
     case "error":
-      return <NoteRow key={ev.id} ev={ev} canAct={activeNoticeIds.has(ev.id)} onAction={handleNoticeAction} />;
+      return <NoteRow key={ev.id} ev={ev} canAct={activeNoticeIds.has(ev.id)} onAction={stable.onNoticeAction} />;
     default:
       return null;
   }
@@ -3180,12 +3182,16 @@ export const Chat = memo(function Chat(props: {
       cachedRows(rowCache.current, shown, withMark, {
         slow: [task.id, markKey, props.setupSession, canReact, replyArchiveId, replyArchiveInline, dock.asks[0]?.id, dock.proposal?.id, dock.stack?.id, dock.done?.id, tr, !!runBlock, !!props.onOpenTask],
         keep: (it) => it.type !== "event" || (REUSABLE.has(it.ev.kind) && !(it.ev as { queued?: boolean }).queued && !(it.ev as { local?: boolean }).local && !replies[it.ev.id] && !byMsg.has(it.ev.id)),
-        // A row reads whether its own message was a pick and whether it can be quoted: part of its stamp, so a new
-        // message redraws only the rows whose state changed (a joined key of all ids threw the whole cache away).
-        stamp: (it) => (it.type === "event" ? `${it.ev.kind === "assistant" ? ago(it.ev.at) : ""}|${picks.has(it.ev.id) ? 1 : 0}${quoteIds.has(it.ev.id) ? 1 : 0}` : ""),
+        // The stamp lets a notice change its actions without redrawing unrelated rows.
+        stamp: (it) => {
+          const notice = rowNoticeStamp(it, activeNoticeIds);
+          if (it.type !== "event") return notice;
+          const { id, kind, at } = it.ev;
+          return `${kind === "assistant" ? ago(at) : ""}|${picks.has(id) ? 1 : 0}${quoteIds.has(id) ? 1 : 0}|${notice}`;
+        },
       }),
     // biome-ignore lint/correctness/useExhaustiveDependencies: everything the rows read except the handlers (`stable`)
-    [shown, markKey, task, lastItem, picks, props.setupSession, sendingNow, live, liveQueue, quotable, quoteIds, canReact, replies, events, replyArchiveId, byMsg, answers, dock.asks[0]?.id, dock.proposal?.id, dock.stack?.id, dock.done?.id, dones, tr, minute, !!runBlock, !!props.onOpenTask],
+    [shown, markKey, task, lastItem, activeNoticeIds, picks, props.setupSession, sendingNow, live, liveQueue, quotable, quoteIds, canReact, replies, events, replyArchiveId, byMsg, answers, dock.asks[0]?.id, dock.proposal?.id, dock.stack?.id, dock.done?.id, dones, tr, minute, !!runBlock, !!props.onOpenTask],
   );
 
   // Later and Archive as header buttons: in the quick actions while the header has room, else as `head-compact`.

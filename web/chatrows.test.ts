@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { cachedRows, newRowCache, sameItem } from "./chatrows.ts";
-import type { Item } from "./chatitems.ts";
+import { cachedRows, newRowCache, rowNoticeStamp, sameItem } from "./chatrows.ts";
+import type { ChatItem, Ev, Item } from "./chatitems.ts";
 
 const ev = (id: string) => ({ type: "event", ev: { id, kind: "assistant", text: id, at: 0 } }) as unknown as Item;
 
@@ -57,4 +57,45 @@ test("an older row whose own time label moved on is drawn again (#2351)", () => 
   drawn = [];
   cachedRows(cache, items, draw, o);
   assert.deepEqual(drawn, ["old", "new"]);
+});
+
+
+test("a cached overlap row follows appended, updated and removed alerts", () => {
+  const overlap = (id: string): Ev<"activity"> => ({ id, kind: "activity", at: 0, text: id, act: "overlap" });
+  const first = overlap("first");
+  const second = overlap("second");
+  const cache = newRowCache();
+  const render = (overlaps?: Ev<"activity">[]) => cachedRows(
+    cache, [{ type: "event", ev: first, overlaps } as const],
+    (row) => [row.overlaps?.map((e) => e.text).join(",") ?? row.ev.text],
+    { slow: [], keep: () => true, tail: 0 },
+  )[0];
+
+  const single = render();
+  const grouped = render([first, second]);
+  assert.deepEqual(grouped, ["first,second"]);
+  assert.equal(render([first, second]), grouped);
+  assert.deepEqual(render([first, { ...second, text: "updated" }]), ["first,updated"]);
+  assert.deepEqual(render(), single);
+});
+
+test("older notices, including folded ones, are redrawn as their actions become unavailable", () => {
+  const cache = newRowCache();
+  const previous = ev("previous");
+  const notice = { type: "event", ev: { kind: "status", id: "notice", at: 0, text: "Waiting" } } as const;
+  const rows: ChatItem[] = [
+    previous, notice,
+    { type: "turn", id: "turn", items: [notice], ms: 0, stopped: false },
+    { type: "turn", id: "lazy", foldId: "lazy", items: [], ms: 0, stopped: false },
+  ];
+  const render = (active: Set<string>) => {
+    const stamp = (row: ChatItem) => rowNoticeStamp(row, active);
+    return cachedRows(cache, rows, (row) => [stamp(row)], { slow: [], keep: () => true, tail: 0, stamp });
+  };
+  const before = render(new Set(["notice"]));
+  const after = render(new Set());
+  assert.deepEqual(before, [[""], ["notice"], ["notice"], ["notice"]]);
+  assert.deepEqual(after, [[""], [""], [""], [""]]);
+  assert.equal(after[0], before[0]);
+  assert.deepEqual(render(new Set(["notice"])), before);
 });
