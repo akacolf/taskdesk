@@ -399,8 +399,9 @@ export function connectorFrom(m, { label = null, email, vars = {}, lenient = fal
 export function registryId(registryName, title = '') {
   const words = slug(title).split('-').filter(w => w && !['mcp', 'server', 'remote'].includes(w))
   if (words.length) return words.join('-').slice(0, 80).replace(/-+$/, '')
-  const labels = (registryName.split('/')[0] ?? '').toLowerCase().split('.')
-  const owner = registryName.startsWith('io.github.') ? labels[2] : labels[1]
+  const ns = (registryName.split('/')[0] ?? '').toLowerCase()
+  const labels = ns.split('.')
+  const owner = ns.startsWith('io.github.') ? labels[2] : labels[1]
   return slug(owner || registryName.split('/').pop() || registryName).slice(0, 80).replace(/-+$/, '') || 'connector'
 }
 

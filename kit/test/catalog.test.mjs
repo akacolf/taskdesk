@@ -16,6 +16,7 @@ test('registryId: a title that is only "mcp" takes the publisher (never a bare "
   assert.equal(registryId('com.notion/mcp', 'mcp'), 'notion')
   assert.equal(registryId('com.stripe/mcp', 'MCP Server'), 'stripe')
   assert.equal(registryId('io.github.acme/mcp', 'mcp'), 'acme')
+  assert.equal(registryId('IO.GitHub.Acme/mcp', 'mcp'), 'acme')
 })
 
 test('fromRegistry: an entry without a title is named after its name part, as its title is', () => {
