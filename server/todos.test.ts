@@ -31,6 +31,8 @@ test('due dates: a day is due at 09:00, a time at that time; bad dates are refus
   assert.equal(rules.cleanDue('2026-12-24T25:00'), null);
   assert.equal(rules.cleanDue('24.12.2026'), null);
   assert.equal(rules.cleanDue(' 2026-12-24 '), '2026-12-24');
+  assert.equal(rules.cleanDue('0050-01-01'), '0050-01-01');
+  assert.equal(rules.cleanDue('2026-09-06T00:30'), '2026-09-06T00:30');
 });
 
 test('reminder steps: cleaned, the due one always fires, past ones are marked when set', () => {

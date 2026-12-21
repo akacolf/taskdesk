@@ -34,8 +34,9 @@ export function cleanDue(v: unknown): string | null {
   const m = DUE_RE.exec(v.trim());
   if (!m) return null;
   const [y, mo, d, h = '00', mi = '00'] = m.slice(1).map((x) => x ?? undefined) as string[];
-  const date = new Date(+y, +mo - 1, +d, +h, +mi);
-  if (date.getFullYear() !== +y || date.getMonth() !== +mo - 1 || date.getDate() !== +d || +h > 23 || +mi > 59) return null;
+  const date = new Date(Date.UTC(+y, +mo - 1, +d, +h, +mi));
+  date.setUTCFullYear(+y);
+  if (date.getUTCFullYear() !== +y || date.getUTCMonth() !== +mo - 1 || date.getUTCDate() !== +d || +h > 23 || +mi > 59) return null;
   return v.trim();
 }
 
