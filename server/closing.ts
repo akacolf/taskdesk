@@ -126,7 +126,7 @@ export function worktreeAdds(command: string, cwd: string): string[] {
     let base = here;
     while (i < w.length && w[i].startsWith('-')) {
       if (w[i] === '-C' && w[i + 1]) {
-        base = at(w[i + 1]);
+        base = path.posix.resolve(base, w[i + 1].replace(/^~(?=\/|$)/, homeOf(cwd)));
         i += 2;
       } else if (w[i] === '-c') i += 2;
       else i++;
