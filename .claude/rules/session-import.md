@@ -20,3 +20,5 @@ Batches: one POST brings in at most `MAX_PICKS` (100; picks past it come back in
 See also: `first-start-tour`, `computer-channel`, `providers-engines`.
 
 When Claude Code has several copies of a session, opening it starts with the newest copy and tries the next one if that transcript cannot be imported. Covered by kit/test/sessions.test.mjs.
+
+Antigravity session reads open SQLite synchronously and restore Node's warning handler before returning, including when the database cannot open. Concurrent reads cannot leave warnings disabled. Covered by kit/test/sessions.test.mjs.

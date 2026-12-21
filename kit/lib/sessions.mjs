@@ -392,18 +392,20 @@ async function codexEntries(file) {
 
 // ---- Antigravity (agy CLI) ----
 
-async function openAgy(home) {
+function openAgy(home) {
   const file = path.join(home, '.gemini', 'antigravity-cli', 'conversation_summaries.db')
   if (!fs.existsSync(file)) return null
+  // Keep SQLite's experimental warning out of the JSON caller's output. Load synchronously so overlapping
+  // reads cannot restore another read's temporary warning handler.
+  const emitWarning = process.emitWarning
   try {
-    // node:sqlite prints an "experimental" warning on some Node versions: keep stderr clean for the JSON caller.
-    const emit = process.emitWarning
     process.emitWarning = () => {}
-    const { DatabaseSync } = await import('node:sqlite')
-    process.emitWarning = emit
-    return new DatabaseSync(file, { readOnly: true })
+    const sqlite = process.getBuiltinModule('node:sqlite')
+    return sqlite ? new sqlite.DatabaseSync(file, { readOnly: true }) : null
   } catch {
     return null
+  } finally {
+    process.emitWarning = emitWarning
   }
 }
 
@@ -457,8 +459,8 @@ function agyMessages(db, id) {
   return messages
 }
 
-async function agyList(home, since) {
-  const db = await openAgy(home)
+function agyList(home, since) {
+  const db = openAgy(home)
   if (!db) return []
   try {
     const rows = db.prepare("SELECT conversation_id AS id, title, preview, step_count AS steps, last_modified_time AS at, workspace_uris AS ws, parent_conversation_id AS parent FROM conversation_summaries WHERE killed = 0 ORDER BY last_modified_time DESC").all()
@@ -522,7 +524,7 @@ export async function listSessions({ home = os.homedir(), days = 90, now = Date.
     const r = readCodex(await codexLineage(f, byRollout, codexHead))
     if (r) out.push({ ...r.meta, at: Math.max(r.meta.at, at), messages: undefined })
   }
-  out.push(...(await agyList(home, since)))
+  out.push(...agyList(home, since))
   return newestOnce(out).slice(0, MAX_LIST)
 }
 
@@ -561,10 +563,10 @@ export async function showSession(engine, id, { home = os.homedir() } = {}) {
     const f = byThread.get(id) ?? [...byThread.values()].find((x) => rolloutStem(x).endsWith(id))
     r = f ? readCodex(await codexLineage(f, byRollout, codexEntries)) : null
   } else if (engine === 'antigravity') {
-    const db = await openAgy(home)
+    const db = openAgy(home)
     if (db) {
       try {
-        const meta = (await agyList(home, 0)).find((m) => m.id === id)
+        const meta = agyList(home, 0).find((m) => m.id === id)
         if (meta) r = { meta, messages: agyMessages(db, id) }
       } finally {
         db.close()

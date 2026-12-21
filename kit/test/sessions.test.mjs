@@ -207,6 +207,24 @@ test('list and show across all three stores', async () => {
   assert.equal(await showSession('claude', '../etc/passwd', { home }), null)
 })
 
+test('concurrent Antigravity reads leave Node warnings enabled', async (t) => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'td-sessions-warnings-'))
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }))
+  await addAgy(home)
+  const emitWarning = process.emitWarning
+  try {
+    const [list, session] = await Promise.all([
+      listSessions({ home }),
+      showSession('antigravity', 'eeeeeeee-5555', { home }),
+    ])
+    assert.equal(list[0]?.id, session?.id)
+    assert.equal(session?.id, 'eeeeeeee-5555')
+    assert.equal(process.emitWarning, emitWarning)
+  } finally {
+    process.emitWarning = emitWarning
+  }
+})
+
 test('Claude Code: a session copied into several folders (the desktop app\'s scratch workspaces) is listed once', async () => {
   const home = fakeHome()
   const src = path.join(home, '.claude/projects/-Users-a-app/aaaaaaaa-1111.jsonl')
