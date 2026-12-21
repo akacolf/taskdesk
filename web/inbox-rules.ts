@@ -181,7 +181,7 @@ export function cleanState(v: unknown): ThreadState {
 
 export function cleanLevel(v: unknown): Level {
   if (v === undefined || v === null) return 1;
-  const n = Number(v);
+  const n = typeof v === "number" ? v : typeof v === "string" && /^\s*[0-3]\s*$/.test(v) ? Number(v) : NaN;
   if (n === 0 || n === 1 || n === 2 || n === 3) return n;
   throw new Error("level must be 0, 1, 2 or 3"); // i18n-ignore: an API error of the service (server/routes/inbox.ts)
 }

@@ -509,3 +509,11 @@ test('a send later and its reminder keep their conversation when 800 newer archi
   await out.tickOut(null, now);
   assert.equal(out.readOut(null).followups.find((f) => f.thread === id)?.state, 'due');
 });
+
+test('setUndoSeconds rejects whitespace-only, boolean and array values', () => {
+  assert.equal(out.setUndoSeconds(null, 0), 0);
+  assert.equal(out.setUndoSeconds(null, '10'), 10);
+  for (const bad of ['', '   ', false, true, [0], null]) {
+    assert.throws(() => out.setUndoSeconds(null, bad), /undoSeconds must be 0, 5, 10 or 20/);
+  }
+});

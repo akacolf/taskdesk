@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { answeredMessage, avatarHue, channelLogo, firstMessages, focusDm, foldThread, initials, isSlackDm, mailReplyFields, readable, type ShownMessage } from "./inbox-rules.ts";
+import { answeredMessage, avatarHue, channelLogo, cleanLevel, firstMessages, focusDm, foldThread, initials, isSlackDm, mailReplyFields, readable, type ShownMessage } from "./inbox-rules.ts";
 
 test("channelLogo: brand logos, mail by connector or address", () => {
   assert.equal(channelLogo("slack"), "slack");
@@ -185,4 +185,14 @@ test("a failed first message goes back only to its own conversation", () => {
   assert.equal(b.get("a")?.sent, "Ask A");
   const linked = firstMessages(b, { id: "a", value: null });
   assert.deepEqual([...linked.keys()], ["b"]);
+});
+
+test("cleanLevel rejects empty, whitespace-only, boolean and array values", () => {
+  assert.equal(cleanLevel(undefined), 1);
+  assert.equal(cleanLevel(null), 1);
+  assert.equal(cleanLevel(0), 0);
+  assert.equal(cleanLevel("2"), 2);
+  for (const bad of ["", "   ", false, true, [0]]) {
+    assert.throws(() => cleanLevel(bad), /level must be 0, 1, 2 or 3/);
+  }
 });

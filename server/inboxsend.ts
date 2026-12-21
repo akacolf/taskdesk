@@ -81,8 +81,8 @@ function save(person: string | null, data: OutData) {
 
 export const undoSecondsFor = (person: string | null): UndoSeconds => undoSecondsOf(readOut(person).undoSeconds);
 export function setUndoSeconds(person: string | null, v: unknown): UndoSeconds {
-  const n = Number(v);
-  if (![0, 5, 10, 20].includes(n) || v === null || v === '') throw new Error('undoSeconds must be 0, 5, 10 or 20');
+  const n = typeof v === 'number' ? v : typeof v === 'string' && v.trim() ? Number(v) : NaN;
+  if (![0, 5, 10, 20].includes(n)) throw new Error('undoSeconds must be 0, 5, 10 or 20');
   const data = readOut(person);
   data.undoSeconds = n as UndoSeconds;
   save(person, data);
