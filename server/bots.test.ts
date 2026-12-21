@@ -156,6 +156,10 @@ test('shippedOf counts distinct PR links of the last week', () => {
     { id: 'd', at: 300, kind: 'done' as const, summary: 'done', links: [{ label: 'PR', url: 'https://github.com/acme/app/pull/3' }] },
   ];
   assert.deepEqual(bots.shippedOf(events, 100), ['https://github.com/acme/app/pull/2', 'https://github.com/acme/app/pull/3']);
+  assert.deepEqual(bots.shippedOf([
+    { id: 'e1', at: 150, kind: 'assistant', text: 'HTTPS://GITHUB.COM/Acme/App/pull/2 and http://github.com/acme/app/pull/2' },
+    { id: 'e2', at: 160, kind: 'assistant', text: 'http://github.com/acme/cli/pull/9' },
+  ] as any, 100), ['HTTPS://GITHUB.COM/Acme/App/pull/2', 'http://github.com/acme/cli/pull/9']);
 });
 
 test('the wake-up note names the folder, the level rule and the status call, and is the same every run', () => {

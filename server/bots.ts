@@ -359,16 +359,19 @@ export function spentOf(ids: Set<string>, rows: UsageRow[] | Map<string, number>
 export type BudgetState = 'ok' | 'near' | 'over';
 export const budgetState = (budget: number, spent: number): BudgetState => (budget <= 0 ? 'ok' : spent >= budget ? 'over' : spent >= budget * 0.8 ? 'near' : 'ok');
 
-const PR = /https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+/g;
+const PR = /https?:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+/gi;
 /** Pull requests the Bot named in the last week (its messages, done cards and links): its "shipped" count. */
 export function shippedOf(events: readonly ChatEvent[], since: number): string[] {
-  const seen = new Set<string>();
+  const seen = new Map<string, string>();
   for (const e of events) {
     if (e.at < since || e.hidden) continue;
     const text = e.kind === 'assistant' ? e.text : e.kind === 'done' ? `${e.summary} ${e.links.map((l) => l.url).join(' ')}` : '';
-    for (const m of text.match(PR) ?? []) seen.add(m);
+    for (const m of text.match(PR) ?? []) {
+      const k = m.toLowerCase().replace(/^http:/, 'https:');
+      if (!seen.has(k)) seen.set(k, m);
+    }
   }
-  return [...seen];
+  return [...seen.values()];
 }
 
 export type BotStats = {

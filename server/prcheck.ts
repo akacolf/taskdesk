@@ -13,7 +13,7 @@ import { runAs } from './runas.ts';
 
 export type PrRef = { repo: string; num: number; url: string };
 
-const PR_URL = /https:\/\/github\.com\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)\/pull\/(\d+)/g;
+const PR_URL = /https?:\/\/github\.com\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)\/pull\/(\d+)/gi;
 const SAFE = /^[A-Za-z0-9_.-]+$/;
 
 /** The GitHub pull requests named in these texts (summary, link URLs), each once, at most 5. */

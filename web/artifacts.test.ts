@@ -21,10 +21,10 @@ test('rewound widgets, non-media files and repeated links are left out', () => {
   const items = collectArtifacts([
     { ...w('a', 1, 'Gone'), hidden: true },
     { id: 'd', at: 2, kind: 'done', summary: 'Merged https://github.com/acme/app/pull/12.', links: [{ url: 'https://github.com/acme/app/pull/12', label: 'PR' }], media: ['/home/u/shot.png', '/home/u/notes.md', '/home/u/walk.mp4'] },
-    { id: 't', at: 3, kind: 'assistant', text: 'See https://github.com/acme/app/pull/12 again' },
+    { id: 't', at: 3, kind: 'assistant', text: 'See HTTPS://GITHUB.COM/Acme/App/pull/12 and http://github.com/acme/cli/pull/5 again' },
   ]);
-  assert.deepEqual(items.map((i) => i.key).sort(), ['m:/home/u/shot.png', 'm:/home/u/walk.mp4', 'p:https://github.com/acme/app/pull/12']);
-  const pr = items.find((i) => i.kind === 'pr');
+  assert.deepEqual(items.map((i) => i.key).sort(), ['m:/home/u/shot.png', 'm:/home/u/walk.mp4', 'p:https://github.com/acme/app/pull/12', 'p:https://github.com/acme/cli/pull/5']);
+  const pr = items.find((i) => i.key === 'p:https://github.com/acme/app/pull/12');
   assert.equal(pr?.title, 'app #12');
   assert.equal(pr?.at, 2);
   const vid = items.find((i) => i.key.endsWith('mp4'));

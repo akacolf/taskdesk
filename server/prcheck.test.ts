@@ -9,11 +9,14 @@ test('the PRs a done report names: from summary and links, each once, nothing th
     'https://github.com/acme/backend/pull/1121',
     'https://github.com/acme/web/pull/7/files',
     'https://github.com/acme/web/issues/8',
+    'HTTPS://GITHUB.COM/Acme/Backend/pull/1121',
+    'http://github.com/acme/cli/pull/42',
     'https://github.com/../x/pull/9',
   ]);
   assert.deepEqual(refs, [
     { repo: 'acme/backend', num: 1121, url: 'https://github.com/acme/backend/pull/1121' },
     { repo: 'acme/web', num: 7, url: 'https://github.com/acme/web/pull/7' },
+    { repo: 'acme/cli', num: 42, url: 'https://github.com/acme/cli/pull/42' },
   ]);
   assert.deepEqual(prRefs(['No PR here.']), []);
   assert.equal(prRefs([Array.from({ length: 9 }, (_, i) => `https://github.com/a/b/pull/${i + 1}`).join(' ')]).length, 5);

@@ -32,7 +32,7 @@ export type ArtifactItem =
 
 type Ev = { id: string; at: number; kind: string; act?: string; title?: string; html?: string; aspect?: string; hidden?: unknown; links?: { url: string; label: string }[]; media?: string[]; text?: string; summary?: string };
 
-const PR_RE = /https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)/g;
+const PR_RE = /https?:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)/gi;
 const MEDIA_RE = /\.(mp4|webm|mov|png|jpe?g|gif|webp)$/i;
 const VIDEO_RE = /\.(mp4|webm|mov)$/i;
 
@@ -47,7 +47,7 @@ const tilesIn = perEvent((e: Ev): ArtifactItem[] => {
   for (const t of texts) {
     for (const m of (t ?? '').matchAll(PR_RE)) {
       const url = m[0];
-      out.push({ kind: 'pr', key: `p:${url}`, title: `${m[1].split('/')[1]} #${m[2]}`, url, repo: m[1], number: Number(m[2]), at: e.at });
+      out.push({ kind: 'pr', key: `p:${url.toLowerCase().replace(/^http:/, 'https:')}`, title: `${m[1].split('/')[1]} #${m[2]}`, url, repo: m[1], number: Number(m[2]), at: e.at });
     }
   }
   return out;
