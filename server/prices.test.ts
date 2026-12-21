@@ -49,6 +49,8 @@ test('long prompts: the override price from its threshold on', () => {
 test('without a list: built-in Claude prices, nothing for other models', () => {
   close(priceIn(null, 'claude-fable-5-2')!.o, 40);
   close(priceIn(null, 'claude-sonnet-5-5')!.cr, 0.1);
+  close(priceIn(null, 'Claude-Opus-5-5')!.o, 20);
+  close(priceIn(null, 'Opus')!.o, 25);
   assert.equal(priceIn(null, 'deepseek/deepseek-v4-pro'), null);
 });
 

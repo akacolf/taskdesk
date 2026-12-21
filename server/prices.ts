@@ -30,7 +30,7 @@ const BUILTIN: [RegExp, Price][] = [
   [/haiku/, p(1, 5, 0.1, 1.25, 2)],
 ];
 
-export const isClaude = (m: string) => /claude|^(opus|sonnet|haiku|fable|mythos)\b/.test(m);
+export const isClaude = (m: string) => /claude|^(opus|sonnet|haiku|fable|mythos)\b/i.test(m);
 
 type OrPricing = { prompt?: string; completion?: string; input_cache_read?: string; input_cache_write?: string; input_cache_write_1h?: string; overrides?: (OrPricing & { min_prompt_tokens?: number })[] };
 
@@ -102,7 +102,8 @@ function lookup(list: PriceList | null, model: string): ModelPrice | null {
     const key = list && !tail.includes('/') ? Object.keys(list.models).find((k) => k.endsWith(`/${tail}`)) : undefined;
     return key ? list!.models[key] : null;
   }
-  return BUILTIN.find(([re]) => re.test(model))?.[1] ?? null;
+  const lower = model.toLowerCase();
+  return BUILTIN.find(([re]) => re.test(lower))?.[1] ?? null;
 }
 
 /** The price that applies to one call: the long-prompt price once the prompt reaches its threshold. */
