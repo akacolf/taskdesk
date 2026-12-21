@@ -115,7 +115,8 @@ export function splitPem(pem: string): { key: string; cert: string } | null {
 
 export function start(env: NodeJS.ProcessEnv = process.env): Promise<http.Server> {
   const dir = env.PAGES_DIR || '/srv/taskdesk/data/published';
-  const [host, port] = (env.PAGES_LISTEN || '0.0.0.0:8443').split(/:(?=\d+$)/);
+  const [rawHost, port] = (env.PAGES_LISTEN || '0.0.0.0:8443').split(/:(?=\d+$)/);
+  const host = rawHost.replace(/^\[|\]$/g, '');
   const certFile = env.PAGES_CERT || (env.CREDENTIALS_DIRECTORY ? path.join(env.CREDENTIALS_DIRECTORY, 'cert') : '');
   const tls = certFile && fs.existsSync(certFile) ? splitPem(fs.readFileSync(certFile, 'utf8')) : null;
   if (certFile && !tls) console.error(`taskdesk-pages: no certificate in ${certFile}, serving plain HTTP`);

@@ -58,3 +58,16 @@ test('an autocert file splits into the key and the chain', () => {
   assert.ok(r?.cert.includes('BBB') && r.cert.includes('CCC') && !r.cert.includes('AAA'));
   assert.equal(splitPem('nothing'), null);
 });
+
+test('start accepts bracketed IPv6 addresses in PAGES_LISTEN', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'td-pagesd-v6-'));
+  let server: Awaited<ReturnType<typeof start>> | undefined;
+  try {
+    server = await start({ PAGES_DIR: dir, PAGES_LISTEN: '[::1]:0' });
+    const a = server.address() as AddressInfo;
+    assert.equal(a.address, '::1');
+  } finally {
+    server?.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
