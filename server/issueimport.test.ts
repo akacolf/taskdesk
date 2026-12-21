@@ -121,6 +121,18 @@ test('a Linear refresh only closes issues from the teams picked for this run', a
   assert.equal(issues.findIssue(null, 'MKT-2')!.ext?.linearTeam, 'ENG');
 });
 
+test('a Linear refresh matches picked team keys case-insensitively', async (t) => {
+  const row = { ...node(1), id: 'case-1', identifier: 'OPS-1', team: { key: 'OPS', name: 'Ops' } };
+  issues.importIssues(null, [fromLinear(row, () => null)]);
+  t.mock.method(globalThis, 'fetch', async (_url: string, init: { body: string }) => {
+    const { variables } = JSON.parse(init.body);
+    if (!variables.ids) return Response.json({ data: { issues: { nodes: [], pageInfo: { hasNextPage: false } } } });
+    return Response.json({ data: { issues: { nodes: [{ ...row, state: { type: 'completed', name: 'Done' } }] } } });
+  });
+  assert.equal((await importLinear(null, 'k', ['ops'])).updated, 1);
+  assert.equal(issues.findIssue(null, 'OPS-1')!.status, 'done');
+});
+
 test('a selected Linear team gets its closure lookups before the batch budget runs out', async (t) => {
   const teamIssue = (key: string, n: number) => ({ ...node(n), id: `${key}-${n}-id`, identifier: `${key}-${n}`, url: `https://linear.app/acme/issue/${key}-${n}/test`, team: { key, name: key } });
   const legacy = teamIssue('SHIP', 1), current = { ...teamIssue('SHIP', 2), url: 'https://linear.app/acme/issue/nonstandard-link' };
