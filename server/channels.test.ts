@@ -276,3 +276,17 @@ test('toChatText: an autolink keeps its address, a type in angle brackets stays,
   assert.equal(ch.toChatText('<details><summary>Log</summary>a<br/>b</details> <a href="https://example.com">x</a>'), 'Loga\nb x');
   assert.equal(ch.toChatText('After <b>this</b> and <EM>that</EM>'), 'After this and that');
 });
+
+test('chunks: closes and reopens tilde and longer backtick fences when splitting inside them', () => {
+  const tilde = `~~~js\n${'const x = 1;\n'.repeat(10)}~~~`;
+  const tildeParts = ch.chunks(tilde, 80);
+  assert.equal(tildeParts.length, 2);
+  assert.ok(tildeParts[0].endsWith('\n~~~'), tildeParts[0]);
+  assert.ok(tildeParts[1].startsWith('~~~js\n'), tildeParts[1]);
+
+  const outer = `\`\`\`\`md\n\`\`\`js\nconst a = 1;\n\`\`\`\n${'line of text\n'.repeat(8)}\`\`\`\``;
+  const outerParts = ch.chunks(outer, 90);
+  assert.equal(outerParts.length, 2);
+  assert.ok(outerParts[0].endsWith('\n````'), outerParts[0]);
+  assert.ok(outerParts[1].startsWith('````md\n'), outerParts[1]);
+});

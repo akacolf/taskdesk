@@ -341,11 +341,19 @@ export function toPlainText(md: string): string {
     .replace(/`([^`\n]+)`/g, '$1');
 }
 
-/** The language of a code block still open at the end of the text ('' for a plain ```), or null when none is. A fence
- *  may be indented, as under a list item (the converters read a fence anywhere in a line too). */
-function openFence(text: string): string | null {
-  let open: string | null = null;
-  for (const m of text.matchAll(/^[ \t]*```(\S*)/gm)) open = open === null ? m[1] : null;
+/** The fence marker and language of a code block still open at the end of the text, or null when none is. Handles
+ *  backtick and tilde fences of 3+ characters and ignores shorter inner markers (e.g. ``` inside ````). */
+function openFence(text: string): { marker: string; lang: string } | null {
+  let open: { marker: string; lang: string } | null = null;
+  for (const m of text.matchAll(/^[ \t]*(`{3,}|~{3,})([^\r\n]*)/gm)) {
+    const marker = m[1];
+    const rest = m[2].trim();
+    if (open === null) {
+      open = { marker, lang: rest.split(/\s+/, 1)[0] ?? '' };
+    } else if (marker[0] === open.marker[0] && marker.length >= open.marker.length && rest === '') {
+      open = null;
+    }
+  }
   return open;
 }
 
@@ -377,10 +385,10 @@ export function chunks(text: string, max = 3500): string[] {
     rest = fence !== null && after.startsWith('\n') ? after.replace(/^(?:[ \t]*\r?\n)+/, '').trimEnd() : after.trim();
     // A cut inside a code block: close it here and open it again in the next part, so both render as code.
     if (fence !== null && rest) {
-      const tag = fence.length <= 32 ? fence : '';
-      const reopened = '```' + tag + '\n' + rest;
+      const tag = fence.lang.length <= 32 ? fence.lang : '';
+      const reopened = fence.marker + tag + '\n' + rest;
       if (reopened.length < prevLen) {
-        part += '\n```';
+        part += '\n' + fence.marker;
         rest = reopened;
       }
     }
