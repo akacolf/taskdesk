@@ -32,6 +32,8 @@ test('parseReset reads the reset time of Claude Code limit messages', () => {
   assert.equal(iso(limits.parseReset('resets Jan 2 at 9am (Europe/Berlin)', Date.parse('2026-12-30T12:00:00Z'))), '2027-01-02T08:00:00.000Z')
   assert.equal(iso(limits.parseReset('resets Jul 1 at 12pm (Europe/Berlin)', now)), '2027-07-01T10:00:00.000Z', 'summer time')
   assert.equal(limits.parseReset('Usage limit reached', now), null)
+  assert.equal(limits.parseReset('resets Feb 30 at 3am (UTC)', Date.parse('2026-02-01T00:00:00Z')), null)
+  assert.equal(limits.parseReset('resets Nov 31 at 3am (Europe/Berlin)', now), null)
   assert.equal(limits.parseReset(null, now), null)
 })
 

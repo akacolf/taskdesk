@@ -106,9 +106,15 @@ export function parseReset(text, now = Date.now()) {
   if (mon) {
     const mo = MONTHS.indexOf(mon.toLowerCase())
     if (mo < 0) return null
+    const d = Number(day)
     let y = year ? Number(year) : part('year')
-    let t = zoned(y, mo, Number(day), h, mi, timeZone)
-    if (!year && t < now - 864e5) t = zoned(++y, mo, Number(day), h, mi, timeZone) // "Jan 2" seen in December
+    const validDay = (yy) => {
+      const dt = new Date(Date.UTC(yy, mo, d))
+      return d >= 1 && dt.getUTCFullYear() === yy && dt.getUTCMonth() === mo && dt.getUTCDate() === d
+    }
+    let t = zoned(y, mo, d, h, mi, timeZone)
+    if (!year && t < now - 864e5) t = zoned(++y, mo, d, h, mi, timeZone) // "Jan 2" seen in December
+    if (!validDay(y)) return null
     return t
   }
   let t = zoned(part('year'), part('month') - 1, part('day'), h, mi, timeZone)
