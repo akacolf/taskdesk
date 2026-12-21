@@ -74,7 +74,7 @@ export function pickWebhookBase(o: { server: boolean; publicHosts: string[]; req
 
 /** The request came in on the phone listener (mobile.ts MOBILE_PORT). */
 export function viaPhoneListener(req: http.IncomingMessage): boolean {
-  return req.socket?.localPort === Number(process.env.TASKDESK_MOBILE_PORT ?? 5272);
+  return req.socket?.localPort === Number(process.env.TASKDESK_MOBILE_PORT?.trim() || 5272);
 }
 
 /** Base URL shown in Settings when copying a webhook URL, and whether it is reachable from the internet. */

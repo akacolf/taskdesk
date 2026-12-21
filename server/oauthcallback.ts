@@ -8,7 +8,7 @@ import { isMultiplayer, listPeople } from './people.ts';
 // with a port the program opened, never Dreamshift's own or internal service ports, and only an address with the
 // sign-in's code (or error); in multiplayer mode on Linux the listening socket must belong to the caller's Linux user;
 // GET only, no redirects followed, and only for the person (routes/connectors.ts), never an agent.
-const OWN_PORTS = () => new Set([Number(process.env.TASKDESK_PORT ?? 5270), Number(process.env.TASKDESK_MOBILE_PORT ?? 5272)]);
+const OWN_PORTS = () => new Set([Number(process.env.TASKDESK_PORT?.trim() || 5270), Number(process.env.TASKDESK_MOBILE_PORT?.trim() || 5272)]);
 const BLOCKED_CALLBACK_PORTS = () =>
   new Set([
     ...OWN_PORTS(),

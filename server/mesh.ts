@@ -29,7 +29,7 @@ export function meshConfig(env = process.env): { control: string; target: string
   const control = env.TASKDESK_MESH_CONTROL?.trim();
   const name = env.TASKDESK_MESH_NAME?.trim();
   if (!control || !name || !/^https:\/\/[a-z0-9.-]+(:\d+)?$/i.test(control) || !/^[a-z0-9.-]+$/i.test(name)) return null;
-  return { control, target: `${name}:80`, mobileTarget: `${name}:${Number(env.TASKDESK_MOBILE_PORT ?? 5272)}` };
+  return { control, target: `${name}:80`, mobileTarget: `${name}:${Number(env.TASKDESK_MOBILE_PORT?.trim() || 5272)}` };
 }
 
 /** Why a request that names no person of this server is refused (index.ts): the way in is an invite link to the

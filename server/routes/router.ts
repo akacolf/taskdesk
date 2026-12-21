@@ -60,7 +60,7 @@ export function meshName(env = process.env): string | null {
  * Any other loopback port is another program's page (on a shared server: possibly another person's), never ours.
  */
 export function loopbackPorts(env = process.env, server = isServer()): string[] {
-  const own = String(Number(env.TASKDESK_PORT ?? 5270));
+  const own = String(Number(env.TASKDESK_PORT?.trim() || 5270));
   return server ? [own] : [own, '5271'];
 }
 const LOOPBACK_PORTS = loopbackPorts();
