@@ -130,7 +130,17 @@ export const devUnit = (taskId: string, name: string) => `td-dev-${createHash('s
 
 /** The address a dev server shows at without a share link: its own `url` (with the port it got), else localhost. */
 export function devUrl(c: DevConfig, port: number | undefined): string | null {
-  if (c.url) return port && c.port && port !== c.port ? c.url.replace(`:${c.port}`, `:${port}`) : c.url;
+  if (c.url) {
+    if (!port || !c.port || port === c.port) return c.url;
+    try {
+      const u = new URL(c.url);
+      if (u.port !== String(c.port)) return c.url;
+      u.port = String(port);
+      return u.href;
+    } catch {
+      return c.url;
+    }
+  }
   if (!port) return null;
   return `http://localhost:${port}`;
 }
