@@ -229,6 +229,20 @@ test('NordPass CSV: logins with additional URLs, cards, folder rows', () => {
   assert.equal(r.skipped, 1, 'the identity; the folder row is no item');
 });
 
+test('Card expiry strings with an invalid month are dropped whole', () => {
+  const head = 'name,url,additional_urls,username,password,note,cardholdername,cardnumber,cvc,expirydate,zipcode,folder,full_name,phone_number,email,address1,address2,city,country,state,type';
+  const r = read('nordpass.csv', lines(
+    head,
+    'BadSlash,,,,,,Alice Example,4111 1111 1111 1111,123,13/2028,10115,,,,,,,,,,credit_card',
+    'BadIso,,,,,,Alice Example,4111 1111 1111 1111,123,2028-13,10115,,,,,,,,,,credit_card',
+    'BadShort,,,,,,Alice Example,4111 1111 1111 1111,123,2612,10115,,,,,,,,,,credit_card',
+  ), 'nordpass-csv');
+  for (const item of r.items) {
+    assert.equal(item.card?.expMonth, undefined, item.title);
+    assert.equal(item.card?.expYear, undefined, item.title);
+  }
+});
+
 test('Keeper CSV: with a header, and without one (the fixed column order)', () => {
   const withHead = read('keeper.csv', lines(
     'Folder,Title,Login,Password,Website Address,Notes,Shared Folder,Custom Fields',

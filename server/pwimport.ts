@@ -247,10 +247,11 @@ function fullYear(y: string): string | undefined {
 function parseExpiry(v: string | number | undefined): { expMonth?: string; expYear?: string } {
   const s = str(v).trim();
   let m: RegExpExecArray | null;
-  if ((m = /^(\d{4})[-/.](\d{1,2})$/.exec(s))) return { expYear: m[1], expMonth: twoDigits(+m[2]) };
-  if ((m = /^(\d{1,2})\s*[-/.]\s*(\d{2}|\d{4})$/.exec(s))) return { expMonth: twoDigits(+m[1]), expYear: fullYear(m[2]) };
-  if ((m = /^(\d{4})(\d{2})$/.exec(s))) return { expYear: m[1], expMonth: twoDigits(+m[2]) };
-  if ((m = /^(\d{2})(\d{2})$/.exec(s))) return { expMonth: twoDigits(+m[1]), expYear: fullYear(m[2]) };
+  const pair = (expMonth: string | undefined, expYear: string | undefined) => (expMonth && expYear ? { expMonth, expYear } : {});
+  if ((m = /^(\d{4})[-/.](\d{1,2})$/.exec(s))) return pair(twoDigits(+m[2]), m[1]);
+  if ((m = /^(\d{1,2})\s*[-/.]\s*(\d{2}|\d{4})$/.exec(s))) return pair(twoDigits(+m[1]), fullYear(m[2]));
+  if ((m = /^(\d{4})(\d{2})$/.exec(s))) return pair(twoDigits(+m[2]), m[1]);
+  if ((m = /^(\d{2})(\d{2})$/.exec(s))) return pair(twoDigits(+m[1]), fullYear(m[2]));
   return {};
 }
 
