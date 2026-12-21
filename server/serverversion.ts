@@ -46,7 +46,7 @@ export function isStale(commits: number, days: number): boolean {
 
 /** owner/repo of a GitHub remote URL (https or ssh), else null. */
 export function repoOf(remote: string | null | undefined): string | null {
-  const m = /github\.com[:/]([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/.exec((remote ?? '').trim());
+  const m = /^(?:https?:\/\/|ssh:\/\/(?:[^@/\s]+@)?|[^@/\s]+@)github\.com[:/]([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/i.exec((remote ?? '').trim());
   return m ? `${m[1]}/${m[2]}` : null;
 }
 

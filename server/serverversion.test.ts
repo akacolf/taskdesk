@@ -31,6 +31,9 @@ test('repoOf: https and ssh remotes of GitHub', () => {
   assert.equal(repoOf('https://github.com/example/taskdesk.git'), 'example/taskdesk');
   assert.equal(repoOf('git@github.com:example/taskdesk-oss.git'), 'example/taskdesk-oss');
   assert.equal(repoOf('https://github.com/example/taskdesk'), 'example/taskdesk');
+  assert.equal(repoOf('ssh://git@github.com/example/taskdesk.git'), 'example/taskdesk');
+  assert.equal(repoOf('https://evilgithub.com/example/taskdesk.git'), null);
+  assert.equal(repoOf('https://example.com/github.com/example/taskdesk.git'), null);
   assert.equal(repoOf('https://gitlab.example.com/a/b.git'), null);
   assert.equal(repoOf(null), null);
 });
