@@ -29,14 +29,24 @@ export function readTombstones(dir) {
 /** { exists, files: { name: { mtimeMs, sha } }, tombstones } */
 export function listMemory(dir) {
   dir = expandHome(dir)
-  if (!fs.existsSync(dir)) return { exists: false, files: {}, tombstones: {} }
+  let names
+  try {
+    names = fs.readdirSync(dir)
+  } catch (e) {
+    if (e.code !== 'ENOENT') throw e
+    return { exists: false, files: {}, tombstones: {} }
+  }
   const files = {}
-  for (const name of fs.readdirSync(dir)) {
+  for (const name of names) {
     if (!MEMORY_NAME.test(name)) continue
     const p = path.join(dir, name)
-    const st = fs.lstatSync(p)
-    if (!st.isFile()) continue
-    files[name] = { mtimeMs: Math.floor(st.mtimeMs), sha: sha1(fs.readFileSync(p)) }
+    try {
+      const st = fs.lstatSync(p)
+      if (st.isFile()) files[name] = { mtimeMs: Math.floor(st.mtimeMs), sha: sha1(fs.readFileSync(p)) }
+    } catch (e) {
+      // A note can be forgotten after readdir or after lstat. The rest of the folder still syncs.
+      if (e.code !== 'ENOENT') throw e
+    }
   }
   return { exists: true, files, tombstones: readTombstones(dir) }
 }

@@ -143,3 +143,19 @@ test('through ssh: the script sent to the server lists, reads and writes; no ssh
     process.env.PATH = PATH
   }
 })
+
+test('a note forgotten while listing does not stop the other notes from syncing', (t) => {
+  const p = pair()
+  put(p.mac, 'forgotten.md', fm('Forgotten', 'remove during listing'), T)
+  put(p.mac, 'keep.md', fm('Keep', 'sync this note'), T)
+  const forgotten = path.join(p.mac, 'forgotten.md')
+  const lstat = fs.lstatSync
+  t.mock.method(fs, 'lstatSync', (file, ...args) => {
+    if (file === forgotten) fs.unlinkSync(forgotten)
+    return lstat(file, ...args)
+  })
+  const [mac, server] = sides(p)
+  syncSides(mac, server, { stateFile: p.state, target: 't' })
+  assert.equal(read(p.server, 'keep.md'), read(p.mac, 'keep.md'))
+  assert.equal(has(p.server, 'forgotten.md'), false)
+})
