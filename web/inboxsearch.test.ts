@@ -158,6 +158,8 @@ test("highlight and snippetOf: the found words marked, accents too", () => {
 test("snippetOf: the found word shows in the snippet after a long URL", () => {
   const t = th("a", { messages: [{ id: "1", from: "J", at: 1, text: `Hi, see https://links.example.com/track?u=${"8f3a".repeat(50)} and the invoice is attached` }] });
   assert.match(snippetOf(t, ["invoice"])!, /invoice/);
+  const inside = th("b", { messages: [{ id: "1", from: "J", at: 1, text: `Check https://example.com/${"a".repeat(220)}needle${"b".repeat(20)}` }] });
+  assert.match(snippetOf(inside, ["needle"], 60)!, /needle/);
 });
 
 test("gmailQuery and slackQuery: what the channels' own search gets", () => {
