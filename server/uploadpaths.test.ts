@@ -20,6 +20,16 @@ test('a path inside a sentence stops before the following words', () => {
   assert.deepEqual(uploadPaths(msg, root, isFile), [`${root}2026-11-20/ab12-plain.png`]);
 });
 
+test('punctuation in a real filename is kept, including inside a quoted path', () => {
+  const base = root + '2026-11-20/report';
+  const paths = new Set([base, base + '.', base + ' (final)']);
+  const exists = (p: string) => paths.has(p);
+  assert.deepEqual(uploadPaths('Attached: ' + base + '.', root, exists), [base + '.']);
+  assert.deepEqual(uploadPaths('Open "' + base + ' (final)", please.', root, exists), [base + ' (final)']);
+  assert.deepEqual(uploadPaths('Open ' + base + ' (final).', root, exists), [base + ' (final)']);
+  assert.deepEqual(uploadPaths('Open ' + base + '.missing', root, exists), []);
+});
+
 test('quoted path and unknown paths', () => {
   assert.deepEqual(uploadPaths(`open "${root}2026-11-20/ab12-plain.png" now`, root, isFile), [`${root}2026-11-20/ab12-plain.png`]);
   assert.deepEqual(uploadPaths(`${root}nope.png and more`, root, isFile), []);

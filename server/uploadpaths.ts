@@ -15,11 +15,17 @@ export function uploadPaths(message: string, root: string, isFile: (p: string) =
     // Candidate ends: the whole line, then every spot before a space or a closing quote/bracket, longest first.
     const ends = [line.length];
     for (let i = line.length - 1; i > root.length; i--) if (/[\s'"`)<>\]]/.test(line[i])) ends.push(i);
-    for (const end of ends) {
-      const p = line.slice(0, end).replace(/[\s'"`)<>\].,;:]+$/, '');
-      if (p.length > root.length && fileOrNot(isFile, p)) {
-        found.add(p);
-        break;
+    const tried = new Set<number>();
+    candidates: for (const end of ends) {
+      // Prefer a real name with its punctuation before treating those characters as prose delimiters.
+      for (let i = end; i > root.length && !tried.has(i); i--) {
+        tried.add(i);
+        const p = line.slice(0, i);
+        if (fileOrNot(isFile, p)) {
+          found.add(p);
+          break candidates;
+        }
+        if (!/[\s'"`)<>\].,;:]/.test(line[i - 1]!)) break;
       }
     }
   }

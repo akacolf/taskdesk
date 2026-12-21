@@ -22,3 +22,5 @@ Tests: `server/uploadpaths.test.ts`.
 See also (notes that name the same files; read them before you change shared rules): `cua-background`.
 
 A completion event without a saved file uses the canceled state and releases the frame. Save and Send to agent remain available for completed files.
+
+When a message names an upload or download, the longest existing filename wins. Punctuation that belongs to the file stays, including a closing parenthesis or a final period.
