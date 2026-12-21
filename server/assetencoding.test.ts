@@ -12,3 +12,11 @@ test('hashed assets prefer Brotli, support gzip and fall back to the original by
   assert.deepEqual(assetEncodings('identity, br; q=0'), []);
   assert.deepEqual(assetEncodings(undefined), []);
 });
+
+test('malformed q values and extra parameters do not poison negotiation', () => {
+  assert.deepEqual(assetEncodings('br, identity;q=invalid'), ['br']);
+  assert.deepEqual(assetEncodings('gzip;q=0.5;ext=1, br;q=0.8'), ['br', 'gzip']);
+  assert.deepEqual(assetEncodings('br;q=1.5, gzip;q=0.8'), ['gzip']);
+  assert.deepEqual(assetEncodings('br;q=-1, gzip;q=0.8'), ['gzip']);
+  assert.deepEqual(assetEncodings('br;q=, gzip;q=0.5'), ['gzip']);
+});
