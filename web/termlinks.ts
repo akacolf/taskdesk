@@ -76,7 +76,14 @@ const isScript = (u: string) => /\.(sh|ps1|py|rb)(?:[?#]|$)/i.test(u);
 function isSignInLink(link: string): boolean {
   try {
     const { hostname } = new URL(link);
-    return hostname !== 'localhost' && hostname !== 'localhost.' && hostname !== '[::1]' && !/^127(?:\.\d{1,3}){3}$/.test(hostname);
+    return (
+      hostname !== 'localhost' &&
+      hostname !== 'localhost.' &&
+      !hostname.endsWith('.localhost') &&
+      !hostname.endsWith('.localhost.') &&
+      hostname !== '[::1]' &&
+      !/^127(?:\.\d{1,3}){3}$/.test(hostname)
+    );
   } catch {
     return false;
   }
