@@ -2,6 +2,7 @@ import path from 'node:path';
 
 /** The longest safe name in UTF-8 bytes. A folder entry may have 255; callers put a short prefix in front. */
 const MAX_BYTES = 120;
+const DEVICE_NAME = /^(?:con|prn|aux|nul|(?:com|lpt)[1-9¹²³]) *(?:\.|$)/i;
 
 /**
  * A file name that is safe to write, from a name a person, a messenger or a web page gave: its last part, keeping
@@ -13,10 +14,13 @@ const MAX_BYTES = 120;
 export function safeFileName(name: string, fallback: string, opts: { parens?: boolean } = {}): string {
   const drop = opts.parens ? /[^\p{L}\p{M}\p{N}_.\- ()]+/gu : /[^\p{L}\p{M}\p{N}_.\- ]+/gu;
   // posix: the same name on every system. Windows' basename reads `a:` in `a:b.txt` as a drive and drops it.
-  const chars = Array.from(path.posix.basename(name).normalize('NFC').replace(drop, '_'));
+  const chars = Array.from(path.posix.basename(name).normalize('NFC').replace(drop, '_').replace(/[ .]+$/, ''));
   let bytes = 0;
   let from = chars.length;
   while (from > 0 && bytes + Buffer.byteLength(chars[from - 1]) <= MAX_BYTES) bytes += Buffer.byteLength(chars[--from]);
-  const out = chars.slice(from).join('');
-  return out && !/^\.+$/.test(out) ? out : fallback;
+  const out = chars.slice(from).join('').trimStart();
+  if (!out) return fallback;
+  // Windows treats reserved stems as devices even when they have an extension.
+  if (!DEVICE_NAME.test(out)) return out;
+  return Buffer.byteLength(out) < MAX_BYTES ? `_${out}` : `_${out.slice(1)}`;
 }

@@ -22,3 +22,5 @@ Tests: `server/uploadpaths.test.ts`.
 See also (notes that name the same files; read them before you change shared rules): `cua-background`.
 
 A completion event without a saved file uses the canceled state and releases the frame. Save and Send to agent remain available for completed files.
+
+The shared filename sanitizer (server/filenames.ts) removes terminal spaces and periods and adjusts reserved Windows device names, including names with extensions. The same sanitized filename is used on every platform.

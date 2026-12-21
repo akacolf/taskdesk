@@ -46,3 +46,16 @@ test('nothing left, or only dots: the fallback', () => {
   assert.equal(safeFileName('..', 'download', { parens: true }), 'download');
   assert.equal(safeFileName('.', 'file'), 'file');
 });
+
+test('file names can be saved on Windows while keeping their extensions', () => {
+  assert.equal(safeFileName('NUL.tar.gz', 'download'), '_NUL.tar.gz');
+  assert.equal(safeFileName('cOm¹.csv', 'download'), '_cOm¹.csv');
+  assert.equal(safeFileName('lpt9', 'download'), '_lpt9');
+  assert.equal(safeFileName('  AUX .pdf. ', 'download'), '_AUX .pdf');
+  assert.equal(safeFileName('   ... ', 'download'), 'download');
+  assert.equal(safeFileName('report.txt ...', 'download'), 'report.txt');
+  assert.equal(safeFileName('com10.txt', 'download'), 'com10.txt');
+  const full = safeFileName(`prefixNUL.${'a'.repeat(112)}.txt`, 'download');
+  assert.equal(full, `_UL.${'a'.repeat(112)}.txt`);
+  assert.equal(Buffer.byteLength(full), 120);
+});
