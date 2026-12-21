@@ -418,6 +418,7 @@ test('openUpstream encodes IPv4-mapped IPv6 addresses correctly for SOCKS5', asy
     let stage = 0;
     let buf = Buffer.alloc(0);
     c.on('data', (d) => {
+      assert.ok(Buffer.isBuffer(d));
       buf = Buffer.concat([buf, d]);
       if (stage === 0 && buf.length >= 3) {
         buf = buf.subarray(2 + buf[1]);
