@@ -178,7 +178,16 @@ export function shownAddress(url: string, start: string): string {
   try {
     const u = new URL(url, typeof location !== "undefined" ? location.href : "http://localhost/");
     const scope = /^\/(?:local-browser|preview)\/[\w-]+\//.exec(u.pathname)?.[0];
-    if (scope && isFilePreview(start)) return `/${decodeURIComponent(u.pathname.slice(scope.length))}${u.search}${u.hash}`;
+    if (scope && isFilePreview(start)) {
+      const rest = u.pathname.slice(scope.length);
+      let path = rest;
+      try {
+        path = decodeURIComponent(rest);
+      } catch {
+        // Keep the raw path when it holds a malformed percent escape, without leaking the preview token.
+      }
+      return `/${path}${u.search}${u.hash}`;
+    }
     return u.href;
   } catch {
     return url;
