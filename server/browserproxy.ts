@@ -430,10 +430,16 @@ function basic(l: { user: string; pass: string }): string {
 }
 
 function ipv6Bytes(ip: string): Buffer {
-  const [a, b = ''] = ip.split('::');
+  let s = ip;
+  const dotted = /(\d+\.\d+\.\d+\.\d+)$/.exec(s);
+  if (dotted) {
+    const [b0, b1, b2, b3] = dotted[1].split('.').map(Number);
+    s = s.slice(0, -dotted[1].length) + `${((b0 << 8) | b1).toString(16)}:${((b2 << 8) | b3).toString(16)}`;
+  }
+  const [a, b = ''] = s.split('::');
   const left = a ? a.split(':') : [];
   const right = b ? b.split(':') : [];
-  const parts = ip.includes('::') ? [...left, ...Array(8 - left.length - right.length).fill('0'), ...right] : left;
+  const parts = s.includes('::') ? [...left, ...Array(8 - left.length - right.length).fill('0'), ...right] : left;
   const out = Buffer.alloc(16);
   parts.forEach((h, i) => out.writeUInt16BE(parseInt(h || '0', 16), i * 2));
   return out;

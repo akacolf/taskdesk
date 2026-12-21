@@ -11,7 +11,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { until } from './testuntil.ts';
-import { SiteProxy, isLocalHost, proxyPort, splitHostPort } from './browserproxy.ts';
+import { SiteProxy, isLocalHost, openUpstream, proxyPort, splitHostPort } from './browserproxy.ts';
 import { browserNetworkArgs, proxyConfig } from './browsernet.ts';
 
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'td-browserproxy-test-'));
@@ -409,4 +409,33 @@ test('an upgrade client that drops before reading the refusal does not end the p
   await until('the proxy sees the reset', () => held?.destroyed, 5_000);
   server.closeAllConnections();
   server.close();
+});
+
+test('openUpstream encodes IPv4-mapped IPv6 addresses correctly for SOCKS5', async () => {
+  const seen: Buffer[] = [];
+  const srv = net.createServer((c) => {
+    c.on('error', () => {});
+    let stage = 0;
+    let buf = Buffer.alloc(0);
+    c.on('data', (d) => {
+      buf = Buffer.concat([buf, d]);
+      if (stage === 0 && buf.length >= 3) {
+        buf = buf.subarray(2 + buf[1]);
+        c.write(Buffer.from([5, 0]));
+        stage = 1;
+      }
+      if (stage === 1 && buf.length >= 22) {
+        seen.push(Buffer.from(buf.subarray(4, 20)));
+        c.write(Buffer.from([5, 0, 0, 1, 127, 0, 0, 1, 0, 0]));
+      }
+    });
+  });
+  const port = await listen(srv);
+  const s1 = await openUpstream(`socks5://127.0.0.1:${port}`, '::ffff:192.0.2.1', 443);
+  s1.destroy();
+  const s2 = await openUpstream(`socks5://127.0.0.1:${port}`, '64:ff9b::192.0.2.10', 80);
+  s2.destroy();
+  await until('both SOCKS5 requests arrived', () => seen.length === 2, 5_000);
+  assert.equal(seen[0].toString('hex'), '00000000000000000000ffffc0000201');
+  assert.equal(seen[1].toString('hex'), '0064ff9b0000000000000000c000020a');
 });
