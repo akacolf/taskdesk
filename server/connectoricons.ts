@@ -15,6 +15,7 @@ import net from 'node:net';
 import path from 'node:path';
 import { DATA_DIR } from './store.ts';
 import { DIST } from './routes/router.ts';
+import { internalAddress } from './netaddr.ts';
 
 export const ICON_PREFIX = '/connector-icons/';
 export const ICON_MAX = 256 * 1024;
@@ -135,6 +136,7 @@ export function privateAddress(ip: string): boolean {
   const family = net.isIP(ip);
   if (family === 4) return blocked.check(ip, 'ipv4');
   if (family !== 6) return true;
+  if (internalAddress(ip)) return true;
   const v4 = embeddedV4(ip);
   if (v4) return privateAddress(v4);
   return blocked.check(ip, 'ipv6');
