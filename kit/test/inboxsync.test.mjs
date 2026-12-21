@@ -1337,6 +1337,18 @@ test('readMail: an image named many times stays a cid: address (no copy per ment
   assert.ok(!news.html.includes('cid:') && news.html.split('data:image/png;base64,').length === 7)
   assert.equal(r.messages[2].html, '<img src="data:image/png;base64,' + data + '">')
   assert.deepEqual(r.messages[2].files, [])
+
+  const pair = mail('pair', '<img src="cid:c1"><img src="cid:c10">', 0)
+  const [body] = pair.payload.parts
+  thread.messages = [pair]
+  const pairFetcher = url => url.includes('/attachments/')
+    ? Response.json({ data: url.endsWith('/a1') ? 'QQ==' : 'Qg==' })
+    : fetcher(url)
+  for (const order of [[1, 10], [10, 1]]) {
+    pair.payload.parts = [body, ...order.map(n => img(n, 1))]
+    const result = await s.readMail({ channel: 'email', connector: 'google-work', account: 'me@example.com', ext: 't1' }, { fetcher: pairFetcher, dir })
+    assert.equal(result.messages[0].html, '<img src="data:image/png;base64,QQ=="><img src="data:image/png;base64,Qg==">')
+  }
 })
 
 test('slackHit: a snippet cut at its limit keeps an emoji whole', () => {
@@ -1348,6 +1360,14 @@ test('searchMail: a query cut at 500 units keeps emojis whole instead of throwin
   const { fetcher } = quotaGmail({ recent: [] })
   const r = await s.searchMail({ ...src, q: 'a'.repeat(499) + '🚀tail' }, { fetcher, dir, ...fakeTime() })
   assert.equal(r.ok, true)
+})
+
+test('HTML mail keeps table headers separate from adjacent values in text and forwards', () => {
+  const html = '<table><tr><th>Order</th><th>Total</th></tr><tr><th scope="row">123</th><td>45</td></tr></table>'
+  const payload = { mimeType: 'text/html', body: { data: enc(html) } }
+  const expected = 'Order Total\n123 45'
+  assert.equal(s.bodyOf(payload), expected)
+  assert.ok(s.forwardBlock({ payload }).endsWith('\n\n' + expected))
 })
 
 test('Gmail uses the outer message body even when an attached message is listed first', () => {
@@ -1367,4 +1387,5 @@ test('Gmail uses the outer message body even when an attached message is listed 
     files: [{ name: 'original.eml', size: 0, mime: 'message/rfc822', id: 'attached-message' }],
   })
   assert.equal(s.bodyOf({ ...payload, parts: [{ ...attachment, filename: '' }, ...payload.parts.slice(1)] }), 'Please read the attachment.')
+
 })
