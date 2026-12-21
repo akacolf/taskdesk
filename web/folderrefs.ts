@@ -39,7 +39,7 @@ export function matchFolders(paths: string[], q: string, max = 60): string[] {
     const l = fold(p);
     return words.every((w) => l.includes(w));
   });
-  const name = (p: string) => fold(p).split('/').pop() ?? '';
+  const name = (p: string) => fold(p).replace(/\/+$/, '').split('/').pop() ?? '';
   const rank = (p: string) => (name(p).startsWith(last) ? 0 : name(p).includes(last) ? 1 : 2) * 100 + p.split('/').length;
   return hits
     .map((p, i) => ({ p, i, r: rank(p) }))
