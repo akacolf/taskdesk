@@ -537,11 +537,12 @@ function confirm(title: string, info: string, onStart: (kill: () => void) => voi
       return resolve(false);
     }
     onStart(() => p.kill('SIGTERM'));
-    let out = '';
-    p.stdout?.on('data', (d: Buffer) => (out += d.toString('utf8')));
+    const chunks: Buffer[] = [];
+    p.stdout?.on('data', (d: Buffer) => chunks.push(d));
     p.on('error', () => resolve(false));
     p.on('close', () => {
       try {
+        const out = Buffer.concat(chunks).toString('utf8');
         resolve((JSON.parse(out.split('\n')[0]) as { ok?: boolean }).ok === true);
       } catch {
         resolve(false);

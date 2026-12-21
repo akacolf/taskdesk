@@ -308,7 +308,7 @@ let ask: Ask = (o, started) =>
   new Promise((resolve) => {
     // button: a plain yes/no step of the person (the guard on or off, forget the iPhone), no time.
     const args = o.button ? ['--title', o.title, '--info', o.info, '--confirm', o.button] : ['--title', o.title, '--info', o.info, '--window', String(o.window ?? 120)];
-    let out = '';
+    const chunks: Buffer[] = [];
     let p: ChildProcess;
     try {
       p = spawn(helperPath(), args, { stdio: ['ignore', 'pipe', 'ignore'] });
@@ -316,10 +316,11 @@ let ask: Ask = (o, started) =>
       return resolve({ ok: false });
     }
     started(p);
-    p.stdout?.on('data', (d: Buffer) => (out += d.toString()));
+    p.stdout?.on('data', (d: Buffer) => chunks.push(d));
     p.on('error', () => resolve({ ok: false }));
     p.on('close', () => {
       try {
+        const out = Buffer.concat(chunks).toString('utf8');
         const r = JSON.parse(out.trim().split('\n').pop() || '{}') as { ok?: boolean; minutes?: number };
         resolve({ ok: r.ok === true, minutes: typeof r.minutes === 'number' ? r.minutes : undefined });
       } catch {
