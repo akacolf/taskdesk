@@ -99,11 +99,11 @@ export function connectorsFromClaude(servers, { values = false, takenKeys = [] }
   }
   /** A URL with its keys as placeholders: every query value, and a path part that looks like a key. */
   const maskUrl = (conn, url) => {
-    const m = /^(https?:\/\/[^/?#]+)([^?#]*)(\?[^#]*)?/i.exec(url)
+    const m = /^(https?:\/\/[^/?#]+)([^?#]*)(\?[^#]*)?(#.*)?/i.exec(url)
     if (!m) return null
     const pathPart = m[2].split('/').map((seg, i) => (keyArg(seg) ? addKey(conn, `PATH${i}`, seg) : seg)).join('/')
     const query = m[3] ? `?${m[3].slice(1).split('&').map(q => { const [k, ...v] = q.split('='); return v.length && v.join('=') !== '' && !PLACEHOLDER.test(v.join('=')) ? `${k}=${addKey(conn, k, v.join('='))}` : q }).join('&')}` : ''
-    return `${m[1]}${pathPart}${query}`
+    return `${m[1]}${pathPart}${query}${m[4] ?? ''}`
   }
   for (const [name, s] of Object.entries(servers && typeof servers === 'object' ? servers : {}).sort(([a], [b]) => a.localeCompare(b)).slice(0, 200)) {
     if (!CONNECTOR_NAME.test(name) || !s || typeof s !== 'object') continue
