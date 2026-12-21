@@ -4,6 +4,7 @@ import { addPrs, hasPr, prQuery, prsIn, PRS_MAX } from "./prs.ts";
 
 test("prsIn: PR links only, each once, lower case", () => {
   assert.deepEqual(prsIn("see https://github.com/Acme/App/pull/12 and https://github.com/acme/app/pull/12#issuecomment-1, https://github.com/acme/app/issues/3"), ["acme/app#12"]);
+  assert.deepEqual(prsIn("see HTTPS://github.com/Acme/App/PULL/42"), ["acme/app#42"]);
   assert.deepEqual(prsIn("no links"), []);
 });
 

@@ -9,7 +9,7 @@ export const PRS_MAX = 20;
 
 /** The pull requests linked in a text as "owner/repo#123" (lower case), each once, in order. */
 export function prsIn(text: string): string[] {
-  if (!text.includes('/pull/')) return [];
+  if (!/\/pull\//i.test(text)) return [];
   const out: string[] = [];
   for (const m of text.matchAll(PR_URL)) {
     const key = `${m[1]}/${m[2]}#${Number(m[3])}`.toLowerCase();
