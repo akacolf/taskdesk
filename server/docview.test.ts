@@ -687,3 +687,14 @@ test('fontStack keeps a long font name whole at 64 characters', () => {
   assert.equal(stack.split(',')[0], 'a'.repeat(63));
   assert.ok(!/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/.test(stack), JSON.stringify(stack));
 });
+
+test('xlsx: whitespace-only numeric cell stays blank instead of rendering 0', () => {
+  const buf = zip({
+    'xl/workbook.xml': '<workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="S1" sheetId="1" r:id="rId1"/></sheets></workbook>',
+    'xl/_rels/workbook.xml.rels': '<Relationships><Relationship Id="rId1" Type="worksheet" Target="worksheets/sheet1.xml"/></Relationships>',
+    'xl/worksheets/sheet1.xml': '<worksheet><sheetData><row r="1"><c r="A1"><v>   </v></c><c r="B1"><v>0</v></c></row></sheetData></worksheet>',
+  });
+  const html = xlsxPage('blank-num.xlsx', buf, '');
+  assert.equal((html.match(/<td[^>]*>0<\/td>/g) ?? []).length, 1);
+  assert.ok(html.includes('<th>1</th><td></td>'));
+});
