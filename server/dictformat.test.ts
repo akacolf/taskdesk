@@ -73,6 +73,9 @@ test('applySnippets: a cue inside another snippet\'s text is left alone; several
   assert.deepEqual(applySnippets('example and example', s), { text: 'Example Inc and Example Inc', used: ['example'] });
   // Snippet text with $-patterns is inserted as written.
   assert.equal(applySnippets('price my price', [{ cue: 'my price', text: '$& $1' }]).text, 'price $& $1');
+  // Separator-only cues have an empty pattern body and must not match punctuation or boundaries.
+  assert.deepEqual(applySnippets('hello, world', [{ cue: '--', text: 'DASH' }]), { text: 'hello, world', used: [] });
+  assert.deepEqual(applySnippets('...', [{ cue: ' - ', text: 'DASH' }]), { text: '...', used: [] });
 });
 
 test('spokenMarks: a bracket or quote keeps the sentence end the person said around it', () => {
