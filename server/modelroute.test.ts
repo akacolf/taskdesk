@@ -155,6 +155,15 @@ test('route modes: effort windows, clamping, equal splits and fail-safes per mod
   assert.deepEqual(parsePickIn('quality', 'no idea'), { model: 'opus', effort: 'high', reason: 'The router gave no clear answer; Quality runs it at high effort.' });
 });
 
+test('Economy takes the model and effort from one valid JSON answer', () => {
+  const fallback = { model: 'sonnet', effort: 'low', reason: 'The router gave no clear answer; Economy runs it on the fast model.' };
+  assert.deepEqual(parsePickIn('economy', '{"model":"fast","effort":"low",}'), fallback);
+  assert.deepEqual(parsePickIn('economy', '{"model":"strong","effort":"high",}'), fallback);
+  assert.deepEqual(parsePickIn('economy', '{"model":"unknown","effort":"low"}'), fallback);
+  assert.deepEqual(parsePickIn('economy', '{"effort":"medium"}'), { ...fallback, effort: 'medium' });
+  assert.deepEqual(parsePickIn('economy', '{"model":"fast","reason":"Docs."} Not {"effort":"medium"}.'), { ...fallback, reason: 'Docs.' });
+});
+
 test('early check: once, after two Sonnet turns; Opus only on a clear answer', async () => {
   const m = await import('./modelroute.ts');
   assert.equal(m.earlyCheckDue({ pick: 'sonnet' }, 1), false);

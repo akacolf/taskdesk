@@ -15,3 +15,5 @@ Scheduled runs (`runModelOf`, `runModelFor` in `modelroute.ts`, `runModelOn` in 
 See also (notes that name the same files; read them before you change shared rules): `http-server-routes`, `providers-engines`, `merge-split-proposals`, `nightly-care-retro`, `github-star`, `settings`, `store-terminal-env`.
 
 Router calibration counts new requests. A resumption of a stopped turn does not count again toward the short-chat threshold.
+
+Economy reads the model, effort and reason from one valid JSON object. A missing or unknown model uses the fast tier, with a valid effort from the same answer if present. Malformed JSON falls back to fast and low.

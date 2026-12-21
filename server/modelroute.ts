@@ -103,16 +103,23 @@ export const failSafePick = (mode: RouteMode, reason: string): RoutePick => ({
   reason,
 });
 
+function modelPick(value: unknown): RoutePick['model'] | null {
+  if (value === 'fast' || value === 'sonnet') return 'sonnet';
+  if (value === 'strong' || value === 'opus') return 'opus';
+  return null;
+}
+
+function pickReason(value: unknown, model: RoutePick['model']): string {
+  const reason = typeof value === 'string' ? clip(value.trim().replace(/\s+/g, ' '), 160) : '';
+  return reason || (model === 'sonnet' ? 'A simpler task.' : 'A harder task.');
+}
+
 /** The small model's answer as a pick (Balanced bounds). Anything unclear is Opus + Medium (fail safe). */
 export function parsePick(text: string): RoutePick {
-  try {
-    const o = (firstJsonObject(text, (j) => 'model' in j) ?? {}) as { model?: unknown; effort?: unknown; reason?: unknown };
-    const reason = typeof o.reason === 'string' ? clip(o.reason.trim().replace(/\s+/g, ' '), 160) : '';
-    const effort: RouteEffort = isRouteEffort(o.effort) ? o.effort : 'medium';
-    if (o.model === 'fast' || o.model === 'sonnet') return { model: 'sonnet', effort, reason: reason || 'A simpler task.' };
-    if (o.model === 'strong' || o.model === 'opus') return { model: 'opus', effort, reason: reason || 'A harder task.' };
-  } catch {
-    // below
+  const answer = firstJsonObject(text, (o) => 'model' in o);
+  const model = modelPick(answer?.model);
+  if (answer && model) {
+    return { model, effort: isRouteEffort(answer.effort) ? answer.effort : 'medium', reason: pickReason(answer.reason, model) };
   }
   return { model: 'opus', effort: 'medium', reason: 'The router gave no clear answer, so the chat runs on the strong model.' };
 }
@@ -150,24 +157,16 @@ export function parsePickIn(mode: RouteMode, text: string): RoutePick {
     }
     return { model: 'opus', effort: 'high', reason: 'The router gave no clear answer; Quality runs it at high effort.' };
   }
-  const p = parsePick(text);
   if (mode === 'economy') {
-    const hasModel = /"model"\s*:\s*"(opus|strong|sonnet|fast)"/.test(text);
-    const hasEffort = /"effort"\s*:\s*"(low|medium|high)"/.test(text);
-    if (!hasModel) {
-      return {
-        model: 'sonnet',
-        effort: hasEffort ? clampEffort('economy', p.effort) : 'low',
-        reason: 'The router gave no clear answer; Economy runs it on the fast model.',
-      };
+    const answer = firstJsonObject(text, (o) => 'model' in o) ?? firstJsonObject(text, (o) => 'effort' in o);
+    const model = modelPick(answer?.model);
+    const effort = isRouteEffort(answer?.effort) ? clampEffort(mode, answer.effort) : model === 'opus' ? 'medium' : 'low';
+    if (!model) {
+      return { model: 'sonnet', effort, reason: 'The router gave no clear answer; Economy runs it on the fast model.' };
     }
-    return {
-      model: p.model,
-      effort: hasEffort ? clampEffort('economy', p.effort) : p.model === 'sonnet' ? 'low' : 'medium',
-      reason: p.reason,
-    };
+    return { model, effort, reason: pickReason(answer?.reason, model) };
   }
-  return { ...p, effort: clampEffort('balanced', p.effort) };
+  return parsePick(text);
 }
 
 /** Sonnet turns after which the early check looks at the task once more (is it bigger than it looked?). */
