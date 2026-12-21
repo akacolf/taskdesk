@@ -63,7 +63,7 @@ export function signinConfig(env: NodeJS.ProcessEnv = process.env, server = env.
   if (!raw) return { config: null, problem: `The Dreamshift network has no sign-in address yet: run sudo scripts/server/mesh.sh on the server again (it opens port ${DEFAULT_SIGNIN_PORT}/tcp for sign-ins).` };
   if (raw === 'off') return { config: null, problem: "The server's own sign-in address is off (TASKDESK_SIGNIN_PORT=off)." };
   const port = Number(raw);
-  const own = new Set([443, Number(env.TASKDESK_PORT ?? 5270), Number(env.TASKDESK_MOBILE_PORT ?? 5272)]);
+  const own = new Set([443, Number(env.TASKDESK_PORT?.trim() || 5270), Number(env.TASKDESK_MOBILE_PORT?.trim() || 5272)]);
   if (!/^\d+$/.test(raw) || port < 1024 || port > 65535 || own.has(port)) return { config: null, problem: `TASKDESK_SIGNIN_PORT must be a free port from 1024 to 65535 (not ${raw}).` };
   const addr = env.TASKDESK_SIGNIN_ADDR?.trim() || '0.0.0.0';
   if (!net.isIP(addr)) return { config: null, problem: `TASKDESK_SIGNIN_ADDR must be an IP address (not ${addr}).` };

@@ -48,6 +48,11 @@ test('settings: only a server with the Dreamshift network and a port mesh.sh set
     assert.equal(r.config, null, bad);
     assert.match(r.problem ?? '', /TASKDESK_SIGNIN_PORT/, bad);
   }
+  for (const bad of ['5270', '5272']) {
+    const r = S.signinConfig({ ...env, TASKDESK_SIGNIN_PORT: bad, TASKDESK_PORT: '', TASKDESK_MOBILE_PORT: ' ' }, true);
+    assert.equal(r.config, null, bad);
+    assert.match(r.problem ?? '', /TASKDESK_SIGNIN_PORT/, bad);
+  }
   assert.match(S.signinConfig({ ...env, TASKDESK_SIGNIN_ADDR: 'example.com' }, true).problem ?? '', /TASKDESK_SIGNIN_ADDR/);
 });
 
