@@ -3,8 +3,21 @@
 export function assetEncodings(header: string | undefined): ('br' | 'gzip')[] {
   const weights = new Map<string, number>();
   for (const part of (header ?? '').toLowerCase().split(',')) {
-    const [coding, q] = part.trim().split(/\s*;\s*q\s*=\s*/);
-    weights.set(coding, q === undefined ? 1 : Number(q));
+    const [rawCoding, ...params] = part.trim().split(';');
+    const coding = rawCoding.trim();
+    if (!coding) continue;
+    let q = 1;
+    let valid = true;
+    for (const p of params) {
+      const m = /^\s*q\s*=\s*(.*)\s*$/.exec(p);
+      if (!m) continue;
+      if (!/^(?:0(?:\.\d+)?|1(?:\.0+)?)$/.test(m[1])) {
+        valid = false;
+        break;
+      }
+      q = Number(m[1]);
+    }
+    if (valid) weights.set(coding, q);
   }
   const weight = (name: string) => weights.get(name) ?? weights.get('*') ?? 0;
   const codings = ['br', 'gzip'] as const;

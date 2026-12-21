@@ -12,3 +12,10 @@ test('hashed assets prefer Brotli, support gzip and fall back to the original by
   assert.deepEqual(assetEncodings('identity, br; q=0'), []);
   assert.deepEqual(assetEncodings(undefined), []);
 });
+
+test('malformed or out-of-range qvalues are ignored instead of breaking valid codings', () => {
+  assert.deepEqual(assetEncodings('br, gzip, identity;q=invalid'), ['br', 'gzip']);
+  assert.deepEqual(assetEncodings('gzip;q=0.8;ext=1'), ['gzip']);
+  assert.deepEqual(assetEncodings('br;q=1.5, gzip;q=0.5'), ['gzip']);
+  assert.deepEqual(assetEncodings('br;q=, gzip;q=0.5'), ['gzip']);
+});
