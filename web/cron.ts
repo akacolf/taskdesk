@@ -10,12 +10,12 @@ export function cronText(cron: string, brief = false) {
   // hours", and "Monthly", not "Every 1 months". The minute keeps its "Every 1 min".
   const [mi, h, dom, mon, dow] = cron.trim().split(/\s+/).map((f, i) => (i > 0 && f === '*/1' ? '*' : f));
   if (!mi || dow === undefined) return cron;
-  const list = (f: string) => {
+  const list = (f: string, min: number, max: number) => {
     const out: number[] = [];
     for (const part of f.split(',')) {
       if (!/^\d+(?:-\d+)?$/.test(part)) return null;
       const [from, to = from] = part.split('-').map(Number);
-      if (!(from <= to)) return null;
+      if (!(from <= to) || from < min || to > max) return null;
       for (let i = from; i <= to; i++) out.push(i);
     }
     return out;
@@ -31,7 +31,7 @@ export function cronText(cron: string, brief = false) {
   // The ordinal is its own text, as in repeat.ts: German "1.", French "1er", Spanish "1", English "1st".
   const ordinal = (n: number) => t(n === 1 ? '{n}st##1' : `{n}${n % 100 >= 11 && n % 100 <= 13 ? 'th' : (['th', 'st', 'nd', 'rd'][n % 10] ?? 'th')}`, { n });
   const monthDay = (m: number, d: number) => new Intl.DateTimeFormat(uiLocale(), { month: 'short', day: 'numeric', timeZone: 'UTC' }).format(new Date(Date.UTC(2024, m - 1, d)));
-  const wd = dow === '*' ? null : list(dow);
+  const wd = dow === '*' ? null : list(dow, 0, 7);
   if (dow !== '*' && !wd) return cron;
   const seven = wd ? [...new Set(wd.map((d) => d % 7))].sort((x, y) => x - y) : null;
   // All seven days ("0-6", "1-7", "0-7", as server/cronzone.ts reads 7 as Sunday) is every day.
@@ -40,14 +40,14 @@ export function cronText(cron: string, brief = false) {
   // Which days, as a lead ("Every weekday") and as a tail (", weekdays").
   const lead = !days ? t('Every day') : key === '1,2,3,4,5' ? t('Every weekday') : key === '0,6' ? t('Every weekend day') : days.length === 1 ? t('Every {day}', { day: dayName(days[0], 'long') }) : and(days.map((d) => dayName(d, 'short')));
   const tail = !days ? '' : key === '1,2,3,4,5' ? `, ${t('weekdays')}` : key === '0,6' ? `, ${t('weekends')}` : `, ${and(days.map((d) => dayName(d, 'short')))}`;
-  const minutes = list(mi);
+  const minutes = list(mi, 0, 59);
   const m = minutes && [...new Set(minutes)].sort((a, b) => a - b);
   const everyMin = step(mi, 60);
   const dated = dom !== '*' || mon !== '*';
   if (dated) {
     // Monthly, every few months, yearly: one day of the month, at a fixed time.
-    const hs = list(h);
-    const dd = list(dom);
+    const hs = list(h, 0, 23);
+    const dd = list(dom, 1, 31);
     if (dow !== '*' || !m || m.length !== 1 || !hs || h.includes('-') || !dd || dd.length !== 1 || dom.includes('-')) return cron;
     const at = and(hs.map((x) => clock(x, m[0])));
     // A day a month never has (31 April, 30 February) never runs there, so the words name a date only when every month
@@ -58,7 +58,7 @@ export function cronText(cron: string, brief = false) {
     const every = step(mon, 12);
     // A step starts at January, as server/cronzone.ts reads it: */3 is January, April, July and October.
     if (every && !dom.includes(',')) return Array.from({ length: 12 / every }, (_, i) => 1 + i * every).every(has) ? t('Every {n} months on the {day} at {times}', { n: every, day: ordinal(dd[0]), times: at }) : cron;
-    const mm = list(mon);
+    const mm = list(mon, 1, 12);
     if (mm?.length === 1 && !mon.includes('-') && has(mm[0])) return t('Every year on {date} at {times}', { date: monthDay(mm[0], dd[0]), times: at });
     return cron;
   }
@@ -77,11 +77,11 @@ export function cronText(cron: string, brief = false) {
   if (/^\d+-\d+$/.test(h)) {
     // The last hour is inclusive, so */15 8-18 runs through 18:45.
     const [from, to] = h.split('-').map(Number);
-    if (!(from <= to)) return cron;
+    if (!(from <= to) || from < 0 || to > 23) return cron;
     if (everyMin) return `${t('Every {n} min', { n: everyMin })}, ${clock(from)}–${clock(to, 60 - everyMin)}${tail}`;
     return m?.length === 1 ? `${t('Every hour')}, ${clock(from, m[0])}–${clock(to, m[0])}${tail}` : cron;
   }
-  const hs = list(h);
+  const hs = list(h, 0, 23);
   if (m?.length === 1 && hs) {
     const at = and(hs.map((x) => clock(x, m[0])));
     return t('{lead} at {times}', { lead, times: at });
