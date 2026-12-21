@@ -21,6 +21,7 @@ test("both names open, links Dreamshift makes stay taskdesk:// for now", () => {
 test("a pasted invite link, an opened share link and a link chip under the new name", () => {
   assert.equal(pastedJoin("Here: dreamshift://join?control=https%3A%2F%2Fmesh.example.com&key=key-0123456789.", "server"), "taskdesk://join?control=https%3A%2F%2Fmesh.example.com&key=key-0123456789"); // gitleaks:allow (made-up test values)
   assert.equal(localBrowserKind("dreamshift://netshare/0123456789abcdef/"), "share");
+  assert.equal(localBrowserKind("FILE:///tmp/report.html"), "file");
   assert.equal(localBrowserName({ url: "dreamshift://netshare/0123456789abcdef/app", label: "" }), "Shared page /app");
   assert.equal(safeHref("dreamshift://netshare/0123456789abcdef"), "dreamshift://netshare/0123456789abcdef");
 });

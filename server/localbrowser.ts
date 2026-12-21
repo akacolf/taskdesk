@@ -47,7 +47,7 @@ const LEGACY_FILE = () => path.join(DATA_DIR, 'previews.json');
 export function fileTarget(url?: string, p?: string): string | undefined {
   if (p) return p;
   if (!url) return undefined;
-  if (url.startsWith('file://')) return url;
+  if (/^file:\/\//i.test(url)) return url;
   if (url.startsWith('/') && !url.startsWith('//') && !isLocalBrowserPath(url)) return url;
   return undefined;
 }

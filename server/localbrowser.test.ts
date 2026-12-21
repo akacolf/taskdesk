@@ -242,6 +242,7 @@ test('fileTarget: path, file:// and a bare absolute path are files; web and Drea
   assert.equal(fileTarget(undefined, '/x/a.html'), '/x/a.html');
   assert.equal(fileTarget('https://example.com', '/x/a.html'), '/x/a.html');
   assert.equal(fileTarget('file:///x/a.html'), 'file:///x/a.html');
+  assert.equal(fileTarget('FILE:///x/a.html'), 'FILE:///x/a.html');
   assert.equal(fileTarget('/home/alice/out/report.html'), '/home/alice/out/report.html');
   assert.equal(fileTarget('/local-browser/abc/index.html'), undefined);
   assert.equal(fileTarget('//example.com/a'), undefined);

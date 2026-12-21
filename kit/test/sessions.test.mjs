@@ -43,7 +43,7 @@ async function addAgy(home) {
     CREATE TABLE conversations_fts (conversation_id, chunk_index, user_body, agent_body, user_step_byte_offsets, agent_step_byte_offsets);`)
   const t = new Date().toISOString().replace('T', ' ').replace('Z', '+00:00')
   const ins = db.prepare('INSERT INTO conversation_summaries (conversation_id, title, preview, step_count, last_modified_time, workspace_uris) VALUES (?, ?, ?, ?, ?, ?)')
-  ins.run('eeeeeeee-5555', 'Trip plan', '', 4, t, j(['file:///Users/a/trips']))
+  ins.run('eeeeeeee-5555', 'Trip plan', '', 4, t, j(['FILE:///Users/a/trips']))
   ins.run('ffffffff-6666', 'orchestrator', '', 2, t, '[]')
   const fts = db.prepare('INSERT INTO conversations_fts VALUES (?, ?, ?, ?, ?, ?)')
   const u = 'Plan Lisbonöö' + 'And hotels'

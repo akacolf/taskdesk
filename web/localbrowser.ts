@@ -118,7 +118,7 @@ const isTaskFilePath = (url: string) => url.startsWith('/local-browser/') || url
 
 /** What kind of page a row is: a task's own file (server/localbrowser.ts), a share link of the server, or a web page. */
 export function localBrowserKind(url: string): 'file' | 'share' | 'web' {
-  if (isTaskFilePath(url) || url.startsWith('/') || url.startsWith('file://')) return 'file';
+  if (isTaskFilePath(url) || url.startsWith('/') || /^file:\/\//i.test(url)) return 'file';
   return canonicalLink(url).startsWith('taskdesk://netshare/') ? 'share' : 'web';
 }
 

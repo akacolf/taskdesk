@@ -434,7 +434,7 @@ export const ownAgy = (firstUserText) => OWN_PREFIX.test(firstUserText ?? '')
 
 const fileUri = (u) => {
   try {
-    return u?.startsWith('file://') ? decodeURIComponent(new URL(u).pathname) : null
+    return typeof u === 'string' && /^file:\/\//i.test(u) ? decodeURIComponent(new URL(u).pathname) : null
   } catch {
     return null
   }

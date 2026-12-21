@@ -71,7 +71,9 @@ test('a file preview keeps its absolute path for the phone apps (#1413)', async 
 test('sourcePath: file:// off and decoded, relative from the task folder', async () => {
   const { sourcePath } = await import('./tools.ts');
   assert.equal(sourcePath('file:///tmp/My%20Site/index.html'), '/tmp/My Site/index.html');
+  assert.equal(sourcePath('FILE:///tmp/My%20Site/index.html', '/srv/work'), '/tmp/My Site/index.html');
   assert.equal(sourcePath('file://localhost/tmp/a.html'), '/tmp/a.html');
+  assert.equal(sourcePath('file://LOCALHOST/tmp/a.html', '/srv/work'), '/tmp/a.html');
   assert.equal(sourcePath('out/a.html', '/srv/work'), '/srv/work/out/a.html');
   assert.equal(sourcePath('/abs/a.html', '/srv/work'), '/abs/a.html');
 });

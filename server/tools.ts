@@ -1156,8 +1156,8 @@ function dreamshiftToolDefs(taskId: string, outcome: () => ToolOutcome): ToolDef
 /** An open_artifact file as an absolute path: `file://` taken off (and decoded), a relative path from the task's folder. */
 export function sourcePath(file: string, cwd?: string): string {
   let p = file;
-  if (p.startsWith('file://')) {
-    p = p.slice('file://'.length).replace(/^localhost(?=\/)/, '');
+  if (/^file:\/\//i.test(p)) {
+    p = p.slice('file://'.length).replace(/^localhost(?=\/)/i, '');
     try {
       p = decodeURIComponent(p);
     } catch {}
