@@ -85,6 +85,7 @@ test("shortUrl: folder files, preview files and web pages", async () => {
   const { shortUrl } = await import("./filetree.ts");
   assert.equal(shortUrl("/home/u/p/docs/a.md", "/home/u/p"), "docs/a.md");
   assert.equal(shortUrl("/preview/abc-1/docs/a%20b.md", "/home/u/p"), "docs/a b.md");
+  assert.equal(shortUrl("/preview/abc-1/docs/%E0%A4%A.md", "/home/u/p"), "docs/%E0%A4%A.md");
   assert.equal(shortUrl("http://localhost:5173/x", "/home/u/p"), "localhost:5173/x");
 });
 

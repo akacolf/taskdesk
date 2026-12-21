@@ -126,6 +126,12 @@ export function shortUrl(url: string, cwd: string): string {
   if (root && url.startsWith(root + "/")) return url.slice(root.length + 1);
   // A task's file in the local browser (server/localbrowser.ts): /local-browser/<token>/<file> (or legacy /preview/).
   const file = /^\/(?:local-browser|preview)\/[\w-]+\/(.*)$/.exec(url);
-  if (file) return decodeURIComponent(file[1]) || url;
+  if (file) {
+    try {
+      return decodeURIComponent(file[1]) || url;
+    } catch {
+      return file[1] || url;
+    }
+  }
   return url.replace(/^https?:\/\//, "");
 }
