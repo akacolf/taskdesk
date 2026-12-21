@@ -296,6 +296,11 @@ test('CSV preview keeps decimal commas in semicolon-separated amounts', async ()
   assert.deepEqual(rows[1], ['10,00', '1,10', '11,10']);
 });
 
+test('CSV preview samples data after leading blank lines', () => {
+  assert.equal(guessSep('\n \r\n\n\n\n   \nName;Amount\nDesk;1,25\nChair;2,50'), ';');
+  assert.equal(guessSep(' \n\nName;Amount', true), ';');
+});
+
 test('CSV preview ignores a partial final record when guessing the separator', async () => {
   const longAmount = `30,${'0'.repeat(4100)}`;
   const csv = `Price;Tax;Total\n10,00;1,10;11,10\n20,00;2,20;22,20\n${longAmount};3,30;33,30`;

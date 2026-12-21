@@ -1246,8 +1246,8 @@ export function guessSep(head: string, truncated = false): string {
   const unquoted = head.replace(/^\uFEFF/, '').replace(/(^|[,;\t\r\n])[ \t]*"(?:[^"]|"")*(?:"|$)/g, '$1');
   const records = unquoted.split(/\r\n?|\n/);
   // The sample may end halfway through a record. Use that record only if it is all we have.
-  if (truncated && records.slice(0, -1).some(Boolean)) records.pop();
-  const rows = records.slice(0, 5).filter(Boolean);
+  if (truncated && records.slice(0, -1).some((row) => row.trim())) records.pop();
+  const rows = records.filter((row) => row.trim()).slice(0, 5);
   const line = rows.join('\n');
   const count = (c: string) => line.split(c).length - 1;
   const separators = [',', ';', '\t'].sort((a, b) => count(b) - count(a));
