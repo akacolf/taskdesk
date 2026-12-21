@@ -68,4 +68,7 @@ test('a server-browser download names its profile', () => {
   assert.equal(downloadProfile(`${dl}alex/sub/x.json`, dl), null);
   assert.equal(downloadProfile('/srv/taskdesk/data/uploads/2026-11-20/x.png', dl), null);
   assert.equal(downloadProfile(`${dl}/x.json`, dl), null);
+  const dlNoSlash = '/srv/taskdesk/data/browser/downloads';
+  assert.equal(downloadProfile(`${dlNoSlash}/alex/client_secret.json`, dlNoSlash), 'alex');
+  assert.equal(downloadProfile(`${dlNoSlash}-other/client_secret.json`, dlNoSlash), null);
 });
