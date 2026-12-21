@@ -40,10 +40,19 @@ export function shownVia(via: string): string {
   return via.replace(/\/\/[^/@]*@/, '//');
 }
 
+/** Decode a URL credential part, keeping the raw value when a literal `%` is not a valid escape. */
+function decodeCredential(s: string): string {
+  try {
+    return decodeURIComponent(s);
+  } catch {
+    return s;
+  }
+}
+
 /** The Basic login of an upstream URL, or null. */
 function loginOf(p: URL): { user: string; pass: string } | null {
   if (!p.username) return null;
-  return { user: decodeURIComponent(p.username), pass: decodeURIComponent(p.password) };
+  return { user: decodeCredential(p.username), pass: decodeCredential(p.password) };
 }
 
 /** Hosts that never take an exit: loopback, private and Dreamshift network (100.64.0.0/10) addresses and *.local (same as the old PAC). */

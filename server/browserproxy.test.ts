@@ -396,6 +396,30 @@ test('Chrome switches a site to another exit without a restart', { skip: BIN ? f
   }
 });
 
+test('upstream proxy credentials with a bare % do not throw URIError', async () => {
+  let seenAuth = '';
+  const authProxy = http.createServer((req, res) => {
+    seenAuth = String(req.headers['proxy-authorization'] ?? '');
+    res.writeHead(200, { 'content-type': 'text/plain' }).end('ok');
+  });
+  const authPort = await listen(authProxy);
+  const proxy = new SiteProxy();
+  const port = await proxy.listen();
+  try {
+    proxy.configure({ fallback: `http://user:100%bad@127.0.0.1:${authPort}`, routes: [], exits: {}, routesFile: null });
+    const rawRes = await viaPlain(port, 'http://auth.test/raw');
+    assert.equal(rawRes.status, 200);
+    assert.equal(seenAuth, `Basic ${Buffer.from('user:100%bad').toString('base64')}`);
+
+    proxy.configure({ fallback: `http://user:p%2Fss@127.0.0.1:${authPort}`, routes: [], exits: {}, routesFile: null });
+    const encRes = await viaPlain(port, 'http://auth.test/encoded');
+    assert.equal(encRes.status, 200);
+    assert.equal(seenAuth, `Basic ${Buffer.from('user:p/ss').toString('base64')}`);
+  } finally {
+    proxy.close();
+  }
+});
+
 test('an upgrade client that drops before reading the refusal does not end the process', async () => {
   const proxy = new SiteProxy();
   const port = await proxy.listen();
