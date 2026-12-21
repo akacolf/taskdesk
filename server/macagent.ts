@@ -135,13 +135,13 @@ export async function updateHere(o: { env?: NodeJS.ProcessEnv; repo?: string; ho
         const p = spawn('/bin/bash', [sc, '--now'], { cwd: home, stdio: ['ignore', 'pipe', 'pipe'] });
         let out = '';
         p.stdout.setEncoding('utf8').on('data', (d: string) => (out = (out + d).slice(-4000)));
-        p.stderr.setEncoding('utf8').on('data', (d: string) => (out = (out + d).slice(-4000)));
+        p.stderr.setEncoding('utf8').on('data', (d: string) => (out = (out + d).slice(-4000).replace(/^[\uDC00-\uDFFF]/, '')));
         const t = setTimeout(() => p.kill('SIGTERM'), 60_000);
         p.on('error', (e) => (clearTimeout(t), resolve({ code: null, out: e.message })));
         p.on('close', (code) => (clearTimeout(t), resolve({ code, out })));
       }));
   const r = await run(script);
-  if (r.code !== 0) return { exitCode: r.code, output: r.out.slice(-2000), ms: Date.now() - started, error: 'The update did not start on this computer.' };
+  if (r.code !== 0) return { exitCode: r.code, output: r.out.slice(-2000).replace(/^[\uDC00-\uDFFF]/, ''), ms: Date.now() - started, error: 'The update did not start on this computer.' };
   return { exitCode: 0, output: JSON.stringify({ state: 'started' }), ms: Date.now() - started };
 }
 
