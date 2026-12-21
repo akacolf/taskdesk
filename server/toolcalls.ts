@@ -19,6 +19,8 @@ const SAFE_ID = /^[\w.-]{1,128}$/;
 /** Keys and tokens that must never be persisted to disk or shown in transcripts. */
 const SECRET_PATTERNS = /\b(sk-ant-[\w-]+|sk-or-[\w-]+|sk-[\w-]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[\w]{20,}|xox[baprs]-[\w-]+|AIza[0-9A-Za-z_-]{30,})|(\bBearer\s+)[\w.~+/=-]{8,}/g;
 const SECRET_KEYS = /^(?:.*[_-])?(?:password|passwd|passphrase|secret|token|api[-_]?key|authorization|cookie|credential|private[-_]?key|otp|totp)$/i;
+const SECRET_CAMEL_KEYS = /^[a-z0-9]+(?:Password|Passwd|Passphrase|Secret|Token|ApiKey|Authorization|Cookie|Credential|PrivateKey|Otp|Totp)$/;
+const isSecretKey = (k: string) => SECRET_KEYS.test(k) || SECRET_CAMEL_KEYS.test(k);
 
 const calls = new Map<string, ToolCall[]>();
 const lineCounts = new Map<string, number>();
@@ -49,7 +51,7 @@ function scrubValue(v: unknown, seen = new WeakSet<object>()): unknown {
     seen.add(v);
     const out: Record<string, unknown> = {};
     for (const [k, val] of Object.entries(v as Record<string, unknown>)) {
-      out[k] = SECRET_KEYS.test(k) ? '[hidden]' : scrubValue(val, seen);
+      out[k] = isSecretKey(k) ? '[hidden]' : scrubValue(val, seen);
     }
     return out;
   }

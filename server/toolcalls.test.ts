@@ -82,6 +82,13 @@ test('argsLine scrubs OAuth-style keys and secrets at any nesting depth', () => 
   assert.ok(!access.includes('s3cr3t'));
   assert.ok(!access.includes('k9'));
   assert.ok(access.includes('"title":"Keep me"'));
+  const camel = argsLine({ accessToken: 'tok123', clientSecret: 'sec456', userPassword: 'pw789', sessionCookie: 'ck0', privateKey: 'pk1', title: 'Keep' });
+  assert.ok(!camel.includes('tok123'));
+  assert.ok(!camel.includes('sec456'));
+  assert.ok(!camel.includes('pw789'));
+  assert.ok(!camel.includes('ck0'));
+  assert.ok(!camel.includes('pk1'));
+  assert.ok(camel.includes('"title":"Keep"'));
   const deep = argsLine({ a: { b: { c: { d: { e: { password: 'hunter2' } } } } }, t: 'x' });
   assert.ok(!deep.includes('hunter2'));
   assert.ok(deep.includes('"t":"x"'));
