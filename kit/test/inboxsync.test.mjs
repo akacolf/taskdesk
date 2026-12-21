@@ -204,6 +204,7 @@ test('gmailThread: a long To header cut at 400 keeps a whole emoji', () => {
 test('decodeEntities: lone surrogate references stay as they are', () => {
   assert.equal(s.decodeEntities('&#xD800;'), '&#xD800;')
   assert.equal(s.decodeEntities('&#55296;'), '&#55296;')
+  assert.equal(s.decodeEntities('&toString;&constructor;&valueOf;&__proto__;'), '&toString;&constructor;&valueOf;&__proto__;')
 })
 
 test('gmailThread: a long attachment name cut at 200 keeps a whole emoji', () => {
