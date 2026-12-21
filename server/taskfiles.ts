@@ -380,7 +380,9 @@ export function parseHits(out: string): Hits {
     const file = l.slice(0, a).replace(/^\.\//, '');
     const rest = l.slice(a + 1);
     const b = rest.indexOf('\0');
-    const [num, text] = b >= 0 ? [rest.slice(0, b), rest.slice(b + 1)] : [rest.slice(0, rest.indexOf(':')), rest.slice(rest.indexOf(':') + 1)];
+    const c = b >= 0 ? -1 : rest.indexOf(':');
+    if (b < 0 && c < 0) continue;
+    const [num, text] = b >= 0 ? [rest.slice(0, b), rest.slice(b + 1)] : [rest.slice(0, c), rest.slice(c + 1)];
     const line = Number(num);
     if (!file || !Number.isInteger(line) || line < 1) continue;
     hits.push({ path: file, line, text: text.slice(0, 300) });

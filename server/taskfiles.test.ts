@@ -239,6 +239,13 @@ test('search keeps long paths and says more only past MAX_HITS', async () => {
   assert.equal((await grepFiles(undefined, dir, 'hit')).more, true);
 });
 
+test('parseHits skips grep --null lines without a colon separator', async () => {
+  const { parseHits } = await import('./taskfiles.ts');
+  assert.deepEqual(parseHits('a.ts\x0012x\n'), { hits: [], more: false });
+  assert.deepEqual(parseHits('a.ts\x0012:hello\n'), { hits: [{ path: 'a.ts', line: 12, text: 'hello' }], more: false });
+  assert.deepEqual(parseHits('a.ts\x0012\x00hello\n'), { hits: [{ path: 'a.ts', line: 12, text: 'hello' }], more: false });
+});
+
 test('the file list script keeps its exit codes and NUL-ended paths without GNU-only options', () => {
   assert.equal(runScript(SCRIPTS.all, 'missing').code, 4);
   const all = runScript(SCRIPTS.all, 'docs');
