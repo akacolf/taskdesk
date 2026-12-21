@@ -33,6 +33,11 @@ test('parseReset reads the reset time of Claude Code limit messages', () => {
   assert.equal(iso(limits.parseReset('resets Jul 1 at 12pm (Europe/Berlin)', now)), '2027-07-01T10:00:00.000Z', 'summer time')
   assert.equal(limits.parseReset('Usage limit reached', now), null)
   assert.equal(limits.parseReset(null, now), null)
+  assert.equal(limits.parseReset('resets 13pm (UTC)', now), null)
+  assert.equal(limits.parseReset('resets 0am (UTC)', now), null)
+  assert.equal(limits.parseReset('resets Feb 30 at 3am (UTC)', now), null)
+  assert.equal(limits.parseReset('resets Apr 31 at 9am (UTC)', now), null)
+  assert.equal(limits.parseReset('resets Feb 29, 2028 at 9am (UTC)', now), Date.UTC(2028, 1, 29, 9, 0))
 })
 
 test('pickFree skips blocked accounts and names the one free first when all are blocked', () => {

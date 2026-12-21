@@ -96,8 +96,10 @@ export function parseReset(text, now = Date.now()) {
   } catch {
     timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone
   }
-  let h = Number(hh) % 12
-  if (!ampm) h = Number(hh)
+  const rawH = Number(hh)
+  if (ampm && (rawH < 1 || rawH > 12)) return null
+  let h = rawH % 12
+  if (!ampm) h = rawH
   else if (ampm.toLowerCase() === 'pm') h += 12
   const mi = Number(mm)
   if (h > 23 || mi > 59) return null
@@ -106,9 +108,19 @@ export function parseReset(text, now = Date.now()) {
   if (mon) {
     const mo = MONTHS.indexOf(mon.toLowerCase())
     if (mo < 0) return null
+    const d = Number(day)
     let y = year ? Number(year) : part('year')
-    let t = zoned(y, mo, Number(day), h, mi, timeZone)
-    if (!year && t < now - 864e5) t = zoned(++y, mo, Number(day), h, mi, timeZone) // "Jan 2" seen in December
+    const validDate = (yr) => {
+      const c = new Date(Date.UTC(yr, mo, d))
+      return c.getUTCFullYear() === yr && c.getUTCMonth() === mo && c.getUTCDate() === d
+    }
+    if (!validDate(y)) return null
+    let t = zoned(y, mo, d, h, mi, timeZone)
+    if (!year && t < now - 864e5) {
+      y++
+      if (!validDate(y)) return null
+      t = zoned(y, mo, d, h, mi, timeZone) // "Jan 2" seen in December
+    }
     return t
   }
   let t = zoned(part('year'), part('month') - 1, part('day'), h, mi, timeZone)
