@@ -8,7 +8,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { classify, clean, counts, devName, exeOf, gather, mergeConfig, parseCwds, parseDocker, parseEtime, parseListen, parsePrs, parsePs, parseRefs, parseWorktrees, report, scan, stopPid } from '../lib/leftovers.mjs'
+import { classify, clean, counts, devName, exeOf, gather, mergeConfig, parseCwds, parseDocker, parseEtime, parseListen, parsePrs, parsePs, parseRefs, parseWorktrees, report, scan, stopPid, tilde } from '../lib/leftovers.mjs'
 import { decide, REMIND_MIN } from '../hooks/leftovers-reminder.mjs'
 
 const HOOK = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'hooks', 'leftovers-reminder.mjs')
@@ -372,4 +372,11 @@ test('hook: not a coordinator session, bad input or stop_hook_active → silent,
     assert.equal(r.stdout + r.stderr, '')
   }
   fs.rmSync(dir, { recursive: true, force: true })
+})
+
+test('tilde only shortens HOME itself and paths under it, not sibling home directories', () => {
+  const home = os.homedir().replace(/\/$/, '')
+  assert.equal(tilde(home), '~')
+  assert.equal(tilde(`${home}/project`), '~/project')
+  assert.equal(tilde(`${home}2/project`), `${home}2/project`)
 })
