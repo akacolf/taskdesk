@@ -62,7 +62,7 @@ export function checkRemove(me: string, id: string, people: Member[]): string | 
 
 /** A display name as an id: ASCII letters and digits, dashes between words, starting with a letter. '' when nothing is left. Pure. */
 export function idFromName(name: string): string {
-  const base = spellLetters(name)
+  const base = spellLetters(name.toLowerCase())
     .normalize('NFKD')
     .replace(/\p{M}/gu, '')
     .toLowerCase()

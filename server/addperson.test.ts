@@ -20,6 +20,10 @@ test('idFromName: letters that do not split into a base letter and a mark are sp
   assert.equal(idFromName('Furkan Akıncı'), 'furkan-akinci');
   assert.equal(idFromName('Işıl Yılmaz'), 'isil-yilmaz');
   assert.equal(idFromName('Søren Kierkegaard'), 'soren-kierkegaard');
+  assert.equal(idFromName('Øystein'), 'oystein');
+  assert.equal(idFromName('SØREN'), 'soren');
+  assert.equal(idFromName('Ðóra'), 'dora');
+  assert.equal(idFromName('İpek'), 'ipek');
   assert.equal(idFromName('Łukasz Michał'), 'lukasz-michal');
   assert.equal(idFromName('Đorđe Petrović'), 'dorde-petrovic');
   assert.equal(idFromName('Ærø Olsen'), 'aero-olsen');
