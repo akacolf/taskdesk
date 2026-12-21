@@ -78,6 +78,7 @@ test('with a site list only those sites use the proxy (PAC), the rest goes direc
   assert.equal(find('https://notopenai.com/', 'notopenai.com'), 'DIRECT');
   assert.equal(find('https://github.com/', 'github.com'), 'DIRECT');
   assert.match(proxyPac('http://10.0.0.1:8080', ['a.com']), /"PROXY 10\.0\.0\.1:8080"/);
+  assert.match(proxyPac('https://192.0.2.1:8443', ['a.com']), /"HTTPS 192\.0\.2\.1:8443"/);
 });
 
 test('a site list with non-Latin domains: the punycode hosts, typed in either form; a bad xn-- label is left out', () => {
@@ -116,6 +117,13 @@ test('routes: listed sites use their own exit, local hosts go direct, everything
   assert.equal(find('https://10.example.com/', '10.example.com'), 'SOCKS5 127.0.0.1:25345');
   const direct = Buffer.from(browserNetworkArgs({ TASKDESK_BROWSER_PROXY_ROUTES: env.TASKDESK_BROWSER_PROXY_ROUTES })[0].split('base64,')[1], 'base64').toString();
   assert.match(direct, /return "DIRECT";\n}$/);
+  const httpsPac = Buffer.from(browserNetworkArgs({
+    TASKDESK_BROWSER_PROXY: 'https://192.0.2.1:8443',
+    TASKDESK_BROWSER_PROXY_ROUTES: 'https://192.0.2.2:8443=example.com',
+  })[0].split('base64,')[1], 'base64').toString();
+  const findHttps = new Function('dnsDomainIs', `${httpsPac}; return FindProxyForURL;`)((h: string, d: string) => h.endsWith(d)) as (u: string, h: string) => string;
+  assert.equal(findHttps('https://example.com/', 'example.com'), 'HTTPS 192.0.2.2:8443');
+  assert.equal(findHttps('https://other.example/', 'other.example'), 'HTTPS 192.0.2.1:8443');
 });
 
 test('named exits and sites moved to them at run time', () => {
