@@ -61,7 +61,10 @@ function bar(name: string, extra = ''): string {
 export function metaLine(name: string, size?: number): string {
   const kind = path.extname(name).slice(1).toUpperCase();
   const parts = [kind];
-  if (size !== undefined && size >= 0) parts.push(size < 1024 ? `${size} B` : size < 1024 * 1024 ? `${(size / 1024).toFixed(1)} KB` : `${(size / 1024 / 1024).toFixed(1)} MB`);
+  if (size !== undefined && size >= 0) {
+    const kb = size / 1024;
+    parts.push(size < 1024 ? `${size} B` : Number(kb.toFixed(1)) < 1024 ? `${kb.toFixed(1)} KB` : `${(kb / 1024).toFixed(1)} MB`);
+  }
   return parts.filter(Boolean).join(' · ');
 }
 

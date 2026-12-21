@@ -371,7 +371,7 @@ export type FoundPart = {
 
 const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
 const few = (a: string[], n = 5) => (a.length > n ? `${a.slice(0, n).join(', ')} +${a.length - n}` : a.join(', '));
-const kb = (n: number) => (n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${Math.round(n / 1024)} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`);
+const kb = (n: number) => (n < 1024 ? `${n} B` : Math.round(n / 1024) < 1024 ? `${Math.round(n / 1024)} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`);
 
 /** The list the person sees, from the scan and this server's state. Pure. */
 export function partsOf(raw: RawScan, here: HereState): FoundPart[] {
