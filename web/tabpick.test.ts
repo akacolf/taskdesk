@@ -45,3 +45,12 @@ test('the tab on the asked address wins over the task\'s newer tab on another si
   assert.deepEqual(tabForUrl(own, 's', 'https://www.reddit.com/settings/profile'), { show: 'reddit' });
   assert.deepEqual(tabForUrl(own, 's', null), { show: 'linkedin' });
 });
+
+test('scheme, host casing and default ports match the same tab address', () => {
+  const own = [
+    { id: 't1', url: 'https://example.com/login', task: 'a', at: 1 },
+    { id: 't2', url: 'https://example.com/home', task: 'a', at: 2 },
+  ];
+  assert.deepEqual(tabForUrl(own, 'a', 'HTTPS://EXAMPLE.COM:443/login'), { show: 't1' });
+  assert.deepEqual(tabForUrl(own, 'a', 'https://example.com/Login'), { show: 't2' });
+});

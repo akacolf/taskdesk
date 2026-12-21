@@ -22,7 +22,15 @@ export type PickTab = { id: string; url: string; task?: string; at?: number };
 /** show: switch to that tab (claim: it has no task yet, it becomes the task's); nav: load the address in that tab; open: a new tab. */
 export type TabPick = { show: string; claim?: boolean } | { nav: string; claim?: boolean } | { open: true };
 
-const bare = (u: string) => u.split('#')[0].replace(/\/$/, '');
+const bare = (u: string) => {
+  try {
+    const p = new URL(u);
+    p.hash = '';
+    return p.href.replace(/\/$/, '');
+  } catch {
+    return u.split('#')[0].replace(/\/$/, '');
+  }
+};
 const hostOf = (u: string) => {
   try {
     return new URL(u).hostname.replace(/^www\./, '');
