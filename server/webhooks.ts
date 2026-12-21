@@ -412,7 +412,8 @@ function senderLinks(v: unknown): string[] | string {
   if (!Array.isArray(list) || list.some((l) => typeof l !== 'string')) return 'Field "links" must be a link or a list of links.';
   const out: string[] = [];
   for (const l of list as string[]) {
-    const [u] = l.trim().startsWith('https://') ? linksIn(l.trim()) : [];
+    const trimmed = l.trim();
+    const [u] = /^https:\/\//i.test(trimmed) ? linksIn(trimmed) : [];
     if (!u) return `Field "links" takes only https:// links: ${l.trim().slice(0, 100)}`;
     if (!out.includes(u)) out.push(u);
   }

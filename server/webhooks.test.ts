@@ -637,6 +637,12 @@ test('a delivery goes to the open task whose agent produced one of its links', a
   }
   assert.deepEqual(webhooks.routeLinks({ text: `see ${pr}`, links: [mrLink] }), [mrLink, pr]);
   assert.deepEqual(webhooks.routeLinks({ text: `see ${mrLink}`, links: [mrLink] }), [mrLink], 'each link once');
+  // URL schemes are case-insensitive (RFC 3986): linksIn and senderLinks accept uppercase HTTPS://.
+  const upperMr = 'HTTPS://gitlab.example.com/acme/app/-/merge_requests/5';
+  assert.deepEqual(store.linksIn(`See ${upperMr}`), [mrLink]);
+  const upperNamed = webhooks.parseWebhookPayload(JSON.stringify({ text: 'Pipeline #99 failed', links: [upperMr] }));
+  assert.ok(upperNamed.ok);
+  if (upperNamed.ok) assert.deepEqual(upperNamed.payload.links, [mrLink]);
 
   // A pull_request object that already carries `html_url` keeps dropping its API `url` so the link is not repeated.
   const prEv = {

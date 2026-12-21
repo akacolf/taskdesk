@@ -1247,7 +1247,7 @@ const produced = new Map<string, Set<string>>();
 
 /** The https links in a text, each once: lower case, without the #fragment, trailing punctuation or slash. */
 export function linksIn(text: string): string[] {
-  if (!text.includes('https://')) return [];
+  if (!/https:\/\//i.test(text)) return [];
   const out = new Set<string>();
   for (const m of text.matchAll(LINK)) {
     const u = m[0].replace(/#.*$/, '').replace(/[.,;:!?*_'"]+$/, '').replace(/\/+$/, '').toLowerCase();
