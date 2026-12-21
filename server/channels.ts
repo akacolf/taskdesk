@@ -647,7 +647,7 @@ export function wavOf(audio: Buffer): Promise<Buffer> {
     const out: Buffer[] = [];
     let err = '';
     p.stdout.on('data', (d: Buffer) => out.push(d));
-    p.stderr.on('data', (d: Buffer) => (err += d));
+    p.stderr.setEncoding('utf8').on('data', (d: string) => (err += d));
     p.on('error', reject);
     p.on('close', (code) => (code === 0 ? resolve(Buffer.concat(out)) : reject(new Error(err.trim() || `ffmpeg ${code}`))));
     p.stdin?.on('error', () => {}); // EPIPE when it exited first: never crash the service

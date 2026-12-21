@@ -393,7 +393,7 @@ export async function startDevServer(task: Task, name: string, waitMs = 45_000):
         let err = '';
         const child = runAs(owner, 'dev', ['-c', script], { cwd: launch.root, unit, tmp: tmpKeyForTask(task.id) });
         child.stdout?.resume();
-        child.stderr?.on('data', (d: Buffer) => (err += d.toString()));
+        child.stderr?.setEncoding('utf8').on('data', (d: string) => (err += d));
         child.once('error', () => resolve(-1));
         child.once('exit', (code) => {
           if (code) console.log(`[devservers] start ${unit}: ${err.trim()}`);

@@ -634,7 +634,8 @@ function macJson<T>(sock: string, page: string, timeoutMs = 3_000): Promise<T> {
     if (!fs.existsSync(sock)) return reject(new Error('no tunnel'));
     const req = http.get({ socketPath: sock, path: page, headers: { host: '127.0.0.1' }, timeout: timeoutMs }, (res) => {
       let s = '';
-      res.on('data', (d) => (s += d));
+      res.setEncoding('utf8');
+      res.on('data', (d: string) => (s += d));
       res.on('end', () => {
         try {
           resolve(JSON.parse(s) as T);

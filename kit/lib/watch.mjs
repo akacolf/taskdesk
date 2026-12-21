@@ -64,7 +64,7 @@ function osa(script) {
   return new Promise(resolve => {
     const p = spawn('osascript', ['-e', script])
     let out = ''
-    p.stdout.on('data', d => (out += d))
+    p.stdout.setEncoding('utf8').on('data', d => (out += d))
     p.on('close', () => resolve(out.trim()))
     p.on('error', () => resolve(''))
   })
