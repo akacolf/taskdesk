@@ -476,10 +476,13 @@ export const isQuotaError = e => e?.status === 429 || (e?.status === 403 && ((e.
 
 /** Retry-After (seconds or an HTTP date) in ms, or null. */
 export function retryAfterMs(v, now = Date.now()) {
-  if (v == null || v === '') return null
-  const n = Number(v)
+  if (typeof v === 'number') return Number.isFinite(v) ? Math.max(0, v * 1000) : null
+  if (typeof v !== 'string') return null
+  const s = v.trim()
+  if (!s) return null
+  const n = Number(s)
   if (Number.isFinite(n)) return Math.max(0, n * 1000)
-  const t = Date.parse(String(v))
+  const t = Date.parse(s)
   return Number.isFinite(t) ? Math.max(0, t - now) : null
 }
 

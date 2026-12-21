@@ -725,6 +725,10 @@ test('Gmail quota: which errors wait, Retry-After, the pacer spaces requests and
   assert.equal(s.retryAfterMs('7'), 7000)
   assert.equal(s.retryAfterMs(new Date(1_000_000 + 5000).toUTCString(), 1_000_000), 5000)
   assert.equal(s.retryAfterMs(null), null)
+  assert.equal(s.retryAfterMs('   '), null)
+  assert.equal(s.retryAfterMs(false), null)
+  assert.equal(s.retryAfterMs(true), null)
+  assert.equal(s.retryAfterMs('0'), 0)
   let t = 0
   const slept = []
   const p = s.gmailPacer({ perMinute: 600, burst: 20, budget: 50, clock: () => t, sleep: async ms => { slept.push(ms); t += ms } })
