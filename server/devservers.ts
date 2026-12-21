@@ -210,22 +210,24 @@ export async function readLaunch(task: Task): Promise<{ root: string; configs: D
   let out: string;
   if (owner) {
     out = await new Promise<string>((resolve, reject) => {
-      let buf = '';
+      const chunks: Buffer[] = [];
+      let bytes = 0;
       let capped = false;
       const child = runAs(owner, 'pty', ['-c', READ_SCRIPT], { cwd: task.cwd, unit: `td-devread-${createHash('sha256').update(task.id + Date.now() + Math.random()).digest('hex').slice(0, 12)}`, tmp: null });
       child.stdout?.on('data', (d: Buffer) => {
         if (capped) return;
-        if (buf.length + d.length > MAX_LAUNCH_BYTES) {
+        bytes += d.length;
+        if (bytes > MAX_LAUNCH_BYTES) {
           capped = true;
           child.kill();
           return;
         }
-        buf += d.toString();
+        chunks.push(d);
       });
       child.stderr?.resume();
       const timer = setTimeout(() => child.kill(), 15_000);
       child.once('error', (e) => (clearTimeout(timer), reject(e)));
-      child.once('exit', () => (clearTimeout(timer), capped ? reject(new DevError(413, 'launch.json is too large.')) : resolve(buf)));
+      child.once('close', () => (clearTimeout(timer), capped ? reject(new DevError(413, 'launch.json is too large.')) : resolve(Buffer.concat(chunks, bytes).toString('utf8'))));
     });
   } else {
     out = await new Promise<string>((resolve) => {
