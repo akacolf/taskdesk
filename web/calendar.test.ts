@@ -31,5 +31,7 @@ test("timeOptions: half hours, keeps an odd current value", () => {
 test("parseDay: a YYYY-MM-DD is that calendar day here, in any time zone (not midnight UTC)", () => {
   const d = parseDay("2026-12-14")!;
   assert.deepEqual([d.getFullYear(), d.getMonth(), d.getDate(), d.getHours()], [2026, 11, 14, 0]);
+  assert.equal(parseDay("2026-02-31"), null);
+  assert.equal(parseDay("2026-04-31"), null);
   assert.equal(parseDay("14.12.2026"), null);
 });
