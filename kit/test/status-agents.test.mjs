@@ -28,3 +28,17 @@ test('agents find an interruption before a large trailing transcript entry', t =
   fs.writeFileSync(file, entries.map(entry => JSON.stringify(entry)).join('\n'))
   assert.equal(agentState(file, 15).state, 'stopped')
 })
+
+test('agents only treat the interruption marker as a stopped agent', t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dreamshift-agents-'))
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
+  const file = path.join(dir, 'agent-example.jsonl')
+  for (const [text, expected] of [
+    ['Investigate the error message Request interrupted by user.', 'running'],
+    ['[Request interrupted by user for tool use]', 'stopped'],
+  ]) {
+    const entry = { type: 'user', message: { content: [{ type: 'text', text }] } }
+    fs.writeFileSync(file, JSON.stringify(entry) + '\n')
+    assert.equal(agentState(file, 15).state, expected)
+  }
+})

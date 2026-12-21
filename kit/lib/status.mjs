@@ -252,7 +252,7 @@ export function agentState(file, quietMin, now = Date.now()) {
   const min = (now - fs.statSync(file).mtimeMs) / 60000
   const text = textOf(last?.message)
   let state = 'running'
-  if (last?.type === 'user' && /Request interrupted/.test(text)) state = 'stopped'
+  if (last?.type === 'user' && /^\[Request interrupted(?: by user(?: for tool use)?)?\]$/.test(text.trim())) state = 'stopped'
   else if (meta.finished || (last?.type === 'assistant' && last.message?.stop_reason === 'end_turn')) state = 'done'
   else if (min > quietMin) state = 'quiet'
   return { id: path.basename(file, '.jsonl').replace(/^agent-/, ''), description: meta.description ?? '', state, min, last: state === 'done' ? text : '' }

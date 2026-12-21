@@ -157,7 +157,7 @@ $ taskdesk agents
 ✓ ac05e8b1    6m  Translate settings page         done
 ```
 
-It reads the subagent transcripts of the current session (`~/.claude/projects/<project>/<session>/subagents/`): `!` stopped (the transcript ends with "Request interrupted"), `?` no activity for 15 minutes (`--minutes`), `…` running, `✓` done. Finished agents older than 3 hours are left out unless `--all`. Outside a session: `--session <id>`.
+It reads the subagent transcripts of the current session (`~/.claude/projects/<project>/<session>/subagents/`): `!` stopped (the transcript ends with an interruption marker such as `[Request interrupted by user]`), `?` no activity for 15 minutes (`--minutes`), `…` running, `✓` done. Finished agents older than 3 hours are left out unless `--all`. Outside a session: `--session <id>`.
 
 ## Turn it off
 
