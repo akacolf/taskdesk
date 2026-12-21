@@ -196,7 +196,10 @@ export function styledHtml(html: string): boolean {
 }
 
 /** One address for a header: a name with a comma, colon or quote is quoted ("Doe, Max" <m@x>), so the list splits right. */
-export const formatAddr = (a: Addr) => (!a.name ? a.email : /[",:;<>@]/.test(a.name) ? `"${a.name.replace(/"/g, "")}" <${a.email}>` : `${a.name} <${a.email}>`);
+export const formatAddr = (a: Addr) => {
+  const name = a.name.replace(/[\r\n]+/g, " ").trim();
+  return !name ? a.email : /[",:;<>@]/.test(name) ? `"${name.replace(/"/g, "")}" <${a.email}>` : `${name} <${a.email}>`;
+};
 
 /** The thread's people for the compose's To on Reply (the sender) and Reply all (sender + the others, never me). The
  *  sender is the message's Reply-To when it has one (a mailing list, a notification's reply address), else its From:

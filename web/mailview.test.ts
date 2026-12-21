@@ -14,6 +14,8 @@ test("parseAddrs: a semicolon separates, a group gives its members, formatAddr q
   assert.deepEqual(parseAddrs("undisclosed-recipients:;"), []);
   assert.deepEqual(parseAddrs('Team: a@example.com, "Weber: Jo" <jo@example.com>;').map((a) => [a.name, a.email]), [["", "a@example.com"], ["Weber: Jo", "jo@example.com"]]);
   for (const name of ["Doe; Max", "Support: Acme"]) assert.deepEqual(parseAddrs(formatAddr({ name, email: "x@example.com" })), [{ name, email: "x@example.com" }]);
+  assert.equal(formatAddr({ name: "Jane\r\nBcc: evil@example.com", email: "jane@example.com" }), '"Jane Bcc: evil@example.com" <jane@example.com>');
+  assert.equal(formatAddr({ name: "\r\n", email: "jane@example.com" }), "jane@example.com");
   assert.deepEqual(replyRecipients("Jane <jane@example.com>", "undisclosed-recipients:;", undefined, ["me@example.com"], true), { to: "Jane <jane@example.com>", cc: "" });
 });
 
