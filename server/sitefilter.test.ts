@@ -67,6 +67,13 @@ test('cookiesForSite keeps only the site (Storage.getCookies returns the whole p
   assert.equal(out[1].expires, undefined, 'a session cookie stays a session cookie');
   assert.equal(out[0].httpOnly, true);
   assert.equal(cookiesForSite(JAR, 'example.org').length, 0);
+  const partitioned: Cookie[] = [
+    { name: 'slash', value: '1', domain: '.stripe.com', partitionKey: { topLevelSite: 'https://stripe.com/' } },
+    { name: 'port-slash', value: '1', domain: '.stripe.com', partitionKey: { topLevelSite: 'https://dashboard.stripe.com:443/' } },
+    { name: 'spoofed', value: '1', domain: '.stripe.com', partitionKey: { topLevelSite: 'https://user:@api.stripe.com' } },
+    { name: 'broken', value: '1', domain: '.stripe.com', partitionKey: { topLevelSite: 'https://[invalid' } },
+  ];
+  assert.deepEqual(cookiesForSite(partitioned, 'stripe.com').map((c) => c.name), ['slash', 'port-slash']);
 });
 
 test('sitesOf lists sites with counts; account and email logins are marked', () => {

@@ -73,7 +73,19 @@ export function cookiesForSite(all: Cookie[], site: string): Cookie[] {
     // A partitioned cookie set under another top-level site belongs to that site too.
     const pk = c.partitionKey as { topLevelSite?: string } | string | undefined;
     const top = typeof pk === 'string' ? pk : pk?.topLevelSite;
-    if (top && !onSite(top.replace(/^https?:\/\//, ''), site)) continue;
+    if (top) {
+      let host = top;
+      if (/^https?:\/\//i.test(top)) {
+        try {
+          const u = new URL(top);
+          if (u.username || u.password) continue;
+          host = u.hostname;
+        } catch {
+          continue;
+        }
+      }
+      if (!onSite(host, site)) continue;
+    }
     out.push({
       name: c.name,
       value: c.value,
