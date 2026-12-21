@@ -70,6 +70,8 @@ test('S1: IPv6 counts per /64, so new addresses in the same network get no fresh
   assert.equal(askerKey('2001:db8:1:2::1'), '2001:db8:1:2::/64');
   assert.equal(askerKey('2001:0db8:0001:0002:aaaa:bbbb:cccc:dddd'), '2001:db8:1:2::/64');
   assert.equal(askerKey('::ffff:192.0.2.1'), '192.0.2.1');
+  assert.equal(askerKey('::ffff:c000:0201'), '192.0.2.1');
+  assert.equal(askerKey('0:0:0:0:0:ffff:c633:6401'), '198.51.100.1');
   assert.equal(askerKey('192.0.2.1'), '192.0.2.1');
 });
 
