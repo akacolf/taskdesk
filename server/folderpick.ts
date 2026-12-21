@@ -175,7 +175,7 @@ export function readChoice(out: string, candidates: Candidate[], root: string, e
     const want = j.folder.trim().replace(/\/+$/, '');
     if (want === root.replace(/\/+$/, '')) return { cwd: root, reason };
     if (want === fallback.replace(/\/+$/, '')) return { cwd: fallback, reason };
-    const hit = candidates.find((c) => c.path === want);
+    const hit = candidates.find((c) => c.path.replace(/\/+$/, '') === want);
     return hit ? { cwd: hit.path, reason } : null;
   }
   if (typeof j.new === 'string' && slug(j.new)) return { cwd: freePath(root, j.new, exists), reason, create: true };

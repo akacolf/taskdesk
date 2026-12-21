@@ -22,6 +22,8 @@ test('an existing folder from the list', () => {
 
 test('the root folder, also with a trailing slash and text around the JSON', () => {
   assert.equal(readChoice('Sure: {"folder": "/home/p/Source/", "reason": "no project"}', cands, root, none)?.cwd, root);
+  const slashed: Candidate[] = [{ path: '/home/p/Source/taskdesk/', recent: true }];
+  assert.equal(readChoice('{"folder": "/home/p/Source/taskdesk"}', slashed, root, none)?.cwd, '/home/p/Source/taskdesk/');
 });
 
 test('a path that is not in the list gives null', () => {
