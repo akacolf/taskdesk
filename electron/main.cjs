@@ -1609,14 +1609,15 @@ async function joinServer(code) {
     mesh.replaceState(state);
     state = null;
     // A server this app created (Create my server): keep where it is (provider, id; never a token) for "Delete this server".
-    const cloud = readSetup()?.cloud;
+    const own = setupWatch.joinIsSetups(setupModel?.view, code);
+    const cloud = own ? readSetup()?.cloud : undefined;
     // The same network keeps its proxy port (the page's own storage belongs to its address; free again now).
     server.writeMesh(SERVER_FILE, { control: j.control, target: j.target, port: prev || port, cloud });
     // Joined and kept in server.json: only now it leaves the list of created servers that wait for a join.
     const kept = server.readCloud(SERVER_FILE);
     if (cloud && kept && kept.provider === cloud.provider && String(kept.id) === String(cloud.id)) createdServers.remove(cloud.provider, cloud.id);
     console.log(`[mesh] joined ${mesh.serverName(j.target)}`);
-    forgetSetup(); // a server set up without SSH: done once this computer is in
+    if (own) forgetSetup(); // a server set up without SSH: done once this computer is in
   } catch (err) {
     node?.stop();
     // A join that did not work leaves the old node's folder as it was; its own fresh folder goes (once the helper ended).
@@ -2278,6 +2279,7 @@ function startComputer() {
   cua.start();
   computer = computerAgent.createAgent({
     cua: () => cua?.path() ?? null,
+    cuaFailed: () => cua?.installStatus() ?? null,
     // The app's own command line (Linux; Windows carries none): the import and the kit's steps find it. Only its bin
     // folder: the wrapper there starts the app's Node by its path, and the person's own node/npm stay first.
     kitPath: BUNDLE ? [BUNDLE.bin] : [],
@@ -2793,6 +2795,8 @@ async function removeSavedServer(id) {
 const OPEN_FILE = path.join(app.getPath('userData'), 'open-after-switch.json');
 const watchers = new Map();
 const needsCount = new Map();
+// What each saved server's last watcher saw, kept for the app's run: a watcher made again notifies only what changed since.
+const seenBy = new Map();
 function withNeeds(saved) {
   return { ...saved, list: saved.list.map((s) => (s.current || !needsCount.get(s.id) ? s : { ...s, needs: needsCount.get(s.id) })) };
 }
@@ -2858,9 +2862,11 @@ async function startWatcher(e) {
   slot.watcher = watch.createWatcher({
     base,
     headers,
+    seen: seenBy.get(e.id) ?? null,
     fetchImpl: (u, o) => net.fetch(u, o),
     log: (l) => console.log('[watch]', l),
-    onRead: ({ count, fresh }) => {
+    onRead: ({ count, fresh, seen }) => {
+      seenBy.set(e.id, seen);
       if ((needsCount.get(e.id) || 0) !== count) {
         needsCount.set(e.id, count);
         menu();
@@ -3085,12 +3091,14 @@ function openSetup(token, { trusted = true, fresh = false, server: made = null, 
         Promise.resolve().then(onReport).catch(() => console.log('[create] could not remove the post-install script'));
       }
     },
-    // A token made or pasted here asks to join at once (the dialog names the server); a linked one waits for a click.
-    onJoin: (code) => {
+    // A token made or pasted here asks to join at once (the dialog names the server; a server this app created joins
+    // without it); a linked one waits for a click.
+    onJoin: (code, joinView) => {
       console.log('[setup] the invite link is there');
       // The install takes a while: someone who went to another window hears that the server is ready.
       if (win && !win.isFocused() && Notification.isSupported()) {
-        const n = new Notification({ title: L('Your Dreamshift server is ready'), body: trusted ? L('Dreamshift asks once, then connects to it.') : L('Open Dreamshift to connect to it.') });
+        const auto = trusted && setupWatch.joinsAtOnce(made, joinView);
+        const n = new Notification({ title: L('Your Dreamshift server is ready'), body: auto ? L('Dreamshift connects to it now.') : trusted ? L('Dreamshift asks once, then connects to it.') : L('Open Dreamshift to connect to it.') });
         n.on('click', () => win?.show());
         keepNotification(n);
         n.show();
@@ -3116,10 +3124,13 @@ async function setupJoin(code) {
   const srv = v.server || {};
   const made = setupModel.made;
   const reported = [srv.ip, srv.meshHost].filter(Boolean).join(' · ');
+  // A server this app created (Create my server) joins without a second question: the person picked it and paid for
+  // it, and a Cancel here would leave them with a server they cannot reach. Only when it reported the provider's IPv4.
+  const auto = setupWatch.joinsAtOnce(made, v);
   const expect = made
     ? L('You created this server at {provider}, and it reported {reported}.', { provider: made.ip ? `${made.providerName} (${made.ip})` : made.providerName, reported })
     : L('Your setup reported this server: {reported}.', { reported });
-  if (!(await confirmJoin(code, { expect }))) {
+  if (!auto && !(await confirmJoin(code, { expect }))) {
     if (setupModel) setupModel = { ...setupModel, joining: false };
     return renderSetup();
   }

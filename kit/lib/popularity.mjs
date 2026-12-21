@@ -67,13 +67,15 @@ export const SHARED_HOSTS = new Set([
 /** Second levels that are not a registrable domain on their own (co.uk). */
 const PUBLIC_SECOND = /^(co|com|net|org|gov|edu|ac|or|ne|go)\.[a-z]{2}$/
 
-/** A domain's rank: the name itself, else its parents up to the registrable domain (never a shared host). */
+/** A domain's rank: the name itself, else its parents up to the registrable domain (never under a shared host, nor a public second level). */
 export function rankOf(domain, ranks) {
   if (!domain) return null
   const labels = domain.toLowerCase().replace(/\.$/, '').split('.').filter(Boolean)
+  // A name on a shared host (someone.vercel.app) is the customer's, never a service's reach, even when that name has a rank.
+  if (labels.some((_, i) => SHARED_HOSTS.has(labels.slice(i).join('.')))) return null
   for (let i = 0; labels.length - i >= 2; i++) {
     const d = labels.slice(i).join('.')
-    if (SHARED_HOSTS.has(d) || PUBLIC_SECOND.test(d)) return null
+    if (PUBLIC_SECOND.test(d)) return null
     const r = ranks(d)
     if (typeof r === 'number' && r > 0) return { domain: d, rank: r }
   }
@@ -173,14 +175,21 @@ export async function readRanks(body, { keep = KEEP_RANKS } = {}) {
 }
 
 /**
- * One reach per domain: among entries whose reach comes from the same domain, only the most used one keeps it (the
- * highest usage; on a tie the higher `prefer`, a setup of ours or the team's before a GitHub entry before a
- * registry-only one; then the first). The others rank by usage alone. Takes [{ parts, prefer }] and returns the parts
+ * One reach per domain: among entries whose reach comes from the same domain, only one keeps it: the most popular
+ * with the reach it has (`popularity`), so a vendor's hosted server with no numbers of its own and its whole reach
+ * comes before a barely used server that keeps half (`lowUsage`). With the same reach that is the most used one. On a
+ * tie the higher usage, then the higher `prefer` (a setup of ours or the team's before a GitHub entry before a
+ * registry-only one), then the first. The others rank by usage alone. Takes [{ parts, prefer }] and returns the parts
  * to use, in the same order.
  */
 export function oneReachPerDomain(items) {
   const best = new Map()
-  const better = (a, b) => a.parts.usage > b.parts.usage || (a.parts.usage === b.parts.usage && (a.prefer ?? 0) > (b.prefer ?? 0))
+  const better = (a, b) =>
+    a.parts.popularity !== b.parts.popularity
+      ? a.parts.popularity > b.parts.popularity
+      : a.parts.usage !== b.parts.usage
+        ? a.parts.usage > b.parts.usage
+        : (a.prefer ?? 0) > (b.prefer ?? 0)
   items.forEach((it, i) => {
     const d = it.parts.reach > 0 ? it.parts.domain : null
     if (d && (!best.has(d) || better(it, items[best.get(d)]))) best.set(d, i)

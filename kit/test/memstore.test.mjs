@@ -2,6 +2,7 @@
 // Claude Code's own memory and pointing Claude Code at the store; and the sync passing a forget to the other side.
 // Run: node --test test/*.test.mjs
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -58,6 +59,13 @@ test('a backslash reads back as it was saved, so saving a note as read never dou
   assert.deepEqual([store.get('commit-style').description, store.get('commit-style').project], [description, project])
   // Hand-written YAML that is not JSON reads as before.
   assert.equal(parseNote('---\nname: x\ndescription: "C:\\Users\\x"\n---\nB').meta.description, 'C:\\Users\\x')
+})
+
+test('a value with a line separator (U+2028, U+2029) reads back whole', () => {
+  // JSON.stringify keeps them as they are, and `.` in a regex stops at them: the whole line was lost, so the note
+  // came back without its source and project.
+  const { meta } = parseNote(renderNote({ name: 'a', description: 'd', type: 'user', source: 'mail:\u2028one', project: 'p\u2029q' }, 'B'))
+  assert.deepEqual([meta.source, meta.project], ['mail:\u2028one', 'p\u2029q'])
 })
 
 test('save: creates a note and its index line; the same name updates; the Why goes in', () => {
@@ -320,6 +328,22 @@ test('runOp is what `taskdesk memory <op> --json` runs: save, search, list, forg
   assert.equal(list.notes.length, 1)
   assert.equal(list.notes[0].body, undefined, 'the list has no bodies')
   assert.throws(() => runOp('nope', {}, { home }), /unknown memory operation/)
+  // No name at all: a line that says how to give one, not a TypeError (#5859).
+  assert.throws(() => runOp('get', {}, { home }), /get needs a note name: memory get <name>/)
+})
+
+test('the memory command takes the note name as the argument too: memory get <name>', () => {
+  const { home, store } = fresh()
+  runOp('save', { ...fb, name: 'tado' }, { home })
+  const bin = path.join(import.meta.dirname, '..', 'bin', 'dreamshift')
+  const env = { ...process.env, HOME: home, USERPROFILE: home, TASKDESK_KIT_HOME: path.join(home, '.config', 'taskdesk'), TASKDESK_KIT_SECRETS: 'file', TASKDESK_KIT_NO_UPDATE: '1' }
+  const get = (...args) => spawnSync(process.execPath, [bin, 'memory', ...args, '--dir', store.dir], { encoding: 'utf8', input: '', env })
+  const got = get('get', 'tado', '--json')
+  assert.equal(got.status, 0, got.stderr)
+  assert.equal(JSON.parse(got.stdout).name, 'tado')
+  const none = get('get')
+  assert.equal(none.status, 1)
+  assert.match(none.stderr, /get needs a note name: memory get <name>/)
 })
 
 test('sync: a note forgotten on one side goes to the other side\'s trash and out of both indexes', () => {
@@ -621,4 +645,18 @@ test("a note's YAML forms read as YAML means them: '' in single quotes, block va
   // Written back, the note keeps the plain apostrophe.
   const back = renderNote({ ...parseNote(note("'Don''t push to main'")).meta, updated: '2026-12-18' }, 'Body')
   assert.equal(parseNote(back).meta.description, "Don't push to main")
+})
+
+test('a description YAML would read as something else is quoted', () => {
+  const line = (v) => /^description: (.*)$/m.exec(renderNote({ name: 'x', description: v, type: 'reference' }, 'Body'))[1]
+  for (const v of ['@home', '- check the logs', 'yes', 'no', 'null', '2026-12-14', '1.5', 'on', '~', '#tag'])
+    assert.equal(line(v), JSON.stringify(v), v)
+  assert.equal(line('plain words'), 'plain words')
+  assert.equal(line('github.com/owner/repo'), 'github.com/owner/repo')
+})
+
+test('an empty quoted frontmatter value stays the empty string, a key with nothing after it still starts a block', () => {
+  // renderNote (and Claude Code) write `description: ""` for a note without one; read as a block, it saved back as [object Object].
+  const { meta } = parseNote('---\nname: x\ndescription: ""\nmetadata:\n  type: user\n---\nB')
+  assert.deepEqual([meta.description, meta.type], ['', 'user'])
 })

@@ -6024,7 +6024,7 @@ export function App() {
       {
         id: "add-provider",
         label: tr("Add a provider…"),
-        hint: tr("Claude, Google Antigravity, OpenAI Codex, OpenRouter, Ollama, LM Studio, Kiro, Cursor, Gemini CLI and other coding agents"),
+        hint: tr("Claude, Google Antigravity, OpenAI Codex, OpenRouter, Ollama, LM Studio, Kiro, Cursor, Gemini CLI and other agents"),
         group: "Dreamshift",
         // The wizard at once; in Settings › AI providers (⇧A) A opens the same.
         keys: "⇧ A, A",
@@ -8009,6 +8009,7 @@ export function App() {
             <SetTitle title={tr("Import from your computer")} sub={tr("Connectors and their keys, memory, your rules and git from your paired computer. Logins are not copied: sign in here once.")} />
             <ImportComputer
               serverHost={location.hostname}
+              onDone={() => setSettings("mac")}
               onOpen={(what) => {
                 if (what === "accounts") setAccounts(true);
                 else if (what === "github") startTermFromSettings(tr("GitHub: sign in"), () => api.githubLogin(starOnSignIn));
@@ -9766,6 +9767,9 @@ export function App() {
         }}
       />
       <ClipToast flash={flash} />
+      {/* Screen readers: a live region that mounts with its text is often not read (VoiceOver), so this one stays and
+          only its text changes (#257). */}
+      <div className="sr-only" role="status">{toast?.text}</div>
       {toast && <Toast
         toast={toast}
         nextShortcut={!stackOwnsArrows}

@@ -47,6 +47,7 @@ const api = http.createServer((req, res) => {
       res.statusCode = status;
       res.end(j === undefined ? '' : JSON.stringify(j));
     };
+    if (req.url === '/gone') return send(404);
     if (auth !== `Bot ${TOKEN}`) return send(401, { message: '401: Unauthorized', code: 0 });
     if (route === '/users/@me') return send(200, { id: BOT_ID, username: 'taskdesk', bot: true });
     if (route === '/applications/@me') return send(200, { id: '500000000000000001' });
@@ -105,13 +106,13 @@ test('connect, register commands, link with a code, then only the linked user is
   assert.match(st.invite ?? '', /client_id=500000000000000001&scope=bot\+applications\.commands/);
   const identify = frames.find((f) => f.op === 2) as { d: { intents: number } };
   assert.equal(identify.d.intents, (1 << 12) | (1 << 9) | (1 << 0), 'direct messages, servers and their messages without content');
-  const cmds = calls.find((c) => c.method === 'PUT')!.body as { name: string; contexts: number[]; description_localizations: { de: string } }[];
+  const cmds = calls.find((c) => c.method === 'PUT')!.body as { name: string; contexts: number[]; description_localizations: Record<string, string> }[];
   assert.deepEqual(
-    cmds.map((c) => [c.name, c.contexts, c.description_localizations.de]),
+    cmds.map((c) => [c.name, c.contexts, c.description_localizations]),
     [
-      ['new', [1], 'Einen neuen Chat starten'],
-      ['stop', [1], 'Stoppen, was der Agent gerade tut'],
-      ['help', [1], 'Was du hier schreiben kannst'],
+      ['new', [1], { de: 'Einen neuen Chat starten', 'es-ES': 'Iniciar un chat nuevo', 'es-419': 'Iniciar un chat nuevo', fr: 'Démarrer une nouvelle discussion' }],
+      ['stop', [1], { de: 'Stoppen, was der Agent gerade tut', 'es-ES': 'Detener lo que está haciendo el agente', 'es-419': 'Detener lo que está haciendo el agente', fr: 'Arrêter ce que l’agent est en train de faire' }],
+      ['help', [1], { de: 'Was du hier schreiben kannst', 'es-ES': 'Qué puedes escribir aquí', 'es-419': 'Qué puedes escribir aquí', fr: 'Ce que vous pouvez écrire ici' }],
     ],
   );
   assert.equal(dc.discordChannel.live(null), false, 'not live without a linked user');
@@ -200,6 +201,16 @@ test('a slash command from the owner shows as their line and runs', async () => 
   await until('new task reply posted', () => posted().some((c) => /new/.test((c.body as { content: string }).content)), 3000);
 });
 
+test('a file that does not load is said so, and the message still counts', async () => {
+  // Over the limit, refused, and a connection that breaks.
+  for (const a of [{ size: 150_000_000, url: 'http://127.0.0.1:1/big' }, { url: `http://127.0.0.1:${port}/gone` }, { url: 'http://127.0.0.1:1/broken' }]) {
+    calls.length = 0;
+    dm(ADA, 'new', { attachments: [{ id: '1', filename: 'shot.png', ...a }] });
+    const sent = (re: RegExp) => posted().some((c) => re.test((c.body as { content: string }).content));
+    await until('both replies sent', () => sent(/could not load a file/) && sent(/fresh chat/), 3000);
+  }
+});
+
 test('direct messages sent while Dreamshift was away run on the next session, in order and once', async () => {
   calls.length = 0;
   sock!.terminate();
@@ -244,6 +255,12 @@ test('Disconnect forgets the token, who may write and open link codes', async ()
 
 test('markdown out, readable text in', () => {
   assert.equal(dc.toDiscord('#### Deep\n**bold**'), '**Deep**\n**bold**');
+  assert.equal(dc.toDiscord('Write `![alt](https://example.com/a.png)` in Markdown'), 'Write `![alt](https://example.com/a.png)` in Markdown');
+  assert.equal(dc.toDiscord('![Mercury](https://upload.wikimedia.org/wiki/Mercury_(planet).png)'), 'https://upload.wikimedia.org/wiki/Mercury_(planet).png');
+  assert.equal(dc.toDiscord('#### **Summary**'), '**Summary**');
+  // A message carrying the mark of a part set aside keeps its own text.
+  assert.equal(dc.toDiscord('\u00000\u0000 and `secret`'), '0 and `secret`');
+  assert.equal(dc.toDiscord('x\u00009\u0000y'), 'x9y');
   assert.equal(dc.fromDiscord(`hi <@${ADA}> and <@!${ZED}>`, { [ADA]: 'Ada Lovelace' }), `hi @Ada Lovelace and @${ZED}`);
   assert.ok(dc.isBotToken(TOKEN));
   assert.ok(!dc.isBotToken('xoxb-1'));

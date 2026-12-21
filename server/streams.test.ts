@@ -135,6 +135,27 @@ test('merge card: one card in the newer task, a note in the older; no repeat, on
   store.updateTask(newer.id, { status: 'input', busy: false });
 });
 
+test('merge card: never in a Bot\'s chat, where Merge would archive and end it', () => {
+  // A worktree of its own, so only these two tasks share its branch (any two tasks on one branch collide).
+  const wt2 = path.join(annHome, 'repo-wt2');
+  fs.mkdirSync(path.join(repo, '.git', 'worktrees', 'wt2'), { recursive: true });
+  fs.mkdirSync(path.join(wt2, 'src'), { recursive: true });
+  fs.writeFileSync(path.join(wt2, '.git'), `gitdir: ${path.join(repo, '.git', 'worktrees', 'wt2')}\n`);
+  fs.writeFileSync(path.join(repo, '.git', 'worktrees', 'wt2', 'HEAD'), 'ref: refs/heads/feature2\n');
+  fs.writeFileSync(path.join(repo, '.git', 'worktrees', 'wt2', 'commondir'), '../..\n');
+  const bot = { name: 'Watcher', face: '🤖', job: 'Watch the pricing page', budget: 0, level: 1 as const, dir: '~/watcher', since: Date.now() };
+  const older = work('Pricing page 2', wt2);
+  const botChat = work('Pricing bot', wt2);
+  // Both made in the same millisecond: the Bot is the newer one for sure, as the merge card's rule reads it.
+  store.updateTask(botChat.id, { bot, status: 'working', busy: true, createdAt: older.createdAt + 1000 });
+  edit(older.id, path.join(wt2, 'src/merge-bot.ts'));
+  edit(botChat.id, path.join(wt2, 'src/merge-bot.ts'));
+  // Ten days on, so the one-card-per-person gap cannot be the reason no card comes.
+  assert.equal(s.checkCollisions(Date.now() + 10 * 24 * 3600_000), 0);
+  assert.equal(cards(botChat.id).length, 0, 'no Merge card in the Bot\'s chat');
+  assert.equal(cards(older.id).length, 0);
+});
+
 test('a typed message never answers a merge card, also with its id (the iPhone sends the open card\'s id)', async () => {
   const t = store.listTasks().find((x) => x.title === 'Pricing copy')!;
   await send(t.id, 'Looks good, go on.', 'continue', 'person', undefined, { person: 'ann' });
@@ -320,6 +341,24 @@ test('Split: one card per part, no repeat of an open one; Split starts the task 
   assert.match((store.getTask(t.id)?.notes ?? []).join(''), /split “Billing export” off/);
   const r3 = await split.handler({ title: 'Tests', brief: 'Add tests.', reason: 'Tests are their own stream.' });
   assert.equal(r3.isError, undefined, 'no waiting time between proposals');
+});
+
+test('An agent never clicks Merge or Split on its own card through api (#6242)', async () => {
+  const into = work('Agent merge target');
+  const t = work('Agent merge source');
+  s.proposeMerge(t, into, 'same branch');
+  await dreamshiftTools(t.id, () => ({ ask: null, done: null })).find((x) => x.name === 'propose_split')!.handler({ title: 'Agent split', brief: 'Do it.', reason: 'Other area.' });
+  const [merge, split] = [cards(t.id).find((c) => c.proposal?.kind === 'merge')!, cards(t.id).find((c) => c.proposal?.kind === 'split')!];
+  const before = store.listTasks().length;
+  // The task's own agent (multiplayer actor) and the single-user form (via the task): both are the agent.
+  for (const ctx of [{ person: 'ann', actor: { kind: 'agent' as const, taskId: t.id, person: 'ann' }, via: t.id }, { person: 'ann', actor: { kind: 'person' as const, person: 'ann' }, via: t.id }]) {
+    for (const [picked, card] of [['merge', merge], ['split', split]] as const) {
+      assert.equal((await callApi(ctx as never, 'POST', resolveSelfPath('/api/tasks/self/reply', t.id), { text: picked, askId: card.id, mode: 'continue' })).status, 403, `${picked} by the agent`);
+    }
+  }
+  assert.equal(store.getTask(t.id)?.status !== 'archived', true, 'not merged');
+  assert.equal(store.listTasks().length, before, 'no chat started');
+  assert.ok(cards(t.id).every((c) => !c.answered), 'both cards stay open');
 });
 
 test('Keep together: remembered for that part of that task', async () => {

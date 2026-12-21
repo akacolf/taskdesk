@@ -53,7 +53,7 @@ The desktop app runs Dreamshift on this computer too. Pick by the system:
   ```bash
   sudo curl -fsSLo /usr/share/keyrings/taskdesk-archive-keyring.asc https://dreamshift.dev/linux/taskdesk.asc
   sudo curl -fsSLo /etc/apt/sources.list.d/taskdesk.sources https://dreamshift.dev/linux/taskdesk.sources
-  sudo apt update && sudo apt install -y taskdesk
+  sudo apt update && sudo apt install -y dreamshift
   ```
 
 - **Fedora, RHEL and the like** (x86_64, aarch64):
@@ -61,7 +61,7 @@ The desktop app runs Dreamshift on this computer too. Pick by the system:
   ```bash
   sudo curl -fsSLo /etc/yum.repos.d/taskdesk.repo https://dreamshift.dev/linux/taskdesk.repo
   sudo curl -fsSLo /etc/pki/rpm-gpg/RPM-GPG-KEY-taskdesk https://dreamshift.dev/linux/taskdesk.asc
-  sudo dnf install -y taskdesk
+  sudo dnf install -y dreamshift
   ```
 
 - **Anything else, or no sudo:** the AppImage (it updates itself; needs FUSE):
@@ -72,7 +72,7 @@ The desktop app runs Dreamshift on this computer too. Pick by the system:
   chmod +x ~/Applications/Taskdesk.AppImage
   ```
 
-`sudo` asks the person for their password in the terminal: say so, and wait. Then start it: `taskdesk-desktop &`
+`sudo` asks the person for their password in the terminal: say so, and wait. Then start it: `dreamshift-desktop &`
 (the packages; never `taskdesk`, that is the command line) or `~/Applications/Taskdesk.AppImage &`.
 Details: [SETUP.md](../SETUP.md), "Linux desktop app".
 
@@ -95,7 +95,7 @@ The app opens on its welcome tour, the AI setup only. Tell the person what comes
    already on it (paste its invite link; a pasted `taskdesk://join` link anywhere jumps there). Renting asks
    for the hosting company (Hetzner, DigitalOcean, Vultr, Akamai), an API key from its website and a size, then
    Dreamshift rents and sets up the server; "Another hosting company" shows a few steps with a setup text to paste, or a
-   prompt for a coding agent. A server the person already has gets one command to run as root. Then the install runs
+   prompt for an AI agent. A server the person already has gets one command to run as root. Then the install runs
    live and **Connect to my server** connects to it. The steps of the whole flow: `docs/setup-flow.md`.
    There is no "only this computer": the agents need a server. When the person wants none now, **Finish later**
    (top right, Esc) pauses the setup: the window closes, and the next start opens this screen again (or the live

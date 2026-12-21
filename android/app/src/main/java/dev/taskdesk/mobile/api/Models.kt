@@ -60,6 +60,8 @@ data class TaskItem(
     val localBrowserPages: List<PreviewRef>? = null,
     /** Legacy key from servers before `localBrowserPages`; kept so older servers still decode. */
     val previews: List<PreviewRef>? = null,
+    /** The newest of Dreamshift's own Settings pages the agent opened for this chat: it opens over the chat once (SettingsAsk.kt). */
+    val settingsAsk: dev.taskdesk.mobile.SettingsAsk.Ask? = null,
     /** Waiting for room (server/placement.ts): neither the server nor the person's computer has room; Start now starts it on the server. */
     val placeWait: PlaceWait? = null,
     /** Where it runs (a GET /api/places id; null: this machine, "mac"). The chat menu's "Runs on" ticks it. */
@@ -797,6 +799,10 @@ data class ChatEvent(
     val taskId: String? = null,
     /** The task an agent does it in. */
     val agentTask: String? = null,
+    /** Waits for (docs/todos.md): the ids of the to-dos it waits for. */
+    val blockedBy: List<String>? = null,
+    /** Let an agent do it once every blocker is done (the server starts its chat). */
+    val agentWhenReady: Boolean? = null,
     val order: Double = 0.0,
     val at: Double = 0.0,
     val updatedAt: Double = 0.0,
@@ -966,6 +972,8 @@ data class ChatEvent(
  *  page then shows only the total. */
 @Serializable data class UsageSummary(
     val days: Int = 7,
+    /** Today as the days are counted (the viewer's zone; servers before 2026-12-21 send none). */
+    val today: String? = null,
     val scope: String = "mine",
     val total: Total = Total(),
     val fees: List<Fee> = emptyList(),

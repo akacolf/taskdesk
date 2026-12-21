@@ -18,7 +18,7 @@ import path from 'node:path';
 import { MEDIA_MAX, readMediaFor } from './routes/media.ts';
 import { addChannelApi } from './routes/channels.ts';
 import { getPerson, isMultiplayer } from './people.ts';
-import { botTaken, claimCode, dropCodes, inOrder, inbound, keyOf, linkCode, ownWords, personOfKey, registerChannel, saveFile, say, store, type Channel } from './channels.ts';
+import { botTaken, claimCode, dropCodes, inOrder, inbound, keyOf, linkCode, ownWords, personOfKey, registerChannel, saveFile, say, store, unbold, type Channel } from './channels.ts';
 import { serverTextIn } from '../web/i18n/server.ts';
 import { clip } from '../web/imagerefs.ts';
 
@@ -80,17 +80,23 @@ async function call<T = Record<string, unknown>>(token: string, method: string, 
 
 // ---------- text ----------
 
-/** Markdown as Discord shows it: nearly the same; images become their address, deep headings bold, tables code. */
+/** Markdown as Discord shows it: nearly the same; images become their address, deep headings bold, tables code.
+ *  `\u0000` goes first, as in `toChatText`: it is the mark a part set aside carries, so a message that holds one of its
+ *  own would be read as such a part and come back as another part's text. */
 export function toDiscord(md: string): string {
   const blocks: string[] = [];
-  let s = md.replace(/\r/g, '').replace(/```[\s\S]*?```/g, (m) => `\u0000${blocks.push(m) - 1}\u0000`);
+  const aside = (m: string) => `\u0000${blocks.push(m) - 1}\u0000`;
+  let s = md
+    .replace(/[\r\u0000]/g, '')
+    .replace(/```[\s\S]*?```/g, aside)
+    .replace(/`([^`\n]+)`/g, aside);
   s = s
-    .replace(/!\[[^\]]*\]\(([^)\s]+)\)/g, '$1')
-    .replace(/^#{4,6}\s+(.+)$/gm, '**$1**')
+    .replace(/!\[[^\]]*\]\(((?:[^()\s]|\([^()\s]*\))+)\)/g, '$1')
+    .replace(/^#{4,6}\s+(.+)$/gm, (_m, h: string) => `**${unbold(h)}**`)
     // A markdown table: Discord draws none, so it goes as a code block (columns stay aligned).
     .replace(/(^\|.*\|[ \t]*\n\|[ \t:|-]+\|[ \t]*\n(?:\|.*\|[ \t]*(?:\n|$))*)/gm, (t) => `\`\`\`\n${t.replace(/\n$/, '')}\n\`\`\`\n`)
     .replace(/\n{3,}/g, '\n\n');
-  return s.replace(/\u0000(\d+)\u0000/g, (_m, i: string) => blocks[Number(i)]).trim();
+  return s.replace(/\u0000(\d+)\u0000/g, (m, i: string) => blocks[Number(i)] ?? m).trim();
 }
 
 /** A message as Discord sends it, back to plain text: mentions readable. */
@@ -124,12 +130,21 @@ export function discordStatus(person: string | null): DiscordStatus {
   };
 }
 
+/** Discord's locales for the app's other languages (Spanish has two: Spain and Latin America). */
+const LOCALES = { de: 'de', 'es-ES': 'es', 'es-419': 'es', fr: 'fr' } as const;
+
 /** The slash commands, for direct messages with the bot (context 1) of a bot added to a server (integration type 0). */
 const COMMANDS = [
   { name: 'new', description: 'Start a fresh chat' },
   { name: 'stop', description: 'Stop what the agent is doing' },
   { name: 'help', description: 'What you can write here' },
-].map((c) => ({ ...c, description_localizations: { de: serverTextIn('de', c.description) }, type: 1, contexts: [1], integration_types: [0] }));
+].map((c) => ({
+  ...c,
+  description_localizations: Object.fromEntries(Object.entries(LOCALES).map(([locale, lang]) => [locale, serverTextIn(lang, c.description)])),
+  type: 1,
+  contexts: [1],
+  integration_types: [0],
+}));
 
 /** Saves the bot token after Discord accepted it, registers the commands and connects. */
 export async function setToken(person: string | null, token: unknown): Promise<DiscordStatus> {
@@ -410,16 +425,24 @@ async function onMessage(person: string | null, token: string, msg: Message) {
   if (who === 'joined') return say(person, ownWords(person, 'Linked. This chat is your Dreamshift agent now. Write to start. /help shows the commands.'), [], { via: discordChannel });
   let audio: Buffer | undefined;
   const got: string[] = [];
+  // A file that cannot be loaded never takes the message and its text with it.
+  let lost = false;
   for (const a of msg.attachments ?? []) {
-    if (!a.url || (a.size ?? 0) > 100_000_000) continue;
-    // Attachments are on Discord's CDN only; anything else is not fetched.
-    if (!/^https:\/\/(cdn|media)\.discordapp\.(com|net)\//.test(a.url) && !process.env.TASKDESK_DISCORD_API) continue;
-    const r = await fetch(a.url);
-    if (!r.ok) continue;
-    const buf = Buffer.from(await r.arrayBuffer());
-    if (!audio && (msg.flags ?? 0) & VOICE_FLAG) audio = buf;
-    else got.push(saveFile(buf, a.filename ?? `discord-${a.id}`, 'dc', person));
+    try {
+      if ((a.size ?? 0) > 100_000_000) throw new Error('over 100 MB');
+      // Attachments are on Discord's CDN only; anything else is not fetched.
+      if (!a.url || (!/^https:\/\/(cdn|media)\.discordapp\.(com|net)\//.test(a.url) && !process.env.TASKDESK_DISCORD_API)) throw new Error("not on Discord's CDN");
+      const r = await fetch(a.url);
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      const buf = Buffer.from(await r.arrayBuffer());
+      if (!audio && (msg.flags ?? 0) & VOICE_FLAG) audio = buf;
+      else got.push(saveFile(buf, a.filename ?? `discord-${a.id}`, 'dc', person));
+    } catch (e) {
+      console.error(`[discord] ${keyOf(person)}: a file did not load: ${(e as Error).message}`);
+      lost = true;
+    }
   }
+  if (lost) void say(person, ownWords(person, '⚠️ Dreamshift could not load a file from your message (files up to 100 MB).'), [], { via: discordChannel });
   await inbound(person, 'discord', {
     text: asCommand(text),
     audio,

@@ -108,8 +108,8 @@ export function serversFor(address: string, body: Record<string, unknown> = {}):
 export function toEmail(md: string): string {
   return md
     .replace(/\r/g, '')
-    .replace(/!\[[^\]]*\]\(([^)]+)\)/g, '$1')
-    .replace(/\[([^\]]+)\]\((https?:[^)\s]+)\)/g, (_m, label: string, url: string) => (label === url ? url : `${label} (${url})`))
+    .replace(/!\[[^\]]*\]\(((?:[^()\s]|\([^()\s]*\))+)\)/g, '$1')
+    .replace(/\[([^\]]+)\]\((https?:(?:[^()\s]|\([^()\s]*\))+)\)/g, (_m, label: string, url: string) => (label === url ? url : `${label} (${url})`))
     .replace(/\n{3,}/g, '\n\n')
     .trim();
 }

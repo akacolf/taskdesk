@@ -102,9 +102,18 @@ test('number formats: dates, times, decimals, thousands, percent, currency', () 
   assert.equal(formatNumber(0.285, '0%'), '29%');
   assert.equal(formatNumber(1.25, '0.0#'), '1.25');
   assert.equal(formatNumber(1.5, '0.0#'), '1.5');
+  assert.equal(formatNumber(14900, '0.##E+00'), '1.49E+04');
+  assert.equal(formatNumber(15100, '0.##E+00'), '1.51E+04');
+  assert.equal(formatNumber(10000, '0.0#E+00'), '1.0E+04');
+  assert.equal(formatNumber(9.995, '0.##E+00'), '1E+01');
+  assert.equal(formatNumber(0.0125, '0.##E+00'), '1.25E-02');
+  assert.equal(formatNumber(12345, '##0.##E+0'), '12.35E+3');
   assert.equal(formatNumber(12345, '0.00E+00'), '1.23E+04');
   assert.equal(formatNumber(0.000123, '0.00E+00'), '1.23E-04');
   assert.equal(formatNumber(9.995, '0.00E+00'), '1.00E+01');
+  // Engineering notation (#6129): the exponent is a multiple of the digits before the point.
+  assert.equal(formatNumber(12345, '##0.0E+0'), '12.3E+3');
+  assert.equal(formatNumber(999.96, '##0.0E+0'), '1.0E+3');
   // Only #s after the point (#2829 follow-up): pad and group like fixed decimals; over 100 decimals no longer throws.
   assert.equal(formatNumber(5.5678, '000.##'), '005.57');
   assert.equal(formatNumber(1234.5, '#,##0.##'), '1,234.5');
@@ -137,6 +146,13 @@ test('Excel preview: a clock without hours starts at the minutes (built-in mm:ss
   assert.equal(formatNumber(sec(9), 'ss'), '09');
   assert.equal(formatNumber(sec(3725.5), 'hh:mm:ss.0'), '01:02:05.5');
   assert.equal(formatNumber(sec(3725), 'h:mm:ss'), '01:02:05', 'a clock with hours is as before');
+});
+
+test('Excel dates before March 1900 count the 1900 leap day like Excel', () => {
+  assert.equal(formatNumber(1, 'yyyy-mm-dd'), '1900-01-01');
+  assert.equal(formatNumber(60.5, 'yyyy-mm-dd h:mm'), '1900-02-29 12:00');
+  assert.equal(formatNumber(61, 'yyyy-mm-dd'), '1900-03-01');
+  assert.equal(formatNumber(59, 'yyyy-mm-dd', true), '1904-02-29');
 });
 
 test('number formats: a comma after the last digit shows thousands or millions (a report "in thousands")', () => {
@@ -179,6 +195,19 @@ test('number formats keep quoted and escaped semicolons in the same section', ()
   assert.equal(formatNumber(-3.5, '0.0\\;'), '-3.5;');
 });
 
+test('number formats: a + in the format shows, as in Excel ("+0.0%" of 0.052 is +5.2%)', () => {
+  assert.equal(formatNumber(0.052, '+0.0%;-0.0%;0.0%'), '+5.2%');
+  assert.equal(formatNumber(-0.031, '+0.0%;-0.0%;0.0%'), '-3.1%');
+  assert.equal(formatNumber(0, '+0.0%;-0.0%;0.0%'), '0.0%');
+  assert.equal(formatNumber(0.012, '\\+0.0%;\\-0.0%;0.0%'), '+1.2%', 'as Excel writes it');
+  assert.equal(formatNumber(1500, '+#,##0;-#,##0;0'), '+1,500');
+  // The currency sign keeps its place after the +.
+  assert.equal(formatNumber(1234, '+$#,##0;-$#,##0'), '+$1,234');
+  assert.equal(formatNumber(1234, '+"$"#,##0'), '+$1,234');
+  assert.equal(formatNumber(5, '+[$€-407]#,##0.00'), '+€5.00');
+  assert.equal(formatNumber(12345, '0.00E+00'), '1.23E+04', 'the + of an exponent is not text');
+});
+
 test('number formats: a section without digits shows its own text (Accounting zero is "$ -", not "0 $")', () => {
   const usd = '_("$"* #,##0.00_);_("$"* \\(#,##0.00\\);_("$"* "-"??_);_(@_)';
   assert.equal(formatNumber(1234.5, usd), '$1,234.50');
@@ -214,6 +243,17 @@ function populatedPreviewRows(page: string): string[][] {
     Array.from(row!.matchAll(/<td\b[^>]*>([^<]+)<\/td>/g), ([, cell]) => cell!),
   ).filter((row) => row.length > 0);
 }
+
+test('CSV preview uses consistent columns when field text contains more commas than separators', async () => {
+  const csv = 'Name;Address, city\nAda;Main St, Unit 2, Paris\nBob;Broadway, New York';
+  assert.equal(guessSep(csv), ';');
+  const page = await documentPage('csv', 'addresses.csv', Buffer.from(csv), '');
+  assert.deepEqual(populatedPreviewRows(page), [
+    ['Name', 'Address, city'],
+    ['Ada', 'Main St, Unit 2, Paris'],
+    ['Bob', 'Broadway, New York'],
+  ]);
+});
 
 test('the note over a cut table counts the rows of the file: no row after the last line break, none inside quotes', () => {
   const lines = Array.from({ length: 5000 }, (_, i) => `${i},"a\nb",c`);
@@ -306,6 +346,17 @@ test('colours with modifiers and theme fonts', () => {
   assert.ok(!fontStack('x"};body{color:red').includes('"};'));
 });
 
+test('xlsx: an empty shared string index stays blank while zero selects the first string', () => {
+  const buf = zip({
+    'xl/workbook.xml': `<workbook xmlns:r="${R}"><sheets><sheet name="Check" sheetId="1" r:id="rId1"/></sheets></workbook>`,
+    'xl/_rels/workbook.xml.rels': `<Relationships><Relationship Id="rId1" Type="${R}/worksheet" Target="worksheets/sheet1.xml"/></Relationships>`,
+    'xl/sharedStrings.xml': '<sst><si><t>Approved</t></si></sst>',
+    'xl/worksheets/sheet1.xml': '<worksheet><sheetData><row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1" t="s"/><c r="C1" t="s"><v/></c><c r="D1" t="s"><v>0</v></c></row></sheetData></worksheet>',
+  });
+  const html = xlsxPage('check.xlsx', buf, '');
+  assert.ok(html.includes('<td>Approved</td><td></td><td></td><td>Approved</td>'));
+});
+
 test('xlsx: sheets as tabs, shared strings, styles, merges; hidden sheets left out', () => {
   const buf = zip({
     'xl/workbook.xml': `<workbook xmlns:r="${R}"><sheets><sheet name="Sales &amp; more" sheetId="1" r:id="rId1"/><sheet name="Secret" sheetId="2" r:id="rId2" state="hidden"/><sheet name="Two" sheetId="3" r:id="rId3"/></sheets></workbook>`,
@@ -335,6 +386,73 @@ test('xlsx: sheets as tabs, shared strings, styles, merges; hidden sheets left o
   assert.ok(html.indexOf('class="panes"') < html.indexOf('class="tabs"'), 'sheet tabs at the bottom');
   assert.ok(html.includes('width:145px'));
   assert.ok(html.includes('>second<'));
+});
+
+test('xlsx: a missing boolean formula result stays blank while cached zero means false', () => {
+  const buf = zip({
+    'xl/workbook.xml': `<workbook xmlns:r="${R}"><sheets><sheet name="Check" sheetId="1" r:id="rId1"/></sheets></workbook>`,
+    'xl/_rels/workbook.xml.rels': `<Relationships><Relationship Id="rId1" Type="${R}/worksheet" Target="worksheets/sheet1.xml"/></Relationships>`,
+    'xl/worksheets/sheet1.xml': '<worksheet><sheetData><row r="1"><c r="A1" t="b"><f>1=1</f></c><c r="B1" t="b"><f>2=2</f><v/></c><c r="C1" t="b"><v>0</v></c><c r="D1" t="b"><v>1</v></c></row></sheetData></worksheet>',
+  });
+  const html = xlsxPage('check.xlsx', buf, '');
+  assert.ok(html.includes('<td data-f="1=1"></td><td data-f="2=2"></td><td>FALSE</td><td>TRUE</td>'));
+});
+
+test('xlsx: a formula without a cached result keeps its cell and extends the grid', () => {
+  const buf = zip({
+    'xl/workbook.xml': `<workbook xmlns:r="${R}"><sheets><sheet name="Formulas" sheetId="1" r:id="rId1"/></sheets></workbook>`,
+    'xl/_rels/workbook.xml.rels': `<Relationships><Relationship Id="rId1" Type="${R}/worksheet" Target="worksheets/sheet1.xml"/></Relationships>`,
+    'xl/worksheets/sheet1.xml': '<worksheet><sheetData><row r="70"><c r="AA70"><f>1+2</f><v></v></c></row></sheetData></worksheet>',
+  });
+  const html = xlsxPage('formulas.xlsx', buf, '');
+  assert.ok(html.includes('<th>AA</th>'));
+  assert.match(html, /<tr><th>70<\/th>(?:<td><\/td>){26}<td data-f="1\+2"><\/td>/);
+});
+
+test('xlsx: custom number format conditions choose the displayed scale', () => {
+  const fmt = '[>=1000000]0.0,,"M";[>=1000]0.0,"K";0';
+  const values = [12, 999, 1000, 1200, 1000000, 2500000];
+  const buf = zip({
+    'xl/workbook.xml': `<workbook xmlns:r="${R}"><sheets><sheet name="Totals" sheetId="1" r:id="rId1"/></sheets></workbook>`,
+    'xl/_rels/workbook.xml.rels': `<Relationships><Relationship Id="rId1" Type="${R}/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="${R}/styles" Target="styles.xml"/></Relationships>`,
+    'xl/styles.xml': `<styleSheet><numFmts><numFmt numFmtId="164" formatCode="${fmt.replace(/"/g, '&quot;')}"/></numFmts><cellXfs><xf/><xf numFmtId="164"/></cellXfs></styleSheet>`,
+    'xl/worksheets/sheet1.xml': `<worksheet><sheetData>${values.map((v, i) => `<row r="${i + 1}"><c r="A${i + 1}" s="1"><v>${v}</v></c></row>`).join('')}</sheetData></worksheet>`,
+  });
+  const html = xlsxPage('totals.xlsx', buf, '');
+  const shown = values.map((_, i) => new RegExp(`<tr><th>${i + 1}</th><td[^>]*>([^<]*)</td>`).exec(html)?.[1]);
+  assert.deepEqual(shown, ['12', '999', '1.0K', '1.2K', '1.0M', '2.5M']);
+});
+
+test('Excel conditional number formats keep the minus sign on fallback sections', () => {
+  assert.equal(formatNumber(-5, '[>=1000000]0.0,,"M";[>=1000]0.0,"K";0'), '-5');
+  assert.equal(formatNumber(-5, '[>=1000]0.0,"K";0.0'), '-5.0');
+  assert.equal(formatNumber(-5, '[=0]"zero";0.0'), '-5.0');
+  assert.equal(formatNumber(-5, '[=0]"zero";(0.0)'), '(5.0)');
+  assert.equal(formatNumber(-5, '[<0]"neg "0;0'), 'neg 5');
+});
+
+test('xlsx: custom text formats label stored strings and cached formula results', () => {
+  const formats = ['0;-0;0;"SKU; "@', '0;"Order "@', '"["@"]"', '0;"literal @"0', '0;-0;0;'];
+  const buf = zip({
+    'xl/workbook.xml': `<workbook xmlns:r="${R}"><sheets><sheet name="Orders" sheetId="1" r:id="rId1"/></sheets></workbook>`,
+    'xl/_rels/workbook.xml.rels': `<Relationships><Relationship Id="rId1" Type="${R}/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="${R}/styles" Target="styles.xml"/><Relationship Id="rId3" Type="${R}/sharedStrings" Target="sharedStrings.xml"/></Relationships>`,
+    'xl/sharedStrings.xml': '<sst><si><t>0042</t></si></sst>',
+    'xl/styles.xml': `<styleSheet><numFmts>${formats.map((fmt, i) => `<numFmt numFmtId="${164 + i}" formatCode="${fmt.replace(/"/g, '&quot;')}"/>`).join('')}</numFmts><cellXfs><xf/>${formats.map((_, i) => `<xf numFmtId="${164 + i}"/>`).join('')}</cellXfs></styleSheet>`,
+    'xl/worksheets/sheet1.xml': `<worksheet><sheetData><row r="1">
+      <c r="A1" t="s" s="1"><v>0</v></c>
+      <c r="B1" t="inlineStr" s="2"><is><t>0091</t></is></c>
+      <c r="C1" t="str" s="3"><f>TEXT(42,"0000")</f><v>0042</v></c>
+      <c r="D1" t="inlineStr" s="4"><is><t>plain</t></is></c>
+      <c r="E1" t="inlineStr" s="5"><is><t>hidden</t></is></c>
+      <c r="F1" s="2"><v>-42</v></c>
+      <c r="G1" s="3"><v>42</v></c>
+      <c r="H1" t="e" s="1"><v>#VALUE!</v></c>
+    </row></sheetData></worksheet>`,
+  });
+  const html = xlsxPage('orders.xlsx', buf, '');
+  const shown = [...html.matchAll(/<td[^>]*>([^<]*)<\/td>/g)].slice(0, 8).map((m) => m[1]);
+  assert.deepEqual(shown, ['SKU; 0042', 'Order 0091', '[0042]', 'plain', '', '-42', '42', '#VALUE!']);
+  assert.match(html, /data-f="TEXT\(42,&quot;0000&quot;\)"[^>]*>\[0042\]</);
 });
 
 test('xlsx: hidden rows and columns are left out, as Excel shows the sheet', () => {
@@ -519,16 +637,47 @@ test('docx: embedded HTML (altChunk) is not rendered', () => {
   assert.ok(docxPage('a.docx', '/L/', '').includes('renderAltChunks:false'));
 });
 
-test('pptx: a chart frame is drawn from its chart part as an SVG', () => {
-  const C = 'xmlns:c="c" xmlns:a="a"';
-  const buf = zip({
+function pptxWithChart(chart: string): Buffer {
+  return zip({
     'ppt/presentation.xml': `<p:presentation xmlns:p="p" xmlns:r="${R}"><p:sldIdLst><p:sldId id="256" r:id="rId2"/></p:sldIdLst><p:sldSz cx="12192000" cy="6858000"/></p:presentation>`,
     'ppt/_rels/presentation.xml.rels': `<Relationships><Relationship Id="rId2" Type="${R}/slide" Target="slides/slide1.xml"/></Relationships>`,
     'ppt/slides/slide1.xml': `<p:sld xmlns:p="p" xmlns:a="a" xmlns:r="${R}" xmlns:c="c"><p:cSld><p:spTree><p:graphicFrame><p:xfrm><a:off x="0" y="0"/><a:ext cx="6096000" cy="3429000"/></p:xfrm><a:graphic><a:graphicData><c:chart r:id="rId5"/></a:graphicData></a:graphic></p:graphicFrame></p:spTree></p:cSld></p:sld>`,
     'ppt/slides/_rels/slide1.xml.rels': `<Relationships><Relationship Id="rId5" Type="${R}/chart" Target="../charts/chart1.xml"/></Relationships>`,
-    'ppt/charts/chart1.xml': `<c:chartSpace ${C}><c:chart><c:plotArea><c:lineChart><c:ser><c:val><c:numRef><c:numCache><c:ptCount val="3"/><c:pt idx="0"><c:v>1</c:v></c:pt><c:pt idx="1"><c:v>3</c:v></c:pt><c:pt idx="2"><c:v>2</c:v></c:pt></c:numCache></c:numRef></c:val></c:ser></c:lineChart></c:plotArea></c:chart></c:chartSpace>`,
+    'ppt/charts/chart1.xml': chart,
   });
+}
+
+test('pptx: a chart frame is drawn from its chart part as an SVG', () => {
+  const buf = pptxWithChart('<c:chartSpace xmlns:c="c"><c:chart><c:plotArea><c:lineChart><c:ser><c:val><c:numRef><c:numCache><c:ptCount val="3"/><c:pt idx="0"><c:v>1</c:v></c:pt><c:pt idx="1"><c:v>3</c:v></c:pt><c:pt idx="2"><c:v>2</c:v></c:pt></c:numCache></c:numRef></c:val></c:ser></c:lineChart></c:plotArea></c:chart></c:chartSpace>');
   const html = pptxPage('d.pptx', buf, '');
   assert.ok(html.includes('class="sh chart" style="left:0%;top:0%;width:50%;height:50%"'));
   assert.ok(html.includes('<svg class="chart"') && html.includes('<path d="M'), 'the line of the series');
+});
+
+test('pptx: line charts honor the presentation setting for blank cells', () => {
+  const points = [10, 20, null, 30, 40].map((v, i) => v === null ? '' : `<c:pt idx="${i}"><c:v>${v}</c:v></c:pt>`).join('');
+  for (const [mode, moves, lines] of [['gap', 2, 2], [undefined, 2, 2], ['span', 1, 3], ['zero', 1, 4]] as const) {
+    const setting = mode ? `<c:dispBlanksAs val="${mode}"/>` : '';
+    const buf = pptxWithChart(`<c:chartSpace xmlns:c="c"><c:chart><c:plotArea><c:lineChart><c:ser><c:val><c:numRef><c:numCache><c:ptCount val="5"/>${points}</c:numCache></c:numRef></c:val></c:ser></c:lineChart></c:plotArea>${setting}</c:chart></c:chartSpace>`);
+    const html = pptxPage('blank-cells.pptx', buf, '');
+    const path = html.match(/<path d="([^"]+)" fill="none" stroke="[^"]+" stroke-width=/)?.[1];
+    assert.ok(path);
+    assert.equal((path.match(/M/g) ?? []).length, moves, mode ?? 'default');
+    assert.equal((path.match(/L/g) ?? []).length, lines, mode ?? 'default');
+    const markers = [...html.matchAll(/<circle cx="[^"]+" cy="([^"]+)"/g)];
+    assert.equal(markers.length, mode === 'zero' ? 5 : 4);
+    if (mode === 'zero') {
+      const baseline = html.match(/<line [^>]*y1="([^"]+)"[^>]*stroke="#bfbfbf"/);
+      assert.ok(baseline);
+      assert.ok(Math.abs(Number(markers[2]![1]) - Number(baseline[1])) < 0.01, 'blank marker is drawn at zero');
+    }
+  }
+});
+
+test('Excel hour-only clocks omit minutes and honor the hour token width', () => {
+  const morning = (6 * 60 + 23) / 1440;
+  assert.equal(formatNumber(morning, 'h'), '6');
+  assert.equal(formatNumber(morning, 'hh'), '06');
+  assert.equal(formatNumber(morning + 0.5, 'h'), '18');
+  assert.equal(formatNumber(morning + 0.5, 'hh AM/PM'), '06 PM');
 });

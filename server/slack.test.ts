@@ -31,6 +31,9 @@ const api = http.createServer((req, res) => {
     const body = Object.fromEntries(new URLSearchParams(raw)) as Record<string, string>;
     calls.push({ method, body });
     const send = (j: unknown) => res.end(JSON.stringify(j));
+    if (method === 'gone') return void res.writeHead(404).end();
+    if (method === 'upload-refused') return void res.writeHead(500).end();
+    if (method === 'files.getUploadURLExternal') return send({ ok: true, upload_url: `http://127.0.0.1:${port}/upload-refused`, file_id: 'F0UP' });
     if (method === 'apps.connections.open') return send(token === APP ? { ok: true, url: `ws://127.0.0.1:${port}/socket` } : { ok: false, error: 'invalid_auth' });
     if (token !== BOT) return send({ ok: false, error: 'invalid_auth' });
     if (method === 'auth.test') return send({ ok: true, user: 'taskdesk', user_id: 'UBOT00001', team: 'Test Team', team_id: 'T000TEST', bot_id: 'B0001' });
@@ -160,6 +163,28 @@ test('/dreamshift (the new name) and /taskdesk are both in the manifest and do t
   }
 });
 
+test('a file that does not load is said so, and the message still counts', async () => {
+  // Over the limit, refused, and a connection that breaks.
+  for (const f of [{ size: 150_000_000, url_private_download: 'http://127.0.0.1:1/big' }, { url_private_download: `http://127.0.0.1:${port}/gone` }, { url_private_download: 'http://127.0.0.1:1/broken' }]) {
+    calls.length = 0;
+    const event = { type: 'message', subtype: 'file_share', channel: 'D0001', channel_type: 'im', user: 'UADA00001', text: 'new', ts: `${Date.now() / 1000 + ++n}`, files: [{ id: 'F1', name: 'shot.png', ...f }] };
+    sock!.send(JSON.stringify({ type: 'events_api', envelope_id: `e${n}`, payload: { event } }));
+    const sent = (re: RegExp) => posted().some((c) => re.test(c.body.text));
+    await until('both replies sent', () => sent(/could not load a file/) && sent(/fresh chat/), 3000);
+  }
+});
+
+test('a file Slack refuses to take is not completed as sent, and the sender hears it', async () => {
+  const { say } = await import('./channels.ts');
+  const shot = path.join(dir, 'ui-walkthroughs', 'shot.png');
+  fs.mkdirSync(path.dirname(shot), { recursive: true });
+  fs.writeFileSync(shot, Buffer.from('89504e470d0a1a0a', 'hex'));
+  calls.length = 0;
+  await assert.rejects(say(null, 'the screenshot', [shot], { strict: true, via: sl.slackChannel }), /Slack did not take shot\.png: HTTP 500/);
+  assert.ok(calls.some((c) => c.method === 'upload-refused'), 'the bytes were sent');
+  assert.ok(!calls.some((c) => c.method === 'files.completeUploadExternal'), 'a refused file is not completed');
+});
+
 test('the allowlist takes member ids only', () => {
   assert.throws(() => sl.setSlackAllow(null, ['@ada']), /U012AB3CD/);
   assert.deepEqual(sl.setSlackAllow(null, ['uada00001', 'UADA00001']).allow, ['UADA00001']);
@@ -184,6 +209,8 @@ test('mrkdwn out, plain text in', () => {
   assert.equal(sl.toSlack('**bold**, *it*, ~~gone~~ & `a<b>` [site](https://example.com)'), '*bold*, _it_, ~gone~ &amp; `a&lt;b&gt;` <https://example.com|site>');
   assert.equal(sl.toSlack('```js\nif (a < b) {}\n```'), '```if (a &lt; b) {}```');
   assert.equal(sl.fromSlack('see <https://example.com|the site> &amp; <https://example.org> <@U012AB3CD|ada> &lt;3'), 'see the site (https://example.com) & https://example.org @ada <3');
+  assert.equal(sl.fromSlack('mail <mailto:alice@example.com> or <mailto:bob@example.com|Bob>'), 'mail alice@example.com or Bob');
+  assert.equal(sl.fromSlack('cc <!subteam^S01234|@backend> and <!subteam^S05678|frontend>'), 'cc @backend and @frontend');
   assert.equal(sl.reactionName('👍'), '+1');
   assert.equal(sl.reactionName('🦄'), null);
 });
@@ -192,6 +219,7 @@ test('mrkdwn: a link whose address has brackets links the whole address', () => 
   assert.equal(sl.toSlack('[Foo](https://en.wikipedia.org/wiki/Foo_(bar))'), '<https://en.wikipedia.org/wiki/Foo_(bar)|Foo>');
   assert.equal(sl.toSlack('see [docs](https://example.com/a_(b)_c) (old)'), 'see <https://example.com/a_(b)_c|docs> (old)');
   assert.equal(sl.toSlack('([site](https://example.com))'), '(<https://example.com|site>)');
+  assert.equal(sl.toSlack('![Mercury](https://upload.wikimedia.org/wiki/Mercury_(planet).png)'), 'https://upload.wikimedia.org/wiki/Mercury_(planet).png');
 });
 
 test('mrkdwn: no mark rule runs inside an address, a link\'s or a bare one', () => {
@@ -310,4 +338,10 @@ test('mrkdwn: bold inside a heading is not doubled', () => {
   assert.equal(sl.toSlack('## **Summary**'), '*Summary*');
   assert.equal(sl.toSlack('### Step 1: **Install** it'), '*Step 1: Install it*');
   assert.equal(sl.toSlack('## Plan'), '*Plan*');
+});
+
+test('mrkdwn: a message carrying one of the marks of the conversion keeps its own text', () => {
+  assert.equal(sl.toSlack('\u00000\u0000 and `secret`'), '0 and `secret`');
+  assert.equal(sl.toSlack('x\u00009\u0000y'), 'x9y');
+  assert.equal(sl.toSlack('a\u0001b'), 'ab');
 });

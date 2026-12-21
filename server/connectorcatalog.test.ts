@@ -18,13 +18,13 @@ process.env.TASKDESK_DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'td-catalog-da
 const { catalogPage, catalogRows, topRows } = await import('./connectorcatalog.ts');
 const { ConnectorIndex } = await import('./connectorindex.ts');
 const { GithubList, githubEntry } = await import('./connectorgithub.ts');
-const { LOW_USAGE_REACH, PopularityData, lowUsage, popularityOf, rankOf, reachScore, readRanks, trustedDomain, usageScore } = await import('./connectorpopularity.ts');
+const { LOW_USAGE_REACH, PopularityData, lowUsage, oneReachPerDomain, popularityOf, rankOf, reachScore, readRanks, trustedDomain, usageScore } = await import('./connectorpopularity.ts');
 const { fetchIcon, iconHash, iconPath, privateAddress, resetIcons, serveIcon } = await import('./connectoricons.ts');
 
 const kit: KitEntry[] = [
   // A setup that replaces the registry's same server (same address): the registry entry is left out.
   { id: 'linear', title: 'Linear', about: 'Issues', icon: 'linear.svg', category: 'tasks', registryName: 'dev.dreamshift/linear', serviceDomain: 'linear.app', server: { transport: 'http', url: 'https://mcp.linear.app/mcp' }, auth: { kind: 'key' }, setup: { why: 'key-guide', reason: 'r' }, source: 'dreamshift', connected: ['linear', 'linear-work'] },
-  { id: 'google', title: 'Google Workspace', about: 'Mail', icon: 'google.svg', category: 'work', registryName: 'dev.dreamshift/google', serviceDomain: 'google.com', repository: 'https://github.com/someone/google-mcp', server: { transport: 'stdio', package: { type: 'pypi', name: 'workspace-mcp', version: '2.7.0' } }, auth: { kind: 'account', provider: 'google' }, accounts: true, setup: { why: 'account' }, source: 'dreamshift', connected: [] },
+  { id: 'google', title: 'Google Workspace', about: 'Mail', icon: 'google.svg', category: 'work', registryName: 'dev.dreamshift/google', serviceDomain: 'google.com', repository: 'https://github.com/someone/google-mcp', server: { transport: 'stdio', package: { type: 'pypi', name: 'workspace-mcp', version: '2.7.0' } }, auth: { kind: 'account', provider: 'google' }, setup: { why: 'account' }, source: 'dreamshift', connected: [] },
   { id: 'cua', title: 'Computer', about: 'This computer', category: 'auto', registryName: 'dev.dreamshift/cua', server: { transport: 'stdio', command: 'cua-driver' }, auth: { kind: 'none' }, setup: { why: 'this-computer' }, source: 'dreamshift' },
   // A team file naming a registry entry it replaces.
   { id: 'crm', title: 'Team CRM', about: 'Customers', category: 'sales', registryName: 'com.example/crm', websiteUrl: 'https://crm.example.com', server: { transport: 'http', url: 'https://crm.example.com/mcp' }, auth: { kind: 'key', keys: [{ name: 'CRM_KEY' }] }, source: 'team' },
@@ -231,10 +231,11 @@ test('popularity: reach from a trusted domain counts 80 %, usage from stars or d
   assert.deepEqual(popularityOf({ stars: 12, domain: 'wix.com', rank: 30 }), { stars: 12, domain: 'wix.com', rank: 30, downloads: null, usage: 0.203, reach: 0.353, popularity: 0.323 });
   assert.equal(popularityOf({ domain: 'zoom.us', rank: 30 }).reach, reachScore(30), 'no own numbers: full reach');
   assert.ok(popularityOf({ stars: 12, domain: 'wix.com', rank: 30 }).popularity < popularityOf({ stars: 4_700, domain: 'notion.com', rank: 1066 }).popularity);
-  const ranks = (d: string) => ({ 'figma.com': 861, 'chrome.com': 900, 'vercel.app': 555, 'co.uk': 3 })[d] ?? null;
+  const ranks = (d: string) => ({ 'figma.com': 861, 'chrome.com': 900, 'vercel.app': 555, 'co.uk': 3, 'someone.vercel.app': 10, 'sub.someone.workers.dev': 5 })[d] ?? null;
   assert.deepEqual(rankOf('mcp.figma.com', ranks), { domain: 'figma.com', rank: 861 });
   assert.deepEqual(rankOf('developer.chrome.com', ranks), { domain: 'chrome.com', rank: 900 });
   assert.equal(rankOf('someone.vercel.app', ranks), null, 'a shared host is nobody’s reach');
+  assert.equal(rankOf('sub.someone.workers.dev', ranks), null, 'not even when the customer name itself has a rank');
   assert.equal(rankOf('shop.example.co.uk', ranks), null);
   assert.equal(trustedDomain({ source: 'registry', registryName: 'com.figma.mcp/mcp' }), 'mcp.figma.com');
   assert.equal(trustedDomain({ source: 'github', registryName: 'io.github.figma/mcp' }), null, 'never io.github.*');
@@ -279,6 +280,13 @@ test('one reach per domain: only the most used entry of a service keeps it, a se
   // A tie (no usage on either side): the setup keeps it.
   assert.ok(p('zeta-setup').reach > 0 && p('com.zeta/zeta').reach === 0);
   assert.equal(c.find('zeta-setup')!.e.popularity, Math.round(p('zeta-setup').reach * 800) / 1000);
+});
+
+test('one reach per domain: a hosted server with no numbers keeps its whole reach before a barely used server with half', () => {
+  const hosted = popularityOf({ domain: 'example.com', rank: 300 });
+  const barely = popularityOf({ stars: 20, downloads: 300, domain: 'example.com', rank: 300 });
+  // The barely used one is used more (0.31 against 0), but keeps only half the reach: the hosted one is more popular.
+  assert.deepEqual(oneReachPerDomain([{ parts: hosted }, { parts: barely, prefer: 1 }]).map((x) => [x.reach, x.popularity]), [[0.505, 0.404], [0, 0.062]]);
 });
 
 const MAJESTIC = 'https://downloads.majestic.com/majestic_million.csv';
@@ -339,8 +347,13 @@ test('popularity data: the Majestic Million weekly (top 100k, streamed, asked wi
     return new Response('no', { status: 404 });
   }) as typeof fetch;
   const d = new PopularityData({ dir, fetch: f, now: () => now, sleep: async () => {} });
+  await d.load();
+  assert.equal(d.hasRanks(), false);
+  assert.equal(d.ranksPending(), true, 'a fresh install: the ranks are on their way (the setup brief waits for them)');
   d.ensure({ packages: ['npm:slack-mcp-server', 'npm:@hubspot/mcp-server', 'pypi:workspace-mcp'], repos: ['someone/google-mcp'] });
   await d.refresh();
+  assert.equal(d.hasRanks(), true);
+  assert.equal(d.ranksPending(), false);
   assert.equal(d.rank('google.com'), 1);
   assert.equal(d.rank('slack.com'), 290);
   assert.equal(d.rank('site100000.example'), 100_000);
@@ -358,7 +371,8 @@ test('popularity data: the Majestic Million weekly (top 100k, streamed, asked wi
   assert.equal(again.rank('slack.com'), 290);
   assert.equal(again.downloads('pypi:workspace-mcp'), 297_000);
   assert.equal(again.rank('site100000.example'), 100_000);
-  assert.equal(fs.readFileSync(path.join(dir, 'connector-domain-ranks.txt'), 'utf8').split('\n')[0], 'google.com');
+  // rank,domain: a restart reads the same ranks back (a domain per line alone would give its position).
+  assert.equal(fs.readFileSync(path.join(dir, 'connector-domain-ranks.txt'), 'utf8').split('\n')[0], '1,google.com');
   // A day later the counts are due, the domain ranks only after a week.
   now += 25 * 60 * 60_000;
   asked.length = 0;
@@ -377,6 +391,7 @@ test('popularity data: the Majestic Million weekly (top 100k, streamed, asked wi
   const none = new PopularityData({ dir: path.join(dir, 'none') });
   none.ensure({ packages: ['npm:x'] });
   assert.equal(none.due(), false);
+  assert.equal(none.ranksPending(), false, 'off the network nothing is on its way: picksReady never waits');
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
@@ -413,7 +428,10 @@ test('GitHub list: v0.1 pages (server.json, GitHub facts in _meta) kept small (n
   }) as typeof fetch;
   const file = path.join(dir, 'connector-github.json');
   const g = new GithubList({ file, fetch: f, now: () => now });
+  await g.load();
+  assert.equal(g.pending(), true, 'a fresh install: the list is on its way');
   await g.refresh();
+  assert.equal(g.pending(), false);
   assert.equal(asked[0].pathname, '/v0.1/servers');
   assert.equal(asked[1].searchParams.get('cursor'), 'n1');
   assert.deepEqual(g.entries()[0], { name: 'io.github.a/one', displayName: 'Nice', stars: 10, org: true, pushedAt: '2026-11-30T00:00:00Z', avatar: 'https://avatars.githubusercontent.com/u/9?v=4', repo: 'a/one', urls: ['https://io-github-a-one.example.com/mcp'], packages: ['npm:@x/y', 'pypi:some-tool'] });
@@ -427,6 +445,7 @@ test('GitHub list: v0.1 pages (server.json, GitHub facts in _meta) kept small (n
   const again = new GithubList({ file, network: false });
   await again.load();
   assert.equal(again.entries().length, 2);
+  assert.equal(new GithubList({ file: path.join(dir, 'none.json'), network: false }).pending(), false, 'off the network: never pending');
   assert.equal(again.info().bytes, g.info().bytes);
   // GitHub's older v0 shape still reads the same.
   assert.deepEqual(githubEntry({ server: { name: 'x/y', packages: [{ name: 'z', runtime_hint: 'npx' }] }, 'x-github': { stargazer_count: 3, name_with_owner: 'X/Y' } }), { name: 'x/y', stars: 3, org: false, repo: 'x/y', urls: [], packages: ['npm:z'] });
@@ -558,7 +577,7 @@ function deps(o: { addr?: string; status?: number; type?: string; body?: Buffer;
 }
 
 test('private, loopback, link-local and CGNAT addresses are refused, also inside IPv6', () => {
-  for (const ip of ['10.1.2.3', '127.0.0.1', '169.254.169.254', '172.16.5.4', '172.31.255.1', '192.168.1.1', '100.64.0.1', '0.0.0.0', '::1', '::', 'fc00::1', 'fd12::1', 'fe80::1', '::ffff:10.0.0.1', '::ffff:7f00:1', '64:ff9b::a00:1', '2002:a00:1::1', 'not-an-ip'])
+  for (const ip of ['10.1.2.3', '127.0.0.1', '169.254.169.254', '172.16.5.4', '172.31.255.1', '192.168.1.1', '100.64.0.1', '0.0.0.0', '::1', '::', 'fc00::1', 'fd12::1', 'fe80::1', '::ffff:10.0.0.1', '::ffff:7f00:1', '::127.0.0.1', '::7f00:1', '64:ff9b::a00:1', '2002:a00:1::1', 'not-an-ip'])
     assert.equal(privateAddress(ip), true, ip);
   for (const ip of ['8.8.8.8', '1.1.1.1', '2606:4700:4700::1111']) assert.equal(privateAddress(ip), false, ip);
 });
@@ -622,4 +641,17 @@ test('icon route: only addresses the catalog named, served from the cache, SVG w
   const priv = deps({ addr: '192.168.0.10' });
   assert.equal((await get(`/connector-icons/${iconHash(privUrl)}.png`, priv)).status, 502);
   assert.equal(priv.gets.length, 0);
+});
+
+test('takesAccounts: every connector that reaches an account of the person takes more than one, under names of their own', async () => {
+  const { takesAccounts } = await import('./connectorcatalog.ts');
+  for (const kind of ['key', 'oauth', 'cimd', 'oauth-app']) assert.equal(takesAccounts({ auth: { kind } }), true, kind);
+  assert.equal(takesAccounts({ auth: { kind: 'account', provider: 'google' } }), true);
+  assert.equal(takesAccounts({ auth: { kind: 'account', provider: 'microsoft' } }), true);
+  // Nothing to sign in to: a second copy would be the same connector.
+  assert.equal(takesAccounts({ auth: { kind: 'none' } }), false);
+  assert.equal(takesAccounts({}), false);
+  // GitHub is one sign-in for git, gh and its connector; a connector that drives this computer exists once.
+  assert.equal(takesAccounts({ auth: { kind: 'account', provider: 'github' } }), false);
+  assert.equal(takesAccounts({ auth: { kind: 'key' }, thisMachine: true }), false);
 });

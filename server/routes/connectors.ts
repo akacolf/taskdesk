@@ -12,13 +12,14 @@ import { byAgent, type Ctx } from '../ctx.ts';
 import { finishCallback, gatewayCallback, gatewayRedirect, loopbackRedirect, takeSignin } from '../oauthcallback.ts';
 import { fromThisMachine, localRefused } from '../identity.ts';
 import { cleanMcp, getSettings, saveSettings } from '../settings.ts';
-import { forgetPersonServers, personRules, savePersonRules, userServers } from '../mcp.ts';
+import { forgetPersonServers, personRules, renameInRules, savePersonRules, userServers } from '../mcp.ts';
 import { getPerson, isMultiplayer, type Person } from '../people.ts';
 import { publicHosts } from '../mode.ts';
-import { APP_RETURN, refreshLogins, takeAppLogin } from '../logins.ts';
+import { APP_RETURN, refreshLogins, renameSigninFailed, takeAppLogin } from '../logins.ts';
 import { googleRoute } from '../googlesignin.ts';
 import { markWebReturn, signinReturnBase, signinReturnOrigin, signinReturnProblem, startLink } from '../signinreturn.ts';
-import { KitError, addConnector, deleteKey, gatewayStatus, keyNames, listConnectors, loginFinish, loginStart, removeConnector, searchConnectors, setKey } from '../kit.ts';
+import { KitError, addConnector, deleteKey, gatewayStatus, keyNames, listConnectors, loginFinish, loginStart, removeConnector, renameConnector, searchConnectors, setKey } from '../kit.ts';
+import { forgetCatalog } from './connectorcatalog.ts';
 
 /** The signed-in person (multiplayer, a person and not an agent), or null. */
 function me(ctx: Ctx): Person | null {
@@ -125,6 +126,7 @@ async function kitRoutes(p: Person, req: http.IncomingMessage, res: http.ServerR
       const body = await readBody(req);
       const output = await addConnector(p, String(body.input ?? ''), typeof body.name === 'string' && body.name ? { name: body.name } : {});
       forgetPersonServers(p.id);
+      forgetCatalog(p.id);
       return json(res, 200, { ok: true, output: output.trim().slice(-2000), connectors: await listConnectors(p) });
     }
     if (what === 'remove' && method === 'POST') {
@@ -133,7 +135,26 @@ async function kitRoutes(p: Person, req: http.IncomingMessage, res: http.ServerR
       // Its sealed sign-in goes with it (connseal.ts).
       dropSeal(p.id, String(body.name ?? ''));
       forgetPersonServers(p.id);
+      forgetCatalog(p.id);
       return json(res, 200, { ok: true, connectors: await listConnectors(p) });
+    }
+    if (what === 'rename' && method === 'POST') {
+      // Its account name, the same for every connector (linear → linear-work); its sign-in, keys and level stay.
+      const body = await readBody(req);
+      const name = String(body.name ?? '');
+      const c = (await gatewayStatus(p)).connectors.find((x) => x.name === name);
+      if (!c) return json(res, 404, { error: 'No such connector.' });
+      if (name === 'github') return json(res, 400, { error: 'GitHub is one sign-in: it keeps its name.' });
+      if (c.protected) return json(res, 400, { error: 'A sign-in on your phone keeps its name: sign it in again on the server first.' });
+      const to = await renameConnector(p, name, typeof body.account === 'string' ? body.account : '');
+      if (to !== name) {
+        // What Dreamshift keeps by the connector's name goes along: its folder rules and a failed sign-in.
+        savePersonRules(p.id, renameInRules(personRules(p.id), name, to));
+        renameSigninFailed(p.id, name, to);
+      }
+      forgetPersonServers(p.id);
+      forgetCatalog(p.id);
+      return json(res, 200, { ok: true, name: to, connectors: await listConnectors(p) });
     }
     if (what === 'keys' && !arg && method === 'GET') return json(res, 200, await keyNames(p));
     if (what === 'keys' && !arg && method === 'POST') {

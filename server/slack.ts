@@ -73,15 +73,17 @@ async function call<T = Record<string, unknown>>(token: string, method: string, 
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
 /** Markdown as Slack mrkdwn: *bold*, _italic_, ~strike~, code, code blocks, <url|label> links; the rest escaped. A
- *  link's address and a bare one are set aside as code is, so no mark rule runs inside them (`asideUrls`). */
+ *  link's address and a bare one are set aside as code is, so no mark rule runs inside them (`asideUrls`). `\u0000`
+ *  (a part set aside) and `\u0001` (bold, until it becomes `*`) go first, as `\u0000` does in `toChatText`: a message
+ *  that holds one of its own would be read as such a mark and come back as another part's text or as a stray star. */
 export function toSlack(md: string): string {
   const blocks: string[] = [];
-  let s = md.replace(/\r/g, '').replace(/```(?:[^\s`]*[ \t]*\n)?([\s\S]*?)```/g, (_m, code: string) => `\u0000${blocks.push('```' + esc(code.replace(/\n$/, '')) + '```') - 1}\u0000`);
+  let s = md.replace(/[\r\u0000\u0001]/g, '').replace(/```(?:[^\s`]*[ \t]*\n)?([\s\S]*?)```/g, (_m, code: string) => `\u0000${blocks.push('```' + esc(code.replace(/\n$/, '')) + '```') - 1}\u0000`);
   s = s.replace(/`([^`\n]+)`/g, (_m, code: string) => `\u0000${blocks.push('`' + esc(code) + '`') - 1}\u0000`);
   const aside = (m: string) => `\u0000${blocks.push(m) - 1}\u0000`;
   s = esc(s)
     .replace(/^#{1,6}\s+(.+)$/gm, (_m, h: string) => `\u0001${unbold(h)}\u0001`)
-    .replace(/!\[[^\]]*\]\(([^)]+)\)/g, (_m, url: string) => aside(url))
+    .replace(/!\[[^\]]*\]\(((?:[^()\s]|\([^()\s]*\))+)\)/g, (_m, url: string) => aside(url))
     .replace(/\[([^\]]+)\]\((https?:(?:[^()\s]|\([^()\s]*\))+)\)/g, (_m, label: string, url: string) => `<${aside(url.replace(/\|/g, '%7C'))}|${label}>`);
   s = asideUrls(s, aside)
     .replace(/\*\*(.+?)\*\*/g, '\u0001$1\u0001')
@@ -91,7 +93,7 @@ export function toSlack(md: string): string {
     .replace(/(^|[\s(])\*([^\s*](?:[^*\n]*[^\s*])?)\*(?=[\s).,:;!?]|$)/g, '$1_$2_')
     .replace(/\u0001/g, '*')
     .replace(/\n{3,}/g, '\n\n');
-  return s.replace(/\u0000(\d+)\u0000/g, (_m, i: string) => blocks[Number(i)]).trim();
+  return s.replace(/\u0000(\d+)\u0000/g, (m, i: string) => blocks[Number(i)] ?? m).trim();
 }
 
 /** Slack's Block Kit section text limit. */
@@ -126,9 +128,10 @@ export function fromSlack(t: string): string {
   return t
     .replace(/<(https?:[^|>]+)\|([^>]+)>/g, (_m, url: string, label: string) => (label === url.replace(/^https?:\/\//, '') ? url : `${label} (${url})`))
     .replace(/<(https?:[^>]+)>/g, '$1')
-    .replace(/<mailto:[^|>]+\|([^>]+)>/g, '$1')
+    .replace(/<mailto:([^|>]+)(?:\|([^>]+))?>/g, (_m, addr: string, label?: string) => label ?? addr)
     .replace(/<@([UW][A-Z0-9]+)(?:\|([^>]+))?>/g, (_m, id: string, name?: string) => `@${name ?? id}`)
     .replace(/<#C[A-Z0-9]+\|([^>]*)>/g, '#$1')
+    .replace(/<!subteam\^[^|>]+\|([^>]+)>/g, (_m, label: string) => (label.startsWith('@') ? label : `@${label}`))
     .replace(/<!(here|channel|everyone)>/g, '@$1')
     .replace(/&lt;/g, '<')
     .replace(/&gt;/g, '>')
@@ -499,18 +502,26 @@ async function handleMessageEvent(person: string | null, token: string, ev: MsgE
   }
   let audio: Buffer | undefined;
   const got: string[] = [];
+  // A file that cannot be loaded never takes the message and its text with it.
+  let lost = false;
   for (const f of ev.files ?? []) {
-    if (!f.url_private_download || (f.size ?? 0) > 100_000_000) continue;
-    // The bot token goes only to Slack's own file host (an external file may point anywhere).
-    if (!/^https:\/\/files\.slack\.com\//.test(f.url_private_download) && !process.env.TASKDESK_SLACK_API) continue;
-    const r = await fetch(f.url_private_download, { headers: { authorization: `Bearer ${token}` } });
-    // Without access Slack answers with its sign-in page: not a file.
-    if (!r.ok || /text\/html/.test(r.headers.get('content-type') ?? '')) continue;
-    const buf = Buffer.from(await r.arrayBuffer());
-    // An audio clip recorded in Slack is a voice note; other audio files stay files.
-    if (!audio && (f.subtype === 'slack_audio' || /^audio\//.test(f.mimetype ?? '')) && !text) audio = buf;
-    else got.push(saveFile(buf, f.name ?? `slack-${f.id}`, 'sl', person));
+    try {
+      if ((f.size ?? 0) > 100_000_000) throw new Error('over 100 MB');
+      // The bot token goes only to Slack's own file host (an external file may point anywhere).
+      if (!f.url_private_download || (!/^https:\/\/files\.slack\.com\//.test(f.url_private_download) && !process.env.TASKDESK_SLACK_API)) throw new Error("not on Slack's file host");
+      const r = await fetch(f.url_private_download, { headers: { authorization: `Bearer ${token}` } });
+      // Without access Slack answers with its sign-in page: not a file.
+      if (!r.ok || /text\/html/.test(r.headers.get('content-type') ?? '')) throw new Error(r.ok ? 'no access' : `HTTP ${r.status}`);
+      const buf = Buffer.from(await r.arrayBuffer());
+      // An audio clip recorded in Slack is a voice note; other audio files stay files.
+      if (!audio && (f.subtype === 'slack_audio' || /^audio\//.test(f.mimetype ?? '')) && !text) audio = buf;
+      else got.push(saveFile(buf, f.name ?? `slack-${f.id}`, 'sl', person));
+    } catch (e) {
+      console.error(`[slack] ${keyOf(person)}: a file did not load: ${(e as Error).message}`);
+      lost = true;
+    }
   }
+  if (lost) void say(person, ownWords(person, '⚠️ Dreamshift could not load a file from your message (files up to 100 MB).'), [], { via: slackChannel });
   await inbound(person, 'slack', { text: asCommand(text), audio, files: got, native: { channel: ev.channel, ts: ev.ts } });
 }
 
@@ -549,8 +560,10 @@ export const slackChannel: Channel = {
       const data = readMediaFor(person, f, MEDIA_MAX);
       if (!data) continue;
       const up = await call<{ upload_url: string; file_id: string }>(sec.bot, 'files.getUploadURLExternal', { filename: path.basename(f), length: data.length });
-      // The upload itself takes the raw bytes.
-      await fetch(up.upload_url, { method: 'POST', body: data });
+      // The upload itself takes the raw bytes. Slack answers 200 when it took them; anything else is a failure, and the
+      // file is not completed as if it had been sent (the agent, with strict, hears that it did not go out).
+      const r = await fetch(up.upload_url, { method: 'POST', body: data });
+      if (!r.ok) throw new Error(`Slack did not take ${path.basename(f)}: HTTP ${r.status}`);
       await call(sec.bot, 'files.completeUploadExternal', { files: [{ id: up.file_id, title: IMAGE.has(path.extname(f).toLowerCase()) ? '' : path.basename(f) }], channel_id: chat });
     }
   },

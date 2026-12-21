@@ -11,11 +11,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { execFile } from 'node:child_process';
-import { linearKey } from './linear.ts';
+import { linearKeyFor } from './linear.ts';
 import { importIssues, importedCount, openImported, type ImportedIssue } from './issues.ts';
 import { DATA_DIR } from './store.ts';
 import { getPerson, isMultiplayer, listPeople, type Person } from './people.ts';
-import { serverSecret } from './secrets.ts';
 import { githubLogin, githubLoginNow } from './github.ts';
 import { runAs } from './runas.ts';
 import { capOutput } from './capout.ts';
@@ -104,14 +103,6 @@ const QUERY_ALL = allTeams(QUERY);
 // neither without includeArchived, so they would stay open here for good.
 const QUERY_IDS = `query($ids: [ID!], $teams: [String!]) { issues(first: 100, includeArchived: true, filter: { id: { in: $ids }, team: { key: { in: $teams } } }) { nodes { ${FIELDS} } } }`;
 const QUERY_IDS_ALL = allTeams(QUERY_IDS);
-
-/** The Linear key this person imports with: their own (LINEAR_API_KEY in their Keys), else the server's. */
-export function linearKeyFor(person: string | null): { key: string; own: boolean } | null {
-  const own = serverSecret(person, 'LINEAR_API_KEY') ?? serverSecret(person, 'LINEAR_ADMIN_API_KEY');
-  if (own) return { key: own, own: true };
-  const k = linearKey();
-  return k ? { key: k, own: false } : null;
-}
 
 export const NO_LINEAR_KEY = 'No Linear key yet: add your Linear API key as LINEAR_API_KEY (Settings › Passwords and keys › Keys). Linear makes one under Settings › Account › Security & access › Personal API keys.';
 
@@ -334,11 +325,13 @@ export async function importGithub(personId: string | null, repos: string[]): Pr
  * list of one column: each line is one cell, so a title with a comma ("Buy milk, eggs and bread") stays whole. */
 export function parseCsv(text: string): string[][] {
   // Blank lines are ignored by the parser; skip them when finding the header, too.
-  const t = text.replace(/^﻿?(?:[^\S\r\n]*(?:\r\n|\r|\n))*/, '');
+  const input = text.replace(/^﻿?(?:[^\S\r\n]*(?:\r\n|\r|\n))*/, '');
+  const directive = /^sep=([,;\t|])(?:\r\n?|\n)/i.exec(input);
+  const t = directive ? input.slice(directive[0].length) : input;
   // The header line without its quoted names, so "Due date, local" in a ;-file is no comma separator.
   const head = t.slice(0, t.search(/\r?\n/) >>> 0 || t.length).replace(/"(?:[^"]|"")*"/g, '');
   const [best, parts] = [',', ';', '\t'].map((s) => [s, head.split(s).length] as const).sort((a, b) => b[1] - a[1])[0];
-  const sep = parts > 1 ? best : null;
+  const sep = directive?.[1] ?? (parts > 1 ? best : null);
   const rows: string[][] = [];
   let row: string[] = [];
   let cell = '';
@@ -349,8 +342,10 @@ export function parseCsv(text: string): string[][] {
       if (c === '"' && t[i + 1] === '"') (cell += '"'), i++;
       else if (c === '"') quoted = false;
       else cell += c;
-    } else if (c === '"' && cell === '') quoted = true;
-    else if (c === sep) row.push(cell), (cell = '');
+    } else if (c === '"' && cell.trim() === '') {
+      cell = '';
+      quoted = true;
+    } else if (c === sep) row.push(cell), (cell = '');
     else if (c === '\n' || c === '\r') {
       if (c === '\r' && t[i + 1] === '\n') i++;
       row.push(cell), rows.push(row), (row = []), (cell = '');
@@ -452,6 +447,12 @@ export function dayFirstDates(cells: string[]): boolean {
   return dayFirst;
 }
 
+function dayInZone(ms: number, tz?: string | null): string | null {
+  if (!Number.isFinite(ms)) return null;
+  const d = new Date(wallOf(ms, tz ?? undefined));
+  return ymd(d.getUTCFullYear(), d.getUTCMonth() + 1, d.getUTCDate());
+}
+
 /** A date in the exports' forms as YYYY-MM-DD: ISO, Jira's 16/Dec/26, US 12/16/2026 (16/12/2026 with `dayFirst`, see
  *  dayFirstDates), German 16.12.2026, "Dec 16, 2026",
  *  and Unix time in milliseconds or seconds (ClickUp's Due Date and Date Created; the text is in its "… Text" columns),
@@ -461,8 +462,13 @@ export function csvDate(s: string, dayFirst = false, tz?: string | null): string
   if (/^\d{10}(?:\d{3})?$/.test(v)) {
     // ClickUp keeps a day without a time at 4:00 where the person set it: in UTC that is still the day before for
     // anyone more than 4 hours east, so a server reads the day in the person's zone (#4696).
-    const d = new Date(wallOf(v.length === 10 ? +v * 1000 : +v, tz ?? undefined));
-    return ymd(d.getUTCFullYear(), d.getUTCMonth() + 1, d.getUTCDate());
+    return dayInZone(v.length === 10 ? +v * 1000 : +v, tz);
+  }
+  const iso = /^(\d{4})-(\d{2})-(\d{2})[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})$/i.exec(v);
+  if (iso) {
+    // Date.parse can roll an impossible date such as February 30 into March.
+    if (!ymd(+iso[1], +iso[2], +iso[3])) return null;
+    return dayInZone(Date.parse(v), tz);
   }
   let m = /^(\d{4})-(\d{2})-(\d{2})/.exec(v);
   if (m) return ymd(+m[1], +m[2], +m[3]);
@@ -474,6 +480,10 @@ export function csvDate(s: string, dayFirst = false, tz?: string | null): string
   if (m) return ymd(+m[3], +m[2], +m[1]);
   const t = Date.parse(v);
   if (!Number.isNaN(t) && /[a-z]/i.test(v)) {
+    // Text timestamps that carry a time and zone (RFC 2822, "Dec 16, 2026 11:30 PM UTC") read as the day in `tz`;
+    // date-only text ("Dec 16, 2026") keeps its written day.
+    const zoned = /\d:\d/.test(v) && /(?:[+-]\d{2}:?\d{2}\b|\b(?:utc|gmt|z)\b)/i.test(v);
+    if (zoned) return dayInZone(t, tz);
     const d = new Date(t);
     return ymd(d.getFullYear(), d.getMonth() + 1, d.getDate());
   }
@@ -513,6 +523,8 @@ export function fromCsv(rows: string[][], name: string, personOf: (cell: string)
   const cell = (r: string[], f: CsvField) => (col[f] ? (r[col[f]![0]] ?? '').trim() : '');
   // Each date column reads its d/d/yyyy dates in one order, the one its cells show.
   const dayFirst = (f: CsvField) => dayFirstDates(body.map((r) => cell(r, f)));
+  // Asana's Projects lists several projects. A single Project or Board name can contain punctuation.
+  const multipleProjects = col.group && header[col.group[0]].trim().toLowerCase() === 'projects';
   const dueDayFirst = dayFirst('due');
   const createdDayFirst = dayFirst('created');
   const fileGroup = clip(name.replace(/\.(csv|tsv|txt)$/i, '').replace(/[_-]+/g, ' ').trim(), 60) || 'Imported';
@@ -522,10 +534,11 @@ export function fromCsv(rows: string[][], name: string, personOf: (cell: string)
     if (!text) continue;
     const id = cell(r, 'id');
     const key = KEY_LIKE.test(id) ? id.toUpperCase() : '';
-    const groupName = clip(cell(r, 'group').split(/[,;]/)[0].trim(), 60) || fileGroup;
+    const group = cell(r, 'group');
+    const groupName = clip(multipleProjects ? group.split(/[,;]/)[0].trim() : group, 60) || fileGroup;
     const completed = cell(r, 'completed');
     let status = csvStatus(cell(r, 'status'));
-    if (completed && !/^(false|no|0)$/i.test(completed) && status !== 'canceled') status = 'done';
+    if (completed && !/^(false|no|n|off|unchecked|0)$/i.test(completed) && status !== 'canceled') status = 'done';
     const assignee = personOf(listCell(cell(r, 'assignee')));
     if (status === 'todo' && !assignee) status = 'backlog';
     const labels = [...new Set((col.labels ?? []).flatMap((i) => listCell(r[i] ?? '').split(/[,;|]/).map((l) => clip(l.trim(), 30)).filter(Boolean)))];

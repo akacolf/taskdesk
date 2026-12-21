@@ -188,3 +188,18 @@ test('an agent asking to reveal a card is pointed to card_fill; any other reveal
   // The person still reveals it.
   assert.equal((await callApi(LOCAL_CTX, 'POST', '/api/passwords/reveal', { slug: 'agents', id: card.id })).status, 200);
 });
+
+test('an agent reads the step-by-step guides for connecting a password manager', async () => {
+  const page = (await callApi(agent, 'GET', '/api/passwords')).body as { connectGuides: { rules: string[]; managers: { manager: string; steps: string[] }[] } };
+  assert.ok(page.connectGuides.rules.length);
+  assert.deepEqual(page.connectGuides.managers.map((m) => m.manager).sort(), ['bitwarden', 'keepassxc', 'onepassword']);
+});
+
+test("removing a connected vault never takes a Dreamshift vault of the same name with it (the Mac's 1Password setup)", async () => {
+  const items = ((await callApi(LOCAL_CTX, 'GET', '/api/passwords/agents/items')).body as { items: { id: string; title: string }[] }).items;
+  const id = items.find((i) => i.title === 'Example')!.id;
+  const r = await callApi(LOCAL_CTX, 'POST', '/api/site-logins/remove', { slug: 'agents', keepOnComputer: true });
+  assert.equal(r.status, 400, JSON.stringify(r.body));
+  const shown = await callApi(LOCAL_CTX, 'POST', '/api/passwords/reveal', { slug: 'agents', id });
+  assert.equal(shown.status, 200, JSON.stringify(shown.body));
+});

@@ -10,7 +10,7 @@ const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&
 type Kind = 'bar' | 'line' | 'area' | 'pie' | 'doughnut' | 'scatter';
 export type Series = { name: string; cats: string[]; vals: (number | null)[]; xs?: (number | null)[]; color?: string; points: Map<number, string>; noLine?: boolean; noMarker?: boolean };
 export type Group = { kind: Kind; horizontal: boolean; grouping: string; series: Series[]; hole?: number };
-export type Chart = { title?: string; groups: Group[]; legend?: string };
+export type Chart = { title?: string; groups: Group[]; legend?: string; displayBlanksAs?: 'gap' | 'span' | 'zero' };
 
 const KINDS: Record<string, Kind> = {
   barChart: 'bar', bar3DChart: 'bar', lineChart: 'line', line3DChart: 'line', stockChart: 'line', radarChart: 'line',
@@ -33,14 +33,18 @@ const text = (n: XmlNode | undefined): string => findAll(n, 't').map((t) => t.te
 export function readChart(tree: XmlNode, color: (n: XmlNode | undefined) => string | undefined): Chart | undefined {
   const plot = find(tree, 'plotArea');
   if (!plot) return undefined;
+  const chart = find(tree, 'chart');
+  const blanks = child(chart, 'dispBlanksAs')?.attrs.val;
+  const displayBlanksAs = blanks === 'span' || blanks === 'zero' ? blanks : 'gap';
   const groups: Group[] = [];
   for (const g of plot.children) {
     const kind = KINDS[g.name];
     if (!kind) continue;
+    const zeroBlanks = displayBlanksAs === 'zero' && (kind === 'line' || kind === 'scatter');
     const series: Series[] = [];
     for (const s of kids(g, 'ser')) {
       const tx = child(s, 'tx');
-      const name = cache(tx).pts.get(0) ?? (text(tx) || `Series ${series.length + 1}`);
+      const name = child(tx, 'v')?.text ?? cache(tx).pts.get(0) ?? (text(tx) || `Series ${series.length + 1}`);
       const catN = child(s, 'cat') ?? child(s, 'xVal');
       const valN = child(s, 'val') ?? child(s, 'yVal');
       const c = cache(catN);
@@ -48,7 +52,10 @@ export function readChart(tree: XmlNode, color: (n: XmlNode | undefined) => stri
       const len = Math.max(c.count, v.count);
       const num = (x: string | undefined) => (x === undefined || x.trim() === '' || !Number.isFinite(Number(x)) ? null : Number(x));
       const cats = Array.from({ length: len }, (_, i) => c.pts.get(i) ?? String(i + 1));
-      const vals = Array.from({ length: len }, (_, i) => num(v.pts.get(i)));
+      const vals = Array.from({ length: len }, (_, i) => {
+        const value = v.pts.get(i);
+        return zeroBlanks && v.count > 0 && !value?.trim() ? 0 : num(value);
+      });
       const points = new Map<number, string>();
       for (const d of kids(s, 'dPt')) {
         const pc = color(child(d, 'spPr'));
@@ -68,13 +75,13 @@ export function readChart(tree: XmlNode, color: (n: XmlNode | undefined) => stri
     groups.push({ kind, horizontal: child(g, 'barDir')?.attrs.val === 'bar', grouping, series, hole: Number(child(g, 'holeSize')?.attrs.val) || undefined });
   }
   if (!groups.length) return undefined;
-  const t = child(find(tree, 'chart'), 'title');
-  const deleted = child(find(tree, 'chart'), 'autoTitleDeleted')?.attrs.val;
+  const t = child(chart, 'title');
+  const deleted = child(chart, 'autoTitleDeleted')?.attrs.val;
   const all = groups.flatMap((g) => g.series);
   let title = t ? cache(child(t, 'tx')).pts.get(0) || text(t) || (all.length === 1 ? all[0]!.name : undefined) : undefined;
   if (!t && deleted !== '1' && deleted !== 'true' && all.length === 1) title = all[0]!.name;
-  const lg = child(find(tree, 'chart'), 'legend');
-  return { title: title?.trim() || undefined, groups, legend: lg ? (child(lg, 'legendPos')?.attrs.val ?? 'r') : undefined };
+  const lg = child(chart, 'legend');
+  return { title: title?.trim() || undefined, groups, legend: lg ? (child(lg, 'legendPos')?.attrs.val ?? 'r') : undefined, displayBlanksAs };
 }
 
 /** A round step for about `n` ticks between lo and hi. Pure. */
@@ -103,7 +110,7 @@ export function shortNum(v: number, pct = false, step?: number): string {
   if (pct) return `${Math.round(v)}%`;
   const a = Math.abs(v);
   if (a < 1000) return String(Number(v.toFixed(step ? places(step) : a >= 10 ? 1 : 2)));
-  if (a < 1e4) return Math.round(v).toLocaleString('en-US');
+  if (a < 1e4) return step ? Number(v.toFixed(places(step))).toLocaleString('en-US', { maximumFractionDigits: 4 }) : Math.round(v).toLocaleString('en-US');
   const units = [1e3, 1e6, 1e9];
   let u = a >= 1e9 ? 2 : a >= 1e6 ? 1 : 0;
   const label = () => {
@@ -217,7 +224,7 @@ export function chartSvg(chart: Chart, w: number, h: number, palette: string[]):
     return g.series.map((s) =>
       Array.from({ length: n }, (_, i) => {
         let v = s.vals[i];
-        if (v == null) return null;
+        if (v == null || (g.kind === 'scatter' && s.xs?.[i] == null)) return null;
         if (g.grouping === 'percentStacked') v = totals[i] ? (v / totals[i]!) * 100 : 0;
         if (!stacked) return { lo: 0, hi: v };
         const base = v >= 0 ? pos[i] : neg[i];
@@ -230,10 +237,10 @@ export function chartSvg(chart: Chart, w: number, h: number, palette: string[]):
   const values = drawn.flat(2).flatMap((d) => (d ? [d.lo, d.hi] : []));
   let lo = Math.min(0, ...values);
   let hi = Math.max(0, ...values);
-  if (scatter || first.kind === 'line') {
-    const vs = values.length ? values : [0];
-    lo = Math.min(...vs.filter((_, i) => i % 2 === 1));
-    hi = Math.max(...vs.filter((_, i) => i % 2 === 1));
+  if (values.length && (scatter || first.kind === 'line')) {
+    const highs = values.filter((_, i) => i % 2 === 1);
+    lo = Math.min(...highs);
+    hi = Math.max(...highs);
     if (lo > 0 && lo < hi * 0.5) lo = 0;
   }
   const ticks = niceTicks(lo, hi);
@@ -252,8 +259,8 @@ export function chartSvg(chart: Chart, w: number, h: number, palette: string[]):
   const band = (horizontal ? B - T : R - L) / n;
   const cPos = (i: number) => (horizontal ? T + band * (i + 0.5) : L + band * (i + 0.5));
   // Scatter: x values on their own axis.
-  const xsAll = scatter ? first.series.flatMap((s) => (s.xs ?? []).filter((x): x is number => x != null)) : [];
-  const xTicks = scatter && xsAll.length && xsAll.every((x) => x != null) ? niceTicks(Math.min(...xsAll), Math.max(...xsAll)) : undefined;
+  const xsAll = scatter ? first.series.flatMap((s) => (s.xs ?? []).filter((x, i): x is number => x != null && s.vals[i] != null)) : [];
+  const xTicks = xsAll.length ? niceTicks(Math.min(...xsAll), Math.max(...xsAll)) : undefined;
   const xStep = xTicks && xTicks.length > 1 ? Math.abs(xTicks[1]! - xTicks[0]!) : 0;
   const xPos = (x: number) => L + ((x - xTicks![0]!) / (xTicks![xTicks!.length - 1]! - xTicks![0]!)) * (R - L);
 
@@ -303,16 +310,16 @@ export function chartSvg(chart: Chart, w: number, h: number, palette: string[]):
         });
         return;
       }
-      const pts = d
-        .map((v, i) => {
-          if (!v) return null;
-          const x = s.xs?.[i];
-          if (scatter && xTicks && x == null) return null;
-          return [scatter && xTicks && x != null ? xPos(x) : cPos(i), vPos(v.hi)];
-        })
-        .filter((p): p is number[] => !!p);
+      const samples = d.map((v, i) => {
+        if (!v) return null;
+        const x = s.xs?.[i];
+        if (scatter && (!xTicks || x == null)) return null;
+        return [scatter && xTicks && x != null ? xPos(x) : cPos(i), vPos(v.hi)];
+      });
+      const pts = samples.filter((p): p is number[] => !!p);
       if (!pts.length) return;
-      const line = pts.map((p, i) => `${i ? 'L' : 'M'}${p[0]!.toFixed(2)} ${p[1]!.toFixed(2)}`).join(' ');
+      const pathPoints = g.kind === 'area' || chart.displayBlanksAs === 'span' ? pts : samples;
+      const line = pathPoints.map((p, i) => p ? `${pathPoints[i - 1] ? 'L' : 'M'}${p[0]!.toFixed(2)} ${p[1]!.toFixed(2)}` : '').filter(Boolean).join(' ');
       if (g.kind === 'area') {
         const base = d.map((v, i) => (v ? [cPos(i), vPos(v.lo)] : null)).filter((p): p is number[] => !!p).reverse();
         svg += `<path d="${line} ${base.map((p) => `L${p[0]!.toFixed(2)} ${p[1]!.toFixed(2)}`).join(' ')}Z" fill="${col}" fill-opacity="${stacked ? 1 : 0.75}"/>`;

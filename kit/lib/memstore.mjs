@@ -91,8 +91,10 @@ export function parseNote(text) {
   const lines = m[1].split(/\r?\n/)
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]
-    const top = /^([A-Za-z_][\w-]*):\s*(.*)$/.exec(line)
-    const sub = /^\s+([A-Za-z_][\w-]*):\s*(.*)$/.exec(line)
+    // [\s\S], not .: a value can hold U+2028 or U+2029 (JSON.stringify keeps them as they are) and . stops there,
+    // which lost the whole line (a note's source, project or name came back null).
+    const top = /^([A-Za-z_][\w-]*):\s*([\s\S]*)$/.exec(line)
+    const sub = /^\s+([A-Za-z_][\w-]*):\s*([\s\S]*)$/.exec(line)
     // A YAML block value (`description: >-` or `|` and its indented lines below): the lines are the value.
     const scalar = top && /^([|>])[-+]?\d*[-+]?\s*$/.exec(top[2])
     if (scalar) {
@@ -108,9 +110,11 @@ export function parseNote(text) {
       continue
     }
     if (top) {
+      const raw = top[2].trim()
       const v = unquote(top[2])
-      last = v === '' || /^["']/.test(top[2].trim()) ? null : top[1]
-      if (v === '') {
+      last = v === '' || /^["']/.test(raw) ? null : top[1]
+      // Only a key with nothing after it starts a block. `description: ""` is a value that happens to be empty.
+      if (raw === '') {
         block = top[1]
         meta[block] = meta[block] ?? {}
       } else {
@@ -149,7 +153,14 @@ const unquote = (v) => {
   if (v.length > 1 && v.startsWith('"') && v.endsWith('"')) return v.slice(1, -1).replace(/\\"/g, '"')
   return v
 }
-const yamlValue = (v) => (/^[\w./@~ -]*$/.test(v) && !/^\s|\s$/.test(v) && v !== '' ? v : JSON.stringify(v))
+// YAML reads more in a plain value than it looks: "- x" is a list, "yes"/"on"/"null" a boolean or null, "2026-12-14" a
+// date, "1.5" a number, and "@home" or "#x" do not even start a plain scalar. Only a word (a letter or _ first, then
+// letters, digits, . / - and spaces) goes as it is; anything else is a JSON string, which YAML reads as that string.
+const YAML_WORD = /^(?:y|n|yes|no|true|false|on|off|null)$/i
+const yamlValue = (v) => {
+  const s = String(v ?? '')
+  return /^[A-Za-z_][\w./ -]*$/.test(s) && !/\s$/.test(s) && !YAML_WORD.test(s) ? s : JSON.stringify(s)
+}
 
 /** { name, description, type, updated, source, project }, body → the file's text. */
 export function renderNote(meta, body) {
@@ -947,6 +958,12 @@ export function unadoptClaude({ home = os.homedir(), store = STORE_SETTING } = {
 
 // ---------- the command line (`taskdesk memory <op> --json`, input as JSON on stdin) ----------
 
+/** The note's name for get, forget and restore: given as the argument or in the JSON; else a line that says how. */
+function named(op, name) {
+  if (typeof name === 'string' && name.trim()) return name.trim()
+  throw new Error(`${op} needs a note name: memory ${op} <name>, or {"name": "..."} as JSON on stdin`)
+}
+
 /** One operation for the server (server/memory.ts). Every answer is JSON-safe. */
 export function runOp(op, input = {}, { home = os.homedir(), dir = null } = {}) {
   const store = new Store(dir ? expand(dir, home) : storeDir(home), home)
@@ -954,7 +971,7 @@ export function runOp(op, input = {}, { home = os.homedir(), dir = null } = {}) 
     case 'list':
       return { dir: store.dir, notes: store.notes().map(({ body, ...n }) => n), lint: store.lint({ home }), trash: store.trash().slice(0, 50) }
     case 'get':
-      return store.get(input.name)
+      return store.get(named(op, input.name))
     case 'search':
       return store.search(input.query ?? '', { limit: input.limit, project: input.project ?? null })
     case 'brief':
@@ -962,9 +979,9 @@ export function runOp(op, input = {}, { home = os.homedir(), dir = null } = {}) 
     case 'save':
       return store.save(input, { tz: input.tz ?? null })
     case 'forget':
-      return store.forget(input.name)
+      return store.forget(named(op, input.name))
     case 'restore':
-      return store.restore(input.name)
+      return store.restore(named(op, input.name))
     case 'reindex':
       return { index: store.reindex() }
     case 'lint':

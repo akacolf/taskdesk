@@ -397,7 +397,9 @@ struct DockAskCard: View {
             }
             .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Palette.line, lineWidth: 0.5))
-            if multi && !picked.isEmpty {
+            // A multi card's Send is there from the start (greyed out until a tick): the first tick never adds a row and
+            // moves the options, so a quick second tap lands on the option it was meant for, not on "Send 1".
+            if multi {
                 Button {
                     let p = picked
                     picked = []
@@ -405,9 +407,10 @@ struct DockAskCard: View {
                     let replies = p.compactMap { opts[safe: $0] }.filter { !$0.isRemind }.map { $0.reply ?? $0.label }
                     choose(Picks.combine(replies)) { pickMany(p, takeNote()) }
                 } label: {
-                    CardFootLabel(note ? tr("Send {n} + note", ["n": picked.count]) : tr("Send {n}", ["n": picked.count]), icon: "paperplane.fill")
+                    CardFootLabel(picked.isEmpty ? tr("Send") : note ? tr("Send {n} + note", ["n": picked.count]) : tr("Send {n}", ["n": picked.count]), icon: "paperplane.fill")
                 }
-                .cardFoot(primary: true)
+                .cardFoot(primary: !picked.isEmpty)
+                .disabled(picked.isEmpty)
             }
         }
     }
@@ -1523,7 +1526,11 @@ struct CardForm: View {
         let v = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         let on = at == i
         let long = f.kind == "long"
-        let valueFont: Font = f.kind == "code" && !v.isEmpty ? .subheadline.weight(.semibold).monospaced() : .subheadline.weight(v.isEmpty ? .regular : .semibold)
+        // The font never changes while the field has the keyboard: a new font on a focused field makes SwiftUI set the
+        // field's text again, and keys typed in that moment were lost ("ACME-71" became "AE-71" when the first key
+        // turned the weight bold). A filled field turns bold once the keyboard leaves it; a code field is always monospaced.
+        let bold = !v.isEmpty && focusedField != i
+        let valueFont: Font = f.kind == "code" ? .subheadline.weight(bold ? .semibold : .regular).monospaced() : .subheadline.weight(bold ? .semibold : .regular)
         let hint = f.placeholder?.isEmpty == false ? f.placeholder! : tr("Field {n} of {of}", ["n": i + 1, "of": fields.count])
         let text = Binding<String>(get: { values[safe: i] ?? "" }, set: { edit(i, $0) })
         return HStack(alignment: .center, spacing: 8) {

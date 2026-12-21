@@ -9,8 +9,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { DATA_DIR } from './store.ts';
 import { type ManagerId, labelOf } from './pwmanagers.ts';
+import type { CuaFailed } from './macchannel.ts';
 
-export type ItemId = 'model' | 'security' | 'import' | 'github' | 'place' | 'desktop' | 'folders' | 'connectors' | 'chrome' | 'logins' | 'mail' | 'cua' | 'dictation' | 'mac' | 'iphone' | 'whatsapp' | 'awake' | 'notify';
+export type ItemId = 'model' | 'security' | 'import' | 'github' | 'place' | 'desktop' | 'folders' | 'connectors' | 'chrome' | 'logins' | 'mail' | 'cua' | 'dictation' | 'mac' | 'iphone' | 'whatsapp' | 'notify';
 export type ItemState = 'done' | 'running' | 'todo' | 'skipped' | 'declined' | 'na';
 export type DoneBy = 'agent' | 'person' | 'detected';
 export type Platform = 'mac' | 'server';
@@ -46,8 +47,13 @@ function connectorsHow(): string {
   const first = popularPicks();
   const rest = setupPicks().filter((p) => !first.some((f) => f.add === p.add));
   const ids = [...first, ...rest].map((e) => `${e.title} = \`${e.add}\``).join(', ');
-  return `Ask which services the person uses: one card with \`multi: true\`, the most used ones as options (${first.map((e) => e.title).join(', ')}), and an input field for others (more: ${rest.map((e) => e.title).join(', ')}, or any other service). Add each with the kit: \`taskdesk add <id>\`, ids: ${ids}; other services: \`taskdesk search <service>\`. Keys only through the key store (\`taskdesk secret set <NAME>\` on a command card with \`secret: true\`). Browser sign-ins: the Connectors page (Connect) or the server browser.`;
+  return `Ask which services the person uses: one card with \`multi: true\`, the most used ones as options (${first.map((e) => e.title).join(', ')}; Google Workspace and Microsoft 365 always among them: this card is also the question for mail and calendar, never a card of its own), and an input field for others (more: ${rest.map((e) => e.title).join(', ')}, or any other service). Add each with the kit: \`taskdesk add <id>\`, ids: ${ids}; other services: \`taskdesk search <service>\`. Keys only through the key store (\`taskdesk secret set <NAME>\` on a command card with \`secret: true\`). Browser sign-ins: the Connectors page (Connect) or the server browser. ${MAIL_IN_CONNECTORS}`;
 }
+
+/** Mail and calendar come with the connectors card (one question, not two): what the setup agent does for them. */
+const MAIL_HOW =
+  'follow the brief of `api` GET /api/connectors/prompt?id=google (or id=ms365): it adds each as a connector through the kit and the person signs in (Google in the browser, Microsoft with a device code); for Google it uses a client already here first and never starts a Google Cloud project without the person\'s yes on a card. Every sign-in stays on the server. On a shared server ask whether each chat should ask first: then the person sets its level to "Asks you" in Connectors (only the person sets a level, never you). "Asks you" protects it against agents, not against root on the server.';
+const MAIL_IN_CONNECTORS = `Google Workspace or Microsoft 365 picked (mail and calendar): ask which addresses, then ${MAIL_HOW} That also ticks the \`mail\` item (it is detected). Neither picked: decline \`mail\` too (\`POST /api/setup-items/mail\` \`{"action": "decline"}\`), never ask for mail separately.`;
 
 const REL = 'github.com/dreamshiftdev/dreamshift/releases/download/desktop';
 export const DESKTOP_DOWNLOADS = `Mac: ${REL}/Dreamshift-arm64.dmg (Apple silicon) or ${REL}/Dreamshift-x64.dmg (Intel), open it and drag Dreamshift to Applications; Windows: ${REL}/DreamshiftSetup.exe; Linux: ${REL}/Dreamshift-x86_64.AppImage (arm64: ${REL}/Dreamshift-aarch64.AppImage), or the .deb / .rpm (github.com/dreamshiftdev/dreamshift/releases/tag/desktop)`;
@@ -254,7 +260,7 @@ export const SETUP_ITEMS: SetupItem[] = [
       ],
     },
     agent: {
-      how: 'Do it for the person; they only choose. First `GET /api/passwords`: `phone` says whether the phone app is set up. Then one card (`ask_user`) where the person picks, never you, and never level free without their pick. The card must stand on its own for someone who has never heard of a vault: its `context` explains in plain, whole sentences (no bare option names, no jargon like "free" or "approval"), in this order: 1) What this is for: agents sign in to websites (login_fill, login_otp) and pay (card_fill) with logins and cards kept in a vault, a locked list of logins on this server; the agent never sees a password or card number, Dreamshift types it into the page. Recommend a small vault: only the logins agents need, not the whole password manager. 2) The two ways a vault can work: "Fills at once" means agents use a login whenever they need it, without asking (handy for low-risk sites); "Asks you each time" means every sign-in waits until the person approves it with their fingerprint or face on their phone (right for banking, shopping and payment cards; cards only ever go into a vault that asks). 3) Why the phone app comes up: the approval in "Asks you each time" happens in the phone app, so that kind of vault only works once the phone app is set up and joined to this server; it has nothing else to do with passwords. 4) What connecting a password manager means: instead of a Dreamshift vault, agents read logins from one vault of the person\'s 1Password, Bitwarden or KeePassXC (read-only). Each option gets a `description` of one whole sentence that says what happens next. With the phone app: "Asks you each time (Recommended)" (level "approval") / "Fills at once" (level "free") / "Use my password manager" / "Not now". Without the phone app, say plainly that right now only a vault that fills at once is possible and why (the asking happens on the phone), that this is fine for a start and a vault that asks can be added once the phone app is set up; offer "Start with a vault that fills at once" (description: agents can use these logins without asking; keep banking and cards out for now) / "Set up the phone app first" (description: then every sign-in can wait for your OK on the phone; we come back to passwords right after) / "Use my password manager" (description: agents read one vault of 1Password, Bitwarden or KeePassXC instead) / "Not now" (description: agents only use sites you sign in to yourself in the server browser). On "Set up the phone app first": do the phone app item (`iphone`) first, then come back here and ask again. On a pick, do every step yourself through the API (`api_list`, then `api`): 1) turn the Passwords feature on (`POST /api/settings` with `{features: {passwords: true}}`), 2) make the vault (`POST /api/passwords/vault` with `{name: "Agents", level}` as picked; an agent may make only the first vault), 3) logins in: add the few the person names (`login_change` create, with `generate: true` for new accounts), or import an export file: ask the person to export only the logins agents need (a folder or a selection in their manager; give the exact menu path, docs/passwords.md), find the file in Downloads, Desktop or Documents on their paired computer (`run_on_mac` with `ls`), check it with `POST /api/passwords/preview` and import it with `POST /api/passwords/import` with `{slug, macPath, deleteAfter: true}` (formats: `GET /api/passwords`). `deleteAfter` moves the plaintext export to the computer\'s Trash after a full import (nothing failed); say so in one line (the answer\'s `trashNote`), and when it stayed, ask the person to delete it. When the computer asks before each command, the call says so: then the person imports it with one click in Settings › Passwords and keys and deletes the file. Never ask for a password, token or file content in the chat. Then open Settings › Passwords and keys for them (always listed on a server) so they see the vault, and check. Connect instead: a vault in Settings › Passwords and keys for 1Password (a read-only service account for one vault, developer.1password.com/docs/service-accounts/get-started), Bitwarden or Vaultwarden (the API key and master password; best a separate account for agents) or KeePassXC (a .kdbx on the server, its password, a group); the credential goes only into the page\'s hidden fields. Sites that sign in with Google, Microsoft or Apple need that provider\'s login: in a vault, or signed in once in the server browser (⇧B). "Not now": manual sign-ins in the server browser (⇧B) need nothing now: say so and mark the item done.',
+      how: 'Do it for the person; they only choose. First `GET /api/passwords`: `phone` says whether the phone app is set up. Then one card (`ask_user`) where the person picks, never you, and never level free without their pick. The card must stand on its own for someone who has never heard of a vault: its `context` explains in plain, whole sentences (no bare option names, no jargon like "free" or "approval"), in this order: 1) What this is for: agents sign in to websites (login_fill, login_otp) and pay (card_fill) with logins and cards kept in a vault, a locked list of logins on this server; the agent never sees a password or card number, Dreamshift types it into the page. Recommend a small vault: only the logins agents need, not the whole password manager. 2) The two ways a vault can work: "Fills at once" means agents use a login whenever they need it, without asking (handy for low-risk sites); "Asks you each time" means every sign-in waits until the person approves it with their fingerprint or face on their phone (right for banking, shopping and payment cards; cards only ever go into a vault that asks). 3) Why the phone app comes up: the approval in "Asks you each time" happens in the phone app, so that kind of vault only works once the phone app is set up and joined to this server; it has nothing else to do with passwords. 4) What connecting a password manager means: instead of a Dreamshift vault, agents read logins from one vault of the person\'s 1Password, Bitwarden or KeePassXC (read-only). Each option gets a `description` of one whole sentence that says what happens next. With the phone app: "Asks you each time (Recommended)" (level "approval") / "Fills at once" (level "free") / "Use my password manager" / "Not now". Without the phone app, say plainly that right now only a vault that fills at once is possible and why (the asking happens on the phone), that this is fine for a start and a vault that asks can be added once the phone app is set up; offer "Start with a vault that fills at once" (description: agents can use these logins without asking; keep banking and cards out for now) / "Set up the phone app first" (description: then every sign-in can wait for your OK on the phone; we come back to passwords right after) / "Use my password manager" (description: agents read one vault of 1Password, Bitwarden or KeePassXC instead) / "Not now" (description: agents only use sites you sign in to yourself in the server browser). On "Set up the phone app first": do the phone app item (`iphone`) first, then come back here and ask again. On a pick, do every step yourself through the API (`api_list`, then `api`): 1) turn the Passwords feature on (`POST /api/settings` with `{features: {passwords: true}}`), 2) make the vault (`POST /api/passwords/vault` with `{name: "Agents", level}` as picked; an agent may make only the first vault), 3) logins in: add the few the person names (`login_change` create, with `generate: true` for new accounts), or import an export file: ask the person to export only the logins agents need (a folder or a selection in their manager; give the exact menu path, docs/passwords.md), find the file in Downloads, Desktop or Documents on their paired computer (`run_on_mac` with `ls`), check it with `POST /api/passwords/preview` and import it with `POST /api/passwords/import` with `{slug, macPath, deleteAfter: true}` (formats: `GET /api/passwords`). `deleteAfter` moves the plaintext export to the computer\'s Trash after a full import (nothing failed); say so in one line (the answer\'s `trashNote`), and when it stayed, ask the person to delete it. When the computer asks before each command, the call says so: then the person imports it with one click in Settings › Passwords and keys and deletes the file. Never ask for a password, token or file content in the chat. Then open Settings › Passwords and keys for them (always listed on a server) so they see the vault, and check. Connect instead ("Use my password manager"): ask which one (1Password, Bitwarden or Vaultwarden, KeePassXC), then lead the person through its guide in `connectGuides` of `GET /api/passwords` step by step, in its order (e.g. 1Password: first a new vault of its own, then the logins into it, then the read-only service account for that vault; the Private vault can never be shared with a service account), with its `rules` and `pitfalls`: say the pitfalls before the step they belong to, and go through them when something fails. The credential goes only into the hidden fields of Settings › Passwords and keys › Connect. Sites that sign in with Google, Microsoft or Apple need that provider\'s login: in a vault, or signed in once in the server browser (⇧B). "Not now": manual sign-ins in the server browser (⇧B) need nothing now: say so and mark the item done.',
       you: 'Pick the level on one card; export only the logins agents need when you want them imported',
       check: '`login_list` lists at least one login and `card_list` the cards when there are some (never print a secret)',
     },
@@ -273,7 +279,8 @@ export const SETUP_ITEMS: SetupItem[] = [
       ],
     },
     agent: {
-      how: 'Ask which mail and calendar the person uses (Google or Microsoft, which addresses). Then follow the brief of `api` GET /api/connectors/prompt?id=google (or id=ms365): it adds each as a connector through the kit and the person signs in (Google in the browser, Microsoft with a device code); for Google it uses a client already here first and never starts a Google Cloud project without the person\'s yes on a card. Every sign-in stays on the server. On a shared server ask whether each chat should ask first: then the person sets its level to "Asks you" in Connectors (only the person sets a level, never you). "Asks you" protects it against agents, not against root on the server.',
+      // Asked on its own only when connectors are done already; else the connectors card asks it (sessionItems).
+      how: `Ask which mail and calendar the person uses (Google or Microsoft, which addresses). Then ${MAIL_HOW}`,
       you: 'Sign in to the mail account, and pick its level',
       check: '`GET /api/setup-items`: mail done (a Google or Microsoft connector); one read-only call (list the calendars) works',
     },
@@ -302,7 +309,8 @@ export const SETUP_ITEMS: SetupItem[] = [
         steps: [
           'Settings › Your computer › Computer use: on. The desktop app on your computer then installs Cua Driver within about a minute (on a Mac it needs an admin account, the first account of every Mac).',
           'Mac: in a terminal there, cua-driver permissions grant. It walks you through Accessibility and Screen Recording for Cua Driver in System Settings › Privacy & Security.',
-          'Windows: nothing more to do. Linux: install Cua Driver yourself (github.com/trycua/cua); the desktop app finds it.',
+          'Windows: the desktop app installs it by itself. If that fails, this checklist says why and when it tries again.',
+          'Linux: install Cua Driver yourself (github.com/trycua/cua); the desktop app finds it.',
         ],
       },
       agent: {
@@ -355,7 +363,7 @@ export const SETUP_ITEMS: SetupItem[] = [
     // it there (1. get the app from the App Store, 2. scan the code in it).
     manual: { open: 'add-phone', label: 'Set up the phone app', steps: [] },
     agent: {
-      how: `Two cards (\`ask_user\`), in this order. Card 1 "Set up the Dreamshift phone app?": iPhone (Recommended) / Android / Later / No, I don't need it. On iPhone or Android: open Settings › Environments › Add phone beside the chat for the person (\`ui\` open_local_browser with url "#/settings/add-phone"; they can also use ⌘K → Environments: Add phone). That page walks through it: step 1 the app (an App Store QR code for the iPhone, ${APP_STORE}, "Dreamshift: AI Agents"; the beta is on TestFlight, ${TESTFLIGHT_PUBLIC}), step 2 the code to scan in the app, which joins and pairs in one scan (it carries the phone key, so agents never fetch it and only the person can open it). Card 2 says in one line that Add phone is open beside the chat, install the app and scan the code there; do not repeat the page's steps, links or codes on the card. Its options: Done, phone paired / Back (put card 1 up again, unanswered, and follow the new pick) / Later / No, I don't need it. Android: Google Play is not live yet; say so on card 2 in one sentence: the Dreamshift team adds testers to its internal test on Google Play (the person asks in an issue on github.com/dreamshiftdev/dreamshift), or it is built from android/ (docs/android.md). Never send them to Xcode or \`pnpm mobile:install\`: that is only for developers who build the app themselves (SETUP.md, "iPhone and iPad app").`,
+      how: `Two cards (\`ask_user\`), in this order. Card 1 "Set up the Dreamshift phone app?": iPhone (Recommended) / Android / Later / No, I don't need it. On iPhone or Android: open Settings › Environments › Add phone beside the chat for the person (\`ui\` open_local_browser with url "#/settings/add-phone"; they can also use ⌘K → Environments: Add phone). That page walks through it: step 1 the app (an App Store QR code for the iPhone, ${APP_STORE}, "Dreamshift: AI Agents"; the beta is on TestFlight, ${TESTFLIGHT_PUBLIC}), step 2 the code to scan in the app, which joins and pairs in one scan (it carries the phone key, so agents never fetch it and only the person can open it). Card 2 says in one line to open Settings › Environments › Add phone (beside the chat in the desktop app and on the web, over the chat in the phone app), install the app and scan the code there; do not repeat the page's steps, links or codes on the card. Its options: Done, phone paired / Back (put card 1 up again, unanswered, and follow the new pick) / Later / No, I don't need it. Android: Google Play is not live yet; say so on card 2 in one sentence: the Dreamshift team adds testers to its internal test on Google Play (the person asks in an issue on github.com/dreamshiftdev/dreamshift), or it is built from android/ (docs/android.md). Never send them to Xcode or \`pnpm mobile:install\`: that is only for developers who build the app themselves (SETUP.md, "iPhone and iPad app").`,
       you: 'Install the app (App Store on the iPhone; Android: the Google Play test), then scan the code on Settings › Environments › Add phone',
       check: 'The phone shows up (`GET /api/setup-items`: iphone done) and a test push arrives',
     },
@@ -365,37 +373,13 @@ export const SETUP_ITEMS: SetupItem[] = [
     // (Later, No, done) and the order lists keep working after an upgrade.
     id: 'whatsapp',
     title: 'Messenger apps',
-    about: 'Talk to your agents from WhatsApp, Telegram, Slack, Discord or email.',
+    about: 'Talk to your agents from Telegram, WhatsApp, Slack, Discord or email.',
     optional: true,
     manual: { open: 'chats', label: 'Open Messenger apps', steps: ['Pick a messenger in Settings › Messenger apps.', 'Follow its steps there, then add yourself as the one who may write.'] },
     agent: {
-      how: 'First one card (`ask_user`): "Which messenger do you want to talk to your agents from?" with the options WhatsApp / Telegram / Slack / Discord / Email / Later (Later: skip this item). Then that messenger\'s own setup. WhatsApp: first the person types their own WhatsApp number in the app (Settings › Messenger apps › WhatsApp, the allowlist, their own step: tell them where, never set it yourself). Then make sure they have a second WhatsApp account with another number (e.g. WhatsApp Business as a second app with a second SIM, eSIM or prepaid number): their own WhatsApp can never be the linked one (a WhatsApp account cannot chat with itself; Dreamshift refuses it). Only then start the link (`POST /api/whatsapp/link`; the QR code also in `GET /api/whatsapp/status`) and show the QR code on a card (the `qrFile` as media), to scan with the second WhatsApp. Telegram, Slack, Discord or Email: open its page beside the chat (`ui` open_local_browser with url "#/settings/telegram", "#/settings/slack", "#/settings/discord" or "#/settings/email"); the page walks through it (Telegram: a bot of their own from @BotFather and its token; Slack: an app of their own from the manifest on the page and its tokens; Discord: a bot of their own and its token; Email: a mailbox of its own with an app password). The keys and who may write are the person\'s own steps on that page (`POST /api/channels/<id>/setup|link|allow` refuse agents): never ask for a token or password in the chat. Last, they send the one-time code the page shows once from their own account, which adds them as the one who may write. Say on the card that the page is open beside the chat; do not repeat its steps.',
-      you: 'Pick a messenger. WhatsApp: add your own number, set up a second WhatsApp with a second number and scan the QR code with it. Telegram, Slack, Discord or Email: create its bot, app or mailbox on its page, then send the code once',
+      how: 'First one card (`ask_user`): "Which messenger do you want to talk to your agents from?" with the options Telegram (Recommended) / WhatsApp / Slack / Discord / Email / Later (Later: skip this item). Recommend Telegram: its setup is the shortest (a bot from @BotFather, no second number); WhatsApp needs a second WhatsApp account with a number of its own. Then that messenger\'s own setup. WhatsApp: first the person types their own WhatsApp number in the app (Settings › Messenger apps › WhatsApp, the allowlist, their own step: tell them where, never set it yourself). Then make sure they have a second WhatsApp account with another number (e.g. WhatsApp Business as a second app with a second SIM, eSIM or prepaid number): their own WhatsApp can never be the linked one (a WhatsApp account cannot chat with itself; Dreamshift refuses it). Only then start the link (`POST /api/whatsapp/link`; the QR code also in `GET /api/whatsapp/status`) and show the QR code on a card (the `qrFile` as media), to scan with the second WhatsApp. Telegram, Slack, Discord or Email: open its page beside the chat (`ui` open_local_browser with url "#/settings/telegram", "#/settings/slack", "#/settings/discord" or "#/settings/email"); the page walks through it (Telegram: a bot of their own from @BotFather and its token; Slack: an app of their own from the manifest on the page and its tokens; Discord: a bot of their own and its token; Email: a mailbox of its own with an app password). The keys and who may write are the person\'s own steps on that page (`POST /api/channels/<id>/setup|link|allow` refuse agents): never ask for a token or password in the chat. Last, they send the one-time code the page shows once from their own account, which adds them as the one who may write. Say on the card that the page is open beside the chat; do not repeat its steps.',
+      you: 'Pick a messenger (Telegram is the quickest). Telegram, Slack, Discord or Email: create its bot, app or mailbox on its page, then send the code once. WhatsApp: add your own number, set up a second WhatsApp with a second number and scan the QR code with it',
       check: 'Any messenger linked with someone allowed: `GET /api/whatsapp` (linked, allowed ≥ 1) or `GET /api/channels/<telegram|slack|discord|email>` (linked, `allow` not empty)',
-    },
-  },
-  {
-    id: 'awake',
-    phone: 'This keeps your computer awake: turn it on there.',
-    title: 'Keep awake',
-    about: 'This computer does not sleep while a chat works, also with the lid closed.',
-    optional: true,
-    manual: { open: 'mac', label: 'Open settings', steps: ['Settings › Your computer: turn on Keep the computer awake (⇧W).'] },
-    agent: {
-      how: 'Turn on keep awake (`POST /api/settings` with keepAwake: true); if `GET /api/awake` returns a `command` (the sudoers rule on macOS or the polkit rule on Linux), put that one command on a card for the person (it needs their password). Windows needs no one-time command.',
-      you: 'Type your computer password once',
-      check: '`GET /api/settings`: keepAwake true; `GET /api/awake` ready',
-    },
-    // On a server keep awake is the person's computer's own: its service holds it awake while the server runs chats
-    // there (on by default), and reports whether it may (macagent.ts `awakeHere`, `serverAwakeState`).
-    server: {
-      about: 'Your computer does not sleep while this server runs chats or apps on it, also with the lid closed.',
-      manual: { label: 'Show steps', steps: ['On a Mac, keep awake needs a one-time rule: run this in Terminal on your computer and type your password once: f=$(mktemp) && echo "$(whoami) ALL=(root) NOPASSWD: /usr/bin/pmset -a disablesleep 1, /usr/bin/pmset -a disablesleep 0" > "$f" && osascript -e \'do shell script "install -m 0440 -o root -g wheel \'"$f"\' /etc/sudoers.d/pmset-awake.new && visudo -cf /etc/sudoers.d/pmset-awake.new && mv /etc/sudoers.d/pmset-awake.new /etc/sudoers.d/pmset-awake || { rm -f /etc/sudoers.d/pmset-awake.new; exit 1; }" with prompt "Dreamshift: allow keep awake" with administrator privileges\' && rm -f "$f"', 'Windows and Linux need no step: the desktop app keeps the computer awake while it works.'] },
-      agent: {
-        how: 'Keep awake is the person\'s computer\'s own here, not this server\'s (`POST /api/settings` keepAwake on the server does nothing for it). `GET /api/setup-items` says what the computer reports. A Mac needs the one-time sudoers rule for `pmset disablesleep`: check with `run_on_mac` `sudo -n -l /usr/bin/pmset -a disablesleep 1` (exit 0: ready). When it is missing, put this one command on a card as a command that runs on the computer (`commands` with `where: "mac"`: macOS asks for the person\'s password in its own window, since a command there has no terminal for a plain `sudo`; it writes the rule to a file sudo skips, checks it with `visudo -cf`, and only then puts it in place): `f=$(mktemp) && echo "$(whoami) ALL=(root) NOPASSWD: /usr/bin/pmset -a disablesleep 1, /usr/bin/pmset -a disablesleep 0" > "$f" && osascript -e \'do shell script "install -m 0440 -o root -g wheel \'"$f"\' /etc/sudoers.d/pmset-awake.new && visudo -cf /etc/sudoers.d/pmset-awake.new && mv /etc/sudoers.d/pmset-awake.new /etc/sudoers.d/pmset-awake || { rm -f /etc/sudoers.d/pmset-awake.new; exit 1; }" with prompt "Dreamshift: allow keep awake" with administrator privileges\' && rm -f "$f"`. When the computer says keep awake is off, turn it on with `POST /api/mac/awake` `{"on": true}` (or the person switches it in Settings › Your computer › Keep awake). Windows and Linux desktop apps hold the computer awake by themselves while they work: nothing to do unless it was turned off.',
-        you: 'On a Mac: type your computer password once',
-        check: '`GET /api/setup-items`: awake done (the computer reports keep awake on and allowed)',
-      },
     },
   },
   {
@@ -422,8 +406,7 @@ export const itemsFor = (platform: Platform, list: SetupItem[] = SETUP_ITEMS, os
   // the session ticks from the top down.
   const ordered = orderBy(here, platform === 'server' ? SERVER_FIRST : ['model', ...COMPUTER_FIRST]);
   // On a server computer use is about the person's computer: right after the step that connects it.
-  // Keep awake there is that computer's too: right after computer use.
-  return platform === 'server' ? after(after(ordered, 'cua', 'mac'), 'awake', 'cua') : ordered;
+  return platform === 'server' ? after(ordered, 'cua', 'mac') : ordered;
 };
 const after = (list: SetupItem[], id: ItemId, anchor: ItemId) => {
   const it = list.find((i) => i.id === id);
@@ -449,15 +432,19 @@ export const COMPUTER_FIRST: ItemId[] = ['place', 'github', 'mail', 'chrome', 'i
  */
 export function sessionItems(todo: SetupItem[], o: { platform: Platform; developer?: boolean }): { ask: SetupItem[]; later: SetupItem[] } {
   const later = todo.filter((i) => LATER_ONLY.includes(i.id) || (i.id === 'github' && o.developer === false));
-  const rest = todo.filter((i) => !later.includes(i));
+  // Mail and calendar are one of the connectors card's options (Google Workspace, Microsoft 365): with connectors open
+  // too, no step of their own (it was a second question right after the connectors card); connectors take mail's place.
+  const merged = todo.some((i) => i.id === 'connectors') && todo.some((i) => i.id === 'mail');
+  const rest = todo.filter((i) => !later.includes(i) && !(merged && i.id === 'mail'));
   if (o.platform === 'server') return { ask: rest, later };
-  const rank = (i: SetupItem) => (COMPUTER_FIRST.includes(i.id) ? COMPUTER_FIRST.indexOf(i.id) : COMPUTER_FIRST.length);
+  const at = (id: ItemId) => (merged && id === 'connectors' ? 'mail' : id);
+  const rank = (i: SetupItem) => (COMPUTER_FIRST.includes(at(i.id)) ? COMPUTER_FIRST.indexOf(at(i.id)) : COMPUTER_FIRST.length);
   return { ask: rest.map((i, n) => ({ i, n })).sort((a, b) => rank(a.i) - rank(b.i) || a.n - b.n).map((x) => x.i), later };
 }
 export const isItemId = (id: string): id is ItemId => SETUP_ITEMS.some((i) => i.id === id);
 
 /** What a real check found. `na`: the prerequisite is missing here (with the reason). */
-export type Detected = { ok: boolean; detail?: string; na?: string };
+export type Detected = { ok: boolean; detail?: string; na?: string; /** Cua Driver's next try by itself after a failed install on Windows. */ retryAt?: number };
 /** The stored part: what no check can see. */
 export type Stored = {
   skipped: Partial<Record<ItemId, number>>;
@@ -471,7 +458,7 @@ export type Stored = {
   /** When Dreamshift first saw a request from the desktop app (Electron) of this person: the `desktop` item. */
   desktopAt?: number;
 };
-export type ItemStatus = { id: ItemId; state: ItemState; by?: DoneBy; detail?: string; at?: number };
+export type ItemStatus = { id: ItemId; state: ItemState; by?: DoneBy; detail?: string; at?: number; retryAt?: number };
 
 /** One item's state: a passing check wins (done, by whoever marked it, else "detected"), then a mark, then "no", then a skip, then running in the background. */
 export function resolveOne(id: ItemId, det: Detected | undefined, stored: Stored): ItemStatus {
@@ -483,7 +470,7 @@ export function resolveOne(id: ItemId, det: Detected | undefined, stored: Stored
   if (stored.skipped[id]) return { id, state: 'skipped', detail: det?.detail, at: stored.skipped[id] };
   const run = stored.running?.[id];
   if (run) return { id, state: 'running', detail: run.note ?? det?.detail, at: run.at };
-  return { id, state: 'todo', detail: det?.detail };
+  return { id, state: 'todo', detail: det?.detail, ...(det?.retryAt ? { retryAt: det.retryAt } : {}) };
 }
 
 export const resolve = (items: SetupItem[], detected: Partial<Record<ItemId, Detected>>, stored: Stored): ItemStatus[] => items.map((i) => resolveOne(i.id, detected[i.id], stored));
@@ -516,12 +503,14 @@ export function messengerState(all: MessengerSeen[]): Detected {
  * a Windows PC or a Linux desktop) or the setup agent checked it there and marked it (a Mac's permissions are only
  * known on the Mac). Fixed texts only: the web translates the detail as a whole.
  */
-export function serverCuaState(o: { allowed: boolean; computer: boolean; cua: boolean; mac?: { accessibility: boolean; screenRecording: boolean } | null }): Detected {
+export function serverCuaState(o: { allowed: boolean; computer: boolean; cua: boolean; mac?: { accessibility: boolean; screenRecording: boolean } | null; windows?: CuaFailed | null }): Detected {
   if (!o.allowed) return { ok: false, detail: 'Waiting for your yes to computer use' };
   if (!o.computer) return { ok: false, detail: 'Needs your computer: connect it to this server with the desktop app' };
   if (o.cua) return { ok: true, detail: 'Ready on your computer' };
   // A Mac says it has Cua Driver with its two macOS switches (macagent.ts `cuaHere`), not as a cap.
   if (o.mac) return o.mac.accessibility && o.mac.screenRecording ? { ok: true, detail: 'Ready on your computer' } : { ok: false, detail: 'Allow Accessibility and Screen Recording for Cua Driver on your computer' };
+  // A Windows desktop app whose first install failed (macchannel.ts `cuaFailed`): why, and when it tries again by itself.
+  if (o.windows) return { ok: false, detail: o.windows.rateLimit ? "GitHub's rate limit stopped the Cua Driver install on your computer." : 'Cua Driver could not be installed on your computer.', retryAt: o.windows.retryAt };
   return { ok: false, detail: 'Install and allow it on your computer' };
 }
 
@@ -534,23 +523,6 @@ export function localCuaState(o: { installed: boolean; connector: boolean; perms
   if (missing.length) return { ok: false, detail: `Allow ${missing.join(' and ')}` };
   return o.connector ? { ok: true, detail: 'Ready' } : { ok: false, detail: 'Connector not added (Settings › Connectors: Cua Driver)' };
 }
-
-/** Keep awake on a server (the item `awake`): the person's computer holds itself awake while the server runs chats there.
- *  `computers`: each online computer, its platform and its report (macagent.ts `awakeHere`). A Windows or Linux desktop
- *  app holds itself awake while it works and reports nothing: done. A Mac without a report runs an older service: it
- *  says nothing until it is updated, so that is no tick. Fixed texts only. */
-export function serverAwakeState(o: { paired: boolean; computers: { platform: 'mac' | 'windows' | 'linux'; awake: { on: boolean; ready: boolean } | null }[] }): Detected {
-  if (!o.paired) return { ok: false, detail: 'Needs your computer: connect it to this server with the desktop app' };
-  if (!o.computers.length) return { ok: false, detail: 'Your computer is offline' };
-  if (o.computers.some((c) => (c.awake ? c.awake.on && c.awake.ready : c.platform !== 'mac'))) return { ok: true, detail: 'On' };
-  if (o.computers.some((c) => c.awake && !c.awake.on)) return { ok: false, detail: 'Turned off on your computer' };
-  if (o.computers.every((c) => !c.awake)) return { ok: false, detail: 'Update Dreamshift on your computer' };
-  return { ok: false, detail: 'Needs a one-time step on your computer' };
-}
-
-/** Keep awake on a local install (the desktop app's own service): on, and this computer lets Dreamshift hold it awake
- *  (macOS: the pmset sudoers rule; Linux: systemd-inhibit), as Settings › Your computer says. Fixed texts only. */
-export const localAwakeState = (o: { on: boolean; ready: boolean }): Detected => (!o.on ? { ok: false } : o.ready ? { ok: true, detail: 'On' } : { ok: false, detail: 'Needs a one-time step on your computer' });
 
 /** The passwords item's done text: the password managers the person's website-login vaults really come from
  *  (Dreamshift's own vaults, pwstore.ts, or 1Password, Bitwarden, KeePassXC), never "1Password" for all of them. */

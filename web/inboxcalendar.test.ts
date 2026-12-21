@@ -74,6 +74,23 @@ test('joinLink: Meet, a conference add-on, then a Zoom, Teams or Webex link in t
   assert.equal(joinKind('https://example.com'), null);
 });
 
+test('joinLink: Chinese punctuation and the text after it stay outside the meeting link', () => {
+  const meet = 'https://meet.google.com/abc-defg-hij';
+  const zoom = 'https://us02web.zoom.us/j/123456?pwd=a%2Bb&lang=zh';
+  assert.equal(joinLink({ location: `线上会议（${meet}）` })?.url, meet);
+  assert.equal(joinLink({ urls: [`${meet}。`] })?.url, meet);
+  assert.equal(joinLink({ location: `请加入：${zoom}，稍后开始` })?.url, zoom);
+  assert.equal(joinLink({ urls: [`${meet}（备用）`] })?.url, meet);
+});
+
+test('joinLink: accept mixed-case HTTPS in locations and descriptions without changing the URL', () => {
+  const url = 'HTTPS://us02web.zoom.us/j/123456789?pwd=AbC';
+  assert.deepEqual(joinLink({ location: `Room 2: ${url}.` }), { url, kind: 'zoom' });
+  const meet = 'HtTpS://meet.google.com/abc-defg-hij';
+  assert.deepEqual(joinLink({ urls: [meet] }), { url: meet, kind: 'meet' });
+  assert.equal(joinLink({ location: 'HTTP://zoom.us/j/123456789' }), undefined);
+});
+
 test('joinLink: a link in the description that ends a sentence opens without the full stop or comma after it', () => {
   // The kit passes the description's links on as they stand in the text (kit/lib/inboxsync.mjs urlsOf).
   assert.deepEqual(joinLink({ urls: ['https://meet.google.com/abc-defg-hij,'] }), { url: 'https://meet.google.com/abc-defg-hij', kind: 'meet' });
@@ -165,4 +182,30 @@ test('toEvent retains HTTPS event links on the Calendar host', () => {
 test('toEvent: a location cut at 300 keeps a whole emoji', () => {
   const t = toEvent({ id: 'e4', summary: 'Meet', location: `${'a'.repeat(299)}📅tail`, start: { dateTime: '2026-12-11T09:00:00+01:00' }, end: { dateTime: '2026-12-11T09:15:00+01:00' } }, 's1', 'me', 'UTC')!;
   assert.equal(t.location, 'a'.repeat(299));
+});
+
+test('mergeAgenda deduplicates untitled invitations by UID and keeps unrelated untitled events', () => {
+  const day = dayRange('2026-12-11', 'UTC');
+  const start = day[0] + 9 * H;
+  const end = start + H;
+  const invitation = { title: '', iCalUID: 'invite-1' };
+  const work = [ev('work:a', start, end, invitation), ev('work:b', start, end, { title: '' })];
+  const home = [
+    ev('home:a', start, end, { ...invitation, source: 'home' }),
+    ev('home:b', start, end, { title: '', source: 'home' }),
+  ];
+  assert.deepEqual(mergeAgenda([work, home], day).map((e) => e.id), ['work:a', 'work:b', 'home:b']);
+});
+test('dayRange assigns both occurrences of midnight to the day that starts there', () => {
+  const first = Date.UTC(2021, 9, 28, 21);
+  const second = Date.UTC(2021, 9, 28, 22);
+  const previous = dayRange('2021-10-28', 'Asia/Amman');
+  const day = dayRange('2021-10-29', 'Asia/Amman');
+  assert.equal(previous[1], first);
+  assert.equal(day[0], first);
+  assert.equal(day[1] - day[0], 25 * H);
+  for (const start of [first, second]) {
+    assert.equal(onDay({ start, end: start }, previous), false);
+    assert.equal(onDay({ start, end: start }, day), true);
+  }
 });
