@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import net from 'node:net';
-import { devScript, devUnit, devUrl, parseLaunch, portAnswers, readLaunch, safeRel, shq } from './devservers.ts';
+import { devScript, devUnit, devUrl, parseLaunch, portAnswers, readLaunch, safeRel, shq, stopDevServer } from './devservers.ts';
 
 test('parseLaunch reads the configurations', () => {
   const r = parseLaunch(JSON.stringify({
@@ -107,6 +107,24 @@ test('readLaunch prefers .taskdesk/launch.json and falls back to .claude/launch.
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
+});
+
+test('a failed dev-server registry write rejects once and allows a retry', async (t) => {
+  const { DATA_DIR } = await import('./store.ts');
+  const registry = path.join(DATA_DIR, 'devservers.json');
+  const blocked = registry + '.tmp';
+  const task = { id: 'retry-stop' } as Parameters<typeof stopDevServer>[0];
+  // A stale entry with an invalid unit avoids invoking the platform's service manager.
+  fs.writeFileSync(registry, JSON.stringify([{ taskId: task.id, name: 'web', unit: 'stale' }]));
+  fs.mkdirSync(blocked);
+  t.after(() => {
+    fs.rmSync(blocked, { force: true, recursive: true });
+    fs.rmSync(registry, { force: true });
+  });
+  await assert.rejects(stopDevServer(task, 'web'), { code: 'EISDIR' });
+  fs.rmdirSync(blocked);
+  assert.deepEqual(await stopDevServer(task, 'web'), { ok: true });
+  assert.deepEqual(JSON.parse(fs.readFileSync(registry, 'utf8')), []);
 });
 
 test('a detached dev-server spawn failure is reported without crashing the caller', async () => {

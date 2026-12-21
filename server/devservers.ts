@@ -346,11 +346,10 @@ export async function listDevServers(task: Task): Promise<{ root: string | null;
 const unitLocks = new Map<string, Promise<unknown>>();
 function withUnitLock<T>(unit: string, fn: () => Promise<T>): Promise<T> {
   const prev = unitLocks.get(unit) ?? Promise.resolve();
-  const next = prev.then(fn, fn);
-  unitLocks.set(unit, next);
-  void next.finally(() => {
+  const next = prev.then(fn, fn).finally(() => {
     if (unitLocks.get(unit) === next) unitLocks.delete(unit);
   });
+  unitLocks.set(unit, next);
   return next;
 }
 
