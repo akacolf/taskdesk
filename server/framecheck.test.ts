@@ -10,4 +10,6 @@ test('frameAllowed: X-Frame-Options and frame-ancestors decide', () => {
   assert.equal(frameAllowed({ 'content-security-policy': "frame-ancestors 'self' https://example.com" }), false);
   assert.equal(frameAllowed({ 'content-security-policy': 'frame-ancestors *' }), true);
   assert.equal(frameAllowed({ 'content-security-policy': "script-src 'self'" }), true);
+  assert.equal(frameAllowed({ 'content-security-policy': 'frame-ancestors-report https://example.com' }), true);
+  assert.equal(frameAllowed({ 'content-security-policy': 'frame-ancestors' }), false);
 });

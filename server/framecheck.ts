@@ -20,7 +20,7 @@ export function frameAllowed(headers: Record<string, string | string[] | undefin
   const csp = [headers['content-security-policy']].flat().filter(Boolean).join(';').toLowerCase();
   for (const part of csp.split(/[;,]/)) {
     const d = part.trim();
-    if (!d.startsWith('frame-ancestors')) continue;
+    if (!/^frame-ancestors(?:\s|$)/.test(d)) continue;
     const sources = d.slice('frame-ancestors'.length).trim().split(/\s+/).filter(Boolean);
     if (!sources.includes('*') && !sources.includes('https:')) return false;
   }
