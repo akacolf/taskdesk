@@ -25,8 +25,11 @@ export function readRank(answer: string, ids: string[]): string[] {
   const known = new Set(ids);
   const out: string[] = [];
   for (const line of answer.split('\n')) {
-    const id = line.trim().split(/[\s|,]/)[0]?.replace(/^[-*\d.)]+\s*/, '') || line.trim().split(/[\s|,]/)[0];
-    for (const cand of [id, ...line.split(/[\s|,]+/)]) {
+    const trimmed = line.trim();
+    const first = trimmed.split(/[\s|,]/)[0] ?? '';
+    const cleaned = first.replace(/^[-*\d.)`]+/, '');
+    for (const raw of [cleaned, first, ...trimmed.split(/[\s|,]+/)]) {
+      const cand = raw.replace(/^`+|[:.,;`]+$/g, '');
       if (cand && known.has(cand) && !out.includes(cand)) {
         out.push(cand);
         break;
