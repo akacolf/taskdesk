@@ -392,11 +392,11 @@ export type ListenerOpts = {
 
 /** This machine's own addresses (a hairpin from the server browser is no sign that the port is open outside). */
 export function isLocalAddress(ip: string, own: () => string[] = ownAddresses): boolean {
-  const a = ip.replace(/^::ffff:/, '');
+  const a = ip.replace(/^::ffff:/i, '');
   return a === '' || a === '::1' || a.startsWith('127.') || own().includes(a);
 }
 function ownAddresses(): string[] {
-  return Object.values(os.networkInterfaces()).flatMap((l) => (l ?? []).map((i) => i.address.replace(/^::ffff:/, '')));
+  return Object.values(os.networkInterfaces()).flatMap((l) => (l ?? []).map((i) => i.address.replace(/^::ffff:/i, '')));
 }
 
 /** Listens once the certificate loads, takes a renewed one without a restart, stops when it expires. */

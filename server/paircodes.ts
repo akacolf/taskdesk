@@ -27,7 +27,7 @@ const wrong = new Map<string, { start: number; n: number }>();
 
 /** Who counts as one asker: an IPv4 address, or an IPv6 /64 (one home or phone network gets a whole /64). */
 export function askerKey(ip: string): string {
-  const a = ip.replace(/^::ffff:(?=\d+\.\d+\.\d+\.\d+$)/, '');
+  const a = ip.replace(/^::ffff:(?=\d+\.\d+\.\d+\.\d+$)/i, '');
   if (net.isIPv4(a) || !net.isIPv6(a)) return a;
   const [head, tail = ''] = a.split('::');
   const h = head ? head.split(':') : [];

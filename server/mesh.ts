@@ -293,7 +293,7 @@ export async function meshDevices(ctx: Ctx): Promise<MeshDevice[]> {
  */
 export function selfDeviceId(devices: MeshDevice[], ip: string | null): string | null {
   if (!ip) return null;
-  const a = ip.replace(/^::ffff:/, '').toLowerCase();
+  const a = ip.replace(/^::ffff:/i, '').toLowerCase();
   return devices.find((d) => (d.ip && d.ip.toLowerCase() === a) || (d.ips?.some((x) => x.toLowerCase() === a) ?? false))?.id ?? null;
 }
 

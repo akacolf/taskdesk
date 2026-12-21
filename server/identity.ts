@@ -91,7 +91,7 @@ export function fromThisMachine(req: http.IncomingMessage, addrs = localAddrs())
   const raw = req.headers['x-forwarded-for'];
   // The last entry is the one serve added (a client's own X-Forwarded-For comes before it).
   const list = (Array.isArray(raw) ? raw.join(',') : (raw ?? '')).split(',').map((x) => x.trim()).filter(Boolean);
-  const last = list[list.length - 1]?.replace(/^::ffff:/, '');
+  const last = list[list.length - 1]?.replace(/^::ffff:/i, '');
   if (!last) return true;
   return last === '127.0.0.1' || last === '::1' || addrs.has(last);
 }
@@ -99,7 +99,7 @@ const localAddrs = () => new Set(Object.values(os.networkInterfaces()).flatMap((
 
 /** Did a TCP request to a local listener come from this machine itself (loopback or one of its addresses)? */
 export function tcpFromThisMachine(req: http.IncomingMessage, addrs = localAddrs()): boolean {
-  const a = (req.socket.remoteAddress ?? '').replace(/^::ffff:/, '').replace(/%.*$/, '');
+  const a = (req.socket.remoteAddress ?? '').replace(/^::ffff:/i, '').replace(/%.*$/, '');
   return a === '127.0.0.1' || a === '::1' || addrs.has(a);
 }
 

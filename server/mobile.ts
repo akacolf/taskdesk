@@ -260,7 +260,7 @@ export function pairReply(ctx: Ctx, opts: { server: boolean; mesh: boolean }): {
 
 /** Only the network's node on this machine may talk to the listener (it binds 127.0.0.1 only anyway). */
 function fromLoopback(req: http.IncomingMessage): boolean {
-  const a = (req.socket.remoteAddress ?? '').replace(/^::ffff:/, '');
+  const a = (req.socket.remoteAddress ?? '').replace(/^::ffff:/i, '');
   return a === '127.0.0.1' || a === '::1';
 }
 
