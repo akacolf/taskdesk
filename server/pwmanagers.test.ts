@@ -216,6 +216,9 @@ test('KeePassXC: entries with their group path; recycle bin and history are neve
   assert.throws(() => kpx.parseXml('<a><b></a>'), /well-formed/);
   assert.equal(kpx.parseXml('<a>&constructor;&toString;&amp;</a>').kids[0].text, '&constructor;&toString;&');
   assert.equal(kpx.parseXml('<a>&#xD800;&#55296;ok</a>').kids[0].text, 'ok');
+  const start = Date.now();
+  kpx.parseXml('<!--'.repeat(20_000));
+  assert.ok(Date.now() - start < 1000, 'unclosed comments should parse in linear time');
   assert.throws(() => kpx.credOf(pwm.encodeToken('keepassxc', { file: 'relative.kdbx', password: 'x' })), /absolute/);
   assert.throws(() => kpx.credOf(pwm.encodeToken('keepassxc', { file: '/a/../b.kdbx', password: 'x' })), /absolute/);
 });
