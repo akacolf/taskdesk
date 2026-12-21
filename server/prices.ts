@@ -96,13 +96,14 @@ function lookup(list: PriceList | null, model: string): ModelPrice | null {
     const hit = list?.models[c];
     if (hit) return hit;
   }
-  if (!isClaude(model)) {
+  const bare = model.trim().toLowerCase();
+  if (!isClaude(bare)) {
     // An OpenRouter id the list names under its vendor only (`kimi-k3.1-pro` for `moonshotai/kimi-k3.1-pro`).
-    const tail = model.toLowerCase().replace(/:[\w-]+$/, '');
+    const tail = bare.replace(/:[\w-]+$/, '');
     const key = list && !tail.includes('/') ? Object.keys(list.models).find((k) => k.endsWith(`/${tail}`)) : undefined;
     return key ? list!.models[key] : null;
   }
-  return BUILTIN.find(([re]) => re.test(model))?.[1] ?? null;
+  return BUILTIN.find(([re]) => re.test(bare))?.[1] ?? null;
 }
 
 /** The price that applies to one call: the long-prompt price once the prompt reaches its threshold. */
