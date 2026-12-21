@@ -14,7 +14,7 @@ const load = (): Record<string, string> => {
   if (names) return names;
   try {
     const raw = JSON.parse(fs.readFileSync(FILE, 'utf8')) as unknown;
-    names = raw && typeof raw === 'object' ? (raw as Record<string, string>) : {};
+    names = raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, string>) : {};
   } catch {
     names = {};
   }
