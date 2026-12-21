@@ -95,7 +95,12 @@ export function register(router: Router) {
       }
     }
     if (parts[2] === 'models' && parts[3] && method === 'POST') {
-      const id = decodeURIComponent(parts[3]);
+      let id: string;
+      try {
+        id = decodeURIComponent(parts[3]);
+      } catch {
+        return json(res, 400, { error: 'Invalid model id.' });
+      }
       const m = speechModel(id);
       if (!m) return json(res, 404, { error: 'Unknown model' });
       const action = parts[4];

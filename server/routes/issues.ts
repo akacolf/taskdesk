@@ -81,7 +81,13 @@ export function register(router: Router) {
       if (parts[2] === 'labels') {
         if (parts.length === 3 && method === 'POST') return json(res, 200, setLabel(person, await readBody(req)));
         if (parts.length === 4 && method === 'DELETE') {
-          removeLabel(person, decodeURIComponent(parts[3]));
+          let label: string;
+          try {
+            label = decodeURIComponent(parts[3]);
+          } catch {
+            return json(res, 400, { error: 'Invalid label name.' });
+          }
+          removeLabel(person, label);
           return json(res, 200, { ok: true });
         }
         return json(res, 404, { error: 'Not found' });

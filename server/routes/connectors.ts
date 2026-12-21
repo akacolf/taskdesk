@@ -165,7 +165,13 @@ async function kitRoutes(p: Person, req: http.IncomingMessage, res: http.ServerR
       return json(res, 200, { ok: true, ...(await keyNames(p)) });
     }
     if (what === 'keys' && arg && method === 'DELETE') {
-      await deleteKey(p, decodeURIComponent(arg));
+      let name: string;
+      try {
+        name = decodeURIComponent(arg);
+      } catch {
+        return json(res, 400, { error: 'Invalid key name.' });
+      }
+      await deleteKey(p, name);
       return json(res, 200, { ok: true, ...(await keyNames(p)) });
     }
     if (what === 'login' && method === 'POST') {

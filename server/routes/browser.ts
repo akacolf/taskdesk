@@ -109,7 +109,13 @@ export function register(router: Router) {
         return json(res, 200, { ticket, path: `/browser/${encodeURIComponent(profile)}?ticket=${ticket}` });
       }
       if (method === 'POST' && parts[3] === 'import' && parts.length === 4) {
-        const profile = ownedProfile(ctx, decodeURIComponent(parts[2]));
+        let rawProfile: string;
+        try {
+          rawProfile = decodeURIComponent(parts[2]);
+        } catch {
+          return json(res, 400, { error: 'Invalid browser profile.' });
+        }
+        const profile = ownedProfile(ctx, rawProfile);
         if (!profile) return json(res, 403, { error: 'Only its owner can send logins into this browser.' });
         try {
           return json(res, 200, await importInto(profile, await readBody(req, 16 * 1024 * 1024)));
