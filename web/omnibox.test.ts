@@ -95,6 +95,14 @@ test('www, apex, http and https of one site are one site entry', () => {
   assert.deepEqual(rows.slice(1).map((x) => x.url).sort(), ['http://github.com/c', 'https://github.com/b', 'https://www.github.com/a']);
 });
 
+test('uppercase host in history keeps its site title and is not duplicated', () => {
+  const h = [e('https://GITHUB.COM/', 'GitHub', 3, 1), e('https://github.com/a', 'A', 1)];
+  const rows = matches(h, 'git', NOW);
+  assert.equal(rows[0].url, 'https://github.com/');
+  assert.equal(rows[0].title, 'GitHub');
+  assert.deepEqual(rows.map((x) => x.url), ['https://github.com/', 'https://github.com/a']);
+});
+
 test('the preview bar opens an address, else searches Google for the words', () => {
   assert.equal(addressOrSearch('example.com'), 'https://example.com');
   // A host with letters of any script is an address too.
