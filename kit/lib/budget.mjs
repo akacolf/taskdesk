@@ -13,6 +13,8 @@ import { CONFIG_DIR, HOME, readJson } from './util.mjs'
 export const MAX_LINES = 200
 export const MAX_BYTES = 25 * 1024
 
+const lineCount = text => (text ? text.split('\n').length - (text.endsWith('\n') ? 1 : 0) : 0)
+
 /** ~/.claude/CLAUDE.md and the files it imports (`importRefs`, up to 5 levels), each once. */
 export function claudeMdFiles(home = HOME) {
   const out = []
@@ -26,7 +28,7 @@ export function claudeMdFiles(home = HOME) {
     }
     seen.add(file)
     const text = fs.readFileSync(file, 'utf8')
-    out.push({ file, lines: text.split('\n').length - (text.endsWith('\n') ? 1 : 0), bytes: Buffer.byteLength(text) })
+    out.push({ file, lines: lineCount(text), bytes: Buffer.byteLength(text) })
     for (const { ref } of importRefs(text)) {
       const p = importTarget(ref, file, home)
       if (p) walk(p, depth + 1)
@@ -41,7 +43,7 @@ export function memoryFile(cwd = process.cwd(), home = HOME) {
   const file = path.join(home, '.claude', 'projects', cwd.replace(/[^A-Za-z0-9]/g, '-'), 'memory', 'MEMORY.md')
   if (!fs.existsSync(file)) return null
   const text = fs.readFileSync(file, 'utf8')
-  return { file, lines: text.split('\n').length - (text.endsWith('\n') ? 1 : 0), bytes: Buffer.byteLength(text) }
+  return { file, lines: lineCount(text), bytes: Buffer.byteLength(text) }
 }
 
 const tooBig = f => f.lines > MAX_LINES || f.bytes > MAX_BYTES
