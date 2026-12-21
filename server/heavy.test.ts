@@ -117,6 +117,8 @@ test('git commit / push count as heavy when their hook runs a heavy command (pla
   fs.mkdirSync(sub);
   assert.equal(heavyGitHook(`cd ${repo} && git push`, os.tmpdir()), true);
   assert.equal(heavyGitHook(`git -C ${sub} push`, os.tmpdir()), true);
+  assert.equal(heavyGitHook(`cd ~ && cd ${repo} && git push`, os.tmpdir()), true);
+  assert.equal(heavyGitHook(`cd ~ && git -C ${repo} push`, os.tmpdir()), true);
   assert.equal(heavyGitHook('git push', os.tmpdir()), false);
   // A plain .git/hooks pre-commit with a type check.
   git('config', '--unset', 'core.hooksPath');

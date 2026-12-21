@@ -122,8 +122,9 @@ export function heavyGitHook(command, cwd, readerFor) {
     // The folder: the last `cd` before it, then `git -C`.
     // `~` and `$VAR` are skipped: whose home it is, the service does not know (heavy slots run on a shared server).
     let dir = cwd;
-    for (const c of cmd.slice(0, m.index).matchAll(/(?:^|[\s;&|(])cd\s+([^\s;&|)]+)/g)) dir = dir && /^[~$]/.test(c[1]) ? null : dir && path.resolve(dir, c[1]);
-    for (const c of opts.matchAll(/-C\s+(\S+)/g)) dir = dir && /^[~$]/.test(c[1]) ? null : dir && path.resolve(dir, c[1]);
+    const step = (next) => (/^[~$]/.test(next) ? null : path.isAbsolute(next) ? path.resolve(next) : dir && path.resolve(dir, next));
+    for (const c of cmd.slice(0, m.index).matchAll(/(?:^|[\s;&|(])cd\s+([^\s;&|)]+)/g)) dir = step(c[1]);
+    for (const c of opts.matchAll(/-C\s+(\S+)/g)) dir = step(c[1]);
     if (!dir) continue;
     const text = hookText(dir, verb === 'commit' ? 'pre-commit' : 'pre-push', readerFor)
       .split('\n')
