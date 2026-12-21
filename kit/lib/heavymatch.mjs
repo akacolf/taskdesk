@@ -64,9 +64,10 @@ export function hooksPathOf(config) {
   let value;
   for (const raw of config.split('\n')) {
     const line = raw.replace(/^\s+/, '');
-    const head = /^\[\s*([A-Za-z0-9.-]+)(?:\s+"[^"]*")?\s*\]/.exec(line);
+    const head = /^\[\s*([A-Za-z0-9.-]+)(\s+"[^"]*")?\s*\]/.exec(line);
     if (head) {
-      section = head[1].toLowerCase();
+      // Subsections (e.g. [core "sub"]) do not set core.hooksPath.
+      section = head[2] ? '' : head[1].toLowerCase();
       const rest = line.slice(head[0].length);
       if (!/^\s*[A-Za-z]/.test(rest)) continue;
       // `[core] hooksPath = x` on one line.
