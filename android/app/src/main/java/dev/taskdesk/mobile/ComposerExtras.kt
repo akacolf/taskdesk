@@ -96,7 +96,7 @@ data class RepeatSchedule(
             if (parsed.kind != Kind.CRON) return parsed.words(t)
             val f = c.split(" ")
             val m = f.firstOrNull()?.takeIf { it.all(Char::isDigit) }?.toIntOrNull()
-            if (f.size == 5 && m != null && f.drop(1).all { it == "*" }) {
+            if (f.size == 5 && m != null && m in 0..59 && f.drop(1).all { it == "*" }) {
                 return t("Every hour at :{min}", arrayOf("min" to "%02d".format(m)))
             }
             return t("Custom: {cron}", arrayOf("cron" to c))

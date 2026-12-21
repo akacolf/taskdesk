@@ -120,7 +120,7 @@ struct RepeatSchedule: Equatable {
         let parsed = fromCron(c)
         if parsed.kind != .cron { return parsed.words }
         let f = c.split(separator: " ").map(String.init)
-        if f.count == 5, f[0].allSatisfy(\.isNumber), let m = Int(f[0]), f.dropFirst().allSatisfy({ $0 == "*" }) {
+        if f.count == 5, f[0].allSatisfy(\.isNumber), let m = Int(f[0]), m <= 59, f.dropFirst().allSatisfy({ $0 == "*" }) {
             return tr("Every hour at :{min}", ["min": String(format: "%02d", m)])
         }
         return tr("Custom: {cron}", ["cron": c])

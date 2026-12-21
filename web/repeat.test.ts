@@ -46,6 +46,9 @@ test("plain words", () => {
   assert.equal(repeatWords(r({ kind: "month", date: 23, time: "09:00" })), "Every month on the 23rd 9:00");
   assert.equal(cronWords("0 9 * * 1-5"), "Every weekday 9:00");
   assert.equal(cronWords("15 * * * *"), "Every hour at :15");
+  assert.equal(cronWords("59 * * * *"), "Every hour at :59");
+  assert.equal(cronWords("60 * * * *"), "Custom: 60 * * * *");
+  assert.equal(cronWords("75 * * * *"), "Custom: 75 * * * *");
   assert.equal(cronWords("7,27,47 * * * *"), "Custom: 7,27,47 * * * *");
 });
 
