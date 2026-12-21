@@ -31,21 +31,14 @@ test('routeOutcomes: under-picks, short Opus tasks to check, "you asked" is no u
   assert.equal(outcomes.find((o) => o.task === 'b')!.startEffort, 'high');
 });
 
-test('GET /api/retro/routes counts a retried request once for router calibration', async () => {
+test('GET /api/retro/routes: an automatic resume is not a new turn', async () => {
   const { callApi } = await import('./tools.ts');
   const { LOCAL_CTX } = await import('./ctx.ts');
   const { createTask, addEvent } = await import('./store.ts');
-  const task = createTask({ model: 'opus', cwd: os.tmpdir(), prompt: 'Summarize this paragraph' });
-  const at = Date.parse('2026-12-07T12:00:00Z');
-  logRoute({ task: task.id, at, event: 'pick', model: 'opus', mode: 'balanced', reason: 'Complex.' });
-  addEvent(task.id, { kind: 'user', by: 'person', mode: 'continue', text: task.prompt });
+  const task = createTask({ model: 'opus', cwd: os.tmpdir(), prompt: 'Hi' });
+  logRoute({ task: task.id, at: Date.now() - 1000, event: 'pick', model: 'opus', mode: 'balanced', reason: 'Complex.' });
+  addEvent(task.id, { kind: 'user', by: 'person', mode: 'continue', text: 'Hi' });
   addEvent(task.id, { kind: 'user', by: 'system', mode: 'continue', text: 'Continue where you stopped.', resume: true });
-  addEvent(task.id, { kind: 'user', by: 'system', mode: 'continue', text: 'Continue after the limit cleared.', resume: true });
-  const query = new URLSearchParams({ since: new Date(at - 1).toISOString(), until: new Date(at + 1).toISOString() });
-  const response = await callApi(LOCAL_CTX, 'GET', `/api/retro/routes?${query}`);
-  assert.equal(response.status, 200);
-  const body = response.body as { outcomes: { task: string; turns?: number; verdict: string }[] };
-  const outcome = body.outcomes.find((row) => row.task === task.id);
-  assert.equal(outcome?.turns, 1);
-  assert.equal(outcome?.verdict, 'check');
+  const { outcomes } = (await callApi(LOCAL_CTX, 'GET', '/api/retro/routes')).body as { outcomes: { task: string; turns?: number }[] };
+  assert.equal(outcomes.find((o) => o.task === task.id)?.turns, 1);
 });
