@@ -56,6 +56,10 @@ test('parseWindows: null for nothing usable', () => {
   assert.equal(parseWindows({ windows: 'x' }), null)
   assert.equal(parseWindows([{ label: 'Monthly', percentUsed: 50 }]), null) // label maps to no window
   assert.equal(parseWindows([{ label: 'Weekly', percentUsed: 'n/a' }]), null) // no percentage
+  assert.equal(parseWindows([{ label: 'Weekly', percentUsed: '' }]), null) // blank string is not 0%
+  assert.equal(parseWindows([{ label: 'Weekly', percent: null }]), null) // null is not 0%
+  assert.equal(parseWindows([{ label: 'Weekly', percentUsed: false }]), null) // boolean is not 0%
+  assert.equal(parseWindows([{ label: 'Weekly', percentUsed: '42' }]).sevenDay.used, 42)
 })
 
 test('parseWindows: labels map to the two windows', () => {
