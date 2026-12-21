@@ -445,3 +445,26 @@ test('POST /api/mesh/join {claim}: the desktop code goes sealed to the relay for
     relay.close();
   }
 });
+
+test('meshDevices: zero, non-numeric and out-of-range last_seen seconds become null instead of throwing', async () => {
+  const nodes = [
+    { id: 10, given_name: 'mac-zero', user: { name: 'alice@taskdesk.invalid' }, ip_addresses: ['100.64.0.10'], online: false, last_seen: { seconds: '0' } },
+    { id: 11, given_name: 'mac-bad', user: { name: 'alice@taskdesk.invalid' }, ip_addresses: ['100.64.0.11'], online: false, last_seen: { seconds: 'bad' } },
+    { id: 12, given_name: 'mac-huge', user: { name: 'alice@taskdesk.invalid' }, ip_addresses: ['100.64.0.12'], online: false, last_seen: { seconds: 1e20 } },
+    { id: 13, given_name: 'mac-ok', user: { name: 'alice@taskdesk.invalid' }, ip_addresses: ['100.64.0.13'], online: true, last_seen: { seconds: '1796650953' } },
+  ];
+  setHeadscaleForTest(async (args) => {
+    if (args[0] === 'nodes' && args[1] === 'list') return nodes;
+    throw new Error(`unexpected ${args.join(' ')}`);
+  });
+  const list = await meshDevices(alice);
+  assert.deepEqual(
+    list.map((d) => [d.id, d.lastSeen]),
+    [
+      ['10', null],
+      ['11', null],
+      ['12', null],
+      ['13', new Date(1796650953 * 1000).toISOString()],
+    ],
+  );
+});

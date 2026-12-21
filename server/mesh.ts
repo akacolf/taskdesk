@@ -274,7 +274,8 @@ export async function meshDevices(ctx: Ctx): Promise<MeshDevice[]> {
     .filter((n) => n.user?.name === user && !(n.tags ?? []).length)
     .map((n) => {
       const seen = (n.last_seen ?? n.lastSeen) as { seconds?: number | string } | string | undefined;
-      const lastSeen = typeof seen === 'string' ? seen : seen?.seconds ? new Date(Number(seen.seconds) * 1000).toISOString() : null;
+      const seenMs = typeof seen === 'object' && seen ? Number(seen.seconds) * 1000 : NaN;
+      const lastSeen = typeof seen === 'string' ? seen : Number.isFinite(seenMs) && seenMs > 0 && seenMs <= 8.64e15 ? new Date(seenMs).toISOString() : null;
       const name = n.given_name ?? n.givenName ?? n.name ?? '';
       const keyId = (n.pre_auth_key ?? n.preAuthKey)?.id;
       const note = keyId != null ? keys[String(keyId)] : undefined;
