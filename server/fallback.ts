@@ -201,7 +201,9 @@ export function resetsIn(text: string, tz?: string, now = Date.now()): number | 
   if (at) {
     const [, mon, day, year, h, min, ampm] = at;
     const today = new Date(wallOf(now, tz));
-    const month = mon ? 'JanFebMarAprMayJunJulAugSepOctNovDec'.indexOf(mon) / 3 : today.getUTCMonth();
+    const monthIdx = mon ? 'JanFebMarAprMayJunJulAugSepOctNovDec'.indexOf(mon) : -1;
+    if (mon && (monthIdx < 0 || monthIdx % 3 !== 0)) return null;
+    const month = mon ? monthIdx / 3 : today.getUTCMonth();
     const wall = Date.UTC(year ? Number(year) : today.getUTCFullYear(), month, day ? Number(day) : today.getUTCDate(), (Number(h) % 12) + (ampm === 'PM' ? 12 : 0), Number(min));
     const t = instantOf(wall, now, tz);
     return t === null ? null : t - now;
