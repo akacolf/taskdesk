@@ -171,6 +171,9 @@ test("givenBackText: a send's text back in the reply box keeps what is there now
   assert.equal(givenBackText("First reply", "First reply\n\nP.S. one more thing"), "First reply\n\nP.S. one more thing", "an edit of it stays as it is");
   assert.equal(givenBackText("First reply", "A newer draft"), "First reply\n\nA newer draft", "a newer draft stays, under it");
   assert.equal(givenBackText("", "A newer draft"), "A newer draft");
+  assert.equal(givenBackText("ok", "Look at the logs"), "ok\n\nLook at the logs");
+  assert.equal(givenBackText("ok", "New details\r\n \r\nok"), "New details\r\n \r\nok");
+  assert.equal(givenBackText("First\n\nSecond", "First\n\nSecond\n\nThird"), "First\n\nSecond\n\nThird");
 });
 
 test("Undo while the send is in flight cancels at once, retries once after the send settled, and fails honestly", async () => {

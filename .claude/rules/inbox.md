@@ -18,7 +18,7 @@ paths:
 
 Experimental beta — not ready to use: Inbox is off by default for new users and hidden across the UI (sidebar, command palette, keybindings, Bots, Personal Assistant note) until explicitly enabled in Settings › App › Advanced (`features.inbox`). Direct navigation to `#/inbox` or `#/inbox/snippets` shows a turned-off gate and does not auto-enable it. Existing users who already have Inbox threads or channels keep working unless they switch it off.
 
-Cancelling a scheduled reply preserves a newer draft and restores a still-future snooze if the conversation is still in Done and has no new snooze. See `server/inboxsend.test.ts`.
+When an Inbox reply returns to the composer, it is kept alongside any newer draft. The draft must already contain the restored text as a paragraph to skip inserting it again. Cancelling a scheduled reply preserves a newer draft and restores a still-future snooze if the conversation is still in Done and has no new snooze. See `server/inboxsend.test.ts`.
 
 A Gmail forward leaves the conversation's reply draft alone. In `sendHeld` (`server/routes/inbox.ts`), use the forward's own status for the outbox. A failed reply draft can still be there after Gmail accepts the forward. Test in `server/inboxsend.test.ts`.
 

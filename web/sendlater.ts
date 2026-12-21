@@ -254,7 +254,10 @@ export function restoreOnScheduleUndo(item: OutItem, read: () => string | null):
  *  draft, or text typed since) stays under it, so neither is lost. The service keeps a newer draft too (inboxsend.ts). */
 export function givenBackText(back: string, now: string): string {
   if (!now.trim() || now.trim() === back.trim()) return back;
-  if (!back.trim() || now.includes(back.trim())) return now;
+  if (!back.trim()) return now;
+  // Compare whole paragraph blocks, including replies that span several paragraphs.
+  const block = (text: string) => `\n\n${text.trim().replace(/\r\n/g, "\n").replace(/\n(?:[ \t]*\n)+/g, "\n\n")}\n\n`;
+  if (block(now).includes(block(back))) return now;
   return `${back.trimEnd()}\n\n${now.trimStart()}`;
 }
 
