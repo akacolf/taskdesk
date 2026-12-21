@@ -79,3 +79,10 @@ test('the log keeps KEEP_DAYS days: older files go on the next write, and a read
     assert.ok(!fs.existsSync(path.join(dir, `${old}.jsonl`)), 'old file removed');
   });
 });
+
+test('readAuthEvents orders rows by event time even when written out of order', () => {
+  const at = daysAgo(3);
+  const event = { provider: 'codex', account: 'test', person: 'order-test', kind: 'renewed' } as const;
+  for (const time of [at + 1000, at, at + 500]) recordAuthEvent({ ...event, at: time });
+  assert.deepEqual(readAuthEvents(at, at + 1000, event.person).map((row) => row.at), [at, at + 500, at + 1000]);
+});

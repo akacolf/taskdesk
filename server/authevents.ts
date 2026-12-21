@@ -116,7 +116,7 @@ export function readAuthEvents(since: number, until: number, person: string | nu
   } catch {
     return rows;
   }
-  for (const f of files.sort()) {
+  for (const f of files) {
     const day = f.slice(0, 10);
     if (day < dayOf(since) || day > dayOf(until)) continue;
     for (const line of fs.readFileSync(path.join(dir(), f), 'utf8').split('\n')) {
@@ -131,6 +131,7 @@ export function readAuthEvents(since: number, until: number, person: string | nu
       }
     }
   }
+  rows.sort((a, b) => a.at - b.at);
   return rows.length > MAX_ROWS ? rows.slice(-MAX_ROWS) : rows;
 }
 
