@@ -221,7 +221,8 @@ export function syncSides(mac, server, { stateFile = STATE_FILE(), target = null
     const s = server.read([INDEX])[INDEX]
     const m = mac.read([INDEX])[INDEX]
     const merged0 = mergeIndex(Buffer.from(s?.content ?? '', 'base64').toString('utf8'), Buffer.from(m?.content ?? '', 'base64').toString('utf8'), !!m && !!s && m.mtimeMs > s.mtimeMs + TOLERANCE_MS)
-    const merged = removed.size ? `${merged0.split('\n').filter(l => !removed.has(indexKey(l))).join('\n').replace(/\n*$/, '')}\n` : merged0
+    const kept = merged0.split('\n').filter(l => !removed.has(indexKey(l))).join('\n').replace(/\n*$/, '')
+    const merged = removed.size ? (kept ? `${kept}\n` : '') : merged0
     const file = expect => [{ name: INDEX, content: Buffer.from(merged).toString('base64'), mtimeMs: started.getTime(), expect }]
     const rs = server.write(file(s?.sha ?? null), stamp)[INDEX]
     const rm = mac.write(file(m?.sha ?? null), stamp)[INDEX]

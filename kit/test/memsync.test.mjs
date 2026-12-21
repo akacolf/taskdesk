@@ -143,3 +143,17 @@ test('through ssh: the script sent to the server lists, reads and writes; no ssh
     process.env.PATH = PATH
   }
 })
+
+test('removing the only note in MEMORY.md leaves it empty instead of a blank line', () => {
+  const p = pair()
+  const now = () => new Date(T + 60_000)
+  put(p.mac, 'MEMORY.md', '- [A](a.md) — a\n', T)
+  put(p.mac, 'a.md', fm('a', 'forgotten on server'), T)
+  put(p.server, 'MEMORY.md', '- [A](a.md) — a\n', T)
+  put(p.server, '.tombstones.json', JSON.stringify({ 'a.md': T + 30_000 }), T + 30_000)
+  const [mac, server] = sides(p)
+  const out = syncSides(mac, server, { stateFile: p.state, target: 't', now })
+  assert.ok(out.some(l => /forgotten on the server/.test(l)), out.join('\n'))
+  assert.equal(read(p.mac, 'MEMORY.md'), '')
+  assert.equal(read(p.server, 'MEMORY.md'), '')
+})
