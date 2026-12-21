@@ -225,9 +225,9 @@ export function manifestOf(c, opts) {
 
 /** Whether a saved connector was made from this entry (its setup, team file, registry name or address). */
 export function madeFrom(m, c) {
-  if (m.source === 'dreamshift') return c.recipe === m.id || (!!m.server.url && !!c.url && !c.recipe && bare(c.url) === bare(m.server.url))
+  if (m.source === 'dreamshift') return c.recipe === m.id || (!!m.server.url && !!c.url && !c.recipe && bare(c.url).toLowerCase() === bare(m.server.url).toLowerCase())
   if (m.source === 'team' && c.source === 'team') return c.manifest === m.registryName || c.manifest === m.id
-  return (!!m.registryName && c.registryName === m.registryName) || (!!m.server.url && !!c.url && bare(c.url) === bare(m.server.url))
+  return (!!m.registryName && c.registryName === m.registryName) || (!!m.server.url && !!c.url && bare(c.url).toLowerCase() === bare(m.server.url).toLowerCase())
 }
 
 /**

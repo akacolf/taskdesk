@@ -7,7 +7,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { validate } from './fixtures/jsonschema.mjs'
-import { AUTH_KINDS, BUILTIN_ICONS, CATEGORIES, META, NAMESPACE, SCHEMA, WHY, builtinManifests, builtinRuns, catalogEntries, categoryOf, checkServerJson, connectorFrom, currentEntry, EXACT_VERSION, FOREIGN_KEY_PREFIX, fromRegistry, loadManifestRef, runsOn, sameServer, teamManifests } from '../lib/manifest.mjs'
+import { AUTH_KINDS, BUILTIN_ICONS, CATEGORIES, META, NAMESPACE, SCHEMA, WHY, builtinManifests, builtinRuns, catalogEntries, categoryOf, checkServerJson, connectorFrom, currentEntry, EXACT_VERSION, FOREIGN_KEY_PREFIX, fromRegistry, loadManifestRef, madeFrom, runsOn, sameServer, teamManifests } from '../lib/manifest.mjs'
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'td-manifests-'))
 const DIR = path.resolve(import.meta.dirname, '..', 'connectors')
@@ -332,4 +332,9 @@ test('sameServer: the same remote address or package, nothing else', () => {
   assert.ok(!sameServer({ server: { package: { type: 'npm', name: 'x' } } }, { server: { package: { type: 'pypi', name: 'x' } } }))
   assert.ok(!sameServer(a, { server: { url: 'https://mcp.linear.app/other' } }))
   assert.ok(sameServer({ server: { package: { type: 'pypi', name: 'Workspace_MCP' } } }, { server: { package: { type: 'pypi', name: 'workspace-mcp' } } }))
+})
+
+test('madeFrom: matches server URLs case-insensitively like sameServer', () => {
+  assert.ok(madeFrom({ source: 'dreamshift', id: 'foo', server: { url: 'https://MCP.Example.COM/v1/' } }, { url: 'https://mcp.example.com/v1' }))
+  assert.ok(madeFrom({ source: 'registry', id: 'bar', registryName: 'com.example/bar', server: { url: 'https://api.example.com/mcp/' } }, { url: 'HTTPS://API.EXAMPLE.COM/mcp' }))
 })
