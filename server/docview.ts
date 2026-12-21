@@ -1231,8 +1231,11 @@ export async function documentPage(kind: string, name: string, buf: Buffer, shim
       const decoder = encoding === 'windows-1252' ? null : new TextDecoder(encoding, { ignoreBOM: true });
       const decode = (bytes: Uint8Array) => decoder ? decoder.decode(bytes) : decodeWindows1252(bytes);
       const sample = buf.subarray(0, 4096);
-      const sep = kind === 'tsv' ? '\t' : guessSep(decode(sample), sample.length < buf.length);
-      html = delimitedPage(name, decode(buf), sep, shim);
+      const text = decode(buf);
+      // Match the leading separator directive that the to-do CSV importer accepts.
+      const directive = kind === 'csv' ? /^\uFEFF?sep=([,;\t|])(?:\r\n?|\n)/i.exec(text) : null;
+      const sep = directive?.[1] ?? (kind === 'tsv' ? '\t' : guessSep(decode(sample), sample.length < buf.length));
+      html = delimitedPage(name, directive ? text.slice(directive[0].length) : text, sep, shim);
     } else html = legacyPage(name, shim);
   } catch (e) {
     html = failedPage(name, (e as Error).message || String(e), shim);

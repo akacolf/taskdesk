@@ -244,6 +244,18 @@ function populatedPreviewRows(page: string): string[][] {
   ).filter((row) => row.length > 0);
 }
 
+test('CSV preview uses a leading separator directive and omits it from the table', async () => {
+  const cases = [
+    ['\uFEFFSeP=;\r\nName;Notes\r\nAda;one,two,three', [['Name', 'Notes'], ['Ada', 'one,two,three']]],
+    ['sep=|\nName|Notes\nAda|"one|two"', [['Name', 'Notes'], ['Ada', 'one|two']]],
+    ['Name,Notes\nAda,sep=;', [['Name', 'Notes'], ['Ada', 'sep=;']]],
+  ] as const;
+  for (const [csv, expected] of cases) {
+    const page = await documentPage('csv', 'notes.csv', Buffer.from(csv), '');
+    assert.deepEqual(populatedPreviewRows(page), expected);
+  }
+});
+
 test('CSV preview uses consistent columns when field text contains more commas than separators', async () => {
   const csv = 'Name;Address, city\nAda;Main St, Unit 2, Paris\nBob;Broadway, New York';
   assert.equal(guessSep(csv), ';');
