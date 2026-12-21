@@ -54,3 +54,16 @@ test('a profile without history has no suggestions', async () => {
   assert.deepEqual(await readHistory(path.join(root, 'nope')), []);
   fs.rmSync(root, { recursive: true, force: true });
 });
+
+test('re-hiding an existing page at capacity does not evict an older entry', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'td-hist-cap-'));
+  fs.mkdirSync(path.join(root, 'browser'), { recursive: true });
+  const init = Array.from({ length: 5000 }, (_, i) => `https://example.com/${i}`);
+  fs.writeFileSync(path.join(root, 'browser', 'history-hidden-tim.json'), JSON.stringify(init));
+  hide(root, 'tim', 'https://example.com/10#section');
+  const after = hiddenOf(root, 'tim');
+  assert.equal(after.size, 5000);
+  assert.equal(after.has('https://example.com/0'), true);
+  assert.equal([...after].at(-1), 'https://example.com/10');
+  fs.rmSync(root, { recursive: true, force: true });
+});

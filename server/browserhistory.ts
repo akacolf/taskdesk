@@ -73,9 +73,12 @@ export function hiddenOf(dataDir: string, profile: string): Set<string> {
 }
 export function hide(dataDir: string, profile: string, url: string) {
   if (typeof url !== 'string' || !/^https?:\/\//i.test(url) || url.length > 2048) return;
-  const all = [...hiddenOf(dataDir, profile), url.split('#')[0]].slice(-5000);
+  const base = url.split('#')[0];
+  const next = hiddenOf(dataDir, profile);
+  next.delete(base);
+  next.add(base);
   fs.mkdirSync(path.dirname(hiddenFile(dataDir, profile)), { recursive: true });
-  fs.writeFileSync(hiddenFile(dataDir, profile), JSON.stringify([...new Set(all)]), { mode: 0o600 });
+  fs.writeFileSync(hiddenFile(dataDir, profile), JSON.stringify([...next].slice(-5000)), { mode: 0o600 });
 }
 
 /** The best pages for what was typed (removed ones left out). */
