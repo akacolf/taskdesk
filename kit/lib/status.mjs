@@ -32,7 +32,10 @@ export function ago(iso, now = Date.now()) {
   const t = Date.parse(iso)
   if (Number.isNaN(t)) return 'unknown'
   const m = Math.round((now - t) / 60000)
-  return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} d ago`
+  if (m < 1) return 'just now'
+  if (m < 60) return `${m} min ago`
+  const h = Math.round(m / 60)
+  return h < 24 ? `${h} h ago` : `${Math.round(m / 1440)} d ago`
 }
 
 // Parallel agents may write at the same moment: one at a time via a lock folder (stale after 30 s).
