@@ -107,3 +107,25 @@ test('calendarSources: Gmail channels with a connector, one per connector', () =
   const s = (id: string, channel: string, connector?: string) => ({ id, channel, account: id, connector }) as never;
   assert.deepEqual(calendarSources([s('a', 'email', 'g1'), s('b', 'email', 'g1'), s('c', 'slack', 's1'), s('d', 'email'), s('e', 'email', 'g2')]).map((x: { id: string }) => x.id), ['a', 'e']);
 });
+
+test('failed calendar reads for other days do not evict a successful day', async (t) => {
+  const day = '2026-12-11';
+  let reads = 0;
+  setAgendaReader(async (_person, _source, from) => {
+    reads++;
+    return from <= Date.parse(day) ? { ok: true, events: [] } : { ok: false, error: 'try again later' };
+  });
+  t.after(() => setAgendaReader(null));
+  const cached = await agendaFor(null, day, 'UTC');
+  assert.ok(cached.accounts.length > 0 && cached.accounts.every((a) => a.ok));
+  for (let i = 1; i <= 201; i++) {
+    const other = new Date(Date.parse(day) + i * 86_400_000).toISOString().slice(0, 10);
+    const failed = await agendaFor(null, other, 'UTC');
+    assert.ok(failed.accounts.every((a) => !a.ok));
+  }
+  // A new success triggers eviction if failed days filled the cache.
+  await agendaFor(null, day, 'Europe/Berlin', { fresh: true });
+  const before = reads;
+  await agendaFor(null, day, 'UTC');
+  assert.equal(reads, before);
+});
