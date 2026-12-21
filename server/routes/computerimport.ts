@@ -20,6 +20,7 @@
 // Who: the person's own click only. Agents (also the person's own, through `api`) get 403: the import reads keys on the
 // computer and writes the person's rules and memory, so it is never an agent's step.
 import type http from 'node:http';
+import { StringDecoder } from 'node:string_decoder';
 import type { Router } from './router.ts';
 import { json, readBody, route } from './router.ts';
 import type { Ctx } from '../ctx.ts';
@@ -249,11 +250,19 @@ function keyProc(person: string | null, mac: string, run: KeyRun): KeyProc {
   const exits: ((why: string | null) => void)[] = [];
   if (run.via === 'spawn') {
     const p = spawnOnMac(person, { argv: [], script: run.script, cwd: '~', taskId: KEY_TASK, label: 'Use Claude from your computer: claude setup-token', mac, purpose: 'claude-key' });
-    p.stdout.on('data', (d: Buffer) => outs.forEach((f) => f(d.toString('utf8'))));
+    const decoder = new StringDecoder('utf8');
+    p.stdout.on('data', (d: Buffer) => {
+      const s = decoder.write(d);
+      if (s) outs.forEach((f) => f(s));
+    });
     p.stderr.setEncoding('utf8').on('data', (d: string) => outs.forEach((f) => f(d)));
     p.on('error', () => {});
     // A refusal on the computer comes as stderr text (the flow keeps it as the detail) and exit 1.
-    p.once('exit', (code: number | null) => exits.forEach((f) => f(code ? `exit ${code}` : null)));
+    p.once('close', (code: number | null) => {
+      const tail = decoder.end();
+      if (tail) outs.forEach((f) => f(tail));
+      exits.forEach((f) => f(code ? `exit ${code}` : null));
+    });
     return { onOut: (f) => outs.push(f), onExit: (f) => exits.push(f), write: (s) => void p.stdin.write(s), kill: () => void p.kill('SIGTERM') };
   }
   let gone = false;
