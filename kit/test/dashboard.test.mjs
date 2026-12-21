@@ -9,6 +9,8 @@ test('ci reads a null rollup as no checks', () => {
   assert.equal(ci([null]), 'none')
   assert.equal(ci([{ status: 'COMPLETED', conclusion: 'SUCCESS' }]), 'green')
   assert.equal(ci([{ status: 'IN_PROGRESS' }]), 'running')
+  assert.equal(ci([{ conclusion: '', state: 'PENDING' }]), 'running')
+  assert.equal(ci([{ conclusion: '', state: 'SUCCESS' }]), 'green')
   assert.equal(ci([{ state: 'ERROR' }]), 'failed')
 })
 

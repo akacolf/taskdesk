@@ -41,7 +41,7 @@ export function ci(rollup) {
   let pending = 0
   for (const c of checks) {
     const status = (c.status ?? '').toUpperCase()
-    const done = (c.conclusion ?? c.state ?? '').toUpperCase()
+    const done = (c.conclusion || c.state || '').toUpperCase()
     if (status && status !== 'COMPLETED') pending++
     else if (['PENDING', 'EXPECTED', 'QUEUED', 'IN_PROGRESS'].includes(done)) pending++
     else if (!['SUCCESS', 'NEUTRAL', 'SKIPPED'].includes(done)) failed++
