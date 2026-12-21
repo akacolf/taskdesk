@@ -3,14 +3,15 @@
 // (diffStats); Codex sends only the paths, so its counts come from git (gitsnap.ts changeStatsScript, codexChangeStats).
 import { lineCount } from './agentloop.ts';
 
+/** Each line with its newline. A final newline starts no line. */
+const fileLines = (text: unknown): string[] => typeof text === 'string' ? text.match(/[^\n]*\n|[^\n]+$/g) ?? [] : [];
+
 /** Lines one edit adds and removes, as git counts them. Agents send a few unchanged lines with old_string to find the
  *  place; those are not changes. A line counts as unchanged when both texts share it whole: at the start up to its
  *  newline, or at the end after one ("a" -> "a\nb" may sit inside a longer line, so it stays -1 +2). */
 export function editStats(before: unknown, after: unknown): { added: number; removed: number } {
-  // Each line with its newline: "x\ny" -> ["x\n", "y"]; a final newline starts no line (as lineCount).
-  const lines = (t: unknown) => (typeof t === 'string' ? t.match(/[^\n]*\n|[^\n]+$/g) ?? [] : []);
-  const a = lines(before);
-  const b = lines(after);
+  const a = fileLines(before);
+  const b = fileLines(after);
   let head = 0;
   while (head < a.length && head < b.length && a[head] === b[head] && a[head].endsWith('\n')) head++;
   let tail = 0;
@@ -43,9 +44,8 @@ export const LINE_DIFF_CELLS = 4_000_000;
  *  the longest common run of lines in the middle (a file's content before and after, with changes in several places;
  *  editStats would count everything between the first and the last change). */
 export function lineDiff(before: unknown, after: unknown): { added: number; removed: number } {
-  const lines = (t: unknown) => (typeof t === 'string' && t ? t.replace(/\n$/, '').split('\n') : []);
-  const a = lines(before);
-  const b = lines(after);
+  const a = fileLines(before);
+  const b = fileLines(after);
   let head = 0;
   while (head < a.length && head < b.length && a[head] === b[head]) head++;
   let tail = 0;

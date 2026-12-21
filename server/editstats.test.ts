@@ -12,6 +12,12 @@ test('lineDiff counts whole texts as git does, also with changes in several plac
   assert.deepEqual(lineDiff(undefined, null), { added: 0, removed: 0 });
 });
 
+test('ACP edit counts include adding or removing a final newline', () => {
+  assert.deepEqual(diffStats([{ type: 'diff', oldText: 'first\nlast', newText: 'first\nlast\n' }]), { added: 1, removed: 1 });
+  assert.deepEqual(lineDiff('same\n', 'same'), { added: 1, removed: 1 });
+  assert.deepEqual(lineDiff('last', 'first\nlast'), { added: 1, removed: 0 });
+});
+
 test('lineDiff past the cap counts the changed middle as all new, quickly', () => {
   const n = Math.ceil(Math.sqrt(LINE_DIFF_CELLS)) + 10;
   const a = Array.from({ length: n }, (_, i) => `a${i}`).join('\n');
@@ -50,8 +56,9 @@ test('fuzz: lineDiff agrees with a plain LCS and never goes below zero', () => {
   for (let i = 0; i < 3000; i++) {
     const a = text();
     const b = text();
-    const la = a ? a.split('\n') : [];
-    const lb = b ? b.split('\n') : [];
+    const lines = (s: string) => s.split(/(?<=\n)/).filter(Boolean);
+    const la = lines(a);
+    const lb = lines(b);
     const same = lcs(la, lb);
     assert.deepEqual(lineDiff(a, b), { added: lb.length - same, removed: la.length - same }, JSON.stringify([a, b]));
     const e = editStats(a, b);
