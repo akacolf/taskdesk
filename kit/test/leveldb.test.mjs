@@ -88,6 +88,18 @@ test('a torn or zero-filled tail is reported, so nothing is appended after it', 
   const bad = Buffer.from(log)
   bad[bad.length - 1] ^= 1
   assert.equal(readLog(bad).records.length, 0)
+  // An orphan MIDDLE or LAST fragment (no preceding FIRST) is not a clean tail.
+  const mask = c => ((((c >>> 15) | (c << 17)) >>> 0) + 0xa282ead8) >>> 0
+  for (const type of [3, 4]) {
+    const frag = Buffer.from('orphan')
+    const head = Buffer.alloc(7)
+    head.writeUInt16LE(frag.length, 4)
+    head[6] = type
+    head.writeUInt32LE(mask(crc32c(Buffer.concat([head.subarray(6), frag]))), 0)
+    const r = readLog(Buffer.concat([log, head, frag]))
+    assert.equal(r.clean, false)
+    assert.equal(r.end, log.length)
+  }
 })
 
 test('write then read: new values win, deletes remove, other keys stay', () => {

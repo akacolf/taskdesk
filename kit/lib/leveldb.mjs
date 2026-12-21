@@ -143,7 +143,7 @@ export function readLog(buf) {
       parts.push(data)
       records.push(Buffer.concat(parts))
       parts = null
-    }
+    } else break
     if (!parts) end = pos
   }
   return { records, end, clean: end === buf.length }
