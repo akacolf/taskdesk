@@ -227,10 +227,12 @@ export function loadSiteRoutes(env: NodeJS.ProcessEnv = process.env): SiteRoutes
 export function saveSiteRoute(site: string, exit: string | null, env: NodeJS.ProcessEnv = process.env): SiteRoutes {
   const s = normalSite(site);
   if (!s) throw new Error(`Not a site: ${site}`);
-  if (exit !== null && !browserExits(env)[exit]) throw new Error(`No exit named "${exit}" on this server (exits: ${Object.keys(browserExits(env)).join(', ') || 'none'}).`);
+  const exits = browserExits(env);
+  const name = exit === null ? null : exit.trim().toLowerCase();
+  if (name !== null && !Object.hasOwn(exits, name)) throw new Error(`No exit named "${exit}" on this server (exits: ${Object.keys(exits).join(', ') || 'none'}).`);
   const routes = loadSiteRoutes(env);
-  if (exit === null) delete routes[s];
-  else routes[s] = exit;
+  if (name === null) delete routes[s];
+  else routes[s] = name;
   const file = siteRoutesFile(env);
   fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
   fs.writeFileSync(file + '.tmp', JSON.stringify(routes, null, 2), { mode: 0o600 });

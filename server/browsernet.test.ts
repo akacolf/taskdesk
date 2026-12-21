@@ -130,8 +130,9 @@ test('named exits and sites moved to them at run time', () => {
   assert.deepEqual(browserExits(env), { careful: 'http://127.0.0.1:25346', us: 'socks5://127.0.0.1:25344' });
   assert.deepEqual(loadSiteRoutes(env), {});
   saveSiteRoute('https://www.Miles-and-More.com/de/login', 'careful', env);
-  saveSiteRoute('example.org', 'careful', env);
+  saveSiteRoute('example.org', 'Careful', env);
   assert.throws(() => saveSiteRoute('x.com', 'nowhere', env), /No exit named/);
+  assert.throws(() => saveSiteRoute('x.com', 'toString', env), /No exit named/);
   assert.throws(() => saveSiteRoute('not a site', 'careful', env), /Not a site/);
   assert.deepEqual(loadSiteRoutes(env), { 'miles-and-more.com': 'careful', 'example.org': 'careful' });
   // example.org moved from the US route to careful; the US route keeps openai.com.
