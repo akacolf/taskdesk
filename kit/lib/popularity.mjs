@@ -27,7 +27,7 @@ export function usageScore(stars, downloads) {
 
 /** Reach from a domain's rank (1 = the most linked-to domain): 1 − log10(rank)/5, 0 beyond the top 100,000. */
 export function reachScore(rank) {
-  if (typeof rank !== 'number' || rank < 1 || rank > KEEP_RANKS) return 0
+  if (!Number.isFinite(rank) || rank < 1 || rank > KEEP_RANKS) return 0
   return round(Math.max(0, 1 - Math.log10(rank) / RANK_DEPTH))
 }
 
@@ -43,8 +43,8 @@ export const LOW_USAGE_REACH = 0.5
 /** Whether an entry's MCP server is barely used: stars or downloads are known, and both are under the floor. Unknown
  *  numbers (a vendor's hosted server with no repository or package of its own) are not "barely used". */
 export function lowUsage(stars, downloads) {
-  const s = typeof stars === 'number' ? stars : null
-  const d = typeof downloads === 'number' ? downloads : null
+  const s = Number.isFinite(stars) ? stars : null
+  const d = Number.isFinite(downloads) ? downloads : null
   if (s === null && d === null) return false
   return (s ?? 0) < USAGE_FLOOR.stars && (d ?? 0) < USAGE_FLOOR.downloads
 }

@@ -218,6 +218,7 @@ test('popularity: reach from a trusted domain counts 80 %, usage from stars or d
   assert.equal(reachScore(100_000), 0);
   assert.equal(reachScore(100_001), 0);
   assert.equal(reachScore(null), 0);
+  assert.equal(reachScore(NaN), 0);
   assert.deepEqual(popularityOf({ stars: 1932, downloads: 286_000, domain: 'slack.com', rank: 290 }), { stars: 1932, downloads: 286_000, domain: 'slack.com', rank: 290, usage: 0.682, reach: 0.508, popularity: 0.543 });
   // A developer tool with 80,000 stars and no service behind it ranks after an office service with modest MCP usage.
   assert.ok(popularityOf({ stars: 80_000 }).popularity < popularityOf({ stars: 4_700, domain: 'notion.com', rank: 1066 }).popularity);
@@ -228,6 +229,8 @@ test('popularity: reach from a trusted domain counts 80 %, usage from stars or d
   assert.equal(lowUsage(100, 0), false);
   assert.equal(lowUsage(3, 10_000), false);
   assert.equal(lowUsage(null, null), false);
+  assert.equal(lowUsage(NaN, 50), true);
+  assert.equal(lowUsage(NaN, NaN), false);
   assert.deepEqual(popularityOf({ stars: 12, domain: 'wix.com', rank: 30 }), { stars: 12, domain: 'wix.com', rank: 30, downloads: null, usage: 0.203, reach: 0.353, popularity: 0.323 });
   assert.equal(popularityOf({ domain: 'zoom.us', rank: 30 }).reach, reachScore(30), 'no own numbers: full reach');
   assert.ok(popularityOf({ stars: 12, domain: 'wix.com', rank: 30 }).popularity < popularityOf({ stars: 4_700, domain: 'notion.com', rank: 1066 }).popularity);
