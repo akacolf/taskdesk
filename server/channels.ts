@@ -339,8 +339,9 @@ export function toPlainText(md: string): string {
   return toChatText(md)
     .replace(/```(?:[^\s`]*[ \t]*\n)?([\s\S]*?)```/g, (_m, body: string) => aside(body))
     .replace(/`([^`\n]+)`/g, (_m, body: string) => aside(body))
-    .replace(/(^|[\s(])\*([^*\n]+)\*(?=[\s).,:;!?]|$)/g, '$1$2')
-    .replace(/(^|[\s(])_([^_\n]+)_(?=[\s).,:;!?]|$)/g, '$1$2')
+    // A single star or underscore marks emphasis only with no space inside next to it, as in Markdown (matching toTelegram and toSlack): `*.log and *.tmp`, `5 * 60 * 1000` and `_ a _ and _ b _` keep their marks.
+    .replace(/(^|[\s(])\*([^\s*](?:[^*\n]*[^\s*])?)\*(?=[\s).,:;!?]|$)/g, '$1$2')
+    .replace(/(^|[\s(])_([^\s_](?:[^_\n]*[^\s_])?)_(?=[\s).,:;!?]|$)/g, '$1$2')
     .replace(/\u0000(\d+)\u0000/g, (m, i: string) => code[Number(i)] ?? m);
 }
 

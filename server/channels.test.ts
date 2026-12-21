@@ -253,6 +253,10 @@ test('toPlainText: code keeps its tags and its # lines', () => {
   assert.equal(ch.toPlainText('```\n_hello_\n```'), '_hello_\n');
   assert.equal(ch.toPlainText('Run `_private_` and _italic_'), 'Run _private_ and italic');
   assert.equal(ch.toPlainText('Use *one* and `*glob*`'), 'Use one and *glob*');
+  assert.equal(ch.toPlainText('5 * 60 * 1000'), '5 * 60 * 1000');
+  assert.equal(ch.toPlainText('match *.log and *.tmp'), 'match *.log and *.tmp');
+  assert.equal(ch.toPlainText('_ a _ and _ b _'), '_ a _ and _ b _');
+  assert.equal(ch.toPlainText('Both *a* and _b_ work'), 'Both a and b work');
 });
 
 test('toChatText: no mark rule runs inside an address, a link\'s or a bare one', () => {
