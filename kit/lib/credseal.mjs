@@ -191,7 +191,9 @@ export function dropCred(name, c, { dir = CONFIG_DIR, hash, connectors } = {}) {
   if (!now) return false
   if (hash && credHash(now) !== hash) return false
   const expected = ms365EmailOf(c)
+  const exported = new Set((now.files ?? []).map(f => `${f.env}\0${f.name ?? ''}`))
   for (const f of credFiles(c, dir)) {
+    if (!exported.has(`${f.env}\0${f.name ?? ''}`)) continue
     if (!isSharedPath(name, f.path, dir, connectors)) {
       fs.rmSync(f.path, { force: true })
       continue

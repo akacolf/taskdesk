@@ -67,6 +67,21 @@ test('export, drop only what was sealed, import back; GitHub and phone-held ones
   assert.throws(() => cs.importCred('ms', { ...ms, env: {} }, b, { dir }), /changed since its sign-in was sealed/)
 })
 
+test('dropCred leaves credential files that exportCred skipped', () => {
+  const dir = fs.mkdtempSync(path.join(root, 'skip-'))
+  fs.mkdirSync(path.join(dir, 'ms365'))
+  const cacheFile = path.join(dir, 'ms365', 'token-cache.json')
+  const selectedFile = path.join(dir, 'ms365', 'selected.json')
+  fs.writeFileSync(cacheFile, '{"refresh":"R1"}')
+  fs.writeFileSync(selectedFile, 'x'.repeat(260 * 1024))
+  const c = { type: 'stdio', command: 'x', recipe: 'ms365', env: { MS365_MCP_TOKEN_CACHE_PATH: cacheFile, MS365_MCP_SELECTED_ACCOUNT_PATH: selectedFile } }
+  const b = cs.exportCred('ms', c, { dir })
+  assert.deepEqual(b.files.map(f => f.env), ['MS365_MCP_TOKEN_CACHE_PATH'])
+  assert.equal(cs.dropCred('ms', c, { dir, hash: cs.credHash(b) }), true)
+  assert.equal(fs.existsSync(cacheFile), false)
+  assert.equal(fs.existsSync(selectedFile), true)
+})
+
 test('mintOf: what the approving device refreshes with, for a remote OAuth entry, a Google file and a Microsoft cache', () => {
   const remote = cs.mintOf({ type: 'http', url: 'https://mcp.example.com/mcp' }, { v: 1, logins: { accessToken: 'A', refreshToken: 'R', clientId: 'cid', clientSecret: 'reg-secret', tokenEndpoint: 'https://auth.example.com/token', resource: 'https://mcp.example.com/mcp' } })
   assert.deepEqual(remote, { kind: 'oauth', tokenUrl: 'https://auth.example.com/token', clientId: 'cid', clientSecret: 'reg-secret', refreshToken: 'R', resource: 'https://mcp.example.com/mcp' })
