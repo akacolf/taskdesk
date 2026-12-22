@@ -75,6 +75,10 @@ test('cloud: each provider gets its own address, key header and fields', () => {
   assert.equal((oa.init.headers as Record<string, string>).authorization, 'Bearer k');
   assert.equal((oa.init.body as FormData).get('model'), 'gpt-transcribe');
   assert.equal((oa.init.body as FormData).get('language'), 'de');
+  const oaEmoji = cloudRequest({ provider: 'openai' }, 'k', wav, 'en', [`${'A'.repeat(799)}😀tail`]);
+  const oaPrompt = String((oaEmoji.init.body as FormData).get('prompt'));
+  assert.equal(oaPrompt, 'A'.repeat(799));
+  assert.ok(oaPrompt.isWellFormed());
   // xAI: language with format, keyterms, its own filler and silence switches, and the file as the last part.
   const xa = cloudRequest({ provider: 'xai' }, 'k', wav, 'de', ['Dreamshift'], { removeFillers: true, filterSilence: false });
   const xf = xa.init.body as FormData;

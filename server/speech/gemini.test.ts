@@ -16,6 +16,10 @@ test('Gemini: one generateContent call with the audio inline and thinking off', 
   assert.equal(audio.inline_data.mime_type, 'audio/wav');
   assert.equal(audio.inline_data.data, wav.toString('base64'));
   assert.equal(body.generationConfig.thinkingConfig.thinkingBudget, 0);
+  const emoji = cloudRequest({ provider: 'gemini' }, 'k', wav, 'en', [`${'A'.repeat(799)}😀tail`]);
+  const emojiPrompt = JSON.parse(String(emoji.init.body)).contents[0].parts[0].text as string;
+  assert.ok(emojiPrompt.includes(`Names and terms the speaker uses: ${'A'.repeat(799)}.`));
+  assert.ok(emojiPrompt.isWellFormed());
 });
 
 test('Gemini: the transcript is the answer text without thoughts', () => {
