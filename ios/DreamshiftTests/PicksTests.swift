@@ -63,6 +63,8 @@ final class PreviewLinkTests: XCTestCase {
         XCTAssertEqual(PreviewLink.name(url: "https://x.example/a", label: " Pricing v2 "), "Pricing v2")
         XCTAssertEqual(PreviewLink.name(url: "https://box.example.com:8443/versions.html", label: ""), "box:8443/versions.html")
         XCTAssertEqual(PreviewLink.detail("/preview/abcdefghijklmnopqrstuv/docs/My%20Plan.md"), "docs/My Plan.md")
+        XCTAssertEqual(PreviewLink.detail("/preview/abcdefghijklmnopqrstuv/report.html?v=2#top"), "report.html")
+        XCTAssertEqual(PreviewLink.detail("/local-browser/abcdefghijklmnopqrstuv/my%20doc.pdf#section"), "my doc.pdf")
         XCTAssertEqual(PreviewLink.detail("/preview/abcdefghijklmnopqrstuv/"), "Files of this chat")
         let now = 1_800_000_000_000.0
         XCTAssertEqual(PreviewLink.ago(now - 10_000, now: now), "now")

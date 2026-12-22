@@ -290,7 +290,8 @@ enum PreviewLink: Equatable {
     static func detail(_ url: String) -> String {
         if case .share = NetLinks.route(url, .none) { return "Shared page" }
         if url.hasPrefix("/local-browser/") || url.hasPrefix("/preview/") {
-            let parts = url.split(separator: "/", omittingEmptySubsequences: true)
+            let clean = url.split(whereSeparator: { $0 == "?" || $0 == "#" }).first.map(String.init) ?? url
+            let parts = clean.split(separator: "/", omittingEmptySubsequences: true)
             let file = parts.count > 2 ? parts[2...].joined(separator: "/") : ""
             return file.isEmpty ? "Files of this chat" : (file.removingPercentEncoding ?? file)
         }

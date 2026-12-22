@@ -72,6 +72,8 @@ class PreviewsTest {
     @Test
     fun namesWhereAndAgo() {
         assertEquals("index.html", Previews.whereOf("/preview/abc123/report/index.html?x=1"))
+        assertEquals("index.html", Previews.whereOf("/preview/abc123/report/index.html?v=2#top"))
+        assertEquals("my doc.pdf", Previews.whereOf("/preview/abc123/my%20doc.pdf#section"))
         assertEquals("page.html", Previews.whereOf("/preview/abc123/sub/page.html"))
         assertEquals("Shared page", Previews.whereOf("taskdesk://netshare/0123456789abcdef"))
         assertEquals("/app", Previews.whereOf("taskdesk://netshare/0123456789abcdef/app"))
