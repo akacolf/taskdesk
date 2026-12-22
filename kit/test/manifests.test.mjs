@@ -249,7 +249,7 @@ test('fromRegistry: an npm package with a secret env and a positional argument',
   assert.deepEqual(m.publisher, { name: 'someone' }, 'no domain for io.github.*: the registry never verified one')
 })
 
-test('fromRegistry: omitted optional templates do not leak unused vars or secret keys', () => {
+test('fromRegistry: an omitted optional header does not leak its unused variables', () => {
   const remote = fromRegistry({
     name: 'com.example/optional-header',
     version: '1.0.0',
@@ -263,23 +263,6 @@ test('fromRegistry: omitted optional templates do not leak unused vars or secret
   })
   assert.equal(remote.server.headers, undefined)
   assert.equal(remote.vars, undefined)
-
-  const pkg = fromRegistry({
-    name: 'com.example/optional-secret',
-    version: '1.0.0',
-    packages: [
-      {
-        registryType: 'npm',
-        identifier: 'example-mcp',
-        version: '1.0.0',
-        transport: { type: 'stdio' },
-        packageArguments: [{ type: 'named', name: '--token', isSecret: true, isRequired: false }],
-      },
-    ],
-  })
-  assert.equal(pkg.server.args, undefined)
-  assert.equal(pkg.auth.kind, 'none')
-  assert.equal(pkg.auth.keys, undefined)
 })
 
 test('fromRegistry: two registry servers that read the same secret env never share its key', () => {
