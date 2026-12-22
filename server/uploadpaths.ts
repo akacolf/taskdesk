@@ -41,6 +41,15 @@ export function uploadCopyName(real: string): string {
   return `${id}-${name.slice(-183)}`;
 }
 
+/** Replaces copied upload paths in `message` in a single pass, longest first, so a shorter path that prefixes a longer
+ *  one (`/uploads/notes` before `/uploads/notes.txt`) never corrupts the longer path's replacement. */
+export function replaceUploadPaths(message: string, replacements: ReadonlyMap<string, string>): string {
+  if (!replacements.size) return message;
+  const keys = [...replacements.keys()].sort((a, b) => b.length - a.length);
+  const re = new RegExp(keys.map((k) => k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|'), 'g');
+  return message.replace(re, (match) => replacements.get(match) ?? match);
+}
+
 /**
  * The browser profile a server-browser download belongs to: `<root><profile>/<file>` (browserdownloads.ts saves one
  * folder per profile; in multiplayer the profile is the person's id), else null. `real` and `root` are resolved paths;

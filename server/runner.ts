@@ -47,7 +47,7 @@ import { logRoute } from './routelog.ts';
 import { streamedLine, type Streamed } from './streamed.ts';
 import { afterRun, doneBackToWorkflows, gateDecision, gateFailure, gateResult, isFailedEnd, isQuietEnd, jobConnectors, quietLineToHide, limitServers, quietNote, runGate, statePath, legacyStatePath, workflowEnd } from './schedgate.ts';
 import { jobLast } from './worklist.ts';
-import { downloadProfile, uploadCopyName, uploadPaths } from './uploadpaths.ts';
+import { downloadProfile, replaceUploadPaths, uploadCopyName, uploadPaths } from './uploadpaths.ts';
 import { isAgentCommand, shownCommands, type SessionCommand } from '../web/slash.ts';
 import { movesOn } from '../web/dock.ts';
 import { type AskEv, answerNote, cardBeforeAnswer, cardWithoutText, closedNote, asksQuestion, leftNote, stateBefore } from './asks.ts';
@@ -3067,7 +3067,7 @@ async function shareUploads(owner: Person, cwd: string, taskId: string, message:
     const profile = downloadProfile(real, dlReal);
     return !!profile && writers.includes(profile) && fs.statSync(real).isFile();
   };
-  let out = message;
+  const replaced = new Map<string, string>();
   for (const from of [...uploadPaths(message, root, isFile), ...uploadPaths(message, dlRoot, isDownload), ...taskVoiceFiles(message, taskId)]) {
     const real = path.resolve(from);
     const name = uploadCopyName(real);
@@ -3085,10 +3085,10 @@ async function shareUploads(owner: Person, cwd: string, taskId: string, message:
       child.stdin?.on('error', () => {}); // EPIPE when it exited first: never crash the service
       fs.createReadStream(real).on('error', () => child.stdin?.end()).pipe(child.stdin!);
     }).catch(() => false);
-    if (ok) out = out.split(from).join(incognito ? `${INCOGNITO_UPLOADS}/${name}` : path.join(personHome(owner), 'tmp', 'taskdesk-uploads', name));
+    if (ok) replaced.set(from, incognito ? `${INCOGNITO_UPLOADS}/${name}` : path.join(personHome(owner), 'tmp', 'taskdesk-uploads', name));
     else console.error(`[${taskId}] could not copy an upload to ${owner.linuxUser}`);
   }
-  return out;
+  return replaceUploadPaths(message, replaced);
 }
 
 

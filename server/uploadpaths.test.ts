@@ -1,7 +1,7 @@
 // The upload paths a message names, also with spaces in the file name (a macOS screenshot).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { downloadProfile, uploadCopyName, uploadPaths } from './uploadpaths.ts';
+import { downloadProfile, replaceUploadPaths, uploadCopyName, uploadPaths } from './uploadpaths.ts';
 
 const root = '/srv/taskdesk/data/uploads/';
 const files = new Set([
@@ -58,6 +58,23 @@ test('copy names are stable, shell-safe and distinct after cleanup and truncatio
     assert.match(name, /^[A-Za-z0-9][A-Za-z0-9._-]*\.txt$/);
     assert.ok(Buffer.byteLength(name) <= 200);
   }
+});
+
+test('replaceUploadPaths replaces prefix-overlapping paths longest first in one pass', () => {
+  const short = `${root}2026-12-22/notes`;
+  const long = `${root}2026-12-22/notes.txt`;
+  const parens = `${root}2026-12-22/report (1).pdf`;
+  const msg = `Read ${short}, ${long}, and ${parens}.`;
+  const replacements = new Map([
+    [short, '/home/td-alice/tmp/taskdesk-uploads/aaa-notes'],
+    [long, '/home/td-alice/tmp/taskdesk-uploads/bbb-notes.txt'],
+    [parens, '/home/td-alice/tmp/taskdesk-uploads/ccc-report_1.pdf'],
+  ]);
+  assert.equal(
+    replaceUploadPaths(msg, replacements),
+    'Read /home/td-alice/tmp/taskdesk-uploads/aaa-notes, /home/td-alice/tmp/taskdesk-uploads/bbb-notes.txt, and /home/td-alice/tmp/taskdesk-uploads/ccc-report_1.pdf.',
+  );
+  assert.equal(replaceUploadPaths(msg, new Map()), msg);
 });
 
 test('a server-browser download names its profile', () => {

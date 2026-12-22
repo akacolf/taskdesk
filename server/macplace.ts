@@ -20,7 +20,7 @@ import { uploadMayGo, writeUnique } from './routes/media.ts';
 import { runAs } from './runas.ts';
 import { type Place, type PlaceStatus, httpsOrigin, setMacPlaces, sq } from './places.ts';
 import { execOnMac, macCanSpawn, macStatusOf, sameComputer, spawnOnMac } from './macchannel.ts';
-import { uploadCopyName, uploadPaths } from './uploadpaths.ts';
+import { replaceUploadPaths, uploadCopyName, uploadPaths } from './uploadpaths.ts';
 import { taskVoiceFiles } from './voice.ts';
 import { type Provider, engineOf } from './providers.ts';
 import { notReadyOn } from './agentready.ts';
@@ -186,14 +186,14 @@ export async function sendUploadsToMac(person: string | null, taskId: string, me
   const files = [...uploadPaths(message, root, isFile), ...taskVoiceFiles(message, taskId)];
   const home = macStatusOf(person).info?.home;
   if (!files.length || !home) return message;
-  let out = message;
+  const replaced = new Map<string, string>();
   for (const from of files) {
     const name = uploadCopyName(path.resolve(from));
     const to = path.posix.join(home, 'tmp', 'taskdesk-uploads', name);
-    if (await copyToMac(person, taskId, from, to)) out = out.split(from).join(to);
+    if (await copyToMac(person, taskId, from, to)) replaced.set(from, to);
     else console.error(`[${taskId}@my-mac] could not copy an upload to the Mac`);
   }
-  return out;
+  return replaceUploadPaths(message, replaced);
 }
 
 /** One file from the server to a path on the Mac (its folder made, only the person can read it). */
