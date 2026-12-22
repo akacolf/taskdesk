@@ -46,7 +46,7 @@ export const personName = (id: string | null | undefined): string => (id ? (pers
 const PALETTE = ['#6366f1', '#0ea5e9', '#10b981', '#f59e0b', '#ec4899', '#8b5cf6', '#14b8a6', '#ef4444'];
 export function personColor(id: string | null | undefined): string {
   const c = personOf(id)?.color;
-  if (c && /^#[0-9a-f]{3,8}$/i.test(c)) return c;
+  if (c && /^#(?:[0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(c)) return c;
   let h = 0;
   for (const ch of id ?? '') h = (h * 31 + ch.charCodeAt(0)) >>> 0;
   return PALETTE[h % PALETTE.length];

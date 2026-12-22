@@ -30,7 +30,7 @@ const ID = /^[a-z0-9][a-z0-9-]{0,62}$/;
 const LINUX_USER = /^td-[a-z0-9-]+$/;
 // An email address (git.email): no whitespace, commas or control characters.
 const EMAIL = /^[^\s,\u0000-\u001f\u007f]+@[^\s,\u0000-\u001f\u007f]+$/;
-const COLOR = /^#[0-9a-fA-F]{3,8}$/;
+const COLOR = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/;
 const WAKE = ['yes', 'notify', 'no'] as const;
 // `logins` (sign-in names of an older version) is still in older files: allowed and ignored.
 const KEYS = new Set(['id', 'name', 'logins', 'linuxUser', 'admin', 'color', 'git', 'gateway', 'accountOrder', 'allowAgentWake']);

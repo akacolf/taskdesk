@@ -123,6 +123,15 @@ test('person colours: people.json first, else a stable one from the palette', ()
   assert.equal(personColor('ana'), '#3b82f6');
   assert.equal(personColor('ben'), personColor('ben'));
   assert.match(personColor('ben'), /^#[0-9a-f]{6}$/);
+  for (const valid of ['#3af', '#3af8', '#3b82f6', '#3b82f6cc']) {
+    setMe({ person: 'ana', name: 'Ana', admin: true, multiplayer: true, people: [{ id: 'ana', name: 'Ana', admin: true, color: valid }] });
+    assert.equal(personColor('ana'), valid);
+  }
+  for (const invalid of ['#12345', '#1234567']) {
+    setMe({ person: 'ana', name: 'Ana', admin: true, multiplayer: true, people: [{ id: 'ana', name: 'Ana', admin: true, color: invalid }] });
+    assert.notEqual(personColor('ana'), invalid);
+    assert.match(personColor('ana'), /^#[0-9a-f]{6}$/);
+  }
 });
 
 test('connector state in words', () => {

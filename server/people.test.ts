@@ -111,6 +111,8 @@ test('invalid entries are dropped with a clear log line, the valid ones stay', (
     [{ ...ben, linuxUser: 'td-ben\n' }, /linuxUser must match/],
     [{ ...ben, admin: 'yes' }, /admin must be/],
     [{ ...ben, color: 'red' }, /color must be/],
+    [{ ...ben, color: '#12345' }, /color must be/],
+    [{ ...ben, color: '#1234567' }, /color must be/],
     [{ ...ben, git: undefined }, /git must be/],
     [{ ...ben, git: { name: 'Ben', email: 'ben@example.com', key: 'x' } }, /git must be/],
     [{ ...ben, git: { name: '', email: 'ben@example.com' } }, /git\.name/],

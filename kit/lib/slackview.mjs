@@ -29,6 +29,14 @@ const cutText = (s, n) => {
 }
 // Slack's named attachment colors: Slack documents only the names, these are the hex values commonly used for them.
 const SLACK_COLORS = new Map([['good', '#2eb886'], ['warning', '#daa038'], ['danger', '#a30200']])
+const HEX_COLOR = /^(?:[0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})$/i
+const attachmentColor = c => {
+  if (typeof c !== 'string') return undefined
+  const named = SLACK_COLORS.get(c.toLowerCase())
+  if (named) return named
+  const hex = c.startsWith('#') ? c.slice(1) : c
+  return HEX_COLOR.test(hex) ? `#${hex}` : undefined
+}
 
 /** A message's link in Slack (pure). A reply in a thread links into that thread. */
 export function permalink(teamUrl, channel, ts, threadTs) {
@@ -115,15 +123,18 @@ export function viewMessage(m, me, teamUrl, channel) {
     files: (m.files ?? []).map(fileOf).filter(Boolean).slice(0, 20),
     attachments: (m.attachments ?? [])
       .slice(0, 5)
-      .map(a => ({
-        ...(a.color ? { color: SLACK_COLORS.get(a.color) ?? (/^#?[0-9a-f]{3,8}$/i.test(a.color) ? `#${String(a.color).replace(/^#/, '')}` : undefined) } : {}),
-        ...(a.author_name ? { author: cutText(String(a.author_name), 200) } : {}),
-        ...(a.pretext ? { pretext: cutText(String(a.pretext), 2000) } : {}),
-        ...(a.title ? { title: cutText(String(a.title), 500) } : {}),
-        ...(a.title_link && /^https?:/i.test(a.title_link) ? { link: a.title_link } : {}),
-        ...(a.text || a.fallback ? { text: cutText(String(a.text || a.fallback), 4000) } : {}),
-        ...(a.footer ? { footer: cutText(String(a.footer), 300) } : {}),
-      })),
+      .map(a => {
+        const color = attachmentColor(a.color)
+        return {
+          ...(color ? { color } : {}),
+          ...(a.author_name ? { author: cutText(String(a.author_name), 200) } : {}),
+          ...(a.pretext ? { pretext: cutText(String(a.pretext), 2000) } : {}),
+          ...(a.title ? { title: cutText(String(a.title), 500) } : {}),
+          ...(a.title_link && /^https?:/i.test(a.title_link) ? { link: a.title_link } : {}),
+          ...(a.text || a.fallback ? { text: cutText(String(a.text || a.fallback), 4000) } : {}),
+          ...(a.footer ? { footer: cutText(String(a.footer), 300) } : {}),
+        }
+      }),
     reactions: (m.reactions ?? []).slice(0, 50).map(r => ({ name: String(r.name), count: Number(r.count) || (r.users ?? []).length, users: (r.users ?? []).slice(0, 50), mine: (r.users ?? []).includes(me) })),
     url: permalink(teamUrl, channel, m.ts, reply),
   }
