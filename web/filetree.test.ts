@@ -50,6 +50,10 @@ test("chatPath: paths of the folder, with lines; not commands, URLs or words", (
   assert.deepEqual(chatPath("web/App.tsx:120", cwd), { path: "web/App.tsx", line: 120 });
   assert.deepEqual(chatPath("./a.md:3:7", cwd), { path: "a.md", line: 3 });
   assert.deepEqual(chatPath("README.md", cwd), { path: "README.md" });
+  assert.deepEqual(chatPath("Makefile", cwd), { path: "Makefile" });
+  assert.deepEqual(chatPath("Dockerfile", cwd), { path: "Dockerfile" });
+  assert.deepEqual(chatPath(".gitignore", cwd), { path: ".gitignore" });
+  assert.deepEqual(chatPath("/home/u/proj/LICENSE", cwd), { path: "LICENSE" });
   assert.deepEqual(chatPath("/home/u/proj/server/x.ts:9", cwd), { path: "server/x.ts", line: 9 });
   assert.deepEqual(chatPath(".github/workflows/ci.yml", cwd), { path: ".github/workflows/ci.yml" });
   assert.equal(chatPath("/etc/passwd", cwd), null);
