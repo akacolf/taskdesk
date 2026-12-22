@@ -153,8 +153,24 @@ test('the Claude hook checks commit messages, PR texts and branch names in opted
 
 test('published() reads the parts a command publishes', () => {
   const p = published(`git -C sub commit -m 'one' --message="two" && gh pr edit 3 -t T --body-file - -H me:feat-x && git switch -c b1 && git push origin HEAD:b2`, '/tmp')
-  assert.deepEqual(p.texts.map(t => t.text), ['one', 'two', 'T'])
-  assert.deepEqual(p.branches, ['feat-x', 'b1', 'b2'])
+  assert.deepEqual(p.flatMap(x => x.texts.map(t => t.text)), ['one', 'two', 'T'])
+  assert.deepEqual(p.flatMap(x => x.branches), ['feat-x', 'b1', 'b2'])
+  // -C counts for its own command only, and a second -C starts from the first.
+  assert.deepEqual(p.map(x => x.dir), ['/tmp/sub', '/tmp', '/tmp', '/tmp'])
+  assert.deepEqual(published('git -C a -C b commit -m x', '/tmp').map(x => x.dir), ['/tmp/a/b'])
+})
+
+test('the Claude hook checks each commit of a command by the rules of its own repo', () => {
+  const pub = repo()
+  const other = repo(false)
+  const env = { TASKDESK_PRIVATE_DENYLIST: path.join(pub, 'none.txt') }
+  const leak = `commit -m "seen on ${FAKE_TS_IP}"`
+  assert.ok(check(bash(`git -C ${other} commit -m ok && git ${leak}`, pub), env).length)
+  assert.ok(check(bash(`git -C ${pub} ${leak} && git push`, other), env).length)
+  assert.ok(check(bash(`git -C ${pub} ${leak} && git -C ${other} commit -m ok`, other), env).length)
+  assert.deepEqual(check(bash(`git -C ${other} ${leak} && git commit -m ok`, pub), env), [])
+  fs.writeFileSync(path.join(pub, 'msg.txt'), `seen on ${FAKE_TS_IP}\n`)
+  assert.ok(check(bash(`git -C ${other} commit -m ok && git commit -F msg.txt`, pub), env).length)
 })
 
 test('CLI: staged diff, commit message and deny-add', () => {

@@ -77,26 +77,26 @@ const readFile = (f, cwd) => {
   }
 }
 
-/** What a command publishes: { texts: [{where, text}], branches: [name], dir } (dir from cd/-C). */
+/** What a command publishes, one part per git/gh call: [{ texts: [{where, text}], branches: [name], dir }] (dir from cd/-C). */
 export function published(cmd, cwd = process.cwd()) {
-  const texts = []
-  const branches = []
+  const parts = []
   let dir = cwd
   const ws = words(cmd)
   const segs = [[]]
   for (const w of ws) typeof w === 'string' ? segs.at(-1).push(w) : segs.push([])
-  let publishes = false
   for (let seg of segs) {
+    const texts = []
+    const branches = []
+    let publishes = false
     if (seg[0] === 'cd' && seg[1]) dir = path.resolve(dir, seg[1])
-    let at = cwd
+    let at = dir // git -C counts for its own command only
     if (seg[0] === 'git') {
-      // git -C dir …, git -c k=v …
+      // git -C dir …, git -c k=v …; a second -C starts from the first
       let k = 1
       while (seg[k]?.startsWith('-')) {
-        if (seg[k] === '-C') at = path.resolve(dir, seg[k + 1] ?? '.')
+        if (seg[k] === '-C') at = path.resolve(at, seg[k + 1] ?? '.')
         k += seg[k] === '-C' || seg[k] === '-c' ? 2 : 1
       }
-      if (at !== cwd) dir = at
       const sub = seg[k]
       const a = seg.slice(k + 1)
       if (sub === 'commit') {
@@ -109,7 +109,7 @@ export function published(cmd, cwd = process.cwd()) {
           else if (/^-m./.test(a[i])) texts.push({ where: 'commit message', text: a[i].slice(2) })
           else if (f) {
             const file = f[1] ?? a[++i]
-            if (file && file !== '-') texts.push({ where: 'commit message', text: readFile(file, dir) })
+            if (file && file !== '-') texts.push({ where: 'commit message', text: readFile(file, at) })
           }
         }
       } else if (sub === 'checkout' || sub === 'switch') {
@@ -145,9 +145,10 @@ export function published(cmd, cwd = process.cwd()) {
         } else branches.push(v.split(':').at(-1))
       }
     }
+    if (publishes) for (const h of heredocs(cmd)) texts.push({ where: 'message (heredoc)', text: h })
+    if (texts.length || branches.length) parts.push({ texts, branches, dir: at })
   }
-  if (publishes) for (const h of heredocs(cmd)) texts.push({ where: 'message (heredoc)', text: h })
-  return { texts, branches, dir }
+  return parts
 }
 
 /** The findings of one tool call; empty when it may run (also when the repo does not opt in). */
@@ -156,16 +157,17 @@ export function check(call, env = process.env) {
   const cmd = String(call.tool_input?.command ?? '')
   if (!/\b(git|gh)\b/.test(cmd)) return []
   const cwd = call.cwd ?? process.cwd()
-  const { texts, branches, dir } = published(cmd, cwd)
-  if (!texts.length && !branches.length) return []
-  const root = repoRoot(fs.existsSync(dir) ? dir : cwd)
-  if (!root || !fs.existsSync(path.join(root, CONFIG_FILE))) return []
-  const opts = { config: loadConfig(root), deny: loadDenylist(env) }
   const out = []
-  for (const t of texts) out.push(...scanText(t.text, { ...opts, where: t.where }))
-  for (const b of branches) {
-    const where = `branch ${b}`
-    out.push(...scanText(b, { ...opts, where }), ...scanText(b.replace(/[/_]/g, ' '), { ...opts, where }))
+  // Each part counts for the repo it runs in: one command can commit in several.
+  for (const { texts, branches, dir } of published(cmd, cwd)) {
+    const root = repoRoot(fs.existsSync(dir) ? dir : cwd)
+    if (!root || !fs.existsSync(path.join(root, CONFIG_FILE))) continue
+    const opts = { config: loadConfig(root), deny: loadDenylist(env) }
+    for (const t of texts) out.push(...scanText(t.text, { ...opts, where: t.where }))
+    for (const b of branches) {
+      const where = `branch ${b}`
+      out.push(...scanText(b, { ...opts, where }), ...scanText(b.replace(/[/_]/g, ' '), { ...opts, where }))
+    }
   }
   const seen = new Set()
   return out.filter(f => !seen.has(`${f.where}|${f.rule}|${f.value}`) && seen.add(`${f.where}|${f.rule}|${f.value}`))
