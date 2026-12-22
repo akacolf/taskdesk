@@ -17,6 +17,10 @@ test('nothing set, or a bad value: no flags', () => {
   assert.deepEqual(browserNetworkArgs({}), []);
   assert.deepEqual(browserNetworkArgs({ TASKDESK_BROWSER_PROXY: 'socks5://x:1 --no-sandbox' }), []);
   assert.deepEqual(browserNetworkArgs({ TASKDESK_BROWSER_PROXY: 'file:///etc/passwd' }), []);
+  assert.deepEqual(browserNetworkArgs({ TASKDESK_BROWSER_PROXY: 'socks5://127.0.0.1:0' }), []);
+  assert.deepEqual(browserNetworkArgs({ TASKDESK_BROWSER_PROXY: 'http://127.0.0.1:99999' }), []);
+  assert.deepEqual(proxyRoutes({ TASKDESK_BROWSER_PROXY_ROUTES: 'http://192.0.2.1:65536=example.com;http://192.0.2.1:0=example.org' }), []);
+  assert.deepEqual(browserExits({ TASKDESK_BROWSER_EXITS: 'bad0=http://192.0.2.1:0;badhi=socks5://192.0.2.1:70000' }), {});
 });
 
 test('language and time zone', () => {

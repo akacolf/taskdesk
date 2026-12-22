@@ -26,7 +26,13 @@ import { homeData } from './datahome.ts';
 
 // A proxy may carry a login (`user:pass@`): the residential IP set up in the app (homeip.ts). Only the local proxy
 // (browserproxy.ts) can use one; a PAC script cannot, so those routes stay out of it.
-const PROXY = /^(socks5|socks5h|http|https):\/\/([A-Za-z0-9._~%-]+:[A-Za-z0-9._~%-]+@)?[A-Za-z0-9.-]+:\d{1,5}$/;
+const PROXY = /^(socks5|socks5h|http|https):\/\/([A-Za-z0-9._~%-]+:[A-Za-z0-9._~%-]+@)?[A-Za-z0-9.-]+:(\d{1,5})$/;
+function validProxy(p: string | null | undefined): p is string {
+  const m = p ? PROXY.exec(p) : null;
+  if (!m) return false;
+  const port = Number(m[3]);
+  return port >= 1 && port <= 65535;
+}
 const noLogin = (p: string | null): p is string => !!p && !p.includes('@');
 const ZONE = /^[A-Za-z_]+(\/[A-Za-z0-9_+-]+){1,2}$|^UTC$/;
 const LANG = /^[a-z]{2,3}(-[A-Z]{2})?$/;
@@ -129,7 +135,7 @@ export function proxyRoutes(env: NodeJS.ProcessEnv = process.env): ProxyRoute[] 
     if (i < 0) continue;
     const proxy = part.slice(0, i).trim();
     const sites = proxySites({ TASKDESK_BROWSER_PROXY_SITES: part.slice(i + 1) });
-    if (PROXY.test(proxy) && sites.length) out.push({ proxy, sites });
+    if (validProxy(proxy) && sites.length) out.push({ proxy, sites });
   }
   return out;
 }
@@ -142,12 +148,12 @@ export function browserExits(env: NodeJS.ProcessEnv = process.env): Record<strin
     if (i < 0) continue;
     const name = part.slice(0, i).trim().toLowerCase();
     const proxy = part.slice(i + 1).trim();
-    if (/^[a-z][a-z0-9-]{0,30}$/.test(name) && PROXY.test(proxy)) out[name] = proxy;
+    if (/^[a-z][a-z0-9-]{0,30}$/.test(name) && validProxy(proxy)) out[name] = proxy;
   }
   // The residential IP set up in the app is the careful exit, unless the server's own settings name one (Dreamshift Cloud does).
   if (!out.careful) {
     const up = loadHomeIp(env).upstream;
-    if (up && PROXY.test(up)) out.careful = up;
+    if (validProxy(up)) out.careful = up;
   }
   return out;
 }
@@ -174,7 +180,7 @@ export function loadHomeIp(env: NodeJS.ProcessEnv = process.env): HomeIpFile {
     if (homeIpCache && homeIpCache.file === file && homeIpCache.mtime === mtime) return homeIpCache.value;
     const raw = JSON.parse(fs.readFileSync(file, 'utf8')) as HomeIpFile;
     const value: HomeIpFile = {
-      upstream: typeof raw.upstream === 'string' && PROXY.test(raw.upstream) ? raw.upstream : undefined,
+      upstream: typeof raw.upstream === 'string' && validProxy(raw.upstream) ? raw.upstream : undefined,
       always: raw.always === true,
       off: Array.isArray(raw.off) ? raw.off.map((x) => normalSite(String(x))).filter((x): x is string => !!x) : [],
       seeded: Number(raw.seeded) || 0,
@@ -324,7 +330,7 @@ function proxyOf(env: NodeJS.ProcessEnv): string | null {
     if (careful) return careful;
   }
   const proxy = env.TASKDESK_BROWSER_PROXY?.trim();
-  return proxy && PROXY.test(proxy) ? proxy : null;
+  return validProxy(proxy) ? proxy : null;
 }
 
 /**
