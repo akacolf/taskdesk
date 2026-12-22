@@ -10,5 +10,8 @@ test('hashed assets prefer Brotli, support gzip and fall back to the original by
   assert.deepEqual(assetEncodings('br;q=0.2, gzip;q=0.4, *;q=0.8'), []);
   assert.deepEqual(assetEncodings('gzip;q=0.1, identity;q=1'), []);
   assert.deepEqual(assetEncodings('identity, br; q=0'), []);
+  assert.deepEqual(assetEncodings('br;q=0.8, identity;q=bad'), ['br']);
+  assert.deepEqual(assetEncodings('gzip;q=0.8;ext=1'), ['gzip']);
+  assert.deepEqual(assetEncodings('gzip;q=, br;q=0.5'), ['br']);
   assert.deepEqual(assetEncodings(undefined), []);
 });
