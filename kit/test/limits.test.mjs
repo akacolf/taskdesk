@@ -204,3 +204,17 @@ test('an inconclusive usage response leaves an existing account block in place',
   }
   assert.equal(limits.applyLive('a', limits.parseLiveUsage({ five_hour: { utilization: 10 } }), now + 5 * 60e3), 'freed')
 })
+
+test('watcher clears buffered partial line when a transcript shrinks', () => {
+  clear()
+  writeAccounts('a@example.com', ['a@example.com'])
+  const file = path.join(root, 'truncate.jsonl')
+  fs.writeFileSync(file, '{"type":"user","padding":"' + 'x'.repeat(100))
+  watch._check(file)
+  fs.writeFileSync(file, '{}\n')
+  watch._check(file)
+  const line = JSON.stringify({ error: 'rate_limit', isApiErrorMessage: true, timestamp: new Date().toISOString(), message: { content: "You've hit your 5-hour limit" } }) + '\n'
+  fs.appendFileSync(file, line)
+  watch._check(file)
+  assert.ok(limits.blockOf('a@example.com', Date.now()), 'fresh rate_limit line after truncation is not corrupted by stale partial buffer')
+})
