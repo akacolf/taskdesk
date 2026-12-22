@@ -101,7 +101,8 @@ export function stepsOf(e: Pick<CatalogEntry, 'kind'>): WizardStep[] {
 }
 export function nextStep(e: Pick<CatalogEntry, 'kind'>, at: WizardStep): WizardStep | null {
   const s = stepsOf(e);
-  return s[s.indexOf(at) + 1] ?? null;
+  const i = s.indexOf(at);
+  return i >= 0 ? (s[i + 1] ?? null) : null;
 }
 export function prevStep(e: Pick<CatalogEntry, 'kind'>, at: WizardStep): WizardStep | null {
   const s = stepsOf(e);

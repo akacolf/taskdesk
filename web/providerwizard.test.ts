@@ -39,6 +39,7 @@ test('steps: Claude goes straight to its sign-in; kinds without settings skip Se
   assert.deepEqual(stepsOf({ kind: 'anthropic' }), ['provider', 'config', 'signin']);
   assert.equal(nextStep({ kind: 'codex' }, 'identity'), 'signin');
   assert.equal(nextStep({ kind: 'codex' }, 'signin'), null);
+  assert.equal(nextStep({ kind: 'claude' }, 'config'), null);
   assert.equal(prevStep({ kind: 'ollama' }, 'signin'), 'config');
   assert.equal(prevStep({ kind: 'ollama' }, 'provider'), null);
 });
