@@ -404,3 +404,25 @@ test('hook: not a coordinator session, bad input or stop_hook_active → silent,
   }
   fs.rmSync(dir, { recursive: true, force: true })
 })
+
+test('classification: orphaned scratchpad descendants merge parent-first regardless of ps order', () => {
+  const cwd = '/tmp/claude-501/proj/12345678-aaaa/scratchpad'
+  const snap = {
+    procs: [
+      { pid: 30, ppid: 20, age: 5 * 3600, cmd: 'node worker.js' },
+      { pid: 20, ppid: 10, age: 5 * 3600, cmd: 'node mid.js' },
+      { pid: 10, ppid: 1, age: 5 * 3600, cmd: 'sh -c run' },
+    ],
+    listen: new Map(),
+    cwds: new Map([[10, cwd], [20, cwd], [30, cwd]]),
+    launchd: [],
+    containers: [],
+    repos: [],
+    selfPid: 99999,
+    exists: () => true,
+  }
+  const list = classify(snap, CONFIG)
+  assert.deepEqual(find(list, 'process', 10)?.pids, [10, 20, 30])
+  assert.equal(find(list, 'process', 20), undefined)
+  assert.equal(find(list, 'process', 30), undefined)
+})

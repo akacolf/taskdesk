@@ -397,9 +397,22 @@ export function classify(snap, config, { now = Date.now() } = {}) {
   }
   // A child of an orphaned scratchpad process is stopped together with it (parent first).
   const orphanScratch = new Map(scratchItems.filter(i => i.class === 'orphan').map(i => [i.pid, i]))
-  for (const it of scratchItems) {
+  const depthOf = it => {
+    let d = 0
+    const seen = new Set([it.pid])
+    for (let p = it.ppid; orphanScratch.has(p) && !seen.has(p); p = orphanScratch.get(p).ppid) {
+      seen.add(p)
+      d++
+    }
+    return d
+  }
+  for (const it of scratchItems.filter(i => i.class === 'orphan').sort((a, b) => depthOf(a) - depthOf(b))) {
     let top = it
-    while (it.class === 'orphan' && orphanScratch.has(top.ppid)) top = orphanScratch.get(top.ppid)
+    const seen = new Set([it.pid])
+    while (orphanScratch.has(top.ppid) && !seen.has(top.ppid)) {
+      top = orphanScratch.get(top.ppid)
+      seen.add(top.pid)
+    }
     if (top !== it) {
       top.pids.push(...it.pids)
       top.ports = uniq([...top.ports, ...it.ports])
