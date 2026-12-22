@@ -87,19 +87,31 @@ export function replyWithFields(fields: { label: string }[] | undefined, values:
   return `${fieldsReply(filled.map((x) => x.f), filled.map((x) => x.v))}\n${reply}`;
 }
 
+const FENCE = /^(`{3,}|~{3,})/;
+
 /** URLs already shown as link rows in a card's markdown (trailing slash stripped), so LinkChips does not repeat them. */
 export function linkRowUrls(...texts: (string | undefined)[]): Set<string> {
   const out = new Set<string>();
   for (const t of texts) {
     if (!t) continue;
-    let fence = false;
+    let fence: string | null = null;
     for (const raw of t.replace(/\r\n/g, '\n').split('\n')) {
       const s = raw.trim();
-      if (s.startsWith('```') || s.startsWith('~~~')) {
-        fence = !fence;
-        continue;
+      const fm = FENCE.exec(s);
+      if (fm) {
+        const mark = fm[1];
+        const rest = s.slice(mark.length);
+        if (fence === null) {
+          if (mark[0] !== '`' || !rest.includes('`')) {
+            fence = mark;
+            continue;
+          }
+        } else if (mark[0] === fence[0] && mark.length >= fence.length && !rest.trim()) {
+          fence = null;
+          continue;
+        }
       }
-      if (fence) continue;
+      if (fence !== null) continue;
       const line = s.replace(/^(?:>\s*)+/, '').replace(/^(?:[-*+•]|\d{1,3}[.)])\s+/, '');
       const row = linkLine(line);
       if (row) out.add(row.url.replace(/\/$/, ''));

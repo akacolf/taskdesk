@@ -116,13 +116,27 @@ enum CardParts {
     /// URLs already shown as link rows in a card's markdown (trailing slash stripped), so LinkChips does not repeat them.
     static func linkRowUrls(_ texts: [String?]) -> Set<String> {
         var out: Set<String> = []
+        let fenceRe = try! NSRegularExpression(pattern: "^(`{3,}|~{3,})")
         for t in texts {
             guard let t, !t.isEmpty else { continue }
-            var fence = false
+            var fence: String?
             for raw in t.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n") {
                 let s = raw.trimmingCharacters(in: .whitespaces)
-                if s.hasPrefix("```") || s.hasPrefix("~~~") { fence.toggle(); continue }
-                if fence { continue }
+                if let m = fenceRe.firstMatch(in: s, range: NSRange(s.startIndex..., in: s)),
+                   let r = Range(m.range(at: 1), in: s) {
+                    let mark = String(s[r])
+                    let rest = s[r.upperBound...]
+                    if fence == nil {
+                        if mark.first != "`" || !rest.contains("`") {
+                            fence = mark
+                            continue
+                        }
+                    } else if let open = fence, mark.first == open.first, mark.count >= open.count, rest.trimmingCharacters(in: .whitespaces).isEmpty {
+                        fence = nil
+                        continue
+                    }
+                }
+                if fence != nil { continue }
                 var line = quotePrefix.stringByReplacingMatches(in: s, range: NSRange(s.startIndex..., in: s), withTemplate: "")
                 line = listPrefix.stringByReplacingMatches(in: line, range: NSRange(line.startIndex..., in: line), withTemplate: "")
                 if let row = linkLine(line) { out.insert(trimSlash(row.url)) }

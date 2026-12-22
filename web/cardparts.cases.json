@@ -48,6 +48,9 @@
   ],
   "rowUrls": [
     { "name": "bare and markdown links", "text": "Staging page:\nhttps://example.com/a/\n1. [Stripe](https://dashboard.stripe.com/confirm)\nSee https://example.com/inline in text", "urls": ["https://dashboard.stripe.com/confirm", "https://example.com/a"] },
-    { "name": "fenced code ignored", "text": "```\nhttps://example.com/code\n```\nhttps://example.com/live", "urls": ["https://example.com/live"] }
+    { "name": "fenced code ignored", "text": "```\nhttps://example.com/code\n```\nhttps://example.com/live", "urls": ["https://example.com/live"] },
+    { "name": "inline triple backticks do not open a fence", "text": "```code```\nhttps://example.com/live", "urls": ["https://example.com/live"] },
+    { "name": "mismatched fence markers ignored", "text": "```\n~~~\nhttps://example.com/code\n```\nhttps://example.com/live", "urls": ["https://example.com/live"] },
+    { "name": "shorter inner fence does not close outer fence", "text": "````\n```\nhttps://example.com/code\n```\n````\nhttps://example.com/live", "urls": ["https://example.com/live"] }
   ]
 }

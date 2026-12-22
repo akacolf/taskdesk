@@ -89,16 +89,31 @@ object CardParts {
         private val QUOTE_PREFIX = Regex("^(?:>\\s*)+")
     private val LIST_PREFIX = Regex("^(?:[-*+•]|\\d{1,3}[.)])\\s+")
 
+    private val FENCE = Regex("^(`{3,}|~{3,})")
+
     /** URLs already shown as link rows in a card's markdown (trailing slash stripped), so link chips do not repeat them. */
     fun linkRowUrls(vararg texts: String?): Set<String> {
         val out = linkedSetOf<String>()
         for (t in texts) {
             if (t.isNullOrEmpty()) continue
-            var fence = false
+            var fence: String? = null
             for (raw in t.replace("\r\n", "\n").split('\n')) {
                 val s = raw.trim()
-                if (s.startsWith("```") || s.startsWith("~~~")) { fence = !fence; continue }
-                if (fence) continue
+                val fm = FENCE.find(s)
+                if (fm != null) {
+                    val mark = fm.groupValues[1]
+                    val rest = s.substring(mark.length)
+                    if (fence == null) {
+                        if (mark[0] != '`' || '`' !in rest) {
+                            fence = mark
+                            continue
+                        }
+                    } else if (mark[0] == fence[0] && mark.length >= fence.length && rest.isBlank()) {
+                        fence = null
+                        continue
+                    }
+                }
+                if (fence != null) continue
                 val line = s.replace(QUOTE_PREFIX, "").replace(LIST_PREFIX, "")
                 linkLine(line)?.let { out += it.url.removeSuffix("/") }
             }
