@@ -225,6 +225,8 @@ test('secretsSet: only when every command on the card stores keys; --service and
   assert.deepEqual(secretsSet([{ command: '/opt/taskdesk/kit/bin/taskdesk secret set --stdin A_KEY && taskdesk apply' }]), [{ name: 'A_KEY' }]);
   assert.deepEqual(secretsSet([{ command: 'taskdesk secret set --service acme-stripe API_KEY' }]), [{ name: 'API_KEY', service: 'acme-stripe' }]);
   assert.deepEqual(secretsSet([{ command: 'taskdesk secret set --service=taskdesk B_KEY' }]), [{ name: 'B_KEY' }]);
+  assert.deepEqual(secretsSet([{ command: 'taskdesk secret set A_KEY' }, { command: 'taskdesk apply' }]), [{ name: 'A_KEY' }]);
+  assert.deepEqual(secretsSet([{ command: 'taskdesk apply' }]), []);
   assert.deepEqual(secretsSet([{ command: 'taskdesk secret get A_KEY' }, { command: 'echo taskdesk secret set' }]), []);
   assert.deepEqual(secretsSet([{ command: 'taskdesk secret set A_KEY', where: 'mac' }]), []);
   // Other commands remain on the card: it waits for more than the key.

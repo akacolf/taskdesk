@@ -211,11 +211,11 @@ function secretSetOf(w: string[]): SecretRef | null {
 export function secretsSet(commands: { command: string; where?: string }[] = []): SecretRef[] {
   const out = new Map<string, SecretRef>();
   if (!commands.length) return [];
+  let found = false;
   for (const c of commands) {
     // A command for the person's computer stores the key there, not where this Dreamshift looks.
     if (c.where === 'mac') return [];
     const parts = shellWords(c.command);
-    let found = false;
     for (const w of parts) {
       const ref = secretSetOf(w);
       if (ref) {
@@ -223,9 +223,8 @@ export function secretsSet(commands: { command: string; where?: string }[] = [])
         found = true;
       } else if (!(isKitCommand(w[0]) && w[1] === 'apply')) return [];
     }
-    if (!found) return [];
   }
-  return [...out.values()];
+  return found ? [...out.values()] : [];
 }
 
 /** Connectors a card's commands sign in or add (`taskdesk login <name>`, `taskdesk gateway login <name>`, `taskdesk add
