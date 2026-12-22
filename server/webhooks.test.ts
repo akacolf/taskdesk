@@ -576,7 +576,7 @@ test('webhook base: a Dreamshift network name is never offered as public', () =>
   assert.equal(routes.privateWebhookHost('127.0.0.1.'), true);
   assert.equal(routes.privateWebhookHost('192.168.1.10'), true);
   assert.equal(routes.privateWebhookHost('::ffff:127.0.0.1'), true);
-  assert.deepEqual(pick({ server: true, publicHosts: [], requestHost: 'localhost:5270', rawHost: 'localhost:5270' }), { url: 'http://localhost:5270', public: false });
+  assert.deepEqual(pick({ server: true, publicHosts: [], requestHost: '[::1]', rawHost: '[::1]:5270' }), { url: 'http://[::1]:5270', public: false });
   assert.deepEqual(pick({ server: false, publicHosts: [], requestHost: null, rawHost: '127.0.0.1:5270' }), { url: 'http://127.0.0.1:5270', public: false });
   assert.equal(pick({ server: true, publicHosts: [], requestHost: 'taskdesk.example.com', rawHost: null }).public, true);
 });

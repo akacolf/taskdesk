@@ -70,7 +70,7 @@ export function pickWebhookBase(o: { server: boolean; publicHosts: string[]; req
   const pub = o.publicHosts.find((h) => !priv(h));
   if (o.server && pub) return { url: `https://${pub}`, public: true };
   const host = o.requestHost;
-  const hostOnly = host ? host.toLowerCase().replace(/^([^:]*|\[.*\]):\d+$/, '$1').replace(/\.$/, '') : '';
+  const hostOnly = host ? host.toLowerCase().replace(/\.$/, '') : '';
   if (host && !LOCAL_HOSTS.has(hostOnly) && hostOnly !== '[::1]') return { url: `https://${host}`, public: !priv(host) };
   return { url: `http://${o.rawHost || '127.0.0.1:5270'}`, public: false };
 }
