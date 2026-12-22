@@ -888,6 +888,7 @@ class MainActivity : ComponentActivity() {
         val people by store.people.collectAsStateWithLifecycle()
         val hiddenRows by store.hidden.collectAsStateWithLifecycle()
         val updating by store.updating.collectAsStateWithLifecycle()
+        val listAt by store.listAt.collectAsStateWithLifecycle()
         val refreshing by store.refreshing.collectAsStateWithLifecycle()
         val archiveMore by store.archiveMore.collectAsStateWithLifecycle()
         val archiveSearchResults by store.archiveSearchResults.collectAsStateWithLifecycle()
@@ -923,7 +924,9 @@ class MainActivity : ComponentActivity() {
             workingChip = me?.workingChip == true, offline = offline, bots = bots,
             viewer = Viewer.of(listMe), who = who, onWho = store::setWho, people = people,
             whoShown = personal.whoShown(Viewer.of(listMe).shared), smartOrder = personal.smartOrder, botsOn = botsOn,
-            hidden = hiddenRows, updating = updating, refreshing = refreshing,
+            hidden = hiddenRows, updating = updating, refreshing = refreshing, listAt = listAt,
+            // Who the list comes from, as the iPhone's Host.name: the server on a shared one, else Dreamshift.
+            host = if (listMe?.multiplayer == true) tr("the server") else "Dreamshift", // i18n-ignore: product name
             onRefresh = store::pullRefresh, onRowAction = store::listAction, onPin = store::setPin, onSeen = store::markSeen,
             onPriority = { t, on, minutes -> store.setPriority(t.id, on, minutes) },
             archiveMore = archiveMore,
@@ -1037,6 +1040,7 @@ class MainActivity : ComponentActivity() {
         val sending by store.sending.collectAsStateWithLifecycle()
         val error by store.error.collectAsStateWithLifecycle()
         val chatLoaded by store.chatLoaded.collectAsStateWithLifecycle()
+        val chatOlder by store.chatOlder.collectAsStateWithLifecycle()
         val chatLoadError by store.chatLoadError.collectAsStateWithLifecycle()
         val sharedIn by store.sharedInto.collectPicked { it?.takeIf { s -> s.first == id }?.second }
         val task by store.tasks.collectPicked { l -> l.firstOrNull { it.id == id } }
@@ -1086,10 +1090,15 @@ class MainActivity : ComponentActivity() {
                 loadPlaces = store::loadPlaces,
             )
         }
-        val reply = remember {
+        val putBack by store.putBack.collectPicked { it?.takeIf { b -> b.taskId == id }?.text }
+        val reply = remember(putBack) {
             ReplyActions(
                 send = { text, askId, files, voice, failed -> store.reply(text, askId, files, voice, failed) },
                 dictate = store::dictate,
+                retryKept = store::retryKept,
+                editKept = store::editKept,
+                putBack = putBack,
+                putBackTaken = { store.putBack.value = null },
             )
         }
         ChatScreen(
@@ -1116,6 +1125,8 @@ class MainActivity : ComponentActivity() {
             chatSteps = me?.chatSteps,
             loadError = chatLoadError,
             onRetryLoad = store::reloadChat,
+            olderEvents = chatOlder,
+            onLoadEarlier = store::loadWholeChat,
             sharedIn = sharedIn,
             onSharedTaken = { store.sharedInto.value = null },
             // Made once per chat: a new CardActions on every refresh of the task list (each step of a
@@ -1233,7 +1244,8 @@ class MainActivity : ComponentActivity() {
             // closes or the person leaves the page. A lost connection never counts as approval.
             while (store.pairing.value == paired) {
                 delay(3000)
-                val updated = runCatching { api.events(taskId) }.getOrNull()
+                // The chat's end, where the card waits (a Bot's whole chat, every 3 s, was 100 MB).
+                val updated = runCatching { api.events(taskId, limit = dev.taskdesk.mobile.api.ChatPage.SIZE) }.getOrNull()
                     ?.firstOrNull { it.id == card.id && it.approval?.url == approval.url }
                 if (approval.gone() || updated?.answered == true || updated?.closed != null ||
                     updated?.approval?.done != null || updated?.approval?.gone() == true) {
@@ -1399,6 +1411,13 @@ class MainActivity : ComponentActivity() {
         intent?.getStringExtra("demoLang")?.let { I18n.set(this, it) }
         // `--ez demoRestart true` (CI screenshots): the task list while the server updates itself.
         if (intent?.getBooleanExtra("demoRestart", false) == true) RestartNotice.demo = true
+        // `--ez demoSyncing true` / `--ez demoStaleList true` (CI screenshots): the task list's sync mark of a slow
+        // update, or the line of an old list (from 3 hours ago) while it updates (ListStatus).
+        if (intent?.getBooleanExtra("demoSyncing", false) == true) ListStatus.demo = ListStatus.Show.SYNC
+        if (intent?.getBooleanExtra("demoStaleList", false) == true) {
+            ListStatus.demo = ListStatus.Show.STALE
+            ListStatus.demoListAt = System.currentTimeMillis() - 3 * 3_600_000L
+        }
         if (intent?.getBooleanExtra("demo", false) == true && store.pairing.value == null) store.tryDemo()
         // A connector's sign-in page is done (server googlesignin.ts / oauthcallback: taskdesk://logins?connectorLogin=…&ok=1
         // or &error=…): bringing the app back closed the in-app tab; the Connectors page says how it went.

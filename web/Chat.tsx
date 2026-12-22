@@ -169,7 +169,14 @@ const MEDIA_RE = /\.(mp4|webm|mov|png|jpe?g|gif|webp)$/i;
 export function mediaOf(ev: { media?: string[]; links: Link[] }): string[] {
   const fromLinks = ev.links
     .filter((l) => l.url.startsWith("file://") && MEDIA_RE.test(l.url))
-    .map((l) => decodeURIComponent(l.url.slice("file://".length)));
+    .map((l) => {
+      const raw = l.url.slice("file://".length);
+      try {
+        return decodeURIComponent(raw);
+      } catch {
+        return raw;
+      }
+    });
   return [...new Set([...(ev.media ?? []), ...fromLinks])];
 }
 
@@ -2636,7 +2643,7 @@ export const Chat = memo(function Chat(props: {
     () =>
       live
         ? (events ?? []).filter(
-            (e): e is Ev<"ask"> => e.kind === "ask" && !e.answered && proposalShown(e.proposal, myId()),
+            (e): e is Ev<"ask"> => e.kind === "ask" && !e.answered && !e.closed && !answeredBelow(events ?? []).has(e.id) && proposalShown(e.proposal, myId()),
           )
         : [],
     [events, live],
@@ -2994,7 +3001,8 @@ export const Chat = memo(function Chat(props: {
         )}
         {ev.local && ev.sendState === "failed" && (
           <div className="msg-actions show msg-unsent" role="status">
-            <Badge tone="bad" size="sm" tip={tr("It did not reach the server (the connection dropped or Dreamshift restarted). Retry sends it again.")}>{tr("Not sent")}</Badge>
+            <Badge tone="bad" size="sm" tip={ev.resendsLater ? tr("It did not reach the server (the connection dropped or Dreamshift restarted). It goes out by itself once the connection is back; Retry sends it now.") : tr("It did not reach the server (the connection dropped or Dreamshift restarted). Retry sends it again.")}>{tr("Not sent")}</Badge>
+            {ev.resendsLater && <span className="msg-unsent-later">{tr("Sends when you are back online")}</span>}
             {live && (
               <Button variant="ghost" size="sm" onClick={() => stable.onRetryUnsent?.(ev.id)} tip={tr("Send it again")}>
                 {tr("Retry")}
@@ -3050,7 +3058,7 @@ export const Chat = memo(function Chat(props: {
               <I.rewind />
             </IconButton>
           )}
-          {ev.by === "person" && !ev.queued && !ev.local && isMine(task) && !task.incognito && (
+          {ev.by === "person" && !ev.queued && !ev.local && isMine(task) && !task.incognito && !task.channel && (
             <IconButton size="sm" className="msg-act" onClick={() => void stable.fork(ev.id)} tip={tr("Fork: a new chat with the conversation before this message")} label={tr("Fork")}>
               <I.fork />
             </IconButton>

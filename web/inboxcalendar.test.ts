@@ -136,6 +136,38 @@ test('mergeAgenda: the day only, all-day first, then by start; the same meeting 
   assert.equal(onDay(ev('z', day[0], day[0]), day), true);
 });
 
+test('mergeAgenda shows a non-declined copy when another account declined the same invite', () => {
+  const day = dayRange('2026-12-11', 'UTC');
+  const from = day[0] + 9 * H;
+  const to = from + H;
+  const declined = ev('work:review', from, to, { title: 'Review', iCalUID: 'review@example.com', declined: true });
+  const current = ev('home:review', from, to, { title: 'Review', iCalUID: 'review@example.com' });
+  const differentInvite = ev('work:other', from, to, { title: 'Review', iCalUID: 'other@example.com', declined: true });
+  assert.deepEqual(mergeAgenda([[declined, differentInvite], [current]], day), [current, differentInvite]);
+  assert.deepEqual(mergeAgenda([[current], [declined]], day), [current]);
+  assert.deepEqual(mergeAgenda([[declined]], day), [declined]);
+});
+
+test('mergeAgenda keeps the Join link when only one copy of an invite has it', () => {
+  const day = dayRange('2026-12-11', 'UTC');
+  const plain = ev('work:a', day[0], day[0] + H, { iCalUID: 'invite' });
+  const linked = { ...plain, id: 'home:a', source: 'home', join: { kind: 'meet' as const, url: 'https://meet.google.com/abc-defg-hij' } };
+  for (const lists of [[[plain], [linked]], [[linked], [plain]]]) {
+    assert.deepEqual(mergeAgenda(lists, day).map((e) => e.join), [linked.join]);
+  }
+});
+
+test('mergeAgenda keeps the Join link when the declined copy has it', () => {
+  const day = dayRange('2026-12-11', 'UTC');
+  const join = { kind: 'meet' as const, url: 'https://meet.google.com/abc-defg-hij' };
+  const declined = ev('work:a', day[0], day[0] + H, { iCalUID: 'invite', declined: true, join });
+  const accepted = ev('home:a', day[0], day[0] + H, { iCalUID: 'invite' });
+  for (const lists of [[[declined], [accepted]], [[accepted], [declined]]]) {
+    const out = mergeAgenda(lists, day);
+    assert.deepEqual(out.map((e) => [e.id, e.declined ?? false, e.join]), [['home:a', false, join]]);
+  }
+});
+
 test('mergeAgenda keeps separate events with the same title and time in one account', () => {
   const day = dayRange('2026-12-11', 'UTC');
   const start = day[0] + 9 * H;
@@ -208,4 +240,11 @@ test('dayRange assigns both occurrences of midnight to the day that starts there
     assert.equal(onDay({ start, end: start }, previous), false);
     assert.equal(onDay({ start, end: start }, day), true);
   }
+});
+
+test('joinLink skips a Webex help article before the meeting link', () => {
+  const help = 'https://help.webex.com/en-us/article/abc';
+  const meeting = 'https://acme.webex.com/meet/jane';
+  assert.deepEqual(joinLink({ urls: [help, meeting] }), { url: meeting, kind: 'webex' });
+  assert.equal(joinLink({ location: help }), undefined);
 });

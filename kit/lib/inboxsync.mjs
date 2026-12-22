@@ -156,7 +156,8 @@ export function decodeEntities(t) {
       const n = e[1] === 'x' || e[1] === 'X' ? parseInt(e.slice(2), 16) : Number(e.slice(1))
       return n > 0 && n <= 0x10ffff && !(n >= 0xd800 && n <= 0xdfff) ? String.fromCodePoint(n) : m
     }
-    return NAMED[e] ?? (e === e.toUpperCase() ? NAMED[e.toLowerCase()] : undefined) ?? m
+    const lower = e.toLowerCase()
+    return Object.hasOwn(NAMED, e) ? NAMED[e] : e === e.toUpperCase() && Object.hasOwn(NAMED, lower) ? NAMED[lower] : m
   })
 }
 
@@ -192,6 +193,11 @@ function dropBlocks(s, opener, nested = false) {
   let out = ''
   let cur = 0
   for (let from = 0, o; (o = opener(s, from)); ) {
+    if (o.self) {
+      out += s.slice(cur, o.index)
+      cur = from = o.end
+      continue
+    }
     const name = o.name.toLowerCase()
     from = o.index + 1
     if (!closes) {
@@ -206,9 +212,13 @@ function dropBlocks(s, opener, nested = false) {
       // Each close matches the last open tag of its name still open: one stack per name, one pass.
       match = new Map()
       const open = new Map()
+      let gt = -1
       for (const t of s.matchAll(/<(\/?)(\w+)(>?)/g)) {
         const k = t[2].toLowerCase()
         if (!t[1]) {
+          const e = t.index + t[0].length
+          if (!t[3] && gt < e && (gt = s.indexOf('>', e)) < 0) break
+          if (!t[3] && s[gt - 1] === '/') continue
           if (!open.has(k)) open.set(k, [])
           open.get(k).push(t.index)
         } else if (t[3] && open.get(k)?.length) match.set(open.get(k).pop(), t.index)
@@ -257,7 +267,7 @@ function hiddenTags() {
         last = -1
         for (const d of s.slice(e, gt).matchAll(/display\s*:\s*none/gi)) last = e + d.index
       }
-      if (last >= e) return { index: m.index, end: gt + 1, name: m[1] }
+      if (last >= e) return { index: m.index, end: gt + 1, name: m[1], self: s[gt - 1] === '/' }
     }
     return null
   }
@@ -275,8 +285,9 @@ const MAX_HTML_READ = 2_000_000
 
 function htmlToText(h) {
   // Hidden preheaders and tracking text (display:none) are not part of what the person sees.
-  const t = upToLast(dropBlocks(dropBlocks(String(h).slice(0, MAX_HTML_READ), blockAt), hiddenTags(), true), '-->', /<!--[\s\S]*?-->/g, '')
-    .replace(/<br(?:[\t\n\f\r ][^<>]*)?\/?>/gi, '\n')
+  const noComments = upToLast(dropBlocks(String(h).slice(0, MAX_HTML_READ), blockAt), '-->', /<!--[\s\S]*?-->/g, '')
+  const t = dropBlocks(noComments, hiddenTags(), true)
+    .replace(/<(?:br|hr)(?:[\t\n\f\r ][^<>]*)?\/?>/gi, '\n')
     .replace(/<\/(p|div|li|tr|table|h\d|blockquote)>/gi, '\n')
     .replace(/<\/t[dh]>/gi, ' ')
   return decodeEntities(upToLast(t, '>', /<[^>]+>/g, ''))
@@ -369,6 +380,18 @@ const sentOf = th => {
   return sent.length ? sent : th?.messages ?? []
 }
 
+// New mail uses these headers for suggestions. Cutting example.com.cn at example.com invents a contact.
+function syncedRecipients(value) {
+  if (value.length <= 400 || !value.includes('@')) return cutText(value, 400)
+  let kept = ''
+  for (const address of splitAddresses(value)) {
+    const next = kept ? kept + ', ' + address : address
+    if (next.length > 400) break
+    kept = next
+  }
+  return kept
+}
+
 /** One Gmail thread (threads.get, format full) → the Inbox's thread, or null when it is not for the Inbox. */
 export function gmailThread(th, me, { any = false } = {}) {
   const msgs = sentOf(th)
@@ -389,13 +412,13 @@ export function gmailThread(th, me, { any = false } = {}) {
       id: m.id,
       from: f.name || f.email,
       // The sender's address: New mail's recipients come from the people the person mailed with.
-      ...(f.email.includes('@') ? { addr: f.email.slice(0, 200) } : {}),
+      ...(f.email.includes('@') ? { addr: cutText(f.email, 200) } : {}),
       fromMe: mine(m),
       at: Number(m.internalDate) || Date.now(),
       text: clip(stripQuoted(bodyOf(m.payload)) || tidyText(decodeEntities(m.snippet ?? ''))),
-      to: cutText(header(m.payload, 'To'), 400) || undefined,
+      to: syncedRecipients(header(m.payload, 'To')) || undefined,
       // Who else the mail went to: the Inbox's cc: search and New mail's suggestions read it next to To.
-      cc: cutText(header(m.payload, 'Cc'), 400) || undefined,
+      cc: syncedRecipients(header(m.payload, 'Cc')) || undefined,
       // Attachment names (the Inbox's search: has:attachment), only when there are some.
       ...(() => {
         const files = mailParts(m.payload).files.map(f => cutText(String(f.name), 200)).slice(0, 20)
@@ -1174,7 +1197,7 @@ function recipients(v, seen) {
   const out = []
   for (const a of splitAddresses(noBreaks(v))) {
     const { name, email: e } = parseAddress(a)
-    if (!EMAIL.test(e)) throw new Error(`not a mail address: ${a.slice(0, 80)}`)
+    if (!EMAIL.test(e)) throw new Error(`not a mail address: ${cutText(a, 80)}`)
     if (seen.has(e)) continue
     seen.add(e)
     // The name as typed, quoted when it has specials, as an RFC 2047 word when it is not plain ASCII.
@@ -1275,7 +1298,7 @@ export async function mirrorAction(a, { fetcher = fetch, dir = CONFIG_DIR, clock
     }
     return { ok: true, skipped: true }
   } catch (e) {
-    return { ok: false, error: String(e.message ?? e).slice(0, 300) }
+    return { ok: false, error: cutText(String(e.message ?? e), 300) }
   }
 }
 
@@ -1318,7 +1341,7 @@ export async function gmailAction(a, { fetcher = fetch, dir = CONFIG_DIR } = {})
     await getJson(fetcher, `${thread}/modify`, token, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(change) })
     return { ok: true }
   } catch (e) {
-    return { ok: false, error: String(e.message ?? e).slice(0, 300) }
+    return { ok: false, error: cutText(String(e.message ?? e), 300) }
   }
 }
 
@@ -1383,7 +1406,7 @@ export async function readMail(a, { fetcher = fetch, dir = CONFIG_DIR } = {}) {
     const messages = []
     for (const m of th.messages ?? []) {
       const parts = mailParts(m.payload)
-      let html = parts.html && parts.html.length <= MAX_HTML ? parts.html : null
+      let html = parts.html && parts.html.length <= MAX_HTML && parts.html.trim() ? parts.html : null
       if (html) {
         for (const img of parts.inline) {
           const chunks = splitCid(html, `cid:${img.cid}`)
@@ -1415,7 +1438,7 @@ export async function readMail(a, { fetcher = fetch, dir = CONFIG_DIR } = {}) {
     }
     return { ok: true, messages, labels }
   } catch (e) {
-    return { ok: false, error: String(e.message ?? e).slice(0, 300) }
+    return { ok: false, error: cutText(String(e.message ?? e), 300) }
   }
 }
 
@@ -1425,7 +1448,15 @@ const CALENDAR = 'https://www.googleapis.com/calendar/v3/calendars/primary/event
 /** Events one read returns at most (a day rarely has more). */
 export const AGENDA_MAX = 100
 // An HTML description escapes the & between query parameters (href="…?a=1&amp;pwd=x"): read it as & or Join loses the passcode.
-const urlsOf = t => [...String(t ?? '').matchAll(/https:\/\/[^\s<>"'()]+/gi)].map(m => m[0].replace(/&(?:amp|#0*38|#x0*26);/gi, '&')).slice(0, 8)
+function urlsOf(t) {
+  // A link may appear in both the href and the visible text. Count it only once.
+  const urls = new Set()
+  for (const m of String(t ?? '').matchAll(/https:\/\/[^\s<>"'()]+/gi)) {
+    urls.add(m[0].replace(/&(?:amp|#0*38|#x0*26);/gi, '&'))
+    if (urls.size === 8) break
+  }
+  return [...urls]
+}
 
 /** The events of a Google account's primary calendar between two instants, trimmed to what the pane shows (no
  *  description, no attendees: only the web addresses of the description, for its meeting link). Read only.
@@ -1461,7 +1492,8 @@ export async function readAgenda(a, { fetcher = fetch, dir = CONFIG_DIR } = {}) 
       location: typeof e.location === 'string' ? cutText(e.location, 500) : undefined,
       hangoutLink: typeof e.hangoutLink === 'string' ? e.hangoutLink : undefined,
       video: (e.conferenceData?.entryPoints ?? []).filter(p => p?.entryPointType === 'video' && typeof p.uri === 'string').map(p => p.uri).slice(0, 3),
-      urls: urlsOf(e.description),
+      // As text: an HTML non-breaking space ends a visible link just like a literal space.
+      urls: urlsOf(decodeEntities(e.description ?? '')),
       htmlLink: typeof e.htmlLink === 'string' ? e.htmlLink : undefined,
       self: (e.attendees ?? []).find(x => x?.self)?.responseStatus,
     }))
@@ -1470,7 +1502,7 @@ export async function readAgenda(a, { fetcher = fetch, dir = CONFIG_DIR } = {}) 
     const msg = String(e.message ?? e)
     // A sign-in from before the calendar was part of the connector's scopes.
     if (e.status === 403 && /insufficient|scope/i.test(msg + (e.reasons ?? []).join(' '))) return { ok: false, error: 'no calendar access: sign in to the connector again' }
-    return { ok: false, error: msg.slice(0, 300) }
+    return { ok: false, error: cutText(msg, 300) }
   }
 }
 
@@ -1544,7 +1576,7 @@ export async function searchMail(a, { fetcher = fetch, dir = CONFIG_DIR, clock =
         } catch (e) {
           if (e.status === 404) return null
           if (!e.limited) throw e
-          error ??= e.message.slice(0, 300)
+          error ??= cutText(String(e.message ?? e), 300)
           return null
         }
       })
@@ -1560,7 +1592,7 @@ export async function searchMail(a, { fetcher = fetch, dir = CONFIG_DIR, clock =
     }
     return { ok: true, hits: [...seen.values()] }
   } catch (e) {
-    return { ok: false, error: String(e.message ?? e).slice(0, 300) }
+    return { ok: false, error: cutText(String(e.message ?? e), 300) }
   }
 }
 
@@ -1583,7 +1615,7 @@ export async function fetchThread(a, { fetcher = fetch, dir = CONFIG_DIR } = {})
     const labels = new Set((th.messages ?? []).flatMap(m => m.labelIds ?? []))
     return { ok: true, thread: { ...t, inbox: labels.has('INBOX'), unread: labels.has('UNREAD') } }
   } catch (e) {
-    return { ok: false, error: String(e.message ?? e).slice(0, 300) }
+    return { ok: false, error: cutText(String(e.message ?? e), 300) }
   }
 }
 
@@ -1615,7 +1647,7 @@ export async function runSync(input, { fetcher = fetch, dir = CONFIG_DIR, now = 
       const r = kind === 'gmail' ? await syncGmail(src, c, { fetcher, dir, now, clock, sleep, deadline }) : await syncSlack(src, c, { fetcher, now })
       results.push({ id: src.id, ok: true, ...r })
     } catch (e) {
-      results.push({ id: src.id, ok: false, error: String(e.message ?? e).slice(0, 300) })
+      results.push({ id: src.id, ok: false, error: cutText(String(e.message ?? e), 300) })
     }
   }
   return { results }

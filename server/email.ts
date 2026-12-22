@@ -12,7 +12,9 @@ import path from 'node:path';
 import dns from 'node:dns/promises';
 import { getDomain, getPublicSuffix } from 'tldts';
 import { internalAddress } from './netaddr.ts';
-import { quoteHeadAt } from '../kit/lib/quotehead.mjs';
+import { outlookHeadAt, quoteHeadAt, WHEN } from '../kit/lib/quotehead.mjs';
+import { clip } from '../web/imagerefs.ts';
+import { isSignoff } from '../web/mailview.ts';
 import { ImapFlow } from 'imapflow';
 import { simpleParser, type ParsedMail } from 'mailparser';
 import nodemailer from 'nodemailer';
@@ -137,10 +139,23 @@ const SIG = /^-- ?$/;
 /** In any language a phrase between dashes is one too: "-----Mensaje original-----", "---------- Mesaj redirecționat ---------". */
 const SEPARATOR = /^(-{2,}\s*(Original Message|Ursprüngliche Nachricht|Forwarded message|Weitergeleitete Nachricht)\s*-{2,}|-{4,}\s*\p{L}[^-]{0,60}?\s*-{4,}|_{10,}|Begin forwarded message:|Anfang der weitergeleiteten Nachricht:)\s*$/iu;
 const isQuote = (l: string) => /^>/.test(l);
-/** "Sent from my iPhone" and the like, that mail apps add at the end. */
-const SENT_FROM = /^(sent from (my )?|von meinem |gesendet von |get outlook for )/i;
+/** "Sent from my iPhone" and the like, that mail apps add at the end, in the app's languages. */
+const SENT_FROM = /^(sent from (my )?|von meinem |gesendet von |enviado desde mi |envoyé (de|depuis) mon |get outlook for )/i;
 /** Outlook's header fields of a quoted or forwarded mail, in any language by their shape: a short label and ":" ("From:", "Asunto:", "De :"). */
 const FIELD = /^\p{L}[\p{L} ]{0,20}\s?:\s/u;
+/**
+ * Apple Mail's forward in any language by its shape: a short line ending with ":" ("Begin forwarded message:", and the
+ * same in French or Spanish), then the forwarded mail's header fields, at least three, the first naming an <address>
+ * and one with a date and a time (`WHEN`). Its words are only known in English and German (`SEPARATOR`).
+ */
+function forwardAt(lines: string[], i: number): boolean {
+  if (!/^\p{L}[\p{L}\p{M}' ]{2,60}\s?:\s*$/u.test(lines[i] ?? '')) return false;
+  let k = i + 1;
+  if (k < lines.length && !lines[k].trim()) k++;
+  const fields: string[] = [];
+  while (k < lines.length && fields.length < 8 && FIELD.test(lines[k])) fields.push(lines[k++]);
+  return fields.length >= 3 && /<[^\s<>@]+@[^\s<>]+>/.test(fields[0]) && fields.some((f) => WHEN.test(f.slice(0, 200)));
+}
 /** Whitespace and line wrapping do not count, nor the <…> a mail app puts around links. */
 const norm = (s: string) => s.replace(/[<>]/g, '').replace(/\s+/g, ' ').trim();
 const tidy = (lines: string[]) => lines.join('\n').replace(/\n{3,}/g, '\n\n').trim();
@@ -152,7 +167,7 @@ const tidy = (lines: string[]) => lines.join('\n').replace(/\n{3,}/g, '\n\n').tr
  */
 function dropOwnQuote(rest: string[], sent: string[]): string[] {
   if (!sent.length) return rest;
-  const q = rest.findIndex((l, i) => SEPARATOR.test(l) || attribAt(rest, i) > 0 || isQuote(l));
+  const q = rest.findIndex((l, i) => SEPARATOR.test(l) || attribAt(rest, i) > 0 || isQuote(l) || outlookHeadAt(rest, i));
   if (q < 0) return rest;
   let i = q;
   while (i < rest.length) {
@@ -199,7 +214,9 @@ function dropOwnQuote(rest: string[], sent: string[]): string[] {
  */
 export function splitMail(mail: string, sent: string[] = []): { text: string; own: string; rest: string } {
   const lines = mail.replace(/\r/g, '').split('\n');
-  const hard = lines.findIndex((l) => SIG.test(l) || SEPARATOR.test(l));
+  // Outlook's header of the earlier mail without a separator above it (`outlookHeadAt`, as the Inbox reads it): the
+  // earlier mail starts there.
+  const hard = lines.findIndex((l, i) => SIG.test(l) || SEPARATOR.test(l) || forwardAt(lines, i) || outlookHeadAt(lines, i));
   const head = hard < 0 ? lines : lines.slice(0, hard);
   const tail = hard < 0 ? [] : lines.slice(hard);
   // The person's text ends with its last typed line: quotes and attributions below it belong to the rest, the ones
@@ -235,12 +252,10 @@ const REST_MAX = 8000;
 /** The message for the agent: the person's words, then the rest of the mail as one marked block. */
 export function withRest(text: string, rest: string): string {
   if (!rest) return text;
-  const r = rest.length > REST_MAX ? `${rest.slice(0, REST_MAX)}\n… (${rest.length - REST_MAX} more characters)` : rest;
+  const r = rest.length > REST_MAX ? `${clip(rest, REST_MAX)}\n… (${rest.length - REST_MAX} more characters)` : rest;
   return `${text ? `${text}\n\n` : ''}[The rest of the mail, below what they wrote: quoted or forwarded text, signature]\n${r}\n[End of the rest of the mail]`;
 }
 
-/** A sign-off line ("Best regards," "Mit freundlichen Grüßen", "LG"), English and German, alone on its line. */
-const SIGNOFF = /^((with |many |warm |kind |best |warmest |kindest )?(regards|wishes)|best|cheers|thanks( again| a lot)?|thank you|many thanks|all the best|sincerely( yours)?|yours( sincerely| truly)?|take care|(mit )?(freundlichen|besten|herzlichen|lieben|vielen|sonnigen) gr(ü|ue)(ß|ss)en|(viele|beste|liebe|herzliche|schöne) gr(ü|ue)(ß|ss)e|gr(ü|ue)(ß|ss)e|gruß|lg|vg|mfg|bg|danke( dir| euch| schön)?|vielen dank|beste|bis (bald|dann|später))[\s,.!]*$/i;
 const COMMAND = /^\/?(new|neu|stop|help|start)$/i;
 
 /**
@@ -251,7 +266,9 @@ export function commandOf(own: string): string | null {
   const lines = own.split('\n').map((l) => l.trim()).filter(Boolean);
   if (!lines.length || !COMMAND.test(lines[0])) return null;
   const after = lines.slice(1);
-  if (after.length && !(after.length <= 3 && SIGNOFF.test(after[0]) && after.every((l) => l.length <= 40))) return null;
+  // The same sign-offs the Inbox folds (`isSignoff`, web/mailview.ts), one list for both.
+  const signoff = isSignoff(after[0] ?? '');
+  if (after.length && !(after.length <= 3 && signoff && after.every((l) => l.length <= 40))) return null;
   return `/${lines[0].replace(/^\//, '').toLowerCase()}`;
 }
 
@@ -408,7 +425,11 @@ export function emailLink(person: string | null): EmailStatus {
 export function setEmailAllow(person: string | null, ids: unknown): EmailStatus {
   const list = (Array.isArray(ids) ? ids : [ids]).map((x) => String(x ?? '').trim());
   if (list.some((x) => !isAddress(x))) throw new Error('Type email addresses, like you@example.com.');
-  files.write(person, { allow: [...new Set(list.map(lower))] });
+  const allow = [...new Set(list.map(lower))];
+  // The chat's reply address follows the list: an address taken off it gets nothing more (scheduled runs included)
+  // until an allowed address writes.
+  const { to } = files.read(person);
+  files.write(person, { allow, ...(to && !allow.includes(lower(to)) ? { to: null, thread: null } : {}) });
   return emailStatus(person);
 }
 

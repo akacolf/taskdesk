@@ -9,7 +9,7 @@ OUT="$ROOT/ios-shots"; DATA="$(mktemp -d)"; IP="${SHOTS_IP:-127.0.0.1}"; PORT="$
 # build's -demoPair (taskdesk://pair?host=127.0.0.1…, Pairing.harnessLink) goes straight to 127.0.0.1 (the only host
 # the app allows plain http to). A quick local run: SHOTS_PORT=5282, and
 # SHOTS_ONLY=remind for only the Remind me shots.
-# SHOTS_ONLY=updating for the list while the server updates itself (and the old-list note).
+# SHOTS_ONLY=updating for the list while the server updates itself (and the old-list note, and the sync mark of a slow update).
 # SHOTS_ONLY=dark for only the dark mode shots.
 # SHOTS_ONLY=bugreport for the bug report sheet, light and dark.
 # SHOTS_ONLY=approval or approval-de for only the approval popup shots.
@@ -26,6 +26,7 @@ OUT="$ROOT/ios-shots"; DATA="$(mktemp -d)"; IP="${SHOTS_IP:-127.0.0.1}"; PORT="$
 # SHOTS_ONLY=imagerefs for a sent message whose "[image #n]" labels show as chips with thumbnails.
 # SHOTS_ONLY=preview for the pages an agent opened in the preview, and elements picked in it (Previews.swift).
 # SHOTS_ONLY=quote for a reply that quotes an earlier message, and a quote above the reply box.
+# SHOTS_ONLY=outbox for a reply that did not get through: "Not sent" with Retry and Edit (MessageOutbox).
 # SHOTS_ONLY=store for the raw App Store screenshots: the in-app demo (Demo.swift, DemoLive.swift), the same story as
 # Android's. Named store-*; store/compose.py frames them.
 # SHOTS_ONLY=german for the app in German (the person's setting `language`), shots named de-*.
@@ -33,6 +34,7 @@ OUT="$ROOT/ios-shots"; DATA="$(mktemp -d)"; IP="${SHOTS_IP:-127.0.0.1}"; PORT="$
 # SHOTS_ONLY=projects for the list in projects and a project's page (on the in-app demo).
 # SHOTS_ONLY=environments for Settings › Environments as a map, and its Add computer code sheet (-demoJoinCode).
 # SHOTS_ONLY=settings for the Settings tab, its Sessions and Profile pages, and Settings in dark mode.
+# SHOTS_ONLY=outbox-live for OutboxLiveUITests: a reply sent during a real outage of the server goes out exactly once.
 # SHOTS_ONLY=chat-scenarios for ChatScenarioUITests (scripts/chat-canary.scenarios.json, Phase 3).
 mkdir -p "$OUT" "$DATA/events"
 # SHOTS_DEVICE=<udid>: another simulator (e.g. the iPhone Duo, which needs the iOS 27.1 runtime).
@@ -633,6 +635,43 @@ if [ "${SHOTS_ONLY:-}" = chat-scenarios ]; then
   kill %1 2>/dev/null || true; wait %1 2>/dev/null || true
   exit "$rc"
 fi
+# SHOTS_ONLY=outbox-live: OutboxLiveUITests against this server with a real outage. A small control server on
+# 127.0.0.1:5299 freezes the Dreamshift server (SIGSTOP, its port still takes connections like a dead link) on /stop and
+# lets it go on /cont; the test sends a reply during the outage, closes and opens the app, then checks the server has it
+# exactly once after the reconnect. Screenshots and the timeline in $OUT/outbox-live.
+if [ "${SHOTS_ONLY:-}" = outbox-live ]; then
+  python3 -I - "$server_pid" <<'PY' &
+import http.server, os, signal, sys
+pid = int(sys.argv[1])
+class H(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        sig = {'/stop': signal.SIGSTOP, '/cont': signal.SIGCONT}.get(self.path)
+        if sig is None:
+            self.send_response(404); self.end_headers(); return
+        os.kill(pid, sig)
+        print('outbox-live control:', self.path, flush=True)
+        self.send_response(200); self.end_headers(); self.wfile.write(b'ok')
+    def log_message(self, *a): pass
+http.server.HTTPServer(('127.0.0.1', 5299), H).serve_forever()
+PY
+  ctl_pid=$!
+  sleep 1
+  result="$DATA/outbox-live.xcresult"
+  rm -rf "$result" "$OUT/outbox-live"
+  rc=0
+  (cd "$ROOT/ios" && TEST_RUNNER_PAIR="$PAIR" TEST_RUNNER_API="http://$IP:$PORT" TEST_RUNNER_TOKEN="$TOKEN" TEST_RUNNER_CTRL="http://127.0.0.1:5299" \
+    xcodebuild test-without-building -project Dreamshift.xcodeproj -scheme Dreamshift -destination "id=$DEV" \
+    -derivedDataPath build -only-testing:DreamshiftUITests/OutboxLiveUITests -testLanguage en -testRegion US \
+    -resultBundlePath "$result" -quiet) || rc=$?
+  kill -CONT "$server_pid" 2>/dev/null || true
+  kill "$ctl_pid" 2>/dev/null || true
+  xcrun xcresulttool export attachments --path "$result" --output-path "$OUT/outbox-live" 2>/dev/null || true
+  for f in "$OUT"/outbox-live/*.txt; do [ -f "$f" ] && { echo "== $f"; cat "$f"; }; done
+  grep -n 'reply\|Idempotency\|outbox' "$OUT/server.log" | tail -40 || true
+  [ "$rc" = 0 ] || node "$ROOT/scripts/ios-test-failures.mjs" "$result" "iOS outbox live test" || true
+  kill %1 2>/dev/null || true; wait %1 2>/dev/null || true
+  exit "$rc"
+fi
 if [ "${SHOTS_ONLY:-}" = gestures ]; then
   # The card's swipes with real touches (ios/DreamshiftUITests), recorded: $OUT/gestures.mp4. TASK picks the demo task.
   xcrun simctl io "$DEV" recordVideo --codec h264 --force "$OUT/gestures.mp4" &
@@ -654,6 +693,10 @@ stream_shots() { # the agent's text while it writes (AgentText.swift): finished 
 }
 if [ "${SHOTS_ONLY:-}" = stream ]; then stream_shots; kill %1 2>/dev/null || true; exit 0; fi
 if [ "${SHOTS_ONLY:-}" = voice ]; then voice_shots; voice_shots2; kill %1 2>/dev/null || true; exit 0; fi
+outbox_shots() { # a reply that did not get through (MessageOutbox, Outbox.swift): "Not sent" with Retry and Edit
+  shot 27-outbox-not-sent 8 -demoOpen demo-remind-done -demoOutbox 1
+}
+if [ "${SHOTS_ONLY:-}" = outbox ]; then outbox_shots; kill %1 2>/dev/null || true; exit 0; fi
 if [ "${SHOTS_ONLY:-}" = side ]; then
   shot 26-side-chat 8 -demoOpen demo-side
   kill %1 2>/dev/null || true
@@ -753,6 +796,7 @@ if [ "${SHOTS_ONLY:-}" = bots ]; then bot_shots; bot_team_shots; kill %1 2>/dev/
 if [ "${SHOTS_ONLY:-}" = updating ]; then
   shot 4h-task-list-updating 8 -demoRestart 1
   shot 4f-task-list-stale 8 -demoStaleList 1
+  shot 4j-task-list-syncing 8 -demoSyncing 1
   kill %1 2>/dev/null || true; exit 0
 fi
 if [ "${SHOTS_ONLY:-}" = addbutton ]; then
@@ -996,10 +1040,13 @@ shot 93-environments-map 10 -demoSettings 1 -demoEnvironments 1
 shot 4f-task-list-stale 8 -demoStaleList 1
 # The server updates itself (it said so on the push stream before it stopped): the calm note instead of "Offline".
 shot 4h-task-list-updating 8 -demoRestart 1
+# A slow update of a recent list: the small sync mark at the end of the search field (ListStatus `sync`).
+shot 4j-task-list-syncing 8 -demoSyncing 1
 # Opening on an old list: shadow rows in its place until the new list is in.
 shot 4g-task-list-shadow 8 -demoShadow 1
 if full; then voice_shots; fi
 if full; then voice_shots2; fi
+if full; then outbox_shots; fi
 if full; then shot 4b-settings 8 -demoSettings 1; fi
 if full; then shot 4c-settings-behavior 8 -demoSettings 1 -demoBehavior 1 -linksInApp 1; fi
 if full; then shot 4e-settings-notifications 8 -demoSettings 1 -demoNotifications 1; fi
@@ -1008,9 +1055,20 @@ if full; then shot 4d-in-app-link 14 -demoOpen demo-done -demoInAppLink https://
 # sends them together itself and the server must have got one combined reply and the indices of both next steps.
 if full; then shot 5-multi-ask 10 -demoOpen demo-multi -demoPick 0,2; fi
 if full; then shot 6-multi-done 10 -demoOpen demo-done -demoPick 0,2; fi
-shot 7-multi-ask-sent 12 -demoOpen demo-multi -demoPick 0,2 -demoSendPicks 1
-shot 8-multi-done-sent 12 -demoOpen demo-done -demoPick 0,2 -demoSendPicks 1
 ev() { curl -sf -H "authorization: Bearer $TOKEN" "http://$IP:$PORT/api/tasks/$1/events"; }
+# The app sends a while after the card shows; on a slow runner that can be after the shot, and the next launch ends
+# the app. So before it goes on, wait (at most 60 s) until the server has the person's new message; the checks below
+# then say what is wrong when it never came.
+sent_wait() { # task, number of the person's messages before the send
+  for _ in $(seq 1 60); do
+    ev "$1" | node -e 'const ev = JSON.parse(require("fs").readFileSync(0, "utf8")); process.exit(ev.filter((e) => e.kind === "user").length > Number(process.argv[1]) ? 0 : 1)' "$2" 2>/dev/null && return 0
+    sleep 1
+  done
+}
+shot 7-multi-ask-sent 12 -demoOpen demo-multi -demoPick 0,2 -demoSendPicks 1
+sent_wait demo-multi 1
+shot 8-multi-done-sent 12 -demoOpen demo-done -demoPick 0,2 -demoSendPicks 1
+sent_wait demo-done 2
 ev demo-multi | node -e '
 const ev = JSON.parse(require("fs").readFileSync(0, "utf8"));
 const want = "I pick several of the options:\n- Post it on the blog\n- Post the short version on social";

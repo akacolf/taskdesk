@@ -47,6 +47,42 @@ struct ListDelta: Decodable {
     static let prefix = Data(#"{"changed""#.utf8)
 }
 
+/// The push stream's `tasks` with the change inline (server/mobilestream.ts, `?list=<ETag>`): what changed since the
+/// list `from` names, and the ETag of the list after it. The app takes it only onto exactly that list (Store.streamList).
+struct ListChange: Decodable, Equatable {
+    var etag: String
+    var from: String
+    var changed: [TaskItem] = []
+    var gone: [String] = []
+
+    /// The event's data; nil for the plain signal (`{}`) or data it cannot read (the app then loads the list).
+    static func parse(_ data: String) -> ListChange? {
+        guard data.hasPrefix(#"{"etag""#) else { return nil }
+        return try? JSONDecoder().decode(ListChange.self, from: Data(data.utf8))
+    }
+
+    var delta: ListDelta { ListDelta(changed: changed, gone: gone) }
+
+    init(etag: String, from: String, changed: [TaskItem] = [], gone: [String] = []) {
+        self.etag = etag; self.from = from; self.changed = changed; self.gone = gone
+    }
+
+    init(from decoder: Decoder) throws {
+        enum K: String, CodingKey { case etag, from, changed, gone }
+        let c = try decoder.container(keyedBy: K.self)
+        etag = try c.decode(String.self, forKey: .etag)
+        from = try c.decode(String.self, forKey: .from)
+        changed = try c.decodeIfPresent([TaskItem].self, forKey: .changed) ?? []
+        gone = try c.decodeIfPresent([String].self, forKey: .gone) ?? []
+    }
+
+    /// Two ETags name the same list (a weak and a strong form of one tag count as the same).
+    static func same(_ a: String, _ b: String) -> Bool {
+        func bare(_ t: String) -> Substring { t.hasPrefix("W/") ? t.dropFirst(2) : Substring(t) }
+        return bare(a) == bare(b)
+    }
+}
+
 extension ListDelta {
     init(from decoder: Decoder) throws {
         enum K: String, CodingKey { case changed, gone }
@@ -98,7 +134,7 @@ struct TaskItem: Codable, Identifiable, Equatable {
     /// What the session runs on now, always: "Sonnet 5.5 · Auto", "Opus 5.5", "glm-5.4 · OpenRouter".
     var modelText: String? {
         guard let m = model, !m.isEmpty else { return nil }
-        let names = ["opus": "Opus 5.5", "sonnet": "Sonnet 5.5", "haiku": "Haiku 5.5", "claude-fable-5-2": "Fable 5.2", "auto": "Automatic"]
+        let names = ["opus": "Opus 5.5", "sonnet": "Sonnet 5.5", "claude-opus-5-6": "Opus 5.6", "claude-sonnet-5-6": "Sonnet 5.6", "haiku": "Haiku 5.5", "claude-fable-5-2": "Fable 5.2", "auto": "Automatic"]
         let name = names[m] ?? ModelNames.name(m) ?? String(m.split(separator: "/").last ?? Substring(m))
         let provNames = ["openrouter": "OpenRouter", "codex": "Codex", "antigravity": "Antigravity"]
         let base = (provider != nil && provider != "claude") ? "\(name) · \(provNames[provider!] ?? provider!)" : name
@@ -1854,8 +1890,8 @@ struct API {
         }
         return try JSONDecoder().decode(ArchivePage.self, from: await send(path, timeout: 15))
     }
-    func events(_ id: String, folded: Bool = false) async throws -> [ChatEvent] {
-        try JSONDecoder().decode([ChatEvent].self, from: await send("/api/tasks/\(id)/events\(folded ? "?folded=1" : "")"))
+    func events(_ id: String, folded: Bool = false, limit: Int? = nil) async throws -> [ChatEvent] {
+        try Self.chatPage(await send(Self.eventsPath(id, folded: folded, limit: limit))).events
     }
     /// One tool step's raw JSON input for "Copy the input as JSON" (mobile.ts slimEvents omits large inputs).
     func toolInput(_ taskId: String, eventId: String) async throws -> String {
@@ -1866,10 +1902,26 @@ struct API {
     }
     /// The chat's poll: `etag` is the chat the view has; nil `events` means it did not change (a 304 without a body, the
     /// usual answer while nothing happens), so the phone neither downloads nor decodes the whole chat every 2.5 s.
-    func events(_ id: String, etag: String?, folded: Bool = false) async throws -> (events: [ChatEvent]?, etag: String?) {
-        let r = try await exchange("/api/tasks/\(id)/events\(folded ? "?folded=1" : "")", ifNoneMatch: etag)
-        if r.notModified { return (nil, r.etag ?? etag) }
-        return (try Perf.interval("chat decode") { try JSONDecoder().decode([ChatEvent].self, from: r.data) }, r.etag)
+    /// `limit`: only the chat's end, that many events (the server brings its open cards and decision stacks along);
+    /// `older` says how many events are before it (0: the whole chat). A Bot's whole chat was 20 MB at every change.
+    func events(_ id: String, etag: String?, folded: Bool = false, limit: Int? = nil) async throws -> (events: [ChatEvent]?, etag: String?, older: Int) {
+        let r = try await exchange(Self.eventsPath(id, folded: folded, limit: limit), ifNoneMatch: etag)
+        if r.notModified { return (nil, r.etag ?? etag, 0) }
+        let page = try Perf.interval("chat decode") { try Self.chatPage(r.data) }
+        return (page.events, r.etag, page.older)
+    }
+    static func eventsPath(_ id: String, folded: Bool, limit: Int?) -> String {
+        let q = [folded ? "folded=1" : nil, limit.map { "limit=\($0)" }].compactMap { $0 }
+        return "/api/tasks/\(id)/events" + (q.isEmpty ? "" : "?" + q.joined(separator: "&"))
+    }
+    /// A page (`{events, older}`) or the whole chat as a plain list (no `limit`, or a server from before pages).
+    static func chatPage(_ data: Data) throws -> (events: [ChatEvent], older: Int) {
+        struct Page: Decodable { var events: [ChatEvent]; var older: Int? }
+        if data.first == UInt8(ascii: "{") {
+            let p = try JSONDecoder().decode(Page.self, from: data)
+            return (p.events, p.older ?? 0)
+        }
+        return (try JSONDecoder().decode([ChatEvent].self, from: data), 0)
     }
     /// The hidden events of one server-folded finished turn (loaded on demand when the user expands the fold).
     func foldEvents(_ id: String, fold: String) async throws -> [ChatEvent] {
@@ -2398,13 +2450,14 @@ struct API {
     /// `note`: "option + note", the person's own text along with a picked option (server asks.ts withNote).
     /// `voice`: the id of a recording from `voice(wav:)`; `text` is then only the typed part (may be empty).
     /// `voiceText`: the recording is dictated text sent before it was ready (a plain message, no audio).
-    func reply(_ id: String, text: String, mode: String = "continue", askId: String? = nil, note: String? = nil, voice: String? = nil, voiceText: Bool = false) async throws {
+    /// `key`: the reply's own Idempotency-Key, the same on every try (MessageOutbox); nil: `perform` picks one (SendKeys).
+    func reply(_ id: String, text: String, mode: String = "continue", askId: String? = nil, note: String? = nil, voice: String? = nil, voiceText: Bool = false, key: String? = nil) async throws {
         var body: [String: Any] = ["text": text, "mode": mode]
         if let askId { body["askId"] = askId }
         if let note, !note.isEmpty { body["note"] = note }
         if let voice { body["voice"] = voice }
         if voice != nil, voiceText { body["voiceText"] = true }
-        _ = try await send("/api/tasks/\(id)/reply", method: "POST", body: body)
+        _ = try await send("/api/tasks/\(id)/reply", method: "POST", body: body, key: key)
     }
 
     func previewGoalTracking(_ id: String, goalId: String) async throws -> BotTrackingPreview {

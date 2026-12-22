@@ -35,12 +35,27 @@ test('an unfinished code block in a done summary leaves its checklist and later 
   assert.ok(md.includes(`run()\n${fence}\n\n- [ ] Try the example\n\n## You\n\nContinue`));
 });
 
+test('an unfinished code block in a card leaves its options and later turns visible', () => {
+  const fence = '```';
+  const md = eventsToMarkdown({ title: 'Example', cwd: '', incognito: false }, [
+    ev({ kind: 'ask', question: 'Run this?', context: `Command:\n${fence}sh\nnpm test`, options: [{ label: 'Yes' }], links: [], commands: [] }),
+    ev({ kind: 'user', by: 'person', mode: 'continue', text: 'Continue' }),
+  ]);
+  assert.ok(md.includes(`npm test\n${fence}\n\n- [ ] Yes\n\n## You\n\nContinue`));
+});
+
 test('an attachment stays outside an unfinished code block in a user message', () => {
   const text = '~~~js\nconst a = 1;\n\nAttached files (open them with the Read tool):\n- /tmp/shot.png (image #1)';
   const md = eventsToMarkdown({ title: 'Example', cwd: '', incognito: false }, [
     ev({ kind: 'user', by: 'person', mode: 'continue', text }),
   ]);
   assert.ok(md.includes('const a = 1;\n~~~\n\nAttached: `/tmp/shot.png`'));
+});
+
+test('picked elements stay in the Markdown export with typed text', () => {
+  const text = 'Bigger please\n\nElements picked in the local browser (each one\'s screenshot is the image named):\n- [image #1]: <a class="btn primary"> "Open B live"\n  selector: section > a.btn';
+  const md = eventsToMarkdown({ title: 'Example', cwd: '', incognito: false }, [ev({ kind: 'user', by: 'person', mode: 'continue', text })]);
+  assert.ok(md.includes('Bigger please\n\n<a class="btn primary"> "Open B live"'));
 });
 
 test('closed code blocks and inline backticks stay as written', () => {

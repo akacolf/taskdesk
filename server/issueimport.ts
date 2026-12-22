@@ -329,7 +329,7 @@ export function parseCsv(text: string): string[][] {
   const directive = /^sep=([,;\t|])(?:\r\n?|\n)/i.exec(input);
   const t = directive ? input.slice(directive[0].length) : input;
   // The header line without its quoted names, so "Due date, local" in a ;-file is no comma separator.
-  const head = t.slice(0, t.search(/\r?\n/) >>> 0 || t.length).replace(/"(?:[^"]|"")*"/g, '');
+  const head = t.slice(0, t.search(/\r\n?|\n/) >>> 0 || t.length).replace(/"(?:[^"]|"")*"/g, '');
   const [best, parts] = [',', ';', '\t'].map((s) => [s, head.split(s).length] as const).sort((a, b) => b[1] - a[1])[0];
   const sep = directive?.[1] ?? (parts > 1 ? best : null);
   const rows: string[][] = [];
@@ -390,6 +390,10 @@ export function csvColumns(header: string[]): Partial<Record<CsvField, number[]>
       if (at < 0) continue;
       out[f] = [at];
       used.add(at);
+      if (f === 'assignee' && name === 'assignee') {
+        const email = norm.indexOf('assignee email');
+        if (email >= 0) out[f].push(email);
+      }
       break;
     }
   }
@@ -400,11 +404,14 @@ export function csvColumns(header: string[]): Partial<Record<CsvField, number[]>
 export function csvStatus(s: string): IssueStatus {
   const v = s.trim().toLowerCase();
   if (!v) return 'todo';
-  if (/cancel|won'?t|wont|declined|rejected|duplicate|obsolete|not planned/.test(v)) return 'canceled';
+  // "Won’t Do" with a curly apostrophe, as a spreadsheet or an export may write it, is the same status.
+  if (/cancel|won['’]?t|wont|declined|rejected|duplicate|obsolete|not planned/.test(v)) return 'canceled';
+  // "Not done", "Not completed": the word that follows says what is missing, so the task is still open.
+  if (/^not\b/.test(v)) return 'todo';
   if (/\b(done|closed|complete|completed|resolved|finished|shipped|released|erledigt)\b/.test(v)) return 'done';
   if (/review|qa\b|testing|to check|verify/.test(v)) return 'review';
-  // Jira's "Selected for Development", "Ready", "Not started": not begun yet.
-  if (/^(to ?do|open|new|selected|ready|planned|next|not started)\b/.test(v)) return 'todo';
+  // Jira's "Selected for Development", "Ready", "Not started", "Unstarted": not begun yet.
+  if (/^(to ?do|open|new|selected|ready|planned|next|not started|unstarted)\b/.test(v)) return 'todo';
   if (/progress|doing|started|active|in dev|development|working|blocked/.test(v)) return 'progress';
   if (/backlog|icebox|triage|someday|idea|later|unscheduled/.test(v)) return 'backlog';
   return 'todo';
@@ -464,11 +471,12 @@ export function csvDate(s: string, dayFirst = false, tz?: string | null): string
     // anyone more than 4 hours east, so a server reads the day in the person's zone (#4696).
     return dayInZone(v.length === 10 ? +v * 1000 : +v, tz);
   }
-  const iso = /^(\d{4})-(\d{2})-(\d{2})[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})$/i.exec(v);
+  const iso = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)\s*(Z|UTC|GMT|[+-]\d{2}(?::?\d{2})?)$/i.exec(v);
   if (iso) {
     // Date.parse can roll an impossible date such as February 30 into March.
     if (!ymd(+iso[1], +iso[2], +iso[3])) return null;
-    return dayInZone(Date.parse(v), tz);
+    const zone = /^[+-]/.test(iso[5]) ? iso[5].replace(/^([+-]\d{2})$/, '$1:00') : 'Z';
+    return dayInZone(Date.parse(`${v.slice(0, 10)}T${iso[4]}${zone}`), tz);
   }
   let m = /^(\d{4})-(\d{2})-(\d{2})/.exec(v);
   if (m) return ymd(+m[1], +m[2], +m[3]);
@@ -482,7 +490,7 @@ export function csvDate(s: string, dayFirst = false, tz?: string | null): string
   if (!Number.isNaN(t) && /[a-z]/i.test(v)) {
     // Text timestamps that carry a time and zone (RFC 2822, "Dec 16, 2026 11:30 PM UTC") read as the day in `tz`;
     // date-only text ("Dec 16, 2026") keeps its written day.
-    const zoned = /\d:\d/.test(v) && /(?:[+-]\d{2}:?\d{2}\b|\b(?:utc|gmt|z)\b)/i.test(v);
+    const zoned = /\d:\d/.test(v) && /(?:[+-]\d{2}:?\d{2}\b|\b(?:utc|gmt|z|[ecmp][sd]t)\b)/i.test(v);
     if (zoned) return dayInZone(t, tz);
     const d = new Date(t);
     return ymd(d.getFullYear(), d.getMonth() + 1, d.getDate());
@@ -529,6 +537,7 @@ export function fromCsv(rows: string[][], name: string, personOf: (cell: string)
   const createdDayFirst = dayFirst('created');
   const fileGroup = clip(name.replace(/\.(csv|tsv|txt)$/i, '').replace(/[_-]+/g, ' ').trim(), 60) || 'Imported';
   const items: ImportedIssue[] = [];
+  const seen = new Map<string, number>();
   for (const r of body) {
     const text = cell(r, 'title');
     if (!text) continue;
@@ -539,7 +548,8 @@ export function fromCsv(rows: string[][], name: string, personOf: (cell: string)
     const completed = cell(r, 'completed');
     let status = csvStatus(cell(r, 'status'));
     if (completed && !/^(false|no|n|off|unchecked|0)$/i.test(completed) && status !== 'canceled') status = 'done';
-    const assignee = personOf(listCell(cell(r, 'assignee')));
+    const email = col.assignee?.[1];
+    const assignee = personOf(listCell(cell(r, 'assignee'))) ?? (email === undefined ? null : personOf(listCell(r[email] ?? '')));
     if (status === 'todo' && !assignee) status = 'backlog';
     const labels = [...new Set((col.labels ?? []).flatMap((i) => listCell(r[i] ?? '').split(/[,;|]/).map((l) => clip(l.trim(), 30)).filter(Boolean)))];
     const due = csvDate(cell(r, 'due'), dueDayFirst, tz);
@@ -547,7 +557,14 @@ export function fromCsv(rows: string[][], name: string, personOf: (cell: string)
     const notes = cell(r, 'notes');
     const url = cell(r, 'url');
     // The same row again (the same file once more, or a newer export): its id, else its title, group and date.
-    const ext = `${groupName.toLowerCase()}/${id || createHash('sha1').update(`${text}\n${created ?? ''}`).digest('hex').slice(0, 12)}`;
+    // Two id-less rows can share that identity (monthly "Pay rent" rows with different due dates): number the
+    // repeats within the file, so both import and the same file again still matches row for row.
+    let ext = `${groupName.toLowerCase()}/${id || createHash('sha1').update(`${text}\n${created ?? ''}`).digest('hex').slice(0, 12)}`;
+    if (!id) {
+      const n = (seen.get(ext) ?? 0) + 1;
+      seen.set(ext, n);
+      if (n > 1) ext = `${ext}#${n}`;
+    }
     items.push({
       ext: { csv: ext, ...(/^https?:\/\//.test(url) ? { url } : {}) },
       key,

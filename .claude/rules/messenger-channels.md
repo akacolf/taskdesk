@@ -18,7 +18,19 @@ paths:
 
 Single stars on Telegram and Slack (`toTelegram`, `toSlack`): a `*…*` pair is emphasis only when no space is next to a star on its inside, as in Markdown and the app's own chat, so a glob (`*.log and *.tmp`) or a product (`5 * 60 * 1000`) keeps its stars; tests in `server/telegram.test.ts` and `server/slack.test.ts`.
 
-Single underscores on Telegram (`toTelegram`): an `_…_` pair follows the same no-space rule, so `_ a _ and _ b _` keep their underscores while `_word_` stays italic; test in `server/telegram.test.ts`.
+Double stars on every messenger (`BOLD` in `server/channels.ts`, used by `toTelegram`, `toSlack`, `toChatText` and `unbold`): a `**…**` pair is bold only when no space is next to the marks on their inside, and the `**` between two slashes is never a mark, so `a ** 2 + b ** 2` and `src/**/*.ts` keep their stars; tests in `server/telegram.test.ts`, `server/slack.test.ts` and `server/channels.test.ts`.
+
+Markdown autolinks on Telegram and Slack (`asideUrls` in `server/channels.ts`, which `toTelegram` and `toSlack` run on their escaped text): `<https://…>`, `<mailto:…>` and `<ada@example.com>` arrive as the address alone, as on WhatsApp (`toChatText`, #4918), not with the angle brackets as text; set aside like a bare address, so no mark rule runs inside one. `Promise<void>` stays text. Tests in `server/telegram.test.ts` and `server/slack.test.ts`.
+
+A bare address in Chinese or Japanese text (`asideUrls`) ends at that text's punctuation (`，。；！？、【】（）`, as mail's links in `web/mailview.ts`), which has no space after it: the rest of the sentence is not taken into the address, so its marks (`**明天**`) still turn bold on WhatsApp, Telegram and Slack. Test in `server/channels.test.ts`.
+
+A number pick (`picks` in `server/channels.ts`) reads full-width digits and commas as a Japanese or Chinese keyboard types them ("２", "１，３"), through NFKC. Test in `server/channels.test.ts`.
+
+Bold and italic at once (`***word***`, or `___word___` and `__*word*__` outside a word, `BOLD_ITALIC` in `server/channels.ts`) is read before `**` on WhatsApp, Telegram and Slack and in a heading (`unbold`), so no star stays as text; Discord reads it itself. Bold in underscores (`__word__`, `BOLD_UNDER`) follows the same rule: inside a word (`author__name__icontains`, `card__title__icon`) or with a space on its inside (`a __ b __ c`) the underscores stay as text. Tests in `server/channels.test.ts`, `server/telegram.test.ts` and `server/slack.test.ts`.
+
+Single underscores on Telegram (`toTelegram`): an `_…_` pair follows the same no-space rule, so `_ a _ and _ b _` keep their underscores while `_word_` stays italic, also inside a heading, a bold, a strike and a link label (`## _word_`, `**bold _word_**`, `[_word_](…)`): there only text may stand between the two underscores, so the italic never crosses a tag; tests in `server/telegram.test.ts`.
+
+A Markdown escape on Telegram (`toTelegram`: `\*`, `\_`, `\#`, a backslash before ASCII punctuation) is its character as text, set aside like code, so neither the backslash nor a mark shows, also in a link's address (parts set aside inside another are restored too; a quote is `&quot;`), and an escaped backtick opens no code span; code keeps its backslashes. WhatsApp and Slack keep the backslash: their apps would read a bare `*` or `_` as a mark. Test in `server/telegram.test.ts`.
 
 A done report whose summary starts with a heading puts the ✅ after the heading's marks (`## ✅ Shipped …`, `cardDone`): every messenger reads a heading only at a line start, so the line shows as a heading there, not as `✅ ## …`; test in `server/channels.test.ts`.
 
@@ -29,6 +41,18 @@ See also (notes that name the same files; read them before you change shared rul
 
 Discord inline code and deep headings (`toDiscord` in `server/discord.ts`): inline code is set aside like fenced code blocks so image links inside backticks stay verbatim, and `####`–`######` headings pass through `unbold` so `#### **Summary**` becomes `**Summary**` instead of `****Summary****`; test in `server/discord.test.ts`.
 
+A dead line (the computer slept, a VPN or NAT dropped it): Node's WebSocket sends no `close` until the other side answers, so Slack and Discord give the socket up 5 s after they close it (`drop` in `connect` of `server/slack.ts` and `server/discord.ts`) and open a new one; Slack then fetches what it missed (`catchUp`). Test in `server/slack.test.ts`.
+
 The conversion's own marks (`toTelegram`, `toDiscord`, `toSlack`): the message loses `\u0000` (the mark a part set aside carries) before anything else, as it already does in `toChatText`, and on Slack `\u0001` (bold, until it becomes `*`) with it. A message of the agent's or the person's that holds one of them — bytes of a file, a terminal capture, a log line — was read as such a mark and came back carrying another part's text, or `undefined`; the restore step also keeps text it finds no part for. Tests in `server/telegram.test.ts`, `server/discord.test.ts` and `server/slack.test.ts`.
 
 Mail quote headers shared by Inbox and the Email channel (`kit/lib/quotehead.mjs`) accept a fullwidth colon, as in Japanese reply headers. Tests in `kit/test/inboxsync.test.mjs` and `server/email.test.ts`.
+
+Thunderbird's quote header names the sender without an address in every language ("Le 14/12/2026 à 10:15, Jane a écrit :", "El 14/12/26 a las 10:15, Jane escribió:"): `quotehead.mjs` also knows a header by a short date and a time within its first three words (`SHORT_DATE_TIME`), so "stop" above it is a command; a date further into the line is the person's own. Tests in `server/email.test.ts` and `kit/test/inboxsync.test.mjs`.
+
+Apple Mail's forward in the Email channel is known by its shape in any language (`forwardAt` in `server/email.ts`): a short line ending with ":", then at least three header fields, the first with an <address> and one with a date and a time (`WHEN` in `kit/lib/quotehead.mjs`, as for Outlook's header). The forwarded mail goes to the rest of the mail like an English or German one, not into the person's own words. Test in `server/email.test.ts`.
+
+Outlook's header of the earlier mail without a separator above it (sender, date with a time, recipient, one more field) is read in the Email channel by the Inbox's shape rule (`outlookHeadAt` in `kit/lib/quotehead.mjs`, used in `splitMail` and `dropOwnQuote`), in any language: "stop" above it is a command, and the agent's own mail in it is left out. Test in `server/email.test.ts`.
+
+The end of a mail to the Email channel is known in the app's four languages: the line a phone adds (`SENT_FROM` in `server/email.ts`: "Enviado desde mi iPhone", "Envoyé de mon iPhone") goes to the rest of the mail, and a sign-off with a name (`SIGNOFF`: "Gracias", "Cordialement", or one the Inbox folds, `isSignoff` in `web/mailview.ts`: "Freundliche Grüsse", "Gruss Ada") below "stop" leaves it a command. Test in `server/email.test.ts`.
+
+The reply address follows "Who may write" on every messenger: a Telegram, Slack, Discord or email account taken off the list (`set*Allow`) is no longer the chat's reply address (`chatId`, email `to`; Slack and Discord know whose DM it is by `chatUser`, else the DM cursor), so it gets nothing more (answers, cards, scheduled runs) until an allowed account writes, as WhatsApp's `setAllow` does with `replyTo`. Tests in `server/telegram.test.ts`, `slack.test.ts`, `discord.test.ts`, `email.test.ts`.

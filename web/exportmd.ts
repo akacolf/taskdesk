@@ -57,7 +57,7 @@ function formatUserMessage(ev: Ev<'user'>): string {
   if (quote) chunks.push(formatQuote(quote.excerpt));
   const clean = closeFence(rest.trim());
   if (clean) chunks.push(clean);
-  if (!clean && picks.length) chunks.push(picks.map((p) => p.what).join(', '));
+  if (picks.length) chunks.push(picks.map((p) => p.what).join(', '));
   if (files.length) chunks.push(`Attached: ${files.map((f) => `\`${f}\``).join(', ')}`);
   if (!chunks.length && ev.voice) chunks.push('*(Voice message)*');
   return chunks.join('\n\n');
@@ -86,8 +86,8 @@ function closeFence(text: string): string {
 
 function formatAskCard(ev: Ev<'ask'>, answer: CardAnswer | undefined): string[] {
   const parts: string[] = [];
-  if (ev.question.trim()) parts.push(ev.question.trim());
-  if (ev.context?.trim()) parts.push(ev.context.trim());
+  if (ev.question.trim()) parts.push(closeFence(ev.question.trim()));
+  if (ev.context?.trim()) parts.push(closeFence(ev.context.trim()));
   const optLines: string[] = [];
   ev.options.forEach((o, i) => {
     if (o.kind === 'remind') return;

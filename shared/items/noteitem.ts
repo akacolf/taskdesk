@@ -76,6 +76,8 @@ const STATUS: Def[] = [
   ['Claude Code could not go on from the rewind point; the next turn goes on from the end of the session.', 'info', 'rewind'],
   // Limits and retries (runner.ts settleTurn)
   ['{text} Switch the account or provider (⇧A) to go on.', 'warn', 'warn'],
+  // No model connected yet (loginfail.ts NO_MODEL_TEXT: a fresh install or server before the tour's model step)
+  ['No AI model is connected yet. Connect one in Settings › AI providers (⇧A), then reply to go on.', 'info', 'info'],
   ['{why} Trying again in {s} s ({tries}/{max}).', 'retry', 'retry'],
   ['{provider}: {text} Trying again in {s} s ({tries}/{max}).', 'retry', 'retry'],
   ['{provider} stopped shortly after Dreamshift started. Trying again.', 'retry', 'retry'],
@@ -89,6 +91,9 @@ const STATUS: Def[] = [
   // Restarts (runner.ts recover)
   ['Dreamshift restarted before this voice message reached the agent. Send it again.', 'warn', 'warn'],
   ['Dreamshift restarted while the orchestrator looked at this stop, so it waits for you.', 'warn', 'warn'],
+  // A chat another person took over (handover.ts: it waited for the old owner's computer; runner.ts recover: a restart before it went on)
+  ['This task waited for {name}’s computer to connect again, so its last step there stopped. Check where it stopped and continue. Files that were not committed and pushed there are not here.', 'info', 'computer'],
+  ['Dreamshift restarted before this task went on after {name} handed it over, so it waits for you. Check where it stopped and continue.', 'info', 'info'],
   // Work streams and webhooks (streams.ts, routes/tasks.ts)
   ['Nothing to merge: the other task is archived or gone.', 'info', 'info'],
   ['Same work stream as “{title}”? {reason}. Dreamshift asks there whether to merge the two.', 'info', 'fork'],
@@ -100,6 +105,14 @@ const ERRORS: Def[] = [
   ['The folder {dir} does not exist any more, so the agent cannot start there. Start a new task in another folder, or make the folder again and reply.', 'danger', 'folder'],
   ['The provider "{provider}" of this task was removed. Pick another model: ⌘⇧M (⌘K → Model…).', 'danger', 'danger'],
   ['The place "{place}" of this task was removed. Pick another one: ⌘K → Run this task on….', 'danger', 'computer'],
+  // The chat's agent is missing or signed out on the computer it runs on (agentready.ts notReadyOn with runner.ts's
+  // "Then press Resume…", the engines' own words in runner.ts, codexSignedOutThere)
+  ['{name} is not installed on {computer}: install it and sign in there. Then press Resume, or move this chat to {place} (⌘K → Run this chat on…).', 'danger', 'computer'],
+  ['{name} is not installed on {computer}: install it there. Then press Resume, or move this chat to {place} (⌘K → Run this chat on…).', 'danger', 'computer'],
+  ['{name} is not signed in on {computer}: sign in there. Then press Resume, or move this chat to {place} (⌘K → Run this chat on…).', 'danger', 'computer'],
+  ['{name} is not installed on {computer}. Install it and sign in on that computer, then press Resume, or move this chat to {place} (⌘K → Run this chat on…).', 'danger', 'computer'],
+  ['{name} is not signed in on {computer}. Install it and sign in on that computer, then press Resume, or move this chat to {place} (⌘K → Run this chat on…).', 'danger', 'computer'],
+  ['Codex is not signed in on {computer}: run `codex login` there (or `codex login --device-auth`), then send the message again.', 'danger', 'computer'],
 ];
 
 /** Dreamshift's messages to the agent in the person's place (runner.ts, routes/tasks.ts: `send(…, 'system')`).
@@ -136,7 +149,13 @@ const SYSTEM: Def[] = [
 ];
 
 /** Phrases that fill a var of a line above (a wait's reason, a limit's text): translated as a part of it. */
-export const NOTE_PARTS = ['the server is busy', 'the server is under high memory pressure', 'the server has room', 'you prefer your computer and it has room', 'usage limit', 'the code stays as it is', 'no file changed since then'] as const;
+export const NOTE_PARTS = [
+  'the server is busy', 'the server is under high memory pressure', 'the server has room', 'you prefer your computer and it has room', 'usage limit', 'the code stays as it is', 'no file changed since then',
+  // Dreamshift's own texts before "Switch the account or provider (⇧A) to go on." (loginfail.ts loginFailure, runner.ts: no usable Claude account)
+  'Claude rejected the token of this Claude account (run claude setup-token again).',
+  'The Claude login expired and could not renew itself. Sign in again: ⇧A, then S on the account.',
+  'No Claude account is usable right now (all limited, past their usage cap or broken).',
+] as const;
 /** Templates that fill a var of a line above (what a rewind did to the code). */
 const PART_DEFS: Def[] = [
   ['restored {n} files (+{added} −{removed})', 'info', 'rewind'],

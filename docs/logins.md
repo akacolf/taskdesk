@@ -64,7 +64,8 @@ Everything outside these vaults cannot be reached (service accounts cannot read 
    (`location.ancestorOrigins`) is still https on the exact host the server checked. Such a frame also has to fit the
    item by the same host rule a top page passes (`hostMatch`; on a provider's sign-in tab its own sign-in frames, such as
    idmsa.apple.com, count too), and every frame between it and the top page must be
-   https on the tab's registrable domain (the server computes it), like `card_fill`.
+   https on the tab's registrable domain (the server computes it), like `card_fill`. A child frame on the tab's own
+   host takes the same checks: only the tab's page itself fills by the checked host alone.
    When no frame fills but a refused frame has login fields, the agent hears which host that frame is on instead of
    "open the sign-in form".
 5. Each fill is logged (site, item title, tier, chat; never a value): an activity row in the chat, the grant's list
@@ -184,7 +185,8 @@ through the residential IP, Always, and a Report to Dreamshift tickbox ([hard-si
   secrets (username, password, TOTP secret) stay in the service's memory, for 2 hours (`minutes` per person,
   default 120), for that chat and those sites. A new site or another chat asks again.
 - End now (on the phone, or in the app: Settings › Passwords and keys › Website logins now, ⌫ there, or ⌘K "End
-  now: …"), the end of the time, a change to that item, or a restart forget them. Deny is final for that request. End now in the app works
+  now: …"), the end of the time, a change to that item (its secrets or its websites; an approved card too), removing
+  its vault or setting it to "Never for agents", or a restart forget them. Deny is final for that request. End now in the app works
   without the phone: ending only takes rights away, so the person's own browser or desktop app may do it (never an
   agent: `POST /api/approvals/end` refuses them). The same list exists for protected connectors (Connectors › Account
   access now) and Computer guard grants (Your computer › Computer access now); a computer grant ended in the app

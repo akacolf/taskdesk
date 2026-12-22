@@ -15,6 +15,7 @@
 // the service or a person gives. Pure, no imports with side effects. Tests: acpagents.test.ts.
 import type { LimitMark } from './fallback.ts';
 import { preferMedium, reasoningOf, type OptionChoice, type OptionDescriptor, type Traits } from '../web/modeloptions.ts';
+import { clip } from '../web/imagerefs.ts';
 
 export type AcpVendor = 'google' | 'amazon' | 'meta' | 'cursor' | 'github' | 'xai' | 'alibaba' | 'open';
 
@@ -332,7 +333,7 @@ export type AcpSession = { sessionId?: string; configOptions?: AcpConfigOption[]
 const MAX_OPTIONS = 16;
 const MAX_CHOICES = 64;
 const MAX_ID = 128;
-const text = (v: unknown, max: number) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
+const text = (v: unknown, max: number) => (typeof v === 'string' ? clip(v.trim(), max) : '');
 const okId = (v: unknown): v is string => typeof v === 'string' && v.length > 0 && v.length <= MAX_ID && v === v.trim();
 
 /** The values of a select option, groups flattened (T3's flattenSelectChoices). */
@@ -486,6 +487,33 @@ export function fullAccessCalls(s: AcpSession, sessionId: string, spec: Pick<Acp
   } else if (s.modes?.availableModes?.length) {
     const pick = wanted.find((m) => s.modes!.availableModes!.some((x) => x.id === m));
     if (pick && s.modes.currentModeId !== pick) calls.push({ method: 'session/set_mode', params: { sessionId, modeId: pick } });
+  }
+  return calls;
+}
+
+/**
+ * The calls that take a session out of full access again, for a Bot held to its level (runner.ts `acpTurn`): a session
+ * resumed from a turn that set it may still be there. The spec's settings go to another value they take, a full-access
+ * mode to `default` or else the first mode that is neither full access nor read only. Nothing when it is not in full
+ * access. Then the agent asks before each call, and the turn's guard answers (pure).
+ */
+export function askingCalls(s: AcpSession, sessionId: string, spec: Pick<AcpAgentSpec, 'fullAccess' | 'fullAccessModes'>): AcpCall[] {
+  const calls: AcpCall[] = [];
+  for (const [id, value] of Object.entries(spec.fullAccess ?? {})) {
+    const o = (s.configOptions ?? []).find((x) => x.id === id);
+    if (!o || o.currentValue !== value) continue;
+    const other = o.type === 'boolean' ? !value : choicesOf(o).map((c) => c.value).find((v) => v !== value);
+    if (other !== undefined && takes(o, other)) calls.push({ method: 'session/set_config_option', params: { sessionId, configId: id, value: other } });
+  }
+  const full = fullModes(spec);
+  const asking = (ids: string[]) => (ids.includes('default') ? 'default' : ids.find((m) => !full.includes(m) && !READ_ONLY_MODES.includes(m)));
+  const modeOpt = (s.configOptions ?? []).find((o) => o.category === 'mode' && o.type === 'select' && !(spec.fullAccess && o.id in spec.fullAccess));
+  if (modeOpt) {
+    const pick = typeof modeOpt.currentValue === 'string' && full.includes(modeOpt.currentValue) ? asking(choicesOf(modeOpt).map((c) => c.value)) : undefined;
+    if (pick) calls.push({ method: 'session/set_config_option', params: { sessionId, configId: modeOpt.id, value: pick } });
+  } else if (s.modes?.currentModeId && full.includes(s.modes.currentModeId)) {
+    const pick = asking((s.modes.availableModes ?? []).map((m) => m.id));
+    if (pick) calls.push({ method: 'session/set_mode', params: { sessionId, modeId: pick } });
   }
   return calls;
 }

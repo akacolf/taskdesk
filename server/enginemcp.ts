@@ -31,10 +31,13 @@ class Link implements Transport {
   }
   async start() {}
   async close() {
+    if (this.closed) return;
     this.closed = true;
     this.finishConnecting();
     for (const [, done] of this.waiting) done({ jsonrpc: '2.0', id: null, error: { code: -32000, message: 'Dreamshift: the connector closed.' } });
     this.waiting.clear();
+    // The server's side ends too: mcpproxy.ts cancels the calls still running and lets go of the link.
+    this.onclose?.();
   }
   /** Answers from the server. */
   async send(m: JSONRPCMessage) {
@@ -232,12 +235,24 @@ export function engineSafeSchema(schema: unknown): unknown {
   return out;
 }
 
+/** Top-level MCP tool `inputSchema`: always a JSON Schema object (`type: "object"`), even when a connector sets
+ *  `inputSchema: null` or omits `type` on an empty `{}` parameterless tool. */
+function engineSafeToolInput(schema: unknown): Record<string, unknown> {
+  const safe = engineSafeSchema(schema);
+  if (!safe || typeof safe !== 'object' || Array.isArray(safe)) return { type: 'object', properties: {} };
+  const obj = safe as Record<string, unknown>;
+  if (!('type' in obj) && !('anyOf' in obj) && !('oneOf' in obj) && !('allOf' in obj) && !('$ref' in obj)) {
+    return { type: 'object', ...('properties' in obj ? {} : { properties: {} }), ...obj };
+  }
+  return obj;
+}
+
 /** A tools/list answer with every tool's schema made safe for the engines (engineSafeSchema); any other answer as is. */
 export function engineSafeAnswer<T>(msg: { method?: string } | null | undefined, answer: T): T {
   if (msg?.method !== 'tools/list' || !answer || typeof answer !== 'object') return answer;
   const result = (answer as { result?: { tools?: unknown } }).result;
   if (!result || !Array.isArray(result.tools)) return answer;
-  const tools = result.tools.map((t) => (t && typeof t === 'object' && 'inputSchema' in t ? { ...t, inputSchema: engineSafeSchema((t as { inputSchema: unknown }).inputSchema) } : t));
+  const tools = result.tools.map((t) => (t && typeof t === 'object' && 'inputSchema' in t ? { ...t, inputSchema: engineSafeToolInput((t as { inputSchema: unknown }).inputSchema) } : t));
   return { ...answer, result: { ...result, tools } };
 }
 

@@ -3,6 +3,7 @@
 // whose answer was lost while the service got the message shows as sent; a send that really did not get through shows
 // "Not sent" with Retry. Pure, tested in unsent.test.ts.
 import type { ChatEvent } from "./api.ts";
+import { isOutboxEcho, matchesEchoText } from "./outbox.ts";
 
 /** `sending`: the call runs. `sent`: the service answered OK, its copy of the event is not here yet. `failed`: the call
  *  did not get through (network, timeout, the service restarting): the bubble shows Retry. */
@@ -15,6 +16,9 @@ export type PendingMsg = {
   state: SendState;
   /** when the state last changed */
   at: number;
+  /** A message kept across a reload (the outbox, optimistic.ts): the event ids of then are gone, only the time of the
+   *  newest event the chat had when it was sent is known (the service's clock); its copy is newer. */
+  after?: number;
 };
 
 /** A sent message the service answered for but whose event did not come stays at most this long (a full load of the
@@ -25,7 +29,6 @@ export const SENT_KEEP_MS = 15_000;
 export const SYNC_GRACE_MS = 2_000;
 
 
-const same = (a: string, b: string) => a.trim() === b.trim();
 
 /** The service's copy of a local message: a new event (not there when it was sent) from the person with the same text. */
 export function isEcho(e: ChatEvent, l: Pick<PendingMsg, "ev" | "seen"> & { state?: SendState }): boolean {
@@ -42,7 +45,7 @@ export function isEcho(e: ChatEvent, l: Pick<PendingMsg, "ev" | "seen"> & { stat
     return !!e.voice || !!l.ev.voice.asText;
   }
   const t = l.ev.text.trim();
-  return same(e.text, t) || e.text.startsWith(`${t}\n\nAttached files`) || e.text.startsWith(`${t}\n\nElements picked in the local browser`) || e.text.startsWith(`${t}\n\nElements picked in the preview`);
+  return matchesEchoText(e.text, t);
 }
 
 /**
@@ -76,8 +79,12 @@ function sentAfter(evs: ChatEvent[], seen: Set<string>): number {
 export function settle(msgs: PendingMsg[], evs: ChatEvent[], now: number, synced: number | null, online: boolean): PendingMsg[] {
   const consumed = new Set<string>();
   const remaining = msgs.filter((m) => {
+    // Kept across a reload: the outbox rule of every app (outbox.ts, outbox.cases.json).
+    const kept = !m.seen.size && m.after !== undefined && !m.ev.voice;
     const after = sentAfter(evs, m.seen);
-    const echo = evs.find((e) => !consumed.has(e.id) && e.at >= after && isEcho(e, m));
+    const echo = kept
+      ? evs.find((e) => !consumed.has(e.id) && isOutboxEcho({ text: m.ev.text, person: m.ev.person ?? null, after: m.after! }, e))
+      : evs.find((e) => !consumed.has(e.id) && e.at >= after && isEcho(e, m));
     if (echo) {
       consumed.add(echo.id);
       return false;

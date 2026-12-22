@@ -125,7 +125,7 @@ export function dayRange(day: string, tz: string): [number, number] {
 const MEET = /^https:\/\/meet\.google\.com\/[a-z0-9-]+/i;
 const ZOOM = /^https:\/\/([\w-]+\.)?zoom\.(us|com)\/(j|my|w|s)\/[\w.?=&%-]+/i;
 const TEAMS = /^https:\/\/teams\.(microsoft|live)\.com\/(l\/meetup-join|meet)\/\S+/i;
-const WEBEX = /^https:\/\/([\w-]+\.)?webex\.com\/\S+/i;
+const WEBEX = /^https:\/\/(?!help\.)([\w-]+\.)?webex\.com\/\S+/i;
 
 /** Which meeting service a link joins, or null when it is no meeting link. */
 export function joinKind(url: string): JoinKind | null {
@@ -195,9 +195,10 @@ export function toEvent(r: RawEvent, source: string, account: string, tz: string
 export const onDay = (e: Pick<CalEvent, "start" | "end">, [from, to]: [number, number]) => (e.end > e.start ? e.start < to && e.end > from : e.start >= from && e.start < to);
 
 /** Every account's events of one day, merged: all-day first, then by start, then by end, then by title. The same
- *  meeting in two of the person's calendars (an invite to both accounts) shows once, under the first account. */
+ *  meeting in two of the person's calendars (an invite to both accounts) shows once. When the copies share a provider
+ *  UID, one the person has not declined takes precedence over a declined copy, and a Join link either copy has stays. */
 export function mergeAgenda(lists: CalEvent[][], range: [number, number]): CalEvent[] {
-  const seen = new Map<string, number>();
+  const seen = new Map<string, number[]>();
   const out: CalEvent[] = [];
   for (const list of lists) {
     // Keep each account's distinct events; a copy in another account can only hide one occurrence.
@@ -207,11 +208,22 @@ export function mergeAgenda(lists: CalEvent[][], range: [number, number]): CalEv
       // Copies of an invite share its iCalUID; each occurrence of a series has its own time.
       // Older kits omit the UID, so retain their title/time/link comparison.
       const key = e.iCalUID ? JSON.stringify([e.iCalUID, e.allDay, e.start, e.end]) : `${e.allDay ? "d" : "t"}|${e.start}|${e.end}|${e.title.toLowerCase()}|${e.join?.url ?? ""}`;
-      const count = (counts.get(key) ?? 0) + 1;
-      counts.set(key, count);
+      const occurrence = counts.get(key) ?? 0;
+      counts.set(key, occurrence + 1);
+      const positions = seen.get(key) ?? [];
+      const previous = positions[occurrence];
       // An untitled event is safe to match only when the provider gave it an identity.
-      if ((e.iCalUID || e.title) && count <= (seen.get(key) ?? 0)) continue;
-      seen.set(key, count);
+      if ((e.iCalUID || e.title) && previous !== undefined) {
+        const kept = out[previous]!;
+        const sameResponse = !!kept.declined === !!e.declined && !!kept.tentative === !!e.tentative;
+        if (e.iCalUID && ((kept.declined && !e.declined) || (sameResponse && !kept.join && e.join))) out[previous] = e;
+        const winner = out[previous]!;
+        const other = winner === kept ? e : kept;
+        if (!winner.join && other.join) out[previous] = { ...winner, join: other.join };
+        continue;
+      }
+      positions[occurrence] = out.length;
+      seen.set(key, positions);
       out.push(e);
     }
   }

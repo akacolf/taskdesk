@@ -109,11 +109,43 @@ test('a quote of the agent\'s own mail is left out, wrapped or not', () => {
   // Other languages: the header is known by its shape (the address, a date, ":" at the end) right above the quote.
   for (const head of ['Le lun. 7 déc. 2026 à 22:01, Dreamshift <agent@example.com> a écrit :', 'În lun., 7 dec. 2026 la 22:01, Dreamshift <agent@example.com> a\nscris:', '2026年12月7日 22:01、Dreamshift <agent@example.com>：'])
     assert.deepEqual(splitMail(`Sí\n\n${head}\n> Frage`, ['Frage']), { text: 'Sí', own: 'Sí', rest: '' }, head);
+  // Thunderbird names the sender without an address: its short date and time at the start are the shape.
+  for (const head of ['Le 07/12/2026 à 22:01, Dreamshift a écrit :', 'El 07/12/26 a las 22:01, Dreamshift escribió:', 'W dniu 07.12.2026 o 22:01, Dreamshift pisze:'])
+    assert.equal(commandOf(splitMail(`stop\n\n${head}\n> Frage`, ['Frage']).own), '/stop', head);
   // The shape alone is not a quote header: it needs the date and the quote below it.
   assert.equal(splitMail('Ask Ada <ada@example.com>:\n> Which day?').own, 'Ask Ada <ada@example.com>:');
+  assert.equal(splitMail('The call moved to 07.12.2026 at 22:01:\n> Which day?').own, 'The call moved to 07.12.2026 at 22:01:');
   // Outlook's original message in another language: its separator by shape (a phrase between dashes), its fields by
   // shape (a short label and ":"), so the agent's own mail below them is left out as in English.
   assert.deepEqual(splitMail('Sí, resérvala.\n\n-----Mensaje original-----\nDe: Dreamshift <agent@example.com>\nEnviado: lunes, 7 de diciembre de 2026 22:01\nPara: Ada\nAsunto: Sala\n\nFrage', ['Frage']), { text: 'Sí, resérvala.', own: 'Sí, resérvala.', rest: '' });
+  // Apple Mail's forward in another language: its intro line and the forwarded header fields by their shape.
+  for (const [intro, from, subject, date, to] of [['Début du message réexpédié :', 'De:', 'Objet:', 'Date:', 'À:'], ['Inicio del mensaje reenviado:', 'De:', 'Asunto:', 'Fecha:', 'Para:']]) {
+    const mail = `Peux-tu régler ça ?\n\n${intro}\n\n${from} Jane Weber <jane@example.com>\n${subject} Facture\n${date} 14 décembre 2026 à 10:15:00 UTC+1\n${to} Ada <ada@example.com>\n\nMerci de payer vendredi.`;
+    const r = splitMail(mail);
+    assert.equal(r.text, 'Peux-tu régler ça ?', intro);
+    assert.match(r.rest, /^.+:\n\n.+\n[\s\S]*Merci de payer vendredi\.$/, intro);
+  }
+  // Outlook's header of the earlier mail without a separator above it (`outlookHeadAt`, as the Inbox reads it), in any
+  // language: the earlier mail starts there, and the agent's own mail in it is left out.
+  for (const head of ['From: Dreamshift <agent@example.com>\nSent: Monday, December 7, 2026 10:15 PM\nTo: Ada <ada@example.com>\nSubject: Room', 'De : Dreamshift <agent@example.com>\nEnvoyé : lundi 7 décembre 2026 22:01\nÀ : Ada <ada@example.com>\nObjet : Salle'])
+    assert.deepEqual(splitMail(`stop\n\n${head}\n\nFrage`, ['Frage']), { text: 'stop', own: 'stop', rest: '' }, head);
+  // Labelled lines the person typed, without the sender's date and time, stay their own words.
+  assert.equal(splitMail('Here is who to ask:\n\nFrom: Ada <ada@example.com>\nTo: Bob <bob@example.com>\nTopic: the room').own, 'Here is who to ask:\n\nFrom: Ada <ada@example.com>\nTo: Bob <bob@example.com>\nTopic: the room');
+  // Fields the person typed (no address, or no date with a time) stay their own words.
+  assert.equal(splitMail('Mon plan :\n\nÉtape: un\nBut: deux\nQuand: vendredi').text, 'Mon plan :\n\nÉtape: un\nBut: deux\nQuand: vendredi');
+  assert.equal(splitMail('Contact :\n\nNom: Jane <jane@example.com>\nTél: 0151 2345 6789\nSociété: ACME').text, 'Contact :\n\nNom: Jane <jane@example.com>\nTél: 0151 2345 6789\nSociété: ACME');
+  // The line a phone adds, and a sign-off with a name, in Spanish and French as in English and German.
+  for (const end of ['Sent from my iPhone', 'Von meinem iPhone gesendet', 'Enviado desde mi iPhone', 'Envoyé de mon iPhone', 'Envoyé depuis mon appareil Galaxy']) {
+    assert.deepEqual(splitMail(`stop\n\n${end}`), { text: 'stop', own: 'stop', rest: end }, end);
+    assert.equal(commandOf(splitMail(`stop\n\n${end}`).own), '/stop', end);
+  }
+  for (const end of ['Thanks', 'Danke', 'Gracias', 'Muchas gracias,', 'Un saludo', 'Merci', 'Merci beaucoup !', 'Cordialement,']) assert.equal(commandOf(`stop\n\n${end}\nAda`), '/stop', end);
+  // A sign-off the Inbox folds counts too (web/mailview.ts `isSignoff`): Swiss "Freundliche Grüsse", "Gruss Ada".
+  for (const end of ['Freundliche Grüsse\nAda', 'Freundliche Grüße\nAda', 'Gruss\nAda', 'Gruss Ada', 'Danke Ihnen\nAda']) assert.equal(commandOf(`stop\n\n${end}`), '/stop', end);
+  // The same words with more after them are the person's own.
+  assert.equal(commandOf('stop\nMerci de payer la facture'), null);
+  assert.equal(commandOf('stop\nFreundliche Grüsse an alle im Team'), null);
+  assert.equal(splitMail('Hola\n\nEnviado el informe a Bob').own, 'Hola\n\nEnviado el informe a Bob');
   assert.equal(commandOf('stop\nPlease look at the invoice from Bob'), null);
   assert.equal(commandOf('Please stop'), null);
   assert.equal(commandOf(''), null);
@@ -212,4 +244,26 @@ test('a card goes out by email with its choices once', async () => {
     if (plain === undefined) delete process.env.TASKDESK_EMAIL_PLAIN;
     else process.env.TASKDESK_EMAIL_PLAIN = plain;
   }
+});
+
+test('withRest keeps the rest of a long mail whole at its 8000-character limit', () => {
+  const rest = `${'a'.repeat(7999)}\u{1F600}tail`;
+  const out = withRest('hi', rest);
+  assert.ok(out.includes(`[End of the rest of the mail]`));
+  assert.ok(out.includes(`${'a'.repeat(7999)}\n… (5 more characters)`), JSON.stringify(out.slice(-60)));
+  assert.ok(!/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/.test(out));
+});
+
+test('an address taken off the list is no longer the reply address; one still on it stays', async () => {
+  const { DATA_DIR } = await import('./store.ts');
+  const { setEmailAllow } = await import('./email.ts');
+  const box = path.join(DATA_DIR, 'channels', 'email', 'local');
+  const cfg = () => JSON.parse(fs.readFileSync(path.join(box, 'config.json'), 'utf8')) as { to: string | null; allow: string[] };
+  fs.mkdirSync(box, { recursive: true });
+  fs.writeFileSync(path.join(box, 'config.json'), JSON.stringify({ address: 'agent@example.com', allow: ['ada@example.com', 'bob@example.com'], to: 'Bob@Example.com', thread: { id: '<b1@example.com>', refs: [], subject: 'Hi' }, uidValidity: null, lastUid: 0 }));
+  setEmailAllow(null, ['ada@example.com', 'BOB@example.com']);
+  assert.equal(cfg().to, 'Bob@Example.com', 'still on the list');
+  setEmailAllow(null, ['ada@example.com']);
+  assert.equal(cfg().to, null);
+  assert.deepEqual(cfg().allow, ['ada@example.com']);
 });

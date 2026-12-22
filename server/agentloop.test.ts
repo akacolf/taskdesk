@@ -700,6 +700,20 @@ test('Read cuts a very long line at 2,000 without half an emoji', async () => {
   assert.equal(r.text, `     1\t${'a'.repeat(1999)}…\n     2\tsecond`);
 });
 
+test('Read: a long file read on by its notes shows every line once', async () => {
+  const f = path.join(dir, 'long.txt');
+  const want = Array.from({ length: 2500 }, (_, i) => `line ${i + 1} ${'x'.repeat(60)}`);
+  fs.writeFileSync(f, want.join('\n') + '\n');
+  const got: string[] = [];
+  for (let offset = 1; offset; ) {
+    const { text } = await runBuiltin('Read', { file_path: f, offset }, { cwd: dir });
+    assert.ok(text.length <= 30_000);
+    got.push(...[...text.matchAll(/^ *\d+\t(.*)$/gm)].map((m) => m[1]));
+    offset = Number(text.match(/read on with offset (\d+)\]$/)?.[1] ?? 0);
+  }
+  assert.deepEqual(got, want);
+});
+
 test('Read: an empty file says so, and an offset past the end is an error with the line count, not "(empty file)"', async () => {
   const empty = path.join(dir, 'empty.txt');
   fs.writeFileSync(empty, '');
@@ -847,4 +861,29 @@ test('runLoop reads queued messages between tool calls and before ending a turn'
   // Step 3 ran because another queued message arrived right as step 2 answered without tool calls.
   const step3 = s.seen[2].req.messages;
   assert.deepEqual(step3.at(-1), { role: 'user', content: 'One last question' });
+});
+
+test('runLoop: a message queued during the last step of a turn stays queued', async () => {
+  // maxSteps 1: the one model call is the turn's last, so nothing could read a message taken after it.
+  for (const reply of [{ text: 'first answer' }, { calls: [{ name: 'Bash', args: { command: 'echo one' } }] }] as Reply[]) {
+    const name = reply.text ? 'text' : 'tool';
+    const queued = ['late message'];
+    const s = await fakeServer([reply]);
+    const r = await runLoop({ ...base(s.url, `maxsteps-${name}`), maxSteps: 1, takeMessages: () => queued.splice(0) }, 'hello', `loop-maxsteps-${name}`);
+    await s.close();
+    assert.equal(s.seen.length, 1);
+    assert.deepEqual(queued, ['late message'], `${name}: the message no model call read is left for the next turn`);
+    // A text answer on the last step ended the turn normally; a tool call had no step left to answer it.
+    assert.equal(r.stopped, reply.text ? 'end' : 'max_steps', name);
+  }
+});
+
+test('onTool: one start before the end, also for a tool that throws and for arguments that are not JSON', async () => {
+  const bad = { choices: [{ delta: { tool_calls: [{ index: 1, id: 'bad', type: 'function', function: { name: 'mcp__x__boom', arguments: '{not' } }] } }] };
+  const s = await fakeServer([{ calls: [{ name: 'mcp__x__boom', args: {} }], raw: [bad] }, { text: 'done' }]);
+  const events: string[] = [];
+  const boom = { name: 'mcp__x__boom', description: 'throws', parameters: { type: 'object', properties: {} }, call: async () => { throw new Error('boom'); } };
+  await runLoop({ ...base(s.url, 'ontool'), tools: [boom], onTool: (id, _n, _a, res) => events.push(`${id}:${res ? 'end' : 'start'}`) }, 'go', 'loop-ontool');
+  await s.close();
+  assert.deepEqual(events, ['call_1_0:start', 'call_1_0:end', 'bad:start', 'bad:end']);
 });
