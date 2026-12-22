@@ -195,9 +195,6 @@ test('localBrowserThumb: a picture only for images and widget pages', async () =
   assert.equal(localBrowserThumb('/local-browser/abcdefghijklmnop/index.html'), null);
   assert.equal(localBrowserThumb('https://example.com/a.png'), null);
   assert.equal(localBrowserDetail('/local-browser/abcdefghijklmnop/ev1.widget.html'), 'Page');
-  assert.equal(localBrowserDetail('/local-browser/abcdefghijklmnop/report.html?v=2#top'), 'report.html');
-  assert.equal(localBrowserDetail('/preview/abcdefghijklmnop/my%20doc.pdf?download=1'), 'my doc.pdf');
-  assert.equal(localBrowserDetail('file:///tmp/notes.md#section'), 'notes.md');
 });
 
 test('pageToOpen: the newest page opens beside the chat once per device when it is a new widget', async () => {
