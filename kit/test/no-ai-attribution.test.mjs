@@ -45,6 +45,10 @@ test('reads the message file of git commit -F', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ckhook-'))
   fs.writeFileSync(path.join(dir, 'msg.txt'), `Fix\n\nCo-Authored-By: ${CLAUDE} <noreply@anthropic.com>\n`)
   assert.ok(check({ ...bash('git commit -F msg.txt'), cwd: dir }).length)
+  // A quoted name with a space is read whole.
+  fs.writeFileSync(path.join(dir, 'my msg.txt'), `Fix\n\nCo-Authored-By: ${CLAUDE} <noreply@anthropic.com>\n`)
+  for (const cmd of ['git commit -F "my msg.txt"', "git commit -F 'my msg.txt'", 'git commit --file="my msg.txt"'])
+    assert.ok(check({ ...bash(cmd), cwd: dir }).length, cmd)
   fs.writeFileSync(path.join(dir, 'msg.txt'), 'Fix the login redirect\n')
   assert.deepEqual(check({ ...bash('git commit -F msg.txt'), cwd: dir }), [])
   fs.rmSync(dir, { recursive: true, force: true })

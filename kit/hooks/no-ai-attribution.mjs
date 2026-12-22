@@ -38,8 +38,9 @@ export function check(call) {
     branchy = true
     // git commit -F msg.txt / --file=msg.txt, gh pr create --body-file body.md, gh release create --notes-file notes.md:
     // the text is in the file.
-    for (const m of cmd.matchAll(/(?:\s-F\s*|\s--(?:file|body-file|notes-file)[=\s])['"]?([^\s'"]+)/g)) {
-      const f = path.resolve(call.cwd ?? process.cwd(), m[1])
+    // A quoted name may hold spaces (-F "my msg.txt").
+    for (const m of cmd.matchAll(/(?:\s-F\s*|\s--(?:file|body-file|notes-file)[=\s])(?:"([^"]+)"|'([^']+)'|([^\s'"]+))/g)) {
+      const f = path.resolve(call.cwd ?? process.cwd(), m[1] ?? m[2] ?? m[3])
       try {
         text += `\n${fs.readFileSync(f, 'utf8')}`
       } catch {}
