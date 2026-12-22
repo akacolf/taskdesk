@@ -212,6 +212,13 @@ test('number formats: a + in the format shows, as in Excel ("+0.0%" of 0.052 is 
   assert.equal(formatNumber(12345, '0.00E+00'), '1.23E+04', 'the + of an exponent is not text');
 });
 
+test('number formats: decimals past 15 significant digits are zeros, not the binary number (1234567.89 with 10 decimals)', () => {
+  assert.equal(formatNumber(1234567.89, '#,##0.0000000000'), '1,234,567.8900000000');
+  assert.equal(formatNumber(123456789.123, '0.000000000'), '123456789.123000000');
+  assert.equal(formatNumber(1e-5, '0.0000000000000000000000'), '0.0000100000000000000000');
+  assert.equal(formatNumber(12345.6789, '0.0000000000'), '12345.6789000000', '15 digits or fewer as before');
+});
+
 test('number formats: a number from 1e21 on shows its digits, not "1e+21" (6.02214076E+23 as #,##0)', () => {
   assert.equal(formatNumber(6.02214076e23, '#,##0'), '602,214,076,000,000,000,000,000');
   assert.equal(formatNumber(1.5e22, '0.00'), '15000000000000000000000.00');
@@ -229,6 +236,13 @@ test('number formats: a 0 in a tag or a text does not move the currency sign beh
   assert.equal(formatNumber(1234, '*$#,##0'), '$1,234', 'a sign that fills the cell stands in front too');
   assert.equal(formatNumber(1234, '[Color10]#,##0 [$€-407]'), '1,234 €', 'a sign behind the number stays there');
   assert.equal(formatNumber(1234, '[$₹-4009]General_)'), '₹1234');
+});
+
+test('number formats: a space beside the currency sign shows only where the format has one (CHF 1,234.50, 1,234.50€)', () => {
+  assert.equal(formatNumber(1234.5, '[$CHF] #,##0.00'), 'CHF 1,234.50');
+  assert.equal(formatNumber(1234.5, '#,##0.00€'), '1,234.50€');
+  assert.equal(formatNumber(1234.5, '#,##0.00\\ _€'), '1,234.50', '_€ only leaves the width of the sign');
+  assert.equal(formatNumber(1234.5, '#,##0.00 [$€-407]'), '1,234.50 €', 'as before');
 });
 
 test('number formats: a section without digits shows its own text (Accounting zero is "$ -", not "0 $")', () => {
@@ -444,6 +458,14 @@ test('xlsx: custom number format conditions choose the displayed scale', () => {
   const html = xlsxPage('totals.xlsx', buf, '');
   const shown = values.map((_, i) => new RegExp(`<tr><th>${i + 1}</th><td[^>]*>([^<]*)</td>`).exec(html)?.[1]);
   assert.deepEqual(shown, ['12', '999', '1.0K', '1.2K', '1.0M', '2.5M']);
+});
+
+test('number formats: a gap or a fill is no percent sign, date letter or digit (1,234, not 123,400%)', () => {
+  assert.equal(formatNumber(1234, '#,##0_%_);\\(#,##0\\)_%'), '1,234');
+  assert.equal(formatNumber(-1234, '#,##0_%_);\\(#,##0\\)_%'), '(1,234)');
+  assert.equal(formatNumber(1234.5, '_-* #,##0.00\\ _K_M_-'), '1,234.50', 'no month');
+  assert.equal(formatNumber(5, '0_0'), '5', 'no second digit');
+  assert.equal(formatNumber(1234.5, '*.#,##0'), '1,235', 'dots in front, no decimal point');
 });
 
 test('Excel conditional number formats keep the minus sign on fallback sections', () => {

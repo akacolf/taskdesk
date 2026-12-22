@@ -398,43 +398,54 @@ function roundShown(n: number, dec: number): number {
   return Math.abs(shifted) < 2 ** 53 ? Number(`${Math.round(shifted)}e${-dec}`) : n;
 }
 
-/** `n` (0 or more) with `dec` decimals in plain digits. `toFixed` writes 1e21 and above as "1e+21"; Excel writes
- *  the digits, its 15 significant ones and then zeros: 6.02214076E+23 as #,##0 is 602,214,076,000,000,000,000,000. */
+/** `n` (0 or more) with `dec` decimals in plain digits, as Excel shows them: its 15 significant digits, then zeros.
+ *  `toFixed` writes out the binary number past them (1234567.89 with 10 decimals was 1234567.8899999999, Excel
+ *  1234567.8900000000) and 1e21 and above as "1e+21" (6.02214076E+23 as #,##0 is 602,214,076,000,000,000,000,000). */
 function plainFixed(n: number, dec: number): string {
-  if (n < 1e21 || !Number.isFinite(n)) return n.toFixed(dec);
-  const [m, e] = n.toPrecision(15).split('e+');
+  if (!Number.isFinite(n) || n === 0) return n.toFixed(dec);
+  const [m, e] = n.toExponential(14).split('e');
+  const exp = Number(e);
+  if (exp + 1 + dec <= 15) return n.toFixed(dec);
   const sig = m!.replace('.', '');
-  return sig + '0'.repeat(Number(e) + 1 - sig.length) + (dec ? `.${'0'.repeat(dec)}` : '');
+  const int = exp >= 14 ? sig + '0'.repeat(exp - 14) : exp >= 0 ? sig.slice(0, exp + 1) : '0';
+  const frac = exp >= 14 ? '' : exp >= 0 ? sig.slice(exp + 1) : '0'.repeat(-exp - 1) + sig;
+  return int + (dec ? `.${frac.padEnd(dec, '0')}` : '');
 }
 
 /** The text a number format section shows before and after its number: quoted text (`"K"`, `" items"`), escaped
- *  characters and plain ones such as a space. Not what formatNumber writes itself (a currency sign standing alone, the
- *  minus and brackets of a negative section, %, the commas that scale), nor padding (`_x`), fill (`*x`), colours or
- *  locales. Nothing for a section without digits. */
-function textAround(section: string, cur: string | undefined): [string, string, string | null] {
+ *  characters, plain ones such as a space, and the currency sign where it stands, with a space beside it only if the
+ *  format has one. Not what formatNumber writes itself (the minus and brackets of a negative section, %, the commas that
+ *  scale), nor padding (`_x`), fill (`*x`), colours or locales. Nothing for a section without digits. The third is set
+ *  when the sign is not in these texts and formatNumber adds it: before or after the number. */
+function textAround(section: string, cur: string | undefined): [string, string, ('before' | 'after')?] {
   const parts: { text: string; digit?: boolean }[] = [];
-  // Where the currency sign stands among the parts (`lead`: the text before it, "+" in "+$#,##0"; null when it stands
-  // behind the number).
+  // Where the currency sign stands among the parts.
   let curAt = -1;
   for (let i = 0; i < section.length; i++) {
     const ch = section[i]!;
     if (ch === '"') {
       const end = section.indexOf('"', i + 1);
-      if (end < 0) return ['', '', ''];
+      if (end < 0) return ['', '', 'before'];
       const text = section.slice(i + 1, end);
       if (curAt < 0 && text === cur) curAt = parts.length;
       parts.push({ text });
       i = end;
     } else if (ch === '[') {
       const end = section.indexOf(']', i);
-      if (end < 0) return ['', '', ''];
-      if (curAt < 0 && cur && section.startsWith(`[$${cur}`, i)) curAt = parts.length;
+      if (end < 0) return ['', '', 'before'];
+      if (cur && section.startsWith(`[$${cur}`, i)) {
+        if (curAt < 0) curAt = parts.length;
+        parts.push({ text: cur });
+      }
       i = end;
     } else if (ch === '_' || ch === '*') {
       i++;
       // A fill ("*$") shows the sign, padding ("_$") only leaves its width.
-      if (curAt < 0 && ch === '*' && section[i] === cur) curAt = parts.length;
-    } else if (/^general/i.test(section.slice(i))) return ['', '', curAt < 0 ? null : ''];
+      if (curAt < 0 && ch === '*' && section[i] === cur) {
+        curAt = parts.length;
+        parts.push({ text: cur });
+      }
+    } else if (/^general/i.test(section.slice(i))) return ['', '', curAt < 0 ? 'after' : 'before'];
     else if (ch === '0' || ch === '#' || ch === '?') parts.push({ text: '', digit: true });
     else {
       const escaped = ch === '\\';
@@ -447,13 +458,13 @@ function textAround(section: string, cur: string | undefined): [string, string, 
     }
   }
   const first = parts.findIndex((x) => x.digit);
-  if (first < 0) return ['', '', ''];
+  if (first < 0) return ['', '', 'before'];
   const last = parts.findLastIndex((x) => x.digit);
   const join = (xs: typeof parts) => {
-    const t = xs.filter((x) => x.text !== cur).map((x) => x.text).join('');
+    const t = xs.map((x) => x.text).join('');
     return t.trim() ? t : '';
   };
-  return [join(parts.slice(0, first)), join(parts.slice(last + 1)), curAt < 0 || curAt > first ? null : join(parts.slice(0, curAt))];
+  return [join(parts.slice(0, first)), join(parts.slice(last + 1)), curAt > first && curAt < last ? 'after' : undefined];
 }
 
 /** The text a format section shows without its number: quoted and escaped text, plain characters, the currency of
@@ -564,8 +575,10 @@ export function formatNumber(v: number, code: string | undefined, date1904 = fal
     const onlyNegative = matched && !numberFormatCondition(pick, 0) && !numberFormatCondition(pick, -v);
     negativeSection = onlyNegative || /[(-]/.test(barePick) ? barePick : undefined;
   }
-  const bare = pick.replace(/"[^"]*"/g, '').replace(/\\./g, '').replace(BRACKETS, '');
-  if (/^general$/i.test(bare.trim())) return general();
+  const unquoted = pick.replace(/"[^"]*"/g, '').replace(/\\./g, '').replace(BRACKETS, '');
+  if (/^general$/i.test(unquoted.trim())) return general();
+  // `_x` is a gap as wide as x, `*x` fills the cell with x: that x is no percent sign, date letter or digit.
+  const bare = unquoted.replace(/[_*]./g, '');
   // An elapsed time counts on past a day: `[h]:mm` (also `[hh]`, or after `[Red]` or `[$-409]`) is 36:00 for 1.5 days,
   // `[mm]:ss` 2160:00, `[ss]` 129600; the unit in brackets has no limit, the ones after it wrap as on a clock.
   const elapsed = /\[(h+|m+|s+)\]/i.exec(pick.replace(/"[^"]*"/g, '').replace(/\\./g, ''))?.[1];
@@ -660,10 +673,9 @@ export function formatNumber(v: number, code: string | undefined, date1904 = fal
   if (pct) s += '%';
   // In a section picked by its condition a number that rounds to zero has no minus: -30 is 0.0K with `[<999950]0.0,"K"`.
   const zero = matched && !/[1-9]/.test(s);
-  const [before, after, lead] = textAround(pick, cur);
+  const [before, after, sign] = textAround(pick, cur);
   s = before + s + after;
-  // The sign goes where the format puts it: "+$#,##0" is +$1,234.
-  if (cur && !(before + after).includes(cur)) s = lead === null ? `${s} ${cur}` : `${lead}${cur}${s.slice(lead.length)}`;
+  if (cur && sign && !(before + after).includes(cur)) s = sign === 'before' ? cur + s : `${s} ${cur}`;
   const neg = v < 0 && !negativeSection && !zero;
   const paren = v < 0 && negativeSection && /\(/.test(negativeSection);
   return paren ? `(${s})` : neg || (v < 0 && negativeSection && !paren && /-/.test(negativeSection)) ? `-${s}` : s;
