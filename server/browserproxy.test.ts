@@ -410,3 +410,15 @@ test('an upgrade client that drops before reading the refusal does not end the p
   server.closeAllConnections();
   server.close();
 });
+
+test('SiteProxy.configure rejects proxy URLs with out-of-range ports', () => {
+  const p = new SiteProxy();
+  p.configure({
+    fallback: 'http://192.0.2.1:0',
+    routes: [{ proxy: 'socks5://192.0.2.1:99999', sites: ['example.com'] }],
+    exits: { bad: 'http://192.0.2.1:65536', ok: 'http://192.0.2.1:8080' },
+  });
+  assert.equal(p.upstreamFor('other.example'), '');
+  assert.equal(p.upstreamFor('example.com'), '');
+  p.close();
+});

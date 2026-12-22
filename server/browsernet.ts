@@ -21,18 +21,11 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { siteHost } from './browserproxy.ts';
+import { siteHost, validProxy } from './browserproxy.ts';
 import { homeData } from './datahome.ts';
 
 // A proxy may carry a login (`user:pass@`): the residential IP set up in the app (homeip.ts). Only the local proxy
 // (browserproxy.ts) can use one; a PAC script cannot, so those routes stay out of it.
-const PROXY = /^(socks5|socks5h|http|https):\/\/([A-Za-z0-9._~%-]+:[A-Za-z0-9._~%-]+@)?[A-Za-z0-9.-]+:(\d{1,5})$/;
-function validProxy(p: string | null | undefined): p is string {
-  const m = p ? PROXY.exec(p) : null;
-  if (!m) return false;
-  const port = Number(m[3]);
-  return port >= 1 && port <= 65535;
-}
 const noLogin = (p: string | null): p is string => !!p && !p.includes('@');
 const ZONE = /^[A-Za-z_]+(\/[A-Za-z0-9_+-]+){1,2}$|^UTC$/;
 const LANG = /^[a-z]{2,3}(-[A-Z]{2})?$/;

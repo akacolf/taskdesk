@@ -31,7 +31,14 @@ export type ProxyConfig = {
 
 // An upstream may carry a login (`user:pass@`, URL-encoded): the residential IP set up in the app (homeip.ts) is a residential
 // or ISP proxy with one. It only ever lives here and in the service's own file; logs and status show it without.
-const PROXY = /^(socks5|socks5h|http|https):\/\/([A-Za-z0-9._~%-]+:[A-Za-z0-9._~%-]+@)?[A-Za-z0-9.-]+:\d{1,5}$/;
+const PROXY = /^(socks5|socks5h|http|https):\/\/([A-Za-z0-9._~%-]+:[A-Za-z0-9._~%-]+@)?[A-Za-z0-9.-]+:(\d{1,5})$/;
+/** True when `p` is a supported proxy URL with a valid TCP port (1–65535). Shared with browsernet.ts. */
+export function validProxy(p: string | null | undefined): p is string {
+  const m = p ? PROXY.exec(p) : null;
+  if (!m) return false;
+  const port = Number(m[3]);
+  return port >= 1 && port <= 65535;
+}
 const CONNECT_TIMEOUT_MS = 20_000;
 const HOP = new Set(['connection', 'keep-alive', 'proxy-connection', 'proxy-authorization', 'proxy-authenticate', 'te', 'trailer', 'transfer-encoding', 'upgrade']);
 
@@ -88,9 +95,9 @@ export class SiteProxy {
   /** New settings (the service sends them at each start and after a route change); re-reads the routes file. */
   configure(cfg: ProxyConfig): number {
     this.cfg = {
-      fallback: cfg.fallback && PROXY.test(cfg.fallback) ? cfg.fallback : null,
-      routes: (cfg.routes ?? []).filter((r) => r && PROXY.test(r.proxy) && Array.isArray(r.sites)),
-      exits: Object.fromEntries(Object.entries(cfg.exits ?? {}).filter(([k, v]) => /^[a-z][a-z0-9-]{0,30}$/.test(k) && PROXY.test(v))),
+      fallback: validProxy(cfg.fallback) ? cfg.fallback : null,
+      routes: (cfg.routes ?? []).filter((r) => r && validProxy(r.proxy) && Array.isArray(r.sites)),
+      exits: Object.fromEntries(Object.entries(cfg.exits ?? {}).filter(([k, v]) => /^[a-z][a-z0-9-]{0,30}$/.test(k) && validProxy(v))),
       routesFile: cfg.routesFile || null,
     };
     this.watch(this.cfg.routesFile ?? null);
