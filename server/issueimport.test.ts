@@ -158,6 +158,9 @@ test('a run again follows only what changed there (followsOutside)', () => {
 
 test('GitHub issues: status, priority from labels, colors, the number kept, people by login', () => {
   assert.deepEqual(['P1', 'priority: urgent', 'Low', 'bug'].map((l) => priorityFromLabels([l])), [2, 1, 4, 0]);
+  // The word may come after the level too, and between them any of the usual marks.
+  assert.deepEqual(['high priority', 'Low-Priority', 'priority::high', 'priority_critical', 'Priority/P2', 'medium prio'].map((l) => priorityFromLabels([l])), [2, 4, 2, 1, 3, 3]);
+  assert.deepEqual(['priority', 'no priority', 'priority queue', 'high contrast', 'low-code'].map((l) => priorityFromLabels([l])), [0, 0, 0, 0, 0]);
   const g = (o: object = {}) => ({ number: 42, title: 'Crash on start', body: 'Steps', state: 'open' as const, labels: [{ name: 'bug', color: 'd73a4a' }, { name: 'P0' }], assignees: ['octo'], url: 'https://github.com/acme/rocket/issues/42', created: '2026-12-01T10:00:00Z', ...o });
   const x = fromGithub('acme/rocket', g(), (l) => (l === 'octo' ? 'me' : null));
   assert.deepEqual([x.ext.github, x.num, x.status, x.priority, x.assignee, x.group.name, x.group.key, x.labelColors], ['acme/rocket#42', 42, 'todo', 1, 'me', 'rocket', 'ROC', { bug: 'd73a4a' }]);

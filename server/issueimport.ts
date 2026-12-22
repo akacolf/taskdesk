@@ -190,10 +190,10 @@ export type GithubIssue = {
 };
 const GH_ISSUE = '{number, title, body, state, reason: .state_reason, labels: [.labels[] | {name, color}], assignees: [.assignees[].login], due: .milestone.due_on, url: .html_url, created: .created_at}';
 
-/** A priority from a label ("P1", "priority: high", "urgent"); 0 without one. */
+/** A priority from a label ("P1", "priority: high", "priority::high", "high priority", "urgent"); 0 without one. */
 export function priorityFromLabels(labels: string[]): number {
   for (const l of labels) {
-    const s = l.toLowerCase().replace(/^(priority|prio)\s*[:/-]?\s*/, '').trim();
+    const s = l.toLowerCase().replace(/^(priority|prio)[\s:/_-]*|[\s:/_-]+(priority|prio)$/g, '').trim();
     if (/^(p0|urgent|critical|blocker)$/.test(s)) return 1;
     if (/^(p1|high)$/.test(s)) return 2;
     if (/^(p2|medium|normal)$/.test(s)) return 3;
