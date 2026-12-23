@@ -31,7 +31,7 @@ The rule lives in `web/search.ts`. `ios/Dreamshift/SearchMatch.swift` and
 Searches with extras keep them, but use `fold` and `terms` underneath: the Inbox's operators (`from:`,
 `subject:`, `is:unread`, …), Settings search's typo tolerance and its index (`web/settingssearch.ts`), ⌘F in a
 chat (`web/find.ts`). The omnibox and the browser's address bar are address bars, not list search, and keep their
-own behaviour. The server's archive search (`server/tasklist.ts`) uses the same terms and fold, so the phones and
+own ranking; accents and case do not count there either (`fold`). The server's archive search (`server/tasklist.ts`) uses the same terms and fold, so the phones and
 the web find the same archived chats.
 
 ## The field: one per platform

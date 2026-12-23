@@ -98,6 +98,16 @@ test('an address typed with www. or its scheme finds the page and completes as t
   for (const q of ['www.', 'https://', 'https://www.']) assert.deepEqual(matches(h, q, NOW), [], q);
 });
 
+test('accents and case do not count, and a word of any script is a word of the title', () => {
+  const h = [e('https://a.example.com/1', 'Café Übersicht'), e('https://b.example.com/2', 'Отчёт за май')];
+  for (const q of ['cafe', 'café', 'CAFÉ', 'uber', 'Übersicht', 'cafe\u0301']) assert.deepEqual(matches(h, q, NOW).map((x) => x.url), ['https://a.example.com/1'], q);
+  assert.deepEqual(matches(h, 'отчет', NOW).map((x) => x.url), ['https://b.example.com/2']);
+  assert.ok(suggestions('cafe', [], [{ id: 't', url: 'https://a.example.com/1', title: 'Café' }], NOW).some((r) => r.tab === 't'), 'an open tab too');
+  // The start of a title's word ranks above the middle of one, with an accent as without.
+  const two = [e('https://a.example.com/', 'Gesamtübersicht', 1, 0, 1), e('https://b.example.com/', 'Neue Übersicht', 1, 0, 1)];
+  assert.equal(matches(two, 'übersicht', NOW)[0].url, 'https://b.example.com/');
+});
+
 test('www, apex, http and https of one site are one site entry', () => {
   // bare() calls scheme and www. "the parts people never type", so they must not split the site:
   // two start-page rows for github.com, each with half the visits, is one row too many.

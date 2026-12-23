@@ -3,6 +3,8 @@
 // more; suggestions match every word of the input in the address or the title and rank by how often and how
 // recently a page was used; the best address that starts with the input completes inline.
 
+import { fold } from './search.ts';
+
 /** One remembered page. `typed`: how often the person typed or picked it in the address bar. */
 export type HistEntry = { url: string; title: string; visits: number; typed: number; last: number };
 /** One row under the address bar. `tab`: an open tab with this address (picking it switches to the tab). */
@@ -54,19 +56,19 @@ export function worth(e: HistEntry, now: number): number {
   return (e.visits + e.typed * 4) * recent;
 }
 
-const words = (q: string) => q.toLowerCase().split(/\s+/).filter(Boolean);
+const words = (q: string) => fold(q).split(/\s+/).filter(Boolean);
 
-/** How well a page fits the input; 0: it does not (every word must be in its address or title). */
+/** How well a page fits the input; 0: it does not (every word must be in its address or title, accents do not count). */
 export function score(e: HistEntry, q: string, now: number): number {
   const ws = words(unprefixed(q));
   if (!ws.length) return 0;
-  const addr = bare(e.url).toLowerCase();
-  const title = e.title.toLowerCase();
+  const addr = fold(bare(e.url));
+  const title = fold(e.title);
   if (!ws.every((w) => addr.includes(w) || title.includes(w))) return 0;
-  const first = unprefixed(q).toLowerCase();
+  const first = fold(unprefixed(q));
   const host = addr.split('/')[0];
   // The address starts with the input (the inline completion): best; a word of the host or the title: good.
-  const fit = addr.startsWith(first) ? 8 : host.split('.').some((p) => p.startsWith(ws[0])) ? 3 : title.split(/\W+/).some((p) => p.startsWith(ws[0])) ? 2 : 1;
+  const fit = addr.startsWith(first) ? 8 : host.split('.').some((p) => p.startsWith(ws[0])) ? 3 : title.split(/[^\p{L}\p{M}\p{N}_]+/u).some((p) => p.startsWith(ws[0])) ? 2 : 1;
   return fit * (1 + worth(e, now));
 }
 
