@@ -804,6 +804,38 @@ function checkMedia(person: string | null, c: Channel, media: string[]) {
 }
 
 /** Sends markdown (and media, and a card's choices) to the person's chat, in order, on the messenger they use. */
+/** Code, fenced or inline: no link rule runs inside it. A `~~~` block never closed runs to the end, as in Markdown. */
+const CODE = /```[\s\S]*?```|^[ \t]*~~~[\s\S]*?(?:^[ \t]*~~~+[ \t]*$|(?![\s\S]))|`[^`\n]+`/gm;
+
+/** A link's or image's address in brackets, `<…>` or bare, and the title after it (`"…"`, `'…'` or `(…)`). */
+const LINK_TARGET = /(?<!\\)\]\((?:<([^<>\n]+)>|((?:[^()\s]|\([^()\s]*\))+))(?:[ \t]+(?:"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|\((?:[^()\\\n]|\\.)*\)))?[ \t]*\)/g;
+
+/** Links in the one form every messenger's converter reads, `[label](address)`: without a title (no messenger's text
+ *  has a place for it) and without `<…>` around the address. A mail or phone link is its label and the address or number
+ *  as text, since most messengers link no `mailto:` or `tel:`; one that fills in a subject or text keeps it all. */
+export function plainLinks(md: string): string {
+  const code: string[] = [];
+  return md
+    .replace(/\u0000/g, '')
+    .replace(CODE, (m) => `\u0000${code.push(m) - 1}\u0000`)
+    .replace(LINK_TARGET, (m, angled: string | undefined, bare: string | undefined) => {
+      if (angled === undefined) return `](${bare})`;
+      return /^(?:https?|mailto|tel):/i.test(angled) ? `](${angled.replace(/[ ()]/g, (c) => ({ ' ': '%20', '(': '%28', ')': '%29' })[c]!)})` : m;
+    })
+    .replace(/(?<![\\!])\[([^[\]\n]+)\]\((mailto|tel):((?:[^()\s]|\([^()\s]*\))+)\)/gi, (_m, label: string, scheme: string, to: string) => {
+      if (to.includes('?')) return `${label} (${scheme}:${to})`;
+      let address = to;
+      try {
+        address = decodeURIComponent(to);
+      } catch {
+        // Not percent-encoded after all: as written.
+      }
+      const bare = (t: string) => (scheme.toLowerCase() === 'tel' ? t.replace(/[\s()./-]/g, '') : t.replace(/\\(?=[!-/:-@[-`{-~])/g, '').toLowerCase());
+      return bare(label) === bare(address) ? label : `${label} (${address})`;
+    })
+    .replace(/\u0000(\d+)\u0000/g, (m, i: string) => code[Number(i)] ?? m);
+}
+
 /** `strict`: the returned promise fails when this message did not go out (the queue goes on either way), and a file the
  *  messenger cannot send stops the whole message. */
 export function say(person: string | null, md: string, media: string[] = [], o: { log?: boolean; choices?: { label: string }[]; card?: string; via?: Channel; strict?: boolean } = {}): Promise<void> {
@@ -818,7 +850,7 @@ export function say(person: string | null, md: string, media: string[] = [], o: 
     if (o.log !== false) appendChat(person, { ...agentEntry(Date.now(), md), ...(media.length ? { text: [md, ...media.map((f) => `[sent ${path.basename(f)}]`)].join('\n') } : {}) });
     const re = replyRef(md);
     const q = re.ref ? refMsg(person, re.ref) : undefined;
-    const parts = chunks(re.text, c.maxLen).map((p) => c.format(p)).filter((p) => p.trim());
+    const parts = chunks(plainLinks(re.text), c.maxLen).map((p) => c.format(p)).filter((p) => p.trim());
     await c.send(person, { parts, media, ...(o.choices?.length ? { choices: o.choices, ...(o.card ? { card: o.card } : {}) } : {}), ...(q && q.channel === c.id ? { quote: q.native } : {}) });
   });
   const safe = job.catch((e) => console.error(`[chat] ${key}: send failed: ${(e as Error).message}`));
