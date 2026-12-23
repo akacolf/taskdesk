@@ -43,6 +43,22 @@ test('imageLinks: decodes HTML-encoded single and numeric double quotes inside C
   ]);
 });
 
+test('imageLinks: every numeric character reference is read as the DOM reads it', () => {
+  // WordPress writes & as &#038; (esc_url), other senders write = and / as references too.
+  const html = `<img src="https://example.com/a.png?w=600&#038;h=2"><img src="https:&#x2F;&#x2F;example.com&#47;b.png?x&#61;1&#X26;y&#x3D;2">
+    <div style="background:url(&#x27;https://example.com/c.png&#x27;)"></div><div style="background:url(&#039;https://example.com/d.png?x=1&#038;y=2&#039;)"></div>
+    <div style="background:url(&#x22;https://example.com/e.png&#x22;)"></div>`;
+  assert.deepEqual(Object.keys(imageLinks('alice', html)).sort(), [
+    'https://example.com/a.png?w=600&h=2',
+    'https://example.com/b.png?x=1&y=2',
+    'https://example.com/c.png',
+    'https://example.com/d.png?x=1&y=2',
+    'https://example.com/e.png',
+  ]);
+  // Decoded once, and a number that is no character stays as written.
+  assert.deepEqual(Object.keys(imageLinks('alice', '<img src="https://example.com/f?a=&amp;#38;b"><img src="https://example.com/g?a=&#x110000;">')).sort(), ['https://example.com/f?a=&#38;b', 'https://example.com/g?a=&#x110000;']);
+});
+
 test('fetchable / blocked: only public http(s) addresses on usual ports', () => {
   assert.ok(fetchable('https://example.com/a.png'));
   assert.ok(fetchable('http://example.com:8080/a.png'));

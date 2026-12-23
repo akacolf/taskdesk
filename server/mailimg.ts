@@ -83,8 +83,14 @@ export function blocked(ip: string): boolean {
   return RESERVED6.check(x, 'ipv6');
 }
 
-const ENTITIES: Record<string, string> = { amp: '&', quot: '"', apos: "'", lt: '<', gt: '>', '#38': '&', '#x26': '&', '#39': "'", '#34': '"' };
-const unentity = (s: string) => s.replace(/&(amp|quot|apos|lt|gt|#38|#x26|#39|#34);/gi, (_, e: string) => ENTITIES[e.toLowerCase()] ?? _);
+const ENTITIES: Record<string, string> = { amp: '&', quot: '"', apos: "'", lt: '<', gt: '>' };
+/** Character references decoded as the page's DOM does it: the names above and every number (&#038;, &#x3D;). */
+const unentity = (s: string) =>
+  s.replace(/&(?:(amp|quot|apos|lt|gt)|#(\d{1,8})|#x([\da-f]{1,8}));/gi, (all, name?: string, dec?: string, hex?: string) => {
+    if (name) return ENTITIES[name.toLowerCase()] ?? all;
+    const n = dec ? Number(dec) : parseInt(hex ?? '', 16);
+    return n > 0 && n <= 0x10ffff && !(n >= 0xd800 && n <= 0xdfff) ? String.fromCodePoint(n) : all;
+  });
 
 /** URLs from an HTML `srcset` value, keeping commas inside CDN paths (e.g. `w_400,q_80/hero.jpg 400w`). */
 function srcsetUrls(value: string): string[] {
@@ -116,7 +122,7 @@ export function imageLinks(person: string | null, html: string): Record<string, 
   html = html.replace(/<!--[\s\S]*?-->/g, ''); // never what a comment holds
   for (const m of html.matchAll(/\b(?:src|background|poster)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/gi)) add(m[1] ?? m[2] ?? m[3] ?? '');
   for (const m of html.matchAll(/\bsrcset\s*=\s*(?:"([^"]*)"|'([^']*)')/gi)) for (const u of srcsetUrls(m[1] ?? m[2] ?? '')) add(u);
-  for (const m of html.matchAll(/url\(\s*(?:&quot;|&#34;|&apos;|&#39;|["'])?\s*(https?:[^)"'\s]+?)\s*(?:&quot;|&#34;|&apos;|&#39;|["'])?\s*\)/gi)) add(m[1]);
+  for (const m of html.matchAll(/url\(\s*(?:&quot;|&apos;|&#0*3[49];|&#x0*2[27];|["'])?\s*(https?:[^)"'\s]+?)\s*(?:&quot;|&apos;|&#0*3[49];|&#x0*2[27];|["'])?\s*\)/gi)) add(m[1]);
   const out: Record<string, string> = {};
   for (const a of [...found].slice(0, MAX_LINKS)) out[a] = imagePath(person, a);
   return out;
