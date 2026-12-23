@@ -70,6 +70,11 @@ test('joinLink: Meet, a conference add-on, then a Zoom, Teams or Webex link in t
   assert.equal(joinLink({ location: 'https://example.com/office', urls: ['http://zoom.us/j/1'] }), undefined);
   assert.equal(joinLink({ hangoutLink: 'javascript:alert(1)' }), undefined);
   assert.equal(joinKind('https://zoom.us/my/jane'), 'zoom');
+  // Zoom for Government has its own domain.
+  const gov = 'https://www.zoomgov.com/j/1601234567?pwd=AbC';
+  assert.deepEqual(joinLink({ location: `Join: ${gov}.` }), { url: gov, kind: 'zoom' });
+  assert.equal(joinKind('https://agency.zoomgov.com/j/1601234567'), 'zoom');
+  for (const no of ['https://www.zoomgov.com/pricing', 'https://notzoomgov.com/j/1', 'https://zoomgov.com.example.com/j/1']) assert.equal(joinKind(no), null, no);
   assert.equal(joinKind('https://teams.live.com/meet/9876'), 'teams');
   assert.equal(joinKind('https://example.com'), null);
 });

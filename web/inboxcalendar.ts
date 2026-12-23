@@ -123,7 +123,8 @@ export function dayRange(day: string, tz: string): [number, number] {
 }
 
 const MEET = /^https:\/\/meet\.google\.com\/[a-z0-9-]+/i;
-const ZOOM = /^https:\/\/([\w-]+\.)?zoom\.(us|com)\/(j|my|w|s)\/[\w.?=&%-]+/i;
+// zoomgov.com: Zoom for Government.
+const ZOOM = /^https:\/\/([\w-]+\.)?(zoom\.(us|com)|zoomgov\.com)\/(j|my|w|s)\/[\w.?=&%-]+/i;
 const TEAMS = /^https:\/\/teams\.(microsoft|live)\.com\/(l\/meetup-join|meet)\/\S+/i;
 const WEBEX = /^https:\/\/(?!help\.)([\w-]+\.)?webex\.com\/\S+/i;
 
