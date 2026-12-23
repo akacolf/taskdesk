@@ -631,6 +631,15 @@ test('pptx: crossed-out text shows crossed out', () => {
   assert.ok(html.includes('<span style="text-decoration:line-through">$100</span>$80<span style="text-decoration:underline line-through">both</span><span style="text-decoration:underline">under</span>'));
 });
 
+test('pptx: superscript and subscript are raised and lowered (10⁶, not 106)', () => {
+  const html = pptxPage('d.pptx', zip({
+    'ppt/presentation.xml': `<p:presentation xmlns:p="p" xmlns:r="${R}"><p:sldSz cx="1270000" cy="1270000"/><p:sldIdLst><p:sldId id="256" r:id="rId2"/></p:sldIdLst></p:presentation>`,
+    'ppt/_rels/presentation.xml.rels': `<Relationships><Relationship Id="rId2" Type="${R}/slide" Target="slides/slide1.xml"/></Relationships>`,
+    'ppt/slides/slide1.xml': `<p:sld xmlns:p="p" xmlns:a="a" xmlns:mc="mc" xmlns:r="${R}"><p:cSld><p:spTree><p:sp><p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="100" cy="100"/></a:xfrm></p:spPr><p:txBody><a:p><a:r><a:rPr sz="1800"/><a:t>10</a:t></a:r><a:r><a:rPr sz="1800" baseline="30000"/><a:t>6</a:t></a:r><a:r><a:rPr baseline="-25000"/><a:t>low</a:t></a:r><a:r><a:rPr baseline="0"/><a:t>flat</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>`,
+  }), '');
+  assert.ok(html.includes('<p style="font-size:18cqw">10<span style="font-size:12cqw;vertical-align:0.45em;line-height:0">6</span><span style="font-size:12cqw;vertical-align:-0.375em;line-height:0">low</span>flat</p>'), /<p style.*?<\/p>/.exec(html)?.[0]);
+});
+
 test('docx: a viewer page that lays the document out in the page, from the libraries under the token', () => {
   const html = docxPage('r<x>.docx', '/preview/T/_dreamshift/', '');
   assert.ok(html.includes('src="/preview/T/_dreamshift/docx/dist/docx-preview.min.js"'));

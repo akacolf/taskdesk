@@ -1163,7 +1163,10 @@ function slideHtml(zip: Zip, part: string, load: (p: string) => { tree: XmlNode;
         const size = rPr?.attrs.sz ? Number(rPr.attrs.sz) : base;
         first ??= size;
         const css: string[] = [];
-        if (size !== base) css.push(`font-size:${fs(size)}`);
+        // Raised or lowered text (x², H₂O) is two thirds as large; its line keeps the height it has without it.
+        const shift = Number(rPr?.attrs.baseline) / 100_000 || 0;
+        if (shift) css.push(`font-size:${fs((size * 2) / 3)}`, `vertical-align:${Number((shift * 1.5).toFixed(3))}em`, 'line-height:0');
+        else if (size !== base) css.push(`font-size:${fs(size)}`);
         if (rPr?.attrs.b === '1') css.push('font-weight:700');
         if (rPr?.attrs.i === '1') css.push('font-style:italic');
         const lines = [rPr?.attrs.u && rPr.attrs.u !== 'none' ? 'underline' : '', /^(?:sng|dbl)Strike$/.test(rPr?.attrs.strike ?? '') ? 'line-through' : ''].filter(Boolean);
