@@ -84,8 +84,15 @@ object Previews {
             return java.net.URLDecoder.decode(path.substringAfterLast('/').replace("+", "%2B"), "UTF-8")
         }
         val u = runCatching { URI(url) }.getOrNull() ?: return url
-        val host = u.host ?: return url
-        return if (u.port > 0) "$host:${u.port}" else host
+        val (host, port) = siteOf(u) ?: return url
+        return if (port > 0) "$host:$port" else host
+    }
+
+    /** Host and port (-1: none) of a page. URI reads no host with "_" in it (my_app.example.com), so that comes from the authority. */
+    private fun siteOf(u: URI): Pair<String, Int>? {
+        u.host?.let { return it to u.port }
+        val m = Regex("""^([^@:\[\]]+)(?::(\d+))?$""").matchEntire(u.rawAuthority ?: return null) ?: return null
+        return m.groupValues[1] to (m.groupValues[2].toIntOrNull() ?: -1)
     }
 
     /** What a row says (web/previews.ts `previewName`): the agent's label, else where the page is with its path. */
@@ -93,9 +100,9 @@ object Previews {
         if (label.isNotBlank()) return label.trim()
         if (kindOf(url) == Kind.TASK_FILE || kindOf(url) == Kind.SHARE) return whereOf(url)
         val u = runCatching { URI(url) }.getOrNull() ?: return url
-        val host = u.host ?: return url
+        val (host, port) = siteOf(u) ?: return url
         val path = u.rawPath.orEmpty()
-        return host.substringBefore('.') + (if (u.port > 0) ":${u.port}" else "") + (if (path == "/" || path.isEmpty()) "" else path)
+        return host.substringBefore('.') + (if (port > 0) ":$port" else "") + (if (path == "/" || path.isEmpty()) "" else path)
     }
 
     /** How long ago (web/previews.ts `previewAgo`): now, 5 min, 2 h, 3 d. */

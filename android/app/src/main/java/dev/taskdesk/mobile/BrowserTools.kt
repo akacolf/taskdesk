@@ -19,11 +19,31 @@ fun previewAddress(input: String): String? {
         Regex("""^[a-zA-Z][\w+.-]*:""").containsMatchIn(s) -> return null
         else -> return "https://www.google.com/search?q=" + URLEncoder.encode(s, "UTF-8")
     }
-    // URI reads no host with letters outside ASCII (müller.de): it gets the host's xn-- form.
-    return runCatching { URI(address.replace(HOST) { it.groupValues[1] + IDN.toASCII(it.groupValues[2]) }) }.getOrNull()?.takeIf { it.host != null && it.userInfo == null }?.toString()
+    val (scheme, authority, rest) = (ADDRESS.matchEntire(address) ?: return null).destructured
+    if (rest.any { it.isWhitespace() }) return null
+    // URI reads no host with letters outside ASCII (müller.de): it gets the host's xn-- form. Nor one with "_"
+    // (my_app.example.com), which browsers open: only the check sees a letter in its place.
+    val site = runCatching { HOST.replace(authority) { IDN.toASCII(it.value) } }.getOrNull() ?: return null
+    val ok = runCatching { URI(scheme + site.replace('_', 'x')) }.getOrNull()?.let { it.host != null && it.userInfo == null } == true
+    return if (ok) scheme + site + escaped(rest) else null
 }
 
-private val HOST = Regex("""^(https?://)([^/:?#@]+)""", RegexOption.IGNORE_CASE)
+private val ADDRESS = Regex("""^(https?://)([^/?#]*)(.*)$""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+private val HOST = Regex("""^[^:@\[]+""")
+private val BAD_PERCENT = Regex("%(?![0-9A-Fa-f]{2})")
+
+/** The path, query and fragment with what URI refuses percent-encoded, as a browser takes it: `| { } ^ " < > \`, a
+ *  backtick, a lone `%`, brackets in the path and a second `#`. */
+private fun escaped(rest: String): String {
+    val out = StringBuilder()
+    var part = '/'
+    for (c in BAD_PERCENT.replace(rest, "%25")) {
+        val escape = c in "|{}^\"<>\\`" || (part == '/' && c in "[]") || (part == '#' && c == '#')
+        if (escape) out.append('%').append("%02X".format(java.util.Locale.ROOT, c.code)) else out.append(c)
+        if (part != '#' && (c == '#' || c == '?')) part = c
+    }
+    return out.toString()
+}
 
 /** A number or a version ("3.14", "1.2.3", "v1.2.3"): dotted, its last label digits only, and no four-part IPv4
  *  address. A site's last label has a letter, so this is words to search for (`numberLike` in web/omnibox.ts). */

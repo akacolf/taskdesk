@@ -27,6 +27,27 @@ class BrowserToolsTest {
         assertEquals("https://xn--mller-kva.de", previewAddress("https://müller.de"))
     }
 
+    @Test fun addressesABrowserOpensAreNotRefused() {
+        // URI refuses these characters; a browser and the iPhone open such an address.
+        assertEquals("https://example.com/a%7Cb", previewAddress("https://example.com/a|b"))
+        assertEquals("https://example.com/?q=%7Bx%7D", previewAddress("example.com/?q={x}"))
+        assertEquals("https://example.com/a%5Eb%60c", previewAddress("https://example.com/a^b`c"))
+        assertEquals("https://example.com/100%25", previewAddress("https://example.com/100%"))
+        assertEquals("https://example.com/#a%23b", previewAddress("https://example.com/#a#b"))
+        assertEquals("https://example.com/%5Bid%5D?f[a]=1", previewAddress("https://example.com/[id]?f[a]=1"))
+        assertEquals("https://my_app.example.com:8443/x", previewAddress("my_app.example.com:8443/x"))
+        // What is right already stays as it is.
+        assertEquals("https://example.com/a%20b?c=%7C#d", previewAddress("https://example.com/a%20b?c=%7C#d"))
+        assertEquals("http://[::1]:3000/x", previewAddress("http://[::1]:3000/x"))
+        // Still refused: a sign-in in the address, no host, a space.
+        assertNull(previewAddress("https://user@my_app.example.com/"))
+        assertNull(previewAddress("https://example.com\\@example.org/"))
+        assertNull(previewAddress("https:///x"))
+        assertNull(previewAddress("https://example.com/a b"))
+        assertEquals("my_app.example.com:8443", Previews.whereOf("https://my_app.example.com:8443/x"))
+        assertEquals("my_app:8443/x", Previews.nameOf("https://my_app.example.com:8443/x", ""))
+    }
+
     @Test fun numbersAndVersionsAreSearchedLikeTheWeb() {
         // A number or a version is words to search for, as on the web (numberLike in web/omnibox.ts, #4530).
         assertEquals("https://www.google.com/search?q=3.14", previewAddress("3.14"))
