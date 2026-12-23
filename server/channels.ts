@@ -372,6 +372,29 @@ function openFence(text: string): string | null {
   return open;
 }
 
+/** Code blocks fenced with `~~~` as the ``` ones, the only kind the messengers and their converters know. A `~~~` line
+ *  inside a ``` block is its text; a block never closed, or with ``` in its own text (which would end it), stays. */
+export function backtickFences(text: string): string {
+  if (!text.includes('~~~')) return text;
+  const lines = text.split('\n');
+  let open: { mark: string; at: number; indent: string; lang: string } | null = null;
+  for (let i = 0; i < lines.length; i++) {
+    const m = /^([ \t]*)(`{3,}|~{3,})(.*)$/.exec(lines[i].replace(/\r$/, ''));
+    if (!m) continue;
+    const [, indent, mark, info] = m;
+    if (!open) {
+      if (mark[0] === '~' || !info.includes('`')) open = { mark, at: i, indent, lang: info.trim().split(/\s/)[0] };
+    } else if (mark[0] === open.mark[0] && mark.length >= open.mark.length && !info.trim()) {
+      if (mark[0] === '~' && !lines.slice(open.at, i).some((l) => l.includes('```'))) {
+        lines[open.at] = `${open.indent}\`\`\`${open.lang}`;
+        lines[i] = `${indent}\`\`\``;
+      }
+      open = null;
+    }
+  }
+  return lines.join('\n');
+}
+
 /** `at`, or one less when a cut there would split an emoji (a surrogate pair) in two. */
 export function pairSafe(text: string, at: number): number {
   const c = text.charCodeAt(at - 1);
@@ -384,7 +407,7 @@ export const clip = (text: string, max: number) => text.slice(0, pairSafe(text, 
 /** Long text in parts, cut at paragraph or line ends; a code block cut in two stays a code block in both. */
 export function chunks(text: string, max = 3500): string[] {
   const out: string[] = [];
-  let rest = text;
+  let rest = backtickFences(text);
   while (rest.length > max) {
     const prevLen = rest.length;
     let cut = rest.lastIndexOf('\n\n', max);

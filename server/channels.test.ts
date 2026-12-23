@@ -184,6 +184,17 @@ test('picks: full-width digits and commas, as a Japanese or Chinese keyboard typ
   assert.deepEqual(ch.routeReply([ask], '２').body, { text: 'B', askId: 'a' });
 });
 
+test('chunks: a code block fenced with ~~~ goes out as a ``` one, whole or cut in two', () => {
+  assert.deepEqual(ch.chunks('Run:\n~~~js title=x\nconst a = **b**;\n~~~\nafter'), ['Run:\n```js\nconst a = **b**;\n```\nafter']);
+  assert.equal(ch.toChatText(ch.chunks('~~~\na = **b**\n~~~')[0]), '```\na = **b**\n```');
+  assert.deepEqual(ch.chunks('1. Run\n   ~~~~\n   ~~~\n   a\n   ~~~~'), ['1. Run\n   ```\n   ~~~\n   a\n   ```']);
+  const parts = ch.chunks(`~~~py\n${'x = 1\n'.repeat(40)}~~~`, 120);
+  assert.ok(parts.length > 1);
+  for (const p of parts) assert.match(p, /^```py\n[\s\S]*\n```$/);
+  // Text inside a ``` block, a line of ~~~ that opens nothing, and a block that shows ``` itself stay as written.
+  for (const t of ['```\n~~~\na\n~~~\n```', 'one\n~~~\ntwo', '~~~md\n```js\na\n```\n~~~', '~~gone~~ and ~~~x~~~']) assert.deepEqual(ch.chunks(t), [t]);
+});
+
 test('outgoingMd: a card goes out in the language it is given', () => {
   const ev = { id: 'm', at: 1, kind: 'ask', question: 'Welche?', options: [{ label: 'A' }, { label: 'B' }], links: [], commands: [], multi: true } as never;
   assert.match(ch.outgoingMd(ev, false, 'de')!.text, /Antworte mit einer oder mehreren Zahlen/);
