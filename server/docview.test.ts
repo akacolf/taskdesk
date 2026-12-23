@@ -777,6 +777,20 @@ test('pptx: a layout can hide the shapes of its master, a slide those of both', 
   assert.deepEqual(shown(' showMasterSp="0"', ''), ['Own']);
 });
 
+test('pptx: content of a newer PowerPoint shows its stand-in, else what can be read of it', () => {
+  const sp = (text: string) => `<p:sp><p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="100" cy="100"/></a:xfrm></p:spPr><p:txBody><a:p><a:r><a:t>${text}</a:t></a:r></a:p></p:txBody></p:sp>`;
+  const pic = '<p:pic><p:blipFill><a:blip r:embed="rId9"/></p:blipFill><p:spPr><a:xfrm><a:off x="100" y="200"/><a:ext cx="300" cy="400"/></a:xfrm></p:spPr></p:pic>';
+  const html = pptxPage('d.pptx', zip({
+    'ppt/presentation.xml': `<p:presentation xmlns:p="p" xmlns:r="${R}"><p:sldSz cx="1000" cy="1000"/><p:sldIdLst><p:sldId id="256" r:id="rId2"/></p:sldIdLst></p:presentation>`,
+    'ppt/_rels/presentation.xml.rels': `<Relationships><Relationship Id="rId2" Type="${R}/slide" Target="slides/slide1.xml"/></Relationships>`,
+    'ppt/slides/slide1.xml': `<p:sld xmlns:p="p" xmlns:a="a" xmlns:mc="mc" xmlns:r="${R}"><p:cSld><p:spTree>${sp('Before')}<mc:AlternateContent><mc:Choice Requires="am3d">${sp('Model')}</mc:Choice><mc:Fallback>${pic}</mc:Fallback></mc:AlternateContent><p:grpSp><mc:AlternateContent><mc:Choice Requires="a14">${sp('Formula')}</mc:Choice><mc:Fallback/></mc:AlternateContent></p:grpSp>${sp('After')}</p:spTree></p:cSld></p:sld>`,
+    'ppt/slides/_rels/slide1.xml.rels': `<Relationships><Relationship Id="rId9" Type="${R}/image" Target="../media/image1.png"/></Relationships>`,
+    'ppt/media/image1.png': Buffer.from('png'),
+  }), '');
+  const shown = [...html.matchAll(/<div class="pic im0" style="([^"]*)"|<p style[^>]*>([^<]*)<\/p>/g)].map((m) => m[1] ?? m[2]);
+  assert.deepEqual(shown, ['Before', 'left:10%;top:20%;width:30%;height:40%', 'Formula', 'After'], 'one of the two, in its place in the stack');
+});
+
 test('docx: embedded HTML (altChunk) is not rendered', () => {
   assert.ok(docxPage('a.docx', '/L/', '').includes('renderAltChunks:false'));
 });

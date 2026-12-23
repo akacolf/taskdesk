@@ -1265,6 +1265,10 @@ function slideHtml(zip: Zip, part: string, load: (p: string) => { tree: XmlNode;
           t += '</tr>';
         }
         h += `<div class="sh" style="${esc(pct(map(box)))}">${t}</table></div>`;
+      } else if (n.name === 'AlternateContent') {
+        // Content of a newer PowerPoint (a 3D model, ink, a slide zoom, a waterfall chart) with a stand-in for programs
+        // that do not know it, mostly a picture: that one shows, else what can be read of the newer one.
+        h += walk(child(n, 'Fallback'), partRels, map, isSlide) || walk(child(n, 'Choice'), partRels, map, isSlide);
       } else if (n.name === 'grpSp') {
         const x = child(child(n, 'grpSpPr'), 'xfrm');
         const off = child(x, 'off');
