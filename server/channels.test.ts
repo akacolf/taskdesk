@@ -127,6 +127,25 @@ test('messengerLink: share links become the app deep link, server pages (also an
   assert.equal(messengerLink('https://github.com/example/repo/pull/1', hosts), 'https://github.com/example/repo/pull/1');
 });
 
+test('plainLinks: a title and <…> around the address go; mail and phone links are text; code stays', async () => {
+  assert.equal(ch.plainLinks('See [docs](https://example.com/a_(b) "The \\"docs\\""), [x](https://example.com \'t\') and ![s](https://example.com/a.png (Shot))'), 'See [docs](https://example.com/a_(b)), [x](https://example.com) and ![s](https://example.com/a.png)');
+  assert.equal(ch.plainLinks('[`a`](<https://example.com/a b(1)> "t")'), '[`a`](https://example.com/a%20b%281%29)');
+  assert.equal(ch.plainLinks('Write to [Ada](mailto:ada@example.com) or [Bob@example.com](mailto:bob@example.com "Mail")'), 'Write to Ada (ada@example.com) or Bob@example.com');
+  assert.equal(ch.plainLinks('[Call](tel:+15550100), [+1 555-0100](tel:+15550100)'), 'Call (+15550100), +1 555-0100');
+  assert.equal(ch.plainLinks('[Stop](mailto:ada@example.com?subject=STOP)'), 'Stop (mailto:ada@example.com?subject=STOP)');
+  for (const t of ['`[a](mailto:b@example.com)`', '```\n[a](https://example.com "t")\n```', '~~~\n[a](https://example.com "t")\n~~~', '\\[a](mailto:b@example.com)', '[a](https://example.com) "quoted"', '[f](</my file.md>)', 'f(a "b")']) assert.equal(ch.plainLinks(t), t);
+  // Many blocks never closed cost one pass, not one each.
+  const open = '~~~a\n'.repeat(20_000);
+  const t0 = Date.now();
+  assert.equal(ch.plainLinks(open), open);
+  assert.ok(Date.now() - t0 < 2000);
+  // On the way out, before any messenger's own format.
+  sent.length = 0;
+  await ch.say(null, 'See [docs](https://example.com "The docs"), mail [Ada](mailto:ada@example.com)', [], { log: false, strict: true });
+  assert.deepEqual(sent.map((m) => m.parts), [['See [docs](https://example.com), mail Ada (ada@example.com)']]);
+  sent.length = 0;
+});
+
 test('a card link the phone cannot open from a messenger says where to open it', async () => {
   const { cardDone } = await import('./channels.ts');
   const text = cardDone({ summary: 'Done', links: [{ label: 'Preview', url: 'https://box.tailxxxx.ts.net:5173/' }, { label: 'PR', url: 'https://github.com/example/repo/pull/1' }] } as never);

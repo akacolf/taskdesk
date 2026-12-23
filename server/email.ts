@@ -21,7 +21,7 @@ import nodemailer from 'nodemailer';
 import { readMediaFor } from './routes/media.ts';
 import { addChannelApi } from './routes/channels.ts';
 import { getPerson, isMultiplayer } from './people.ts';
-import { botTaken, claimCode, dropCodes, inOrder, inbound, keyOf, linkCode, ownWords, personOfKey, registerChannel, saveFile, say, store, type Channel } from './channels.ts';
+import { botTaken, claimCode, dropCodes, inOrder, inbound, keyOf, linkCode, ownWords, personOfKey, plainLinks, registerChannel, saveFile, say, store, type Channel } from './channels.ts';
 
 type Server = { host: string; port: number; secure: boolean };
 /**
@@ -671,7 +671,7 @@ export const emailChannel: Channel = {
     // Compared as the mail shows them (`toEmail`), put in as written, so an image's label stays.
     const choices = msg.choices ?? [];
     let text = msg.parts.join('\n\n');
-    if (choices.length && !choices.every((c, n) => text.includes(`${n + 1}. ${toEmail(c.label)}`))) text = `${choices.map((c, n) => `${n + 1}. ${c.label}`).join('\n')}\n\n${text}`;
+    if (choices.length && !choices.every((c, n) => text.includes(`${n + 1}. ${toEmail(plainLinks(c.label))}`))) text = `${choices.map((c, n) => `${n + 1}. ${c.label}`).join('\n')}\n\n${text}`;
     const attachments = msg.media.map((f) => readAttachment(person, f)).filter((a): a is { filename: string; content: Buffer } => !!a);
     const t = cfg.thread;
     const info = await (await smtpClient(sec)).sendMail({
