@@ -2,11 +2,76 @@ import SwiftUI
 
 /// Find text in an open chat (port of web/find.ts and web/ChatFind.tsx).
 enum ChatFind {
-    /// Lower case with Turkish İ and ı folded to i (matching web/find.ts `fold`).
+    /// The one search rule (SearchMatch.fold, docs/search.md): case and accents do not count, ß is ss. Line breaks stay, so
+    /// two lines never join, and plain ASCII is folded right here: find reads every loaded message on each key.
     static func fold(_ s: String) -> String {
-        s.replacingOccurrences(of: "İ", with: "i")
-            .replacingOccurrences(of: "ı", with: "i")
-            .lowercased()
+        var out: [UInt8] = []
+        out.reserveCapacity(s.utf8.count)
+        var rest: [UInt8] = []
+        func flush() {
+            guard !rest.isEmpty else { return }
+            out.append(contentsOf: SearchMatch.fold(String(decoding: rest, as: UTF8.self)).utf8)
+            rest.removeAll(keepingCapacity: true)
+        }
+        for u in s.utf8 {
+            if u >= 0x80 { rest.append(u); continue }
+            flush()
+            out.append((0x41 ... 0x5A).contains(u) ? u + 32 : u)
+        }
+        flush()
+        return String(decoding: out, as: UTF8.self)
+    }
+
+    private static let linkOrCode = try! NSRegularExpression(pattern: #"(`[^`\n]*`)|!?\[((?:[^\[\]`\n]|`[^`\n]*`)*)\]\((?:[^()\n]|\([^()\n]*\))*\)"#)
+    private static let code = try! NSRegularExpression(pattern: #"`([^`\n]*)`"#)
+    private static let underscores = try! NSRegularExpression(pattern: #"(^|[^\p{L}\p{N}_])(__?)(?=\S)(.+?)(?<=\S)\2(?![\p{L}\p{N}_])"#)
+
+    /// A message as the chat shows it, without its Markdown marks (web/headline.ts `noMarks`): "Run `pnpm test` before" is
+    /// "Run pnpm test before", a link is its text. Inline code keeps every sign it holds.
+    static func noMarks(_ text: String) -> String {
+        func replace(_ re: NSRegularExpression, _ s: String, _ with: String) -> String {
+            re.stringByReplacingMatches(in: s, range: NSRange(location: 0, length: (s as NSString).length), withTemplate: with)
+        }
+        func plain(_ part: String) -> String {
+            (part.contains("_") ? replace(underscores, part, "$1$3") : part).replacingOccurrences(of: "*", with: "").replacingOccurrences(of: "`", with: "")
+        }
+        let linked = text.contains("](") ? replace(linkOrCode, text, "$1$2") : text
+        let ns = linked as NSString
+        var out = ""
+        var at = 0
+        for m in code.matches(in: linked, range: NSRange(location: 0, length: ns.length)) {
+            out += plain(ns.substring(with: NSRange(location: at, length: m.range.location - at))) + ns.substring(with: m.range(at: 1))
+            at = m.range.location + m.range.length
+        }
+        return out + plain(ns.substring(from: at))
+    }
+
+    /// A text folded as written and as the chat shows it (nil: the same). Kept, as the open chat asks again on each draw.
+    private final class Folded {
+        let written: String
+        let shown: String?
+        init(_ text: String) {
+            written = ChatFind.fold(text)
+            shown = text.contains(where: { $0 == "*" || $0 == "_" || $0 == "`" || $0 == "[" }) ? ChatFind.fold(ChatFind.noMarks(text)) : nil
+        }
+    }
+
+    private static let folded: NSCache<NSString, Folded> = {
+        let c = NSCache<NSString, Folded>()
+        c.totalCostLimit = 8_000_000
+        return c
+    }()
+
+    /// Whether an event has `q` (folded): as written, or as the chat shows it.
+    private static func hits(_ e: ChatEvent, _ q: String) -> Bool {
+        let text = searchableText(e)
+        let key = text as NSString
+        let f = folded.object(forKey: key) ?? {
+            let made = Folded(text)
+            folded.setObject(made, forKey: key, cost: text.utf8.count * 3)
+            return made
+        }()
+        return f.written.contains(q) || f.shown?.contains(q) == true
     }
 
     /// Searchable text of one event (messages, cards, status, tool summaries).
@@ -31,13 +96,13 @@ enum ChatFind {
     private static func rowMatches(_ r: ChatRow, query q: String) -> Bool {
         switch r {
         case let .event(e):
-            return fold(searchableText(e)).contains(q)
+            return hits(e, q)
         case let .tools(list):
-            return list.contains(where: { fold(searchableText($0)).contains(q) })
+            return list.contains(where: { hits($0, q) })
         case let .turn(_, inner, _, _, _):
             return inner.contains(where: { rowMatches($0, query: q) })
         case let .fileOverlaps(alerts):
-            return alerts.contains(where: { fold(searchableText($0)).contains(q) })
+            return alerts.contains(where: { hits($0, q) })
         }
     }
 

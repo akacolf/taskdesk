@@ -4,7 +4,53 @@ import dev.taskdesk.mobile.api.ChatEvent
 
 /** Find text in an open chat (port of web/find.ts and ios/Dreamshift/ChatFind.swift). */
 object ChatFind {
-    fun fold(s: String): String = s.replace('İ', 'i').replace('ı', 'i').lowercase()
+    /** The one search rule (SearchMatch.fold, docs/search.md): case and accents do not count, ß is ss. Line breaks stay, so
+     *  two lines never join, and plain ASCII is folded right here: find reads every loaded message on each key. */
+    fun fold(s: String): String {
+        val out = StringBuilder(s.length)
+        var i = 0
+        while (i < s.length) {
+            val c = s[i]
+            if (c.code < 0x80) {
+                out.append(if (c in 'A'..'Z') c + 32 else c)
+                i++
+                continue
+            }
+            var j = i
+            while (j < s.length && s[j].code >= 0x80) j++
+            out.append(SearchMatch.fold(s.substring(i, j)))
+            i = j
+        }
+        return out.toString()
+    }
+
+    private val LINK_OR_CODE = Regex("(`[^`\\n]*`)|!?\\[((?:[^\\[\\]`\\n]|`[^`\\n]*`)*)]\\((?:[^()\\n]|\\([^()\\n]*\\))*\\)")
+    private val CODE = Regex("`([^`\\n]*)`")
+    private val UNDERSCORES = Regex("(^|[^\\p{L}\\p{N}_])(__?)(?=\\S)(.+?)(?<=\\S)\\2(?![\\p{L}\\p{N}_])")
+
+    /** A message as the chat shows it, without its Markdown marks (web/headline.ts `noMarks`): "Run `pnpm test` before" is
+     *  "Run pnpm test before", a link is its text. Inline code keeps every sign it holds. */
+    fun noMarks(text: String): String {
+        val linked = if ("](" !in text) text else LINK_OR_CODE.replace(text) { it.groupValues[1] + it.groupValues[2] }
+        fun plain(part: String): String {
+            val bare = if ('_' in part) UNDERSCORES.replace(part) { it.groupValues[1] + it.groupValues[3] } else part
+            return bare.replace("*", "").replace("`", "")
+        }
+        val out = StringBuilder()
+        var at = 0
+        for (m in CODE.findAll(linked)) {
+            out.append(plain(linked.substring(at, m.range.first))).append(m.groupValues[1])
+            at = m.range.last + 1
+        }
+        return out.append(plain(linked.substring(at))).toString()
+    }
+
+    /** Whether an event has `q` (folded): as written, or as the chat shows it. */
+    private fun hits(e: ChatEvent, q: String): Boolean {
+        val text = searchableText(e)
+        return fold(text).contains(q) || (MARKS.any { it in text } && fold(noMarks(text)).contains(q))
+    }
+    private const val MARKS = "*_`["
 
     fun searchableText(e: ChatEvent): String = buildList {
         e.text?.takeIf { it.isNotEmpty() }?.let(::add)
@@ -26,7 +72,7 @@ object ChatFind {
         return buildList {
             rows.forEachIndexed { idx, e ->
                 val list = toolRuns[e.id] ?: listOf(e)
-                if (list.any { fold(searchableText(it)).contains(q) }) add(idx)
+                if (list.any { hits(it, q) }) add(idx)
             }
         }
     }
@@ -38,11 +84,11 @@ object ChatFind {
         return buildList {
             shown.forEachIndexed { idx, item ->
                 val hit = when (item) {
-                    is TurnFold.Shown.One -> (toolRuns[item.e.id] ?: listOf(item.e)).any { fold(searchableText(it)).contains(q) }
+                    is TurnFold.Shown.One -> (toolRuns[item.e.id] ?: listOf(item.e)).any { hits(it, q) }
                     is TurnFold.Shown.Turn -> item.events.any { e ->
-                        (toolRuns[e.id] ?: listOf(e)).any { fold(searchableText(it)).contains(q) }
+                        (toolRuns[e.id] ?: listOf(e)).any { hits(it, q) }
                     }
-                    is TurnFold.Shown.FileOverlaps -> item.alerts.any { fold(searchableText(it)).contains(q) }
+                    is TurnFold.Shown.FileOverlaps -> item.alerts.any { hits(it, q) }
                 }
                 if (hit) add(idx)
             }
