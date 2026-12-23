@@ -108,7 +108,7 @@ describe('authz rules', () => {
     assert.equal(canAttachTerminal(LOCAL_CTX, 'unknown'), true);
   });
 
-  test('mcp tokens: per task, constant-time compare, required in multiplayer', () => {
+  test('mcp tokens: per task, constant-time compare, required on every install', () => {
     const t = mcpTokenFor('task1');
     assert.equal(mcpTokenFor('task1'), t);
     assert.notEqual(mcpTokenFor('task2'), t);
@@ -117,7 +117,7 @@ describe('authz rules', () => {
     assert.equal(mcpTokenOk('task2', t), false);
     assert.equal(mcpTokenOk('task1', `${t}x`), false);
     assert.equal(mcpTokenOk('task1', undefined), false);
-    assert.equal(mcpAllowed('task1', undefined), false);
+    assert.equal(mcpAllowed('task1', undefined), false, 'required on every install, a single-user one too');
     assert.equal(mcpAllowed('task1', t), true);
     dropMcpToken('task1');
     assert.equal(mcpTokenOk('task1', t), false);
@@ -738,7 +738,7 @@ describe('service: server mode refuses requests from this machine', () => {
     assert.equal(me.hub, "Ann's server");
   });
 
-  test('provider sharing: shared by default, admins can restrict, members can order and select only granted accounts', async (t) => {
+  test('provider sharing: private by default, admins can share and restrict, members can order and select only granted accounts', async (t) => {
     const as = (login: string, method: string, url: string, body?: unknown) => req({ socketPath: svc.sock }, method, url, serve(REMOTE, { 'Tailscale-User-Login': login }), body);
     t.after(() => fs.writeFileSync(path.join(svc.td, 'providers.json'), '[]'));
     fs.writeFileSync(path.join(svc.td, 'providers.json'), JSON.stringify([{ id: 'vendor-test', kind: 'ollama', name: 'Local test', models: [] }]));
@@ -752,12 +752,19 @@ describe('service: server mode refuses requests from this machine', () => {
     const [company] = await list('ann');
     const bobGrants = await list('bob');
     const own = bobGrants.find((g) => g.source === 'bob')!;
+    // Each person's account starts as their own: ann's is not offered to bob, bob's not to ann's tasks.
     assert.equal(company.source, 'ann');
-    assert.equal(company.owner, 'company');
-    assert.deepEqual(company.sharedWith, ['*']);
-    assert.equal(bobGrants.length, 2);
-    // Restricting ann's grant hides it from bob and blocks ordering/selection.
-    assert.equal((await action('bob', 'sharing', { accountId: company.id, sharedWith: [] })).status, 403);
+    assert.equal(company.owner, 'ann');
+    assert.deepEqual(company.sharedWith, []);
+    assert.deepEqual(bobGrants.map((g) => g.source), ['bob']);
+    assert.equal(own.owner, 'bob');
+    assert.deepEqual(own.sharedWith, []);
+    assert.equal((await action('bob', 'account-order', { order: [company.id] })).status, 400);
+    assert.equal((await action('bob', 'select-account', { pin: company.id })).json().account.id, own.id);
+    // Only an admin shares it; then restricting it hides it from bob again and blocks ordering/selection.
+    assert.equal((await action('bob', 'sharing', { accountId: company.id, sharedWith: ['*'] })).status, 403);
+    assert.equal((await action('ann', 'sharing', { accountId: company.id, owner: 'company', sharedWith: ['*'] })).status, 200);
+    assert.equal((await list('bob')).length, 2);
     assert.equal((await action('ann', 'sharing', { accountId: company.id, owner: 'ann', sharedWith: [] })).status, 200);
     assert.equal((await action('bob', 'account-order', { order: [company.id] })).status, 400);
     assert.equal((await action('bob', 'select-account', { pin: company.id })).json().account.id, own.id);
@@ -770,6 +777,33 @@ describe('service: server mode refuses requests from this machine', () => {
     assert.equal((await action('ann', 'sharing', { accountId: company.id, sharedWith: [] })).status, 200);
     assert.equal((await action('bob', 'select-account', { pin: company.id })).json().account.id, own.id);
     assert.equal((await list('bob')).length, 1);
+  });
+
+  test('provider sharing: a restricted account stays restricted when its person replaces the key or signs in again', async (t) => {
+    const as = (login: string, method: string, url: string, body?: unknown) => req({ socketPath: svc.sock }, method, url, serve(REMOTE, { 'Tailscale-User-Login': login }), body);
+    t.after(() => fs.writeFileSync(path.join(svc.td, 'providers.json'), '[]'));
+    fs.writeFileSync(path.join(svc.td, 'providers.json'), JSON.stringify([{ id: 'vendor-key', kind: 'anthropic', name: 'Keyed test', baseUrl: 'https://llm.example.com', key: 'VENDOR_TEST_KEY', models: ['m'] }]));
+    const action = (who: string, method: string, body: unknown) => as(who + '@taskdesk.invalid', 'POST', '/api/providers/vendor-key/' + method, body);
+    const grants = async (who: string) => {
+      const r = await as(who + '@taskdesk.invalid', 'GET', '/api/providers');
+      assert.equal(r.status, 200, r.body);
+      return (r.json().providers.find((p: { id: string }) => p.id === 'vendor-key').accountGrants ?? []) as { id: string; source: string; owner: string; sharedWith: string[] }[];
+    };
+    assert.equal((await action('bob', 'key', { value: 'key-1' })).status, 200);
+    const bobs = (await grants('ann')).find((g) => g.source === 'bob');
+    assert.ok(bobs, "bob's key shows as an account");
+    assert.equal(bobs.owner, 'bob', "bob's key starts as his own");
+    assert.deepEqual(bobs.sharedWith, []);
+    assert.equal((await action('ann', 'sharing', { accountId: bobs.id, owner: 'bob', sharedWith: [] })).status, 200);
+    assert.equal((await grants('ann')).find((g) => g.source === 'bob')?.owner, 'bob');
+    // A new key and a sign-in started again keep the admin's choice.
+    assert.equal((await action('bob', 'key', { value: 'key-2' })).status, 200);
+    await action('bob', 'login', {});
+    await grants('bob');
+    const after = (await grants('ann')).find((g) => g.source === 'bob');
+    assert.equal(after?.id, bobs.id);
+    assert.equal(after?.owner, 'bob');
+    assert.deepEqual(after?.sharedWith, []);
   });
 
   test('a request from another device on the Dreamshift network acts as its login', async () => {
@@ -851,8 +885,12 @@ describe('service: single-user stays as before', () => {
     assert.deepEqual((await req({ port: svc.port }, 'GET', '/api/people', h)).json(), []);
     assert.equal((await req({ port: svc.port }, 'POST', '/api/tasks/bobt/rename', h, { title: 'Fine' })).status, 200);
     assert.equal((await req({ port: svc.port }, 'POST', '/api/settings', h, { name: 'Alex' })).status, 200);
-    // /mcp without a token on 127.0.0.1, as before (an unknown method answers, it is not refused).
-    assert.notEqual((await req({ port: svc.port }, 'POST', '/mcp/bobt', h, { jsonrpc: '2.0', id: 1, method: 'ping' })).status, 403);
+    // /mcp and /vaultmcp need the chat's token here too: any local process can reach 127.0.0.1.
+    const ping = { jsonrpc: '2.0', id: 1, method: 'ping' };
+    assert.equal((await req({ port: svc.port }, 'POST', '/mcp/bobt', h, ping)).status, 403, 'no token');
+    assert.equal((await req({ port: svc.port }, 'POST', '/mcp/bobt/github', h, ping)).status, 403, 'no token, a connector');
+    assert.equal((await req({ port: svc.port }, 'POST', '/vaultmcp/bobt/github', h, ping)).status, 403, 'no token, a protected connector');
+    assert.equal((await req({ port: svc.port }, 'POST', '/mcp/bobt', { ...h, 'x-taskdesk-token': 'wrong' }, ping)).status, 403, 'a wrong token');
     // A reply records no person.
     await req({ port: svc.port }, 'POST', '/api/tasks/annt/reply', h, { text: 'Hi', mode: 'wait' });
     const ev = (await req({ port: svc.port }, 'GET', '/api/tasks/annt/events', h)).json().find((e: { text?: string }) => e.text === 'Hi');

@@ -14,7 +14,7 @@ process.env.TASKDESK_CLAUDE = path.join(dir, 'no-claude');
 fs.mkdirSync(path.join(dir, 'data', 'events'), { recursive: true });
 
 const store = await import('./store.ts');
-const { ensureRetro, retroEpisodes, retroHome, isRetroJob, RETRO_CRON, nightWork, sonnetFix, NIGHTLY_MAX_GAP } = await import('./retro.ts');
+const { ensureRetro, retroEpisodes, retroHome, isRetroJob, RETRO_CRON, nightWork, nightSignals, sonnetFix, NIGHTLY_MAX_GAP } = await import('./retro.ts');
 const retroTasks = () => store.listTasks().filter((t) => t.workflow?.jobs?.some((j) => isRetroJob(j.prompt)));
 
 test('one retro task with the nightly job, made once', () => {
@@ -28,6 +28,17 @@ test('one retro task with the nightly job, made once', () => {
   assert.equal(t.quiet, true, 'its idle row stays out of the task lists');
   assert.deepEqual(ensureRetro(), []);
   assert.equal(retroTasks().length, 1);
+});
+
+test('nightly care turned off for the whole install: the job of an existing chat does not run', async () => {
+  const { tick } = await import('./runner.ts');
+  const [t] = retroTasks();
+  store.updateTask(t.id, { workflow: { jobs: [{ ...t.workflow!.jobs[0], nextRunAt: Date.now() - 1000 }] } });
+  process.env.TASKDESK_RETRO = 'off';
+  try { tick(); } finally { delete process.env.TASKDESK_RETRO; }
+  const [job] = store.getTask(t.id)!.workflow!.jobs;
+  assert.equal(job.skips, 1);
+  assert.equal(job.tally?.runs ?? 0, 0);
 });
 
 test('the nightly care job is no forgotten monitor; a monitor next to it still is', async () => {
@@ -166,4 +177,13 @@ test('nightly care runs on Sonnet; a task on Opus moves once', () => {
   assert.equal(sonnetFix(store.getTask(t.id)), true);
   assert.equal(store.getTask(t.id)!.model, 'sonnet');
   assert.equal(sonnetFix(store.getTask(t.id)), false);
+});
+
+test('a night whose only news is nightly care\'s own morning card, open or answered, is quiet', () => {
+  const id = retroTasks()[0].id;
+  const lastRun = Date.now();
+  store.addEvent(id, { kind: 'ask', question: 'Nightly care: 3 interruptions. Apply the proposed changes?', options: [{ label: 'Apply all (Recommended)' }, { label: 'Review one by one' }], links: [], commands: [] });
+  assert.equal(nightWork(nightSignals(null, lastRun, Date.now(), id)), null, 'its own open card');
+  store.addEvent(id, { kind: 'user', text: 'Apply all (Recommended)', by: 'person', mode: 'continue' });
+  assert.equal(nightWork(nightSignals(null, lastRun, Date.now(), id)), null, 'the answer to it');
 });

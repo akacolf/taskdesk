@@ -139,6 +139,11 @@ test("compose: mention query, match, insert, Slack's form, wrap", async () => {
   assert.equal(toSlackText("> quoted\nsee <https://x.example> and <@U9>", ms), "> quoted\nsee <https://x.example> and <@U9>");
   assert.deepEqual(wrapSelection("make bold", 5, 9, "*"), { text: "make *bold*", s: 6, e: 10 });
   assert.deepEqual(wrapSelection("make *bold*", 6, 10, "*"), { text: "make bold", s: 5, e: 9 });
+  // Spaces at the ends of the selection stay outside, or Slack shows the markers as text.
+  assert.deepEqual(wrapSelection("say hello now", 4, 10, "*"), { text: "say *hello* now", s: 5, e: 10 });
+  assert.deepEqual(wrapSelection("say hello now", 3, 9, "_"), { text: "say _hello_ now", s: 5, e: 10 });
+  assert.deepEqual(wrapSelection("say *hello* now", 5, 10, "*"), { text: "say hello now", s: 4, e: 9 });
+  assert.deepEqual(wrapSelection("a ", 2, 2, "*"), { text: "a **", s: 3, e: 3 }, "nothing selected: the cursor goes between the markers");
   assert.equal(hasMarkup("plain words"), false);
   assert.equal(hasMarkup("a *b*"), true);
 });
@@ -226,4 +231,13 @@ test("toSlackText: a package scope starting with here, channel or everyone stays
   assert.equal(toSlackText("@channel - heads up", []), "<!channel> - heads up");
   assert.equal(toSlackText("thanks @here.", []), "thanks <!here>.");
   assert.equal(toSlackText("@everyone, deploy at 5", []), "<!everyone>, deploy at 5");
+});
+
+test("compose: a vowel sign belongs to the name", async () => {
+  const { insertMention, mentionQuery, toSlackText } = await import("./slackview.ts");
+  const people = [{ id: "U1", name: "राम" }, { id: "U2", name: "प्रिया" }];
+  assert.equal(toSlackText("@रामू hello", people), "@रामू hello", "another name, not राम");
+  assert.equal(toSlackText("@प्रिया hello @राम", people), "<@U2> hello <@U1>");
+  assert.deepEqual(mentionQuery("hi @प्रि", 8), { start: 3, q: "प्रि" });
+  assert.deepEqual(insertMention("hi @प्रिया ok", 3, 5, "प्रिया"), { text: "hi @प्रिया ok", caret: 11 });
 });

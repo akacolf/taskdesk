@@ -185,6 +185,22 @@ test('a file Slack refuses to take is not completed as sent, and the sender hear
   assert.ok(!calls.some((c) => c.method === 'files.completeUploadExternal'), 'a refused file is not completed');
 });
 
+test('a user taken off the list gets nothing more, even when they wrote last', async () => {
+  const { say } = await import('./channels.ts');
+  sl.setSlackAllow(null, ['UADA00001', 'UBEN00001']);
+  const dmFrom = (user: string, channel: string, text: string) => sock!.send(JSON.stringify({ type: 'events_api', envelope_id: `e${++n}`, payload: { event: { type: 'message', channel, channel_type: 'im', user, text, ts: `${Date.now() / 1000 + n}` } } }));
+  calls.length = 0;
+  dmFrom('UBEN00001', 'D0003', 'help');
+  await until('the second user got the help', () => posted().some((c) => c.body.channel === 'D0003'), 3000);
+  sl.setSlackAllow(null, ['UADA00001']);
+  calls.length = 0;
+  await say(null, 'Morning briefing', []);
+  assert.ok(!posted().some((c) => c.body.channel === 'D0003'), 'nothing goes to the removed user');
+  // The person writes again: the chat answers there.
+  dmFrom('UADA00001', 'D0001', 'help');
+  await until('the person got the help', () => posted().some((c) => c.body.channel === 'D0001'), 3000);
+});
+
 test('the allowlist takes member ids only', () => {
   assert.throws(() => sl.setSlackAllow(null, ['@ada']), /U012AB3CD/);
   assert.deepEqual(sl.setSlackAllow(null, ['uada00001', 'UADA00001']).allow, ['UADA00001']);
@@ -237,6 +253,19 @@ test('mrkdwn: a Markdown autolink (<https://…>, <ada@example.com>) is its addr
 
 test('mrkdwn: a star with a space next to it stays a star (a glob, a product); *word* is still italic', () => {
   assert.equal(sl.toSlack('Add *.log and *.tmp, wait 5 * 60 * 1000 ms, *done*'), 'Add *.log and *.tmp, wait 5 * 60 * 1000 ms, _done_');
+});
+
+test('mrkdwn: ***bold italic*** is both, no stray stars', () => {
+  assert.equal(sl.toSlack('***Important:*** back up first, **now**'), '*_Important:_* back up first, *now*');
+  assert.equal(sl.toSlack('## ***Summary***'), '*Summary*');
+  assert.equal(sl.toSlack('___Important:___ back up first, __now__'), '*_Important:_* back up first, *now*');
+  assert.equal(sl.toSlack('Please read __*carefully*__ first, __now__'), 'Please read *_carefully_* first, *now*');
+  assert.equal(sl.toSlack('Please read *__carefully__* first, __now__'), 'Please read *_carefully_* first, *now*');
+  assert.equal(sl.toSlack('Filter on author__name__icontains and a __ b __ c, __now__'), 'Filter on author__name__icontains and a __ b __ c, *now*');
+});
+
+test('mrkdwn: ** with a space inside or between slashes stays; **word** is still bold', () => {
+  assert.equal(sl.toSlack('a ** 2 + b ** 2, src/**/*.ts and test/**/*.ts, **done**'), 'a ** 2 + b ** 2, src/**/*.ts and test/**/*.ts, *done*');
 });
 
 test('mrkdwn: a command keeps its first word, on a card and in a one-line ``` span', async () => {
@@ -351,4 +380,30 @@ test('mrkdwn: a message carrying one of the marks of the conversion keeps its ow
   assert.equal(sl.toSlack('\u00000\u0000 and `secret`'), '0 and `secret`');
   assert.equal(sl.toSlack('x\u00009\u0000y'), 'x9y');
   assert.equal(sl.toSlack('a\u0001b'), 'ab');
+});
+
+test('a line that went silent is given up: the next connection opens though the old one never closes', async (t) => {
+  await sl.setTokens(null, BOT, APP);
+  await until('slack socket open', () => !!sock && sock.readyState === 1, 3000);
+  const dead = sock!;
+  t.after(() => dead.terminate());
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  // until() needs the real setTimeout: here only the event loop turns, at most 5 s.
+  const turn = async (ok: () => boolean) => {
+    for (const end = Date.now() + 5000; !ok() && Date.now() < end; ) await new Promise((r) => setImmediate(r));
+    assert.ok(ok());
+  };
+  // An event starts the 5 minutes on the mocked clock; its answer shows that it arrived.
+  const acked = new Promise<void>((r) => dead.once('message', () => r()));
+  dm('UZED00001', 'hello');
+  await acked;
+  // From now on nothing is read there, as on a line a VPN or a sleeping computer dropped: no close handshake.
+  dead.pause();
+  t.mock.timers.tick(5 * 60_000);
+  t.mock.timers.tick(5000);
+  await new Promise((r) => setImmediate(r));
+  assert.equal(sl.slackStatus(null).state, 'connecting', 'no longer says connected');
+  t.mock.timers.tick(2000);
+  await turn(() => sock !== dead && sl.slackStatus(null).state === 'connected');
+  sl.slackUnlink(null);
 });

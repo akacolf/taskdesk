@@ -296,3 +296,19 @@ test('exportMarkdown falls back to filename when filename* has a malformed perce
     globalThis.setTimeout = realTimeout;
   }
 });
+
+test('api.connectPrompt keeps emojis whole at the 500-character limit instead of throwing URIError', async () => {
+  const realFetch = globalThis.fetch;
+  let seen = '';
+  globalThis.fetch = (async (url: RequestInfo | URL) => {
+    seen = String(url);
+    return new Response(JSON.stringify({ prompt: 'ok' }), { status: 200, headers: { 'content-type': 'application/json' } });
+  }) as typeof fetch;
+  try {
+    const r = await api.connectPrompt('linear', 'a'.repeat(499) + '🚀tail');
+    assert.deepEqual(r, { prompt: 'ok' });
+    assert.equal(seen, `/api/connectors/prompt?id=linear&failed=${'a'.repeat(499)}`);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});

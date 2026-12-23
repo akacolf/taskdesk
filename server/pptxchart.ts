@@ -10,7 +10,8 @@ const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&
 
 type Kind = 'bar' | 'line' | 'area' | 'pie' | 'doughnut' | 'scatter';
 export type Series = { name: string; cats: string[]; vals: (number | null)[]; xs?: (number | null)[]; color?: string; points: Map<number, string>; noLine?: boolean; noMarker?: boolean };
-export type Group = { kind: Kind; horizontal: boolean; grouping: string; series: Series[]; hole?: number };
+/** `reversed`: the category axis runs the other way ("Categories in reverse order"). */
+export type Group = { kind: Kind; horizontal: boolean; reversed?: boolean; grouping: string; series: Series[]; hole?: number };
 export type Chart = { title?: string; groups: Group[]; legend?: string; displayBlanksAs?: 'gap' | 'span' | 'zero' };
 
 const KINDS: Record<string, Kind> = {
@@ -73,7 +74,10 @@ export function readChart(tree: XmlNode, color: (n: XmlNode | undefined) => stri
     }
     if (!series.length) continue;
     const grouping = child(g, 'grouping')?.attrs.val ?? (kind === 'bar' ? 'clustered' : 'standard');
-    groups.push({ kind, horizontal: child(g, 'barDir')?.attrs.val === 'bar', grouping, series, hole: Number(child(g, 'holeSize')?.attrs.val) || undefined });
+    const axes = kids(g, 'axId').map((a) => a.attrs.val ?? '');
+    const catAxis = plot.children.find((a) => (a.name === 'catAx' || a.name === 'dateAx') && axes.includes(child(a, 'axId')?.attrs.val ?? '-'));
+    const reversed = child(child(catAxis, 'scaling'), 'orientation')?.attrs.val === 'maxMin';
+    groups.push({ kind, horizontal: child(g, 'barDir')?.attrs.val === 'bar', reversed, grouping, series, hole: Number(child(g, 'holeSize')?.attrs.val) || undefined });
   }
   if (!groups.length) return undefined;
   const t = child(chart, 'title');
@@ -213,8 +217,11 @@ export function chartSvg(chart: Chart, w: number, h: number, palette: string[]):
   // Axes charts: every group shares the value axis; the first group says whether bars lie horizontally.
   const horizontal = first.kind === 'bar' && first.horizontal;
   const scatter = first.kind === 'scatter';
-  const cats = first.series[0]!.cats;
-  const n = Math.max(1, ...chart.groups.flatMap((g) => g.series.map((s) => s.vals.length)));
+  const series = chart.groups.flatMap((group) => group.series);
+  const cats: string[] = [];
+  // A longer series can name categories beyond the labels supplied by earlier series.
+  for (const s of series) cats.push(...s.cats.slice(cats.length));
+  const n = Math.max(1, ...series.map((s) => s.vals.length));
   const pctAll = chart.groups.every((g) => g.grouping === 'percentStacked');
   // Per group: each series' drawn values (stacked groups: their running totals).
   const drawn = chart.groups.map((g) => {
@@ -238,7 +245,8 @@ export function chartSvg(chart: Chart, w: number, h: number, palette: string[]):
   const values = drawn.flat(2).flatMap((d) => (d ? [d.lo, d.hi] : []));
   let lo = Math.min(0, ...values);
   let hi = Math.max(0, ...values);
-  if (values.length && (scatter || first.kind === 'line')) {
+  // Use a tighter scale only when no group draws from a baseline (columns or filled areas).
+  if (values.length && chart.groups.every((g) => g.kind === 'line' || g.kind === 'scatter')) {
     const highs = values.filter((_, i) => i % 2 === 1);
     lo = Math.min(...highs);
     hi = Math.max(...highs);
@@ -258,7 +266,10 @@ export function chartSvg(chart: Chart, w: number, h: number, palette: string[]):
   // Value → position on the value axis, index → band on the category axis.
   const vPos = (v: number) => (horizontal ? L + ((v - vMin) / (vMax - vMin)) * (R - L) : B - ((v - vMin) / (vMax - vMin)) * (B - T));
   const band = (horizontal ? B - T : R - L) / n;
-  const cPos = (i: number) => (horizontal ? T + band * (i + 0.5) : L + band * (i + 0.5));
+  // The first category is next to the axis' start: at the left of columns, at the bottom of lying bars, as in
+  // PowerPoint; a reversed axis turns either around. The series of one category follow the same way.
+  const fromEnd = horizontal !== !!first.reversed;
+  const cPos = (i: number) => (horizontal ? T : L) + band * ((fromEnd ? n - 1 - i : i) + 0.5);
   // Scatter: x values on their own axis.
   const xsAll = scatter ? first.series.flatMap((s) => (s.xs ?? []).filter((x, i): x is number => x != null && s.vals[i] != null)) : [];
   const xTicks = xsAll.length ? niceTicks(Math.min(...xsAll), Math.max(...xsAll)) : undefined;
@@ -301,7 +312,7 @@ export function chartSvg(chart: Chart, w: number, h: number, palette: string[]):
         const lw = inner / lanes;
         d.forEach((v, i) => {
           if (!v) return;
-          const c0 = cPos(i) - inner / 2 + (stacked ? 0 : k * lw);
+          const c0 = cPos(i) - inner / 2 + (stacked ? 0 : (fromEnd ? lanes - 1 - k : k) * lw);
           const a = vPos(v.lo);
           const b = vPos(v.hi);
           const fill = esc(s.points.get(i) ?? s.color ?? colorAt(si - 1));

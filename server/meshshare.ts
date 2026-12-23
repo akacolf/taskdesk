@@ -16,6 +16,7 @@ import { getPerson } from './people.ts';
 import { DATA_DIR } from './store.ts';
 import { setAside } from './setaside.ts';
 import { LINK_SCHEME, canonicalLink } from '../web/deeplink.ts';
+import { clip } from '../web/imagerefs.ts';
 
 export const SHARE_PREFIX = '/s/';
 const SHARE_ID_RE = /^[a-f0-9]{12,32}$/;
@@ -318,7 +319,7 @@ export function createShare(opts: {
     }
   }
   const cleanPeople = [...new Set((opts.people ?? []).map((p) => String(p).trim()).filter((p) => p && p !== opts.owner))];
-  const label = String(opts.label ?? '').trim().slice(0, 120) || `Port ${opts.port}`;
+  const label = clip(String(opts.label ?? '').trim(), 120) || `Port ${opts.port}`;
   const list = load();
   const wantedId = opts.id && SHARE_ID_RE.test(opts.id) ? opts.id : null;
   // Dev servers match by deterministic ID (updating port in place if autoPort changes); manual shares reuse (owner, port).
@@ -438,7 +439,20 @@ export function shareUpstreamError(port: number, err: unknown): { status: number
 }
 
 /**
- * Proxies an authenticated HTTP request to `127.0.0.1:<share.port>`.
+ * How the proxies reach the shared port: 127.0.0.1 first and `::1` when that refuses, since some local servers (Vite,
+ * recent Node) listen only on `::1`. The address list is fixed here, never resolved through DNS or /etc/hosts.
+ */
+const LOOPBACK: Pick<net.TcpNetConnectOpts, 'host' | 'lookup' | 'autoSelectFamily'> = {
+  host: 'localhost',
+  autoSelectFamily: true,
+  lookup: (_host, _opts, cb) => cb(null, [{ address: '127.0.0.1', family: 4 }, { address: '::1', family: 6 }]),
+};
+
+/** Response headers that act on a whole origin rather than one page; the same-origin fallback drops them. */
+const ORIGIN_WIDE = ['set-cookie', 'clear-site-data', 'strict-transport-security', 'alt-svc'];
+
+/**
+ * Proxies an authenticated HTTP request to `127.0.0.1:<share.port>` (or `[::1]:<share.port>`, see LOOPBACK).
  * - `prefix: false` (default on `<id>.share.*` origins): forwards paths directly at `/`.
  * - `prefix: true` (fallback `/s/<id>/`): rewrites root-relative redirects under `/s/<id>/`.
  * - `sandbox: true` (same-origin fallback on hosts without share subdomains): applies a strict CSP sandbox without
@@ -446,7 +460,8 @@ export function shareUpstreamError(port: number, err: unknown): { status: number
  * Cookies: on a share's own origin (web, desktop app, the phone listener) the app gets its own cookies back like in a
  * normal browser: that origin's jar holds only this share's cookies (every Set-Cookie is made host-only, hostOnlyCookie),
  * Dreamshift's own are taken out by name (appCookies) and the bearer token never goes on. The same-origin fallback
- * (`sandbox`) runs on Dreamshift's origin, whose jar all fallback shares would share: no cookies either way there.
+ * (`sandbox`) runs on Dreamshift's origin, whose jar all fallback shares would share: no cookies either way there, and
+ * no other header that acts on the whole origin (ORIGIN_WIDE: Clear-Site-Data, HSTS, Alt-Svc).
  */
 export function proxyShare(
   req: http.IncomingMessage,
@@ -474,7 +489,7 @@ export function proxyShare(
   const upstreamPath = `${rest.startsWith('/') ? rest : `/${rest}`}${search}`;
   const up = http.request(
     {
-      hostname: '127.0.0.1',
+      ...LOOPBACK,
       port: share.port,
       method: req.method,
       path: upstreamPath,
@@ -484,7 +499,9 @@ export function proxyShare(
     (upRes) => {
       const headers: http.OutgoingHttpHeaders = { ...upRes.headers };
       for (const h of HOP_BY_HOP) delete headers[h];
-      if (opts.sandbox) delete headers['set-cookie'];
+      // The fallback answers on Dreamshift's own origin: nothing the shared app sends may act on that whole origin
+      // (its cookies, its stored data and service worker, how browsers reach it), only on the sandboxed page.
+      if (opts.sandbox) for (const h of ORIGIN_WIDE) delete headers[h];
       else if (headers['set-cookie']) headers['set-cookie'] = upRes.headers['set-cookie']!.map(hostOnlyCookie);
       // Rewrite root-relative redirects back under /s/<id>/ when serving on the prefixed fallback path.
       if (opts.prefix && typeof headers.location === 'string' && headers.location.startsWith('/') && !headers.location.startsWith('//')) {
@@ -533,7 +550,7 @@ export function proxyShare(
   req.pipe(up);
 }
 
-/** Proxies a WebSocket upgrade on a per-share origin (`<id>.share.*`) to `127.0.0.1:<share.port>` (e.g. Vite HMR). */
+/** Proxies a WebSocket upgrade on a per-share origin (`<id>.share.*`) to the shared port on loopback (LOOPBACK, e.g. Vite HMR). */
 export function proxyShareUpgrade(
   req: http.IncomingMessage,
   socket: import('node:stream').Duplex,
@@ -562,7 +579,7 @@ export function proxyShareUpgrade(
     if (Array.isArray(v)) for (const item of v) lines.push(`${k}: ${item}`);
     else lines.push(`${k}: ${v}`);
   }
-  const up = net.connect(share.port, '127.0.0.1', () => {
+  const up = net.connect({ ...LOOPBACK, port: share.port }, () => {
     up.write(`${lines.join('\r\n')}\r\n\r\n`);
     if (head.length) up.write(head);
     up.pipe(socket);

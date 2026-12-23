@@ -23,9 +23,13 @@ Cloud (`cloud.ts`): OpenAI, OpenRouter, xAI, ElevenLabs, a custom OpenAI-compati
 
 A custom address (`customUrl` in `server/speech/cloud.ts`): the person types the OpenAI-compatible base, as the help text says (`http://localhost:8000/v1`), or the whole `…/audio/transcriptions` path, which is used as typed. A base gets `/v1` only when its path has no version yet, so DeepInfra's `https://api.deepinfra.com/v1/openai` is not made `…/v1/openai/v1/…`; a query stays at the end. Test `server/speech/speech.test.ts`.
 
+Your dictionary corrects close misspellings (`makeSpeechTextCorrector` in `server/speech/words.ts`), but only when the digits are the same: with "iPhone 16" in it, a dictated "iPhone 15" stays. Test `server/speech/speech.test.ts`.
+
 Agents may change the person's choices (every button of the app); keys and the machine's hardware settings only the person (admins on a server). The setup checklist's `dictation` item ("Speech to text") points here on every platform. Tests `server/speech/*.test.ts`, `web/speech.test.ts`.
 
 Cancelling a local transcription (`server/speech/engine.ts`): one goes to the worker at a time (`inTurn`), and a cancel ends the worker, since a native call cannot be stopped halfway. One still waiting just leaves; the others go on. Tests `server/speech/engine.test.ts`.
+
+Filler words (`removeSpeechFillerWords` in `server/speech/words.ts`) keep a word written in capitals (HM Revenue, UM) and "hm" or "ah" right after a number (800 hm, 100 Ah). A filler joined to a word by a hyphen is part of it and stays (Uh-huh, Mm-hmm, uh-oh). One at the end of a sentence leaves the sentence its mark ("Let's go, um. Then" is "Let's go. Then"); one that is a sentence of its own goes with it. Test `server/speech/speech.test.ts`.
 
 See also: `system-dictation`, `voice-messages`, `settings-search`.
 

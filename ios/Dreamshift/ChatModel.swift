@@ -599,6 +599,23 @@ final class ChatModel {
     var loadedFolds: [String: [ChatRow]] = [:]
     var loadingFolds: Set<String> = []
     @ObservationIgnored private var loadedFolded = false
+    /// How many events the open chat loads: its end only, with its open cards and decision stacks (server eventsPage).
+    /// A Bot's whole chat (37k events) was 20 MB to download and decode at every change while it worked.
+    static let page = 300
+    /// A chat loaded ahead or read for its card (ChatCache.prefetch, the priority card): its last events.
+    static let tail = 60
+    /// How many events are before the loaded page (0: the whole chat is here).
+    private(set) var older = 0
+    /// The person scrolled to the top of the page or searches the chat: the whole chat loads from then on.
+    @ObservationIgnored private var whole = false
+    @ObservationIgnored private var loadedWhole = false
+
+    /// The chat before the loaded page, once the person wants it (scrolled to the top, Find in chat).
+    func loadWhole() {
+        guard older > 0, !whole else { return }
+        whole = true
+        Task { @MainActor [weak self] in await self?.load() }
+    }
 
     func loadFold(_ foldId: String) async {
         guard let api = store.api, loadedFolds[foldId] == nil, !loadingFolds.contains(foldId) else { return }
@@ -646,11 +663,14 @@ final class ChatModel {
             // Only once the model has the server's chat: an etag of its own (a copy from the cache has none).
             let cacheRound = ChatCache.round
             let wantFolded = (ChatSteps(rawValue: store.me?.chatSteps ?? "") ?? .fold) == .fold
-            let useEtag = loaded && !events.isEmpty && wantFolded == loadedFolded ? etag : nil
-            let got = try await api.events(taskId, etag: useEtag, folded: wantFolded)
+            let wantWhole = whole
+            let useEtag = loaded && !events.isEmpty && wantFolded == loadedFolded && wantWhole == loadedWhole ? etag : nil
+            let got = try await api.events(taskId, etag: useEtag, folded: wantFolded, limit: wantWhole ? nil : Self.page)
             loadedFolded = wantFolded
+            loadedWhole = wantWhole
             // A newer load started meanwhile: its answer counts, not this older one.
             guard gen == generation else { return false }
+            if got.events != nil, older != got.older { older = got.older }
             guard var list = got.events else {
                 // Only bump `loadedAt` once a load actually succeeded; a failed/superseded load must never silence the fallback poll.
                 loadedAt = Date()
@@ -921,10 +941,11 @@ final class ChatModel {
         if let last = events.lastIndex(where: { $0.kind == "user" && $0.explain != true && $0.by != "system" && $0.by != "orchestrator" && $0.voice?.state == "pending" }) {
             voiceAnswered = Set(events[..<last].filter { $0.kind == "ask" && $0.answered != true && $0.closed == nil && $0.proposal == nil }.map(\.id))
         }
+        let supersededBugs = DockRules.supersededBugOffers(events + kept.map(\.event) + outbox.map(\.event) + myVoice.map(\.event))
         // A Bot takeover offer shows only to the person it is offered to (Takeover.shown); every other card to everyone.
         let shownToMe = { (e: ChatEvent) in e.proposal == nil || Takeover.shown(e.proposal, me: me) }
         let replied = input.replied
-        let openAsks = events.filter { $0.kind == "ask" && $0.answered != true && !replied.contains($0.id) && !voiceAnswered.contains($0.id) && shownToMe($0) }
+        let openAsks = events.filter { $0.kind == "ask" && $0.answered != true && !replied.contains($0.id) && !voiceAnswered.contains($0.id) && !supersededBugs.contains($0.id) && shownToMe($0) }
         out.noOpenAsks = openAsks.isEmpty
 
         // The dock (docs/cards.md §1).
@@ -1046,7 +1067,7 @@ final class ChatModel {
             let liveSub = TurnFold.isRunningSubagent(e)
             if ToolSteps.isStep(e), !liveSub, case let .tools(list)? = rows.last, !list.contains(where: TurnFold.isRunningSubagent) {
                 rows[rows.count - 1] = .tools(list + [e])
-            } else if e.kind == "ask", e.answered == true || replied.contains(e.id) || voiceAnswered.contains(e.id), (lastReply.map { $0 > i } ?? false) || !outbox.isEmpty || !myVoice.isEmpty || !kept.isEmpty {
+            } else if e.kind == "ask", e.answered == true || replied.contains(e.id) || voiceAnswered.contains(e.id) || supersededBugs.contains(e.id), (lastReply.map { $0 > i } ?? false) || !outbox.isEmpty || !myVoice.isEmpty || !kept.isEmpty {
                 held.append(.event(e))
             } else if e.kind == "stack", !(e.closed ?? "").isEmpty || !(e.cards ?? []).contains(where: Stacks.waiting) {
                 held.append(.event(e))

@@ -6,7 +6,7 @@ const WEEKDAYS: [RegExp, number][] = [
   [/^(sun(day)?|so(nntag)?)$/, 0],
   [/^(mon(day)?|mo(ntag)?)$/, 1],
   [/^(tue(s(day)?)?|di(enstag)?)$/, 2],
-  [/^(wed(nesday)?|mi(ttwoch)?)$/, 3],
+  [/^(wed(s|nesday)?|mi(ttwoch)?)$/, 3],
   [/^(thu(rs?(day)?)?|do(nnerstag)?)$/, 4],
   [/^(fri(day)?|fr(eitag)?)$/, 5],
   [/^(sat(urday)?|sa(mstag)?)$/, 6],
@@ -189,7 +189,9 @@ export function readReminder(text: string): Reminder | null {
     if (iso[8]) return { kind: 'instant', at: Date.parse(s) };
     return { kind: 'wall', day: date.day, time, seconds, milliseconds };
   }
-  s = s.toLowerCase().replace(decimalComma, '$1.$2').replace(/[,\s]+/g, ' ').trim()
+  // A full stop after a letter ends an abbreviation ("2 Std.", "10 Min.", "p.m.") or the phrase ("tomorrow."); after a digit
+  // it stays ("9.30", "24.12.").
+  s = s.toLowerCase().replace(decimalComma, '$1.$2').replace(/(?<=\p{L})\.(?= |$)/gu, '').replace(/[,\s]+/g, ' ').trim()
     .replace(/(^| )end of (?:the )?day(?= |$)/g, '$1eod')
     .replace(/(^| )(?:tonight (?:at )?midnight|midnight tonight)(?= |$)/g, '$1midnight').replace(/^(?:at|um|on|am|in(?! the )) /, '');
   if (!s) return null;

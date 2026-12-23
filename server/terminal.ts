@@ -110,7 +110,7 @@ export function openTerminal(opts: {
   proc.onData((d) => {
     // After typing a secret, even an echoing program must not put it in scrollback or the command result.
     if (term.phone?.hide) return;
-    term.buffer = (term.buffer + d).slice(-MAX_BUFFER);
+    term.buffer = (term.buffer + d).slice(-MAX_BUFFER).replace(/^[\uDC00-\uDFFF]/, '');
     for (const s of term.sockets) s.send(JSON.stringify({ type: 'data', data: d }));
   });
   proc.onExit(({ exitCode }) => {
@@ -232,6 +232,11 @@ export function killTaskTerminals(taskId: string) {
   for (const term of terms.values()) if (term.taskId === taskId) killTerminal(term.id);
 }
 
+/** Kill every running terminal that runs as this person (they were removed from the server). */
+export function killPersonTerminals(person: string) {
+  for (const term of terms.values()) if (term.person === person) killTerminal(term.id);
+}
+
 /** Running terminals (for tests and checks). */
 export const runningTerminals = (taskId?: string) => [...terms.values()].filter((t) => t.exitCode === null && (taskId === undefined || t.taskId === taskId)).map((t) => t.id);
 
@@ -262,13 +267,22 @@ export const isPersonTerminal = (id: string): boolean => terms.get(id)?.byPerson
 /** The person a terminal runs as (multiplayer), null in single-user mode or for an unknown id. */
 export const terminalOwner = (id: string): string | null => terms.get(id)?.person ?? null;
 
-/** Last lines of a terminal's output without colour codes, for the agent. */
+/** Last lines of a terminal's output as the terminal shows them, without colour codes, for the agent. */
 export function plainTail(output: string, maxChars = 2000): string {
   const plain = output
-    // biome-ignore lint/suspicious/noControlCharactersInRegex: strip ANSI escapes
-    .replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, '')
+    // biome-ignore lint/suspicious/noControlCharactersInRegex: strip ANSI escapes (parameters 0-9 : ; < = > ?)
+    .replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '')
     // biome-ignore lint/suspicious/noControlCharactersInRegex: strip OSC sequences, each up to its own end (BEL or ESC \)
     .replace(/\x1b\][^\x07\x1b]*(\x07|\x1b\\)/g, '')
-    .replace(/\r/g, '');
-  return plain.length > maxChars ? plain.slice(-maxChars) : plain;
+    // biome-ignore lint/suspicious/noControlCharactersInRegex: strip two-character codes (`tput sgr0`'s ESC ( B, keypad ESC = / ESC >, cursor save and restore ESC 7 / ESC 8)
+    .replace(/\x1b[()][A-Za-z0-9]|\x1b[=>78]/g, '')
+    // A line a program draws again after a carriage return (the progress of git clone, curl, pip) shows only its last
+    // state; the \r of a line end (\r\n), or at the end of a line still being drawn, keeps the line.
+    .split('\n')
+    .map((line) => {
+      const l = line.replace(/\r+$/, '');
+      return l.slice(l.lastIndexOf('\r') + 1);
+    })
+    .join('\n');
+  return plain.length > maxChars ? plain.slice(-maxChars).replace(/^[\uDC00-\uDFFF]/, '') : plain;
 }
