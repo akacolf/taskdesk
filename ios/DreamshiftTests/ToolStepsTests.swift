@@ -61,7 +61,7 @@ final class ToolStepsTests: XCTestCase {
 
     func testFrenchLowerCasesButKeepsAnIntegrationsName() {
         let french = L10n.load(.fr, bundle: Bundle(for: L10n.self))
-        let fr: (String, [String: Any]) -> String = { translate(.fr, $0, $1, german: french) }
+        let fr: (String, [String: Any]) -> String = { translate(.fr, $0, $1, dict: french) }
         let read = ToolSteps.Step(act: "read", labelKey: "Read {file}")
         XCTAssertEqual(ToolSteps.text([read, ToolSteps.Step(act: "command", labelKey: "Ran {command}")], lang: .fr, translate: fr), "Commande exécutée, fichier lu")
         XCTAssertEqual(ToolSteps.text([read, read, ToolSteps.Step(act: "tool", source: "Slack")], lang: .fr, translate: fr), "2 fichiers lus, Slack utilisé")
