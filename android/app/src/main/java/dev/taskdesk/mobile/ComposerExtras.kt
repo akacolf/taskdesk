@@ -125,15 +125,16 @@ object FolderRefs {
     }
 
     fun matchFolders(paths: List<String>, query: String, max: Int = 60): List<String> {
-        val words = query.lowercase().split(Regex("[\\s/]+")).filter { it.isNotEmpty() }
+        // The one search rule (docs/search.md), as on the web: "cafe" finds "Café", "calisma" finds "Çalışma".
+        val words = SearchMatch.fold(query).split(Regex("[\\s/]+")).filter { it.isNotEmpty() }
         if (words.isEmpty()) return paths.take(max)
         val last = words.last()
         val hits = paths.filter { p ->
-            val l = p.lowercase()
+            val l = SearchMatch.fold(p)
             words.all { l.contains(it) }
         }
         return hits.mapIndexed { i, p ->
-            val name = p.lowercase().substringAfterLast('/')
+            val name = SearchMatch.fold(p).substringAfterLast('/')
             val bucket = when {
                 name.startsWith(last) -> 0
                 name.contains(last) -> 1

@@ -264,24 +264,24 @@ enum FolderRefRules {
     }
 
     static func matchFolders(_ paths: [String], query: String, max: Int = 60) -> [String] {
-        let words = query.lowercased().split { $0.isWhitespace || $0 == "/" }.map(String.init)
+        // The one search rule (docs/search.md), as on the web: "cafe" finds "Café", "calisma" finds "Çalışma".
+        let words = SearchMatch.fold(query).split { $0.isWhitespace || $0 == "/" }.map(String.init)
         if words.isEmpty { return Array(paths.prefix(max)) }
         let last = words[words.count - 1]
-        let hits = paths.filter { p in
-            let l = p.lowercased()
-            return words.allSatisfy { l.contains($0) }
+        // Each path is folded and ranked once, not again for every comparison of the sort.
+        let hits = paths.enumerated().compactMap { i, p -> (path: String, rank: Int, at: Int)? in
+            let l = SearchMatch.fold(p)
+            return words.allSatisfy { l.contains($0) } ? (p, rank(l, last: last), i) : nil
         }
-        let ranked = hits.enumerated().sorted { a, b in
-            let ra = rank(a.element, last: last), rb = rank(b.element, last: last)
-            return ra != rb ? ra < rb : a.offset < b.offset
-        }
-        return ranked.prefix(max).map(\.element)
+        return hits.sorted { $0.rank != $1.rank ? $0.rank < $1.rank : $0.at < $1.at }.prefix(max).map(\.path)
     }
 
+    /// `path` folded.
     private static func rank(_ path: String, last: String) -> Int {
-        let name = path.split(separator: "/").last.map { $0.lowercased() } ?? ""
+        let parts = path.split(separator: "/")
+        let name = parts.last.map(String.init) ?? ""
         let bucket = name.hasPrefix(last) ? 0 : name.contains(last) ? 1 : 2
-        return bucket * 100 + path.split(separator: "/").count
+        return bucket * 100 + parts.count
     }
 }
 

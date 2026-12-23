@@ -43,6 +43,11 @@ final class ComposerExtrasTests: XCTestCase {
         XCTAssertEqual(FolderRefRules.insertFolder("check @", label: "@src/ui/", replaceTrailingAt: true), "check @src/ui/ ")
         XCTAssertEqual(FolderRefRules.insertFolder("check", label: "@src/ui/", replaceTrailingAt: false), "check @src/ui/ ")
         XCTAssertEqual(FolderRefRules.matchFolders(["docs/guide", "src/ui"], query: "ui"), ["src/ui", "docs/guide"])
+        // A name typed in plain letters finds a folder with accents or a Turkish i (web/folderrefs.test.ts).
+        let accents = ["Çalışma", "Documents/Café", "Belgeler"]
+        XCTAssertEqual(FolderRefRules.matchFolders(accents, query: "calisma"), ["Çalışma"])
+        XCTAssertEqual(FolderRefRules.matchFolders(accents, query: "cafe"), ["Documents/Café"])
+        XCTAssertEqual(FolderRefRules.matchFolders(accents, query: "doc/CAFÉ"), ["Documents/Café"])
     }
 
     func testImageRefRules() {

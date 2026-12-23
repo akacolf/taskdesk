@@ -37,6 +37,11 @@ enum SearchMatch {
 
     /// One character (a code point) folded: accents off, special letters spelled out, lower case.
     private static func foldScalar(_ s: Unicode.Scalar) -> String {
+        if s.value < 0x80 {
+            // Plain ASCII, most of every text: no accent to take off, so nothing to decompose (that is slow).
+            if isSpace(s.value) { return " " }
+            return String(Unicode.Scalar((0x41 ... 0x5A).contains(s.value) ? UInt8(s.value) + 32 : UInt8(s.value)))
+        }
         if let sp = special[s.value] { return sp }
         if isSpace(s.value) { return " " }
         let one = string([s])

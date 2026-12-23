@@ -51,6 +51,11 @@ class ComposerExtrasTest {
         assertEquals("check @src/ui/ ", FolderRefs.insertFolder("check @", "@src/ui/", replaceTrailingAt = true))
         assertEquals("check @src/ui/ ", FolderRefs.insertFolder("check", "@src/ui/", replaceTrailingAt = false))
         assertEquals(listOf("src/ui", "docs/guide"), FolderRefs.matchFolders(listOf("docs/guide", "src/ui"), "ui"))
+        // A name typed in plain letters finds a folder with accents or a Turkish i (web/folderrefs.test.ts).
+        val accents = listOf("Çalışma", "Documents/Café", "Belgeler")
+        assertEquals(listOf("Çalışma"), FolderRefs.matchFolders(accents, "calisma"))
+        assertEquals(listOf("Documents/Café"), FolderRefs.matchFolders(accents, "cafe"))
+        assertEquals(listOf("Documents/Café"), FolderRefs.matchFolders(accents, "doc/CAFÉ"))
     }
 
     @Test
