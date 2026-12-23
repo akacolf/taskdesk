@@ -44,6 +44,8 @@ Excel custom formats apply the text section to shared strings, inline strings, a
 
 Shapes a slide takes over (`showMasterSp` in `slideHtml`, `server/docview.ts`): a slide with `showMasterSp="0"` shows neither its layout's nor its master's shapes; a layout with it hides only the master's. Test `server/docview.test.ts`.
 
+A picture in a slide's placeholder (`p:pic` with a `p:ph`, `slideHtml` in `server/docview.ts`) without a place of its own, as PowerPoint writes one put into a picture placeholder, shows at the place of its layout's placeholder. Test `server/docview.test.ts`.
+
 A cropped picture on a slide (`a:srcRect`, `cropCss` in `server/docview.ts`) shows only the part inside its crop, by the size and place of its background. The picture's data still goes into the page once, however often and however cropped it shows. Test `server/docview.test.ts`.
 
 Sound of hidden previews (`web/quiet.ts`, tests `web/quiet.test.ts`): App keeps every task's preview mounted (hidden) while another task shows, but mounts one only once it was shown since the app started (`shownPreviews` in `web/App.tsx`), so kept previews do not all load and play at start. A hidden pane makes no sound: a file preview's shim pauses its playing `<video>`/`<audio>` (and any that starts while hidden) on the pane's `{kind: "quiet", on}` message (`FrameHost.quiet`), the desktop app's webview is muted (`setAudioMuted`, also Web Audio) and runs the same `quietInPage`; shown again, what was paused plays on. A video or sound file (`MEDIA_KIND`) opens as a page with a player that does not start by itself (`mediaPage`; the browser's own media page autoplays); `?raw=1` and the player's own fetch get the file.

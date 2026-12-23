@@ -1223,7 +1223,9 @@ function slideHtml(zip: Zip, part: string, load: (p: string) => { tree: XmlNode;
         if (!text.replace(/<[^>]+>|&#8203;/g, '').trim() && !fill) continue;
         h += `<div class="sh${anchor === 'ctr' ? ' ctr' : anchor === 'b' ? ' b' : ''}" style="${esc(`${pct(map(box))}${fill ? `;background:${fill}` : ''}${fontColor ? `;color:${fontColor}` : ''};${family(kind === 'title' ? major : minor)};padding:${(91440 / cx) * 100}cqw ${(91440 / cx) * 100 * 1.4}cqw`)}">${text}</div>`;
       } else if (n.name === 'pic') {
-        const box = xfrmOf(n);
+        // A picture put into a placeholder often has no place of its own: it is the layout's, as for a text box.
+        const ph = isSlide ? find(child(n, 'nvPicPr'), 'ph') : undefined;
+        const box = xfrmOf(n) ?? (ph ? lookup(ph).box : undefined);
         const id = find(child(n, 'blipFill'), 'blip')?.attrs.embed;
         const target = id ? partRels.get(id) : undefined;
         if (!box || !target || target.external) continue;

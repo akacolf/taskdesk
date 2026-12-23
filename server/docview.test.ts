@@ -717,6 +717,20 @@ test('pptx: a shape without a fill of its own has the one of its style', () => {
   assert.deepEqual(boxes.map((b) => b[0]), ['#4472C4', '#4472C4', '#00AA00', undefined, undefined, undefined, undefined]);
 });
 
+test('pptx: a picture in a placeholder shows at the place its layout gives it', () => {
+  const xfrm = (x: number) => `<p:spPr><a:xfrm><a:off x="${x}" y="200"/><a:ext cx="300" cy="400"/></a:xfrm></p:spPr>`;
+  const html = pptxPage('d.pptx', zip({
+    'ppt/presentation.xml': `<p:presentation xmlns:p="p" xmlns:r="${R}"><p:sldSz cx="1000" cy="1000"/><p:sldIdLst><p:sldId id="256" r:id="rId2"/></p:sldIdLst></p:presentation>`,
+    'ppt/_rels/presentation.xml.rels': `<Relationships><Relationship Id="rId2" Type="${R}/slide" Target="slides/slide1.xml"/></Relationships>`,
+    'ppt/slides/slide1.xml': `<p:sld xmlns:p="p" xmlns:a="a" xmlns:mc="mc" xmlns:r="${R}"><p:cSld><p:spTree><p:pic><p:nvPicPr><p:nvPr><p:ph type="pic" idx="13"/></p:nvPr></p:nvPicPr><p:blipFill><a:blip r:embed="rId9"/></p:blipFill><p:spPr/></p:pic><p:pic><p:nvPicPr><p:nvPr><p:ph type="pic" idx="13"/></p:nvPr></p:nvPicPr><p:blipFill><a:blip r:embed="rId9"/></p:blipFill>${xfrm(600)}</p:pic><p:pic><p:blipFill><a:blip r:embed="rId9"/></p:blipFill><p:spPr/></p:pic></p:spTree></p:cSld></p:sld>`,
+    'ppt/slides/_rels/slide1.xml.rels': `<Relationships><Relationship Id="rId1" Type="${R}/slideLayout" Target="../slideLayouts/slideLayout1.xml"/><Relationship Id="rId9" Type="${R}/image" Target="../media/image1.png"/></Relationships>`,
+    'ppt/slideLayouts/slideLayout1.xml': `<p:sldLayout xmlns:p="p" xmlns:a="a"><p:cSld><p:spTree><p:sp><p:nvSpPr><p:nvPr><p:ph type="pic" idx="13"/></p:nvPr></p:nvSpPr>${xfrm(100)}</p:sp></p:spTree></p:cSld></p:sldLayout>`,
+    'ppt/media/image1.png': Buffer.from('png'),
+  }), '');
+  const places = [...html.matchAll(/<div class="pic im0" style="left:(\d+)%;top:(\d+)%;width:(\d+)%;height:(\d+)%"/g)].map((m) => m.slice(1).map(Number));
+  assert.deepEqual(places, [[10, 20, 30, 40], [60, 20, 30, 40]], 'its own place wins; without any there is nowhere to show it');
+});
+
 test('a picture on every slide goes into the page once', () => {
   const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
   const slide = '<p:sld xmlns:p="p" xmlns:a="a"><p:cSld><p:spTree/></p:cSld></p:sld>';
