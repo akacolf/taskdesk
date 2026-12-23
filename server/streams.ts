@@ -19,11 +19,11 @@ import { computerWord } from './macchannel.ts';
 import { standingBot } from './bots.ts';
 import { clip } from '../web/imagerefs.ts';
 
-/** One line of text (markdown marks and line breaks out), at most `max` characters. */
+/** One line of text (markdown marks and line breaks out; underscores stay, they belong to names and links), at most `max` characters. */
 export function oneLine(text: string | undefined, max = 160): string {
   const line = (text ?? '')
     .split('\n')
-    .map((l) => l.replace(/^[#>*\-\s]+/, '').replace(/[*_`]/g, '').trim())
+    .map((l) => l.replace(/^[#>*\-\s]+/, '').replace(/[*`]/g, '').trim())
     .find(Boolean) ?? '';
   // clip, not slice: the cut never leaves half an emoji before the "…".
   return line.length > max ? `${clip(line, max - 1)}…` : line;
@@ -210,7 +210,11 @@ export function cachedWorkInfo(t: Pick<Task, 'id' | 'title' | 'cwd'>, now: numbe
 }
 
 export function candidates(mine: Task[], info: (t: Task, must: boolean) => WorkInfo | null, last: (id: string) => number, proposals: (id: string) => AskEv[]): WorkInfo[] {
-  const infos = new Map<string, WorkInfo | null>(mine.filter((t) => t.busy || t.status === 'working').map((t) => [t.id, info(t, true)]));
+  const mainOf = mainsOf(mine);
+  // A task works while it or one of its side chats works: every task of a working stream is read.
+  const working = new Set(mine.filter((t) => t.busy || t.status === 'working').map((t) => mainOf(t.id)));
+  const works = (t: Task) => working.has(mainOf(t.id));
+  const infos = new Map<string, WorkInfo | null>(mine.filter(works).map((t) => [t.id, info(t, true)]));
   let first = Infinity;
   for (const w of infos.values()) for (const e of w?.edits ?? []) if (e.branch && !e.trunk) first = Math.min(first, e.at);
   const ids = new Set(mine.map((t) => t.id));

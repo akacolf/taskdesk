@@ -159,6 +159,9 @@ async function sameModel(task: Task): Promise<{ want: string; routed: boolean; m
 export async function openSideChat(ctx: Ctx, task: Task, p: { title?: string; brief?: string }): Promise<{ newTaskId: string } | { error: string }> {
   const main = (task.sideOf && getTask(task.sideOf)) || task;
   if (main.channel || main.incognito) return { error: 'Only a normal chat has side chats (not an incognito chat or a chat of the Inbox or WhatsApp).' };
+  // The new side chat runs as the main chat's owner: never opened from a side chat that belongs to someone else (one
+  // handed over on its own, or one that moves after its turn), so nobody starts a session as another person.
+  if ((task.owner ?? null) !== (main.owner ?? null)) return { error: 'This side chat belongs to someone else than its main chat: open side chats from the main chat.' };
   if (!fs.existsSync(main.cwd)) return { error: 'The folder of this chat does not exist any more.' };
   const m = await sameModel(main);
   if ('error' in m) return m;
@@ -441,7 +444,7 @@ const LOCAL_ONLY = 'On a shared server chats run on this server only.';
 
 /** Move a task to another provider and/or model. The next turn starts a new session on it (with a handover). `back`:
  *  the name of the subscription it goes back to once that has room (a move at a usage limit). */
-function setTaskModel(ctx: Ctx, task: Task, provider: string, model: string, back?: string) {
+export function setTaskModel(ctx: Ctx, task: Task, provider: string, model: string, back?: string) {
   const p = getProvider(provider);
   // A model picked by hand (or by the task's agent) wins: Automatic routing ends for this task.
   updateTask(task.id, {
@@ -686,12 +689,20 @@ async function answerProposal(ctx: Ctx, task: Task, card: AskEv, choice: string,
   if (p.kind === 'security') {
     // Closing or opening SSH on the server: only the person (an admin), never an agent.
     if (ctx.actor.kind === 'agent' || ctx.via || !isAdmin(ctx)) return { status: 403, body: { error: 'Only an admin of this server decides this, by their own click.' } };
+    const { byHand, byHandNote, personActionsInApp, requestSecurity, serverSecurity } = await import('../serversecurity.ts');
+    if (choice === 'security-done') {
+      // A single-user server: the person ran it as root over SSH (the card showed the command).
+      patchEvent(task.id, card.id, { answered: true });
+      void send(task.id, `${userName()} says they ran \`${byHand(p.action)}\` over SSH. Check \`GET /api/server-security\` and report it in one line.`, 'continue', 'system');
+      return { status: 200, body: { ok: true } };
+    }
     if (choice !== 'security-yes') {
       patchEvent(task.id, card.id, { answered: true });
       void send(task.id, `${userName()} said not now to: ${card.question} Do not ask again unless they bring it up.`, 'continue', 'system');
       return { status: 200, body: { ok: true } };
     }
-    const { requestSecurity, serverSecurity } = await import('../serversecurity.ts');
+    // A single-user server: root does not take it from the app (a card from before this rule still has the button).
+    if (!personActionsInApp()) return { status: 409, body: { error: byHandNote(p.action) } };
     // Without the root side nothing would run: the card stays open (409), so the admin can say yes after the update.
     if (!serverSecurity().installed) return { status: 409, body: { error: 'The security hardening is not set up on this server yet.' } };
     requestSecurity(p.action);
@@ -1310,7 +1321,7 @@ export function register(router: Router) {
     if (parts[1] === 'tasks' && parts[2] === 'archive' && parts.length === 3 && method === 'GET') {
       const list = listFor(ctx);
       if (url.searchParams.get('counts') === '1') return jsonCached(req, res, archiveCounts(list, ctx.person, isAdmin(ctx)));
-      const page = archivePage(list, archiveQuery(url));
+      const page = archivePage(list, { ...archiveQuery(url), person: ctx.person });
       return jsonCached(req, res, { tasks: page.tasks.map(slimTask), next: page.next, total: page.total });
     }
     if (parts[1] === 'tasks' && parts[2]) {
@@ -1436,7 +1447,8 @@ export function register(router: Router) {
         }
         return json(res, 405, { error: 'Not allowed.' });
       }
-      if (method === 'GET' && action === 'linear') return json(res, 200, await linearIssues(issueKeys(getEvents(task.id)), ctx.person));
+      // The server's key reads the whole workspace: on a shared server only an admin looks issues up with it.
+      if (method === 'GET' && action === 'linear') return json(res, 200, await linearIssues(issueKeys(getEvents(task.id)), ctx.person, !isMultiplayer() || isAdmin(ctx)));
       // A Bot's settings with its folder (`dir`), for its agent (`api` GET /api/tasks/self/bot); null when it is no Bot.
       if (method === 'GET' && action === 'bot') return json(res, 200, { bot: task.bot ?? null });
       // A Bot's work list (worklist.ts): its one-off items in the order they show, and its routines.
@@ -1918,7 +1930,7 @@ export function register(router: Router) {
             if (task.status === 'archived') return json(res, 200, { ok: true });
             const closedCard = closeOpenDone(task.id, 'Back to Bots');
             // Already idle and nothing open: a second click (a stale card, a double tap) changes and writes nothing.
-            if (!closedCard && task.status === 'input' && !task.pending && !task.busy) return json(res, 200, { ok: true, already: true });
+            if (!closedCard && task.status === 'input' && !task.pending && !task.asking && !task.busy && !task.remindAt) return json(res, 200, { ok: true, already: true });
             stop(task.id);
             updateTask(task.id, backToBots());
             // The row first: Undo brings back the side chats archived at its time or later (undoBackToBots).
@@ -2019,8 +2031,9 @@ export function register(router: Router) {
         }
         if (action === 'bot') {
           // Make the task a Bot, change it (only the fields given) or end it (`off: true`); docs/bots.md.
-          // An agent (also a Bot on itself, through the api tool) may do all a person does in Bot settings; a higher
-          // budget only as a proposal the person approves on a card: a text a Bot reads can never give it more money.
+          // An agent (also a Bot on itself, through the api tool) may do most of what a person does in Bot settings; a
+          // higher budget or level only as a proposal the person approves on a card, and never the end of the Bot: a
+          // text a Bot reads can never give it more money or freedom.
           const byAgent = ctx.actor.kind === 'agent' || !!ctx.via;
           const goalRequest = body.goal as { action?: string; id?: string } | null | undefined;
           if (goalRequest?.action === 'preview-track') {
@@ -2033,6 +2046,9 @@ export function register(router: Router) {
           const fixed = isFixedBot(task);
           if (body.off === true) {
             if (fixed) return json(res, 400, { error: 'This Bot cannot be ended here.' });
+            // Ending a Bot drops its level (and budget) altogether: like a higher level, the person's own click only,
+            // never an agent's (a text a Bot reads must not free it from its level).
+            if (byAgent && task.bot) return json(res, 403, { error: 'Only the person ends a Bot (Bot settings › End Bot).' });
             if (task.bot) activity(task.id, 'schedule', `No longer a Bot (was ${task.bot.name})`, { by: byOf(ctx, task.id) });
             const goals = metrics(task.bot);
             const jobs = goals.length ? task.workflow?.jobs.filter(job => !goals.some(g => g.id === job.id)) : undefined;
@@ -2300,17 +2316,24 @@ export function register(router: Router) {
         }
         if (action === 'fork') {
           // A new task with the conversation up to (not with) this message; the message goes into its reply box.
+          // Never from a chat of the Inbox or a messenger (`channel`): it is its owner's alone (authz.ts `can`), and the
+          // copy would be a normal chat every person of a shared server reads. Side chats refuse them the same way.
+          if (task.channel) return json(res, 400, { error: 'A chat of the Inbox or of a messenger cannot be forked.' });
           const ev = getEvents(task.id).find((e) => e.id === body.eventId);
           if (!ev || ev.kind !== 'user') return json(res, 400, { error: 'No such message.' });
           if (!fs.existsSync(task.cwd)) return json(res, 400, { error: 'The folder of this chat does not exist any more.' });
           const session = await forkAt(task.id, ev.id);
           const next = createTask({ id: typeof body.id === 'string' ? body.id : undefined, prompt: task.prompt, cwd: task.cwd, provider: task.provider ?? 'claude', model: task.model, title: forkedTitle(task.title), place: task.place, parentTaskId: task.id, ...origin(ctx, task.owner) });
           copyEvents(task.id, next.id, ev.id);
-          addEvent(next.id, { kind: 'status', text: `Forked from “${task.title}” before “${ev.text.split('\n')[0].slice(0, 80)}”.` });
+          addEvent(next.id, { kind: 'status', text: `Forked from “${task.title}” before “${clip(ev.text.split('\n')[0], 80)}”.` });
           updateTask(next.id, {
             status: 'input',
             pending: 'reply',
             brief: task.brief,
+            // What the person picked for this chat goes on in the copy: the model's options, Automatic, the context window.
+            traits: task.traits,
+            route: task.route,
+            contextWindow: task.contextWindow,
             // No session copy: its first turn starts a new session, which hears the conversation so far (runTurn).
             ...(session.sessionId ? { sessionId: session.sessionId, sessionProvider: task.provider ?? 'claude', sessionPlace: task.place ?? 'mac', lastUuid: session.lastUuid } : {}),
           });
@@ -2467,7 +2490,9 @@ export async function startGithubReport(ctx: Ctx, report: Report, from?: Task | 
 }
 
 async function githubTask(ctx: Ctx, report: Report, from: Task | null | undefined, storedId: string | undefined, note: string): Promise<{ task: string } | { error: string; status: number }> {
-  const owner = from?.owner ?? ctx.person ?? undefined;
+  // The new chat runs as the person who asks for it, not as the owner of a chat whose report was attached to the input
+  // (a teammate may report a bug about a chat they can read; it must not start work in the other person's account).
+  const owner = ctx.person ?? from?.owner ?? undefined;
   const me = owner ? getPerson(owner) : undefined;
   const home = me ? personHome(me) : os.homedir();
   const want = defaultProvider(owner ?? currentPerson()).provider;

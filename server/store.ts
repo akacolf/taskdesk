@@ -2,19 +2,21 @@
 import type { CardQuestion } from './cardqa.ts';
 import type { Stack } from './stack.ts';
 import type { WakeRecord } from './wakeups.ts';
-import { stackWaits } from './stack.ts';
+import { stackWaits, unfinished } from './stack.ts';
 import type { Traits } from '../web/modeloptions.ts';
 import { unpublishTask } from './publish.ts';
 import { promptTitle } from './firsttitle.ts';
+import { clip } from '../web/imagerefs.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import type { VoiceMeta } from './voice.ts';
 import type { Route } from './modelroute.ts';
 import { viewOf } from '../web/view.ts';
+import { supersededBugOffers } from '../web/dock.ts';
 import { openApproval, type Approval } from './approval.ts';
 import type { CardWatch } from './cardwatch.ts';
-import type { Bot } from './bots.ts';
+import { standingBot, type Bot } from './bots.ts';
 import type { JobLast, WorkItem } from './worklist.ts';
 import { EDIT_TOOLS, gitOf } from './gitplace.ts';
 import { addPrs, prsIn } from '../web/prs.ts';
@@ -326,7 +328,7 @@ export type Subagent = {
 /** `title`: a short name for the job (2-5 words), shown in the app instead of the prompt (`nameJobs` in runner.ts). */
 export type JobTally = { checks: number; runs: number; quiet: number; since: number };
 /** `tally`: checks (gate asked or a due run), runs started and runs that ended quiet, since `since` (bumpTally). */
-export type WorkflowJob = { id: string; /** After a merge the job keeps its original state file. */ stateTaskId?: string; cron: string; prompt: string; title?: string; /** one sentence in plain words: what it checks or does (the work list shows it) */ about?: string; /** how its last run ended (worklist.ts jobLast) */ last?: JobLast; tally?: JobTally; nextRunAt: number; lastRunAt?: number | null; gate?: string; fresh?: boolean; model?: string; connectors?: string[]; /** the time zone its cron runs in (the app's when it was made or edited, cronzone.ts); none: the person's current one */ tz?: string; lastCheckAt?: number | null; skips?: number; failures?: number; paused?: number | null };
+export type WorkflowJob = { id: string; /** After a merge the job keeps its original state file. */ stateTaskId?: string; cron: string; prompt: string; title?: string; /** one sentence in plain words: what it checks or does (the work list shows it) */ about?: string; /** how its last run ended (worklist.ts jobLast) */ last?: JobLast; tally?: JobTally; nextRunAt: number; lastRunAt?: number | null; gate?: string; fresh?: boolean; model?: string; connectors?: string[]; /** the time zone its cron runs in (the app's when it was made or edited, cronzone.ts); none: the person's current one */ tz?: string; /** set up with New task's Repeat (addjob.ts): the person's own, never a forgotten monitor (straycron.ts) */ repeat?: boolean; lastCheckAt?: number | null; skips?: number; failures?: number; paused?: number | null };
 /** A fresh scheduled run in progress (WorkflowJob.fresh): its own session; follow-ups of the run (orchestrator, a
  *  crash retry, a restart) go on in it. The person's next message goes to the task's own session with a handover.
  *  `input`: what changes from run to run (the gate's output, cards still open). It is not in the run's first message,
@@ -850,9 +852,12 @@ export function updateTask(id: string, patch: Partial<Task>): Task | undefined {
   if (task.status === 'archived') {
     if (!wasArchived) task.archivedAt = now;
   } else delete task.archivedAt;
-  // Archiving a task with a schedule puts its open cards away: the person decided, and an archived workflow with an
-  // open card would stay under Needs input (viewOf in push.ts, the apps' `view`). A card a later run puts up still shows.
-  const closing = !wasArchived && task.status === 'archived' && !!task.workflow?.jobs?.length;
+  // Archiving a task with a schedule (or sending a standing Bot Back to Bots) puts its open cards away: the person
+  // decided, and an archived workflow or idle Bot with an open card would stay under Needs input (viewOf in push.ts,
+  // the apps' `view`). A card a later run puts up still shows.
+  // Back to Bots (bots.ts backToBots) sends the status too; syncAsking's `asking: false` alone must close nothing.
+  const backToBotsClose = standingBot(task) && task.status !== 'archived' && patch.asking === false && patch.status === 'input';
+  const closing = (!wasArchived && task.status === 'archived' && !!task.workflow?.jobs?.length) || backToBotsClose;
   if (closing && task.asking) task.asking = false;
   save(id);
   emit({ type: 'task', task });
@@ -864,9 +869,10 @@ export function updateTask(id: string, patch: Partial<Task>): Task | undefined {
     if (wasArchivedAt && !task.sideOf) bringBackSideChats(id, wasArchivedAt);
   }
   if (closing) {
+    const why = backToBotsClose ? 'Back to Bots' : 'Archived';
     for (const e of storedEvents(id)) {
-      if (e.kind === 'ask' && !e.answered && !e.closed) patchEvent(id, e.id, { answered: true, closed: 'Archived', mac: {} });
-      if (e.kind === 'stack' && !e.closed && stackWaits(e)) patchEvent(id, e.id, { closed: 'Archived' });
+      if (e.kind === 'ask' && !e.answered && !e.closed && !isTakeover(e)) patchEvent(id, e.id, { answered: true, closed: why, mac: {} });
+      if (e.kind === 'stack' && !e.closed && stackWaits(e)) patchEvent(id, e.id, { closed: why });
     }
   }
   return task;
@@ -1070,6 +1076,22 @@ function storedEvents(taskId: string, preloadedText?: string): ChatEvent[] {
   // with their closed reason) so every card that appeared in the chat stays traceable.
   for (const ev of list) {
     if (ev.kind === 'ask' && ev.hidden === 'replaced') delete ev.hidden;
+  }
+  // Heal older chats whose bug-report offer cards stayed open across a direct person reply or a done report.
+  if (list.some((e) => e.kind === 'ask' && e.proposal?.kind === 'bug' && !e.answered && !e.closed && !e.hidden)) {
+    const owner = getTask(taskId)?.owner;
+    const normalized = list.map((e) => (e.kind === 'user' ? normalizeEvent(e, owner) : e));
+    const closedBugs = supersededBugOffers(normalized as unknown as Parameters<typeof supersededBugOffers>[0]);
+    if (closedBugs.size) {
+      for (const ev of list) {
+        if (ev.kind !== 'ask') continue;
+        const reason = closedBugs.get(ev.id);
+        if (reason) {
+          ev.answered = true;
+          ev.closed = reason;
+        }
+      }
+    }
   }
   size = compactEvents(taskId, list, size, patchBytes);
   events.set(taskId, list);
@@ -1357,6 +1379,14 @@ export function eventsPage(taskId: string, o: { limit: number; before?: string }
         break;
       }
     }
+    // Every older decision stack that still has work (open cards, picks not sent, cards running): a Bot can keep
+    // several rounds open for days, and a page that carried only the newest lost the others' cards on the phones.
+    for (let j = i; j >= 0; j--) {
+      const e = list[j];
+      if (e.hidden || e.kind !== 'stack' || at.includes(j) || !unfinished(e).length) continue;
+      at.push(j);
+      older--;
+    }
     // A suggestion that still waits ("Split this chat?") can be older than the newest question.
     const open = list.findLastIndex((e, k) => k <= i && e.kind === 'ask' && !!e.proposal && !e.hidden && !e.answered && !e.closed && !e.deciding);
     if (open >= 0 && !at.includes(open)) {
@@ -1519,7 +1549,7 @@ const PLAN_TEXT_MAX = 300;
 /** Sets Task.plan to the list (cut to PLAN_MAX steps of PLAN_TEXT_MAX characters); whether it changed. */
 function setPlan(task: Task, plan: PlanItem[] | null): boolean {
   const next = plan?.length
-    ? plan.slice(0, PLAN_MAX).map((p) => ({ ...p, content: p.content.slice(0, PLAN_TEXT_MAX), ...(p.activeForm !== undefined ? { activeForm: p.activeForm.slice(0, PLAN_TEXT_MAX) } : {}) }))
+    ? plan.slice(0, PLAN_MAX).map((p) => ({ ...p, content: clip(p.content, PLAN_TEXT_MAX), ...(p.activeForm !== undefined ? { activeForm: clip(p.activeForm, PLAN_TEXT_MAX) } : {}) }))
     : null;
   if (task.plan !== undefined && sameJson(task.plan, next)) return false;
   task.plan = next;
@@ -1623,7 +1653,11 @@ function finalizeRecoveryScan(taskId: string, seen: Map<string, ChatEvent>, text
     if (ev.kind === 'ask' && ev.hidden === 'replaced') delete ev.hidden;
     if (ev.kind === 'ask' || ev.kind === 'stack') asks.push(ev);
   }
-  if (!events.has(taskId)) askIndex.set(taskId, asks);
+  if (!events.has(taskId) && asks.some((e) => e.kind === 'ask' && e.proposal?.kind === 'bug' && !e.answered && !e.closed && !e.hidden)) {
+    storedEvents(taskId, text);
+  } else if (!events.has(taskId)) {
+    askIndex.set(taskId, asks);
+  }
   syncAsking(taskId);
   const res = recoveryFromRows(rows, checkCards, owner);
   const task = getTask(taskId);

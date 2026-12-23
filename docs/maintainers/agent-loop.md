@@ -66,9 +66,10 @@ and its caps, so the UI hides what the engine cannot do.
   task folder, timeout default 2 min, at most 10; done when its own process exits plus a 200 ms drain of the pipes, so
   a child started in the background (`server &`) keeps running and does not hold the call; the process group is
   killed only on timeout or Stop), `Read` (a binary file, one with a NUL byte in its first 8000 bytes as git tests it,
-  is an error that names its size and kind instead of mojibake), `Write`, `Edit`
-  (exact replacement, unique unless `replace_all`), `Glob` (`fs.globSync`), `Grep` (ripgrep, else grep -rnE). Output is
-  cut in the middle at 30k characters. Commands get the service's env without provider keys, plus `TASKDESK_TASK`.
+  is an error that names its size and kind instead of mojibake; a long file stops at the last whole line that fits and
+  names the offset to read on from), `Write`, `Edit`
+  (exact replacement, unique unless `replace_all`), `Glob` (`fs.globSync`), `Grep` (ripgrep, else grep -rnE). Other output
+  is cut in the middle at 30k characters. Commands get the service's env without provider keys, plus `TASKDESK_TASK`.
 - Dreamshift tools and the task's connectors: the same set as Codex and Antigravity (`engineServers`), called in process
   (`handleMcp`, `handleEngineMcp`), no HTTP. Function names `mcp__<server>__<tool>` (made valid and at most 64
   characters, `loopFunctionName`; two that come out the same get `_2`, `_3`). All connector tools while the total stays under 80, else only `connectors.call_tool`
@@ -79,7 +80,9 @@ and its caps, so the UI hides what the engine cannot do.
 ## Hooks and Bot levels (`server/loophooks.ts`)
 
 Claude Code runs the PreToolUse hooks of the settings before each tool call; the team profile's kit hooks enforce Bot
-levels (merge-needs-green), no AI attribution, pinned installs and the private-data scan there. The loop does the same
+levels (merge-needs-green), no AI attribution, pinned installs and the private-data scan there. A Bot's level also holds
+in a Claude Code session without the team profile: its own SDK PreToolUse hook (`levelHooks` in `server/loophooks.ts`,
+set by `sessionHooks` in `runner.ts`) runs `levelBlock`, also on the target of `connectors.call_tool`. The loop does the same
 before each of its tool calls (`guard` in `LoopOptions`, `loopGuard`):
 
 - The command hooks of `~/.taskdesk/settings.json` and `~/.claude/settings.json`, then for each folder from the task
@@ -139,7 +142,8 @@ a cut file says so and names the file to read for the rest.
   minute.
 - Before a step, when the last call used more than 75 % of it and the messages (the call minus the system prompt and
   the tools) are what fills it (over 20 % of the window), at most once per step and again only after the messages grew a
-  tenth of the window (also after a summary that came back empty): the older part (up to the current turn's person message)
+  tenth of the window (also after a summary that came back empty or cut at its output limit, which never
+  replaces the conversation): the older part (up to the current turn's person message)
   is summarized by one call without tools; the session becomes the summary note + the current turn. When the current
   turn alone is the bulk, all is summarized and the agent is told to go on. A `compact` chat row with both sizes and the
   summary; a manual `/compact` is only that.

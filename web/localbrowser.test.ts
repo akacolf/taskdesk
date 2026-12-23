@@ -7,6 +7,11 @@ test('a Local browser tab is named short, like a browser tab', () => {
   assert.equal(n('https://www.google.com/search?q=pizza'), 'Google');
   assert.equal(n('https://mail.google.com/'), 'Google');
   assert.equal(n('https://www.bbc.co.uk/news'), 'Bbc');
+  // Every two-part ending the card links know (siteOf in cardparts.ts), not only co and com.
+  assert.equal(n('https://sede.example.gob.es/tramites'), 'Example');
+  assert.equal(n('https://www.example.or.jp/'), 'Example');
+  assert.equal(n('https://www.example.nhs.uk/'), 'Example');
+  assert.equal(n('https://www.web.de/'), 'Web');
   assert.equal(n('https://example.org/docs'), 'Example');
   assert.equal(n('http://localhost:5173/'), 'localhost:5173');
   assert.equal(n('/preview/abc/report.html', 'report.html'), 'report');
@@ -54,4 +59,10 @@ test('localBrowserMoved treats a share deep link and its client share origin as 
   assert.equal(localBrowserMoved('taskdesk://netshare/0123456789abcdef', 'http://0123456789abcdef.share.localhost:38649/', origin), '');
   assert.equal(localBrowserMoved('taskdesk://netshare/0123456789abcdef', 'http://0123456789abcdef.share.localhost:38649/#details', origin), '');
   assert.equal(localBrowserMoved('taskdesk://netshare/0123456789abcdef', 'http://0123456789abcdef.share.localhost:38649/settings', origin), 'http://0123456789abcdef.share.localhost:38649/settings');
+});
+
+test('localBrowserMoved treats a task file at its own origin as the same page', () => {
+  const origin = 'http://127.0.0.1:5270';
+  assert.equal(localBrowserMoved('/local-browser/abc/report.html', `${origin}/local-browser/abc/report.html`, origin), '');
+  assert.equal(localBrowserMoved('/local-browser/abc/report.html', `${origin}/local-browser/abc/other.html`, origin), `${origin}/local-browser/abc/other.html`);
 });

@@ -62,7 +62,8 @@ enum OutboxRules {
         guard !t.isEmpty else { return false }
         let text = e.text ?? ""
         if text.trimmingCharacters(in: .whitespacesAndNewlines) == t { return true }
-        return ["\(t)\n\nAttached files", "\(t)\n\nElements picked in the local browser", "\(t)\n\nElements picked in the preview"].contains { text.hasPrefix($0) }
+        // Only a whole head counts: a sentence that starts with the same words is a new message.
+        return [Attachments.marker, PickedBlock.head, PickedBlock.oldHead].contains { text.hasPrefix("\(t)\n\n\($0)\n") }
     }
 
     /// The kept messages the chat does not show yet (their indexes, in order): each copy settles one, oldest first.
@@ -278,6 +279,13 @@ final class MessageOutbox: ObservableObject {
         }.map(\.id)
     }
 
+    /// The read of a kept message's chat before it goes again was refused with 404: the task is gone. Pure, tested
+    /// (Android TextOutbox.chatGone).
+    nonisolated static func chatGone(_ error: Error) -> Bool {
+        if case APIError.http(404, _) = error { return true }
+        return false
+    }
+
     /// A try ran on this connection: one began after it came back, or the message became "Not sent" after that
     /// (web optimistic.ts: `max(autoAt, failedAt) >= onlineSince`). Pure.
     nonisolated static func triedSince(_ tried: Double?, _ failedAt: Double?, backAt: Double) -> Bool {
@@ -350,7 +358,15 @@ final class MessageOutbox: ObservableObject {
         for t in VoiceOutbox.shared.resendTasks(sid: sid) where !tasks.contains(t) { tasks.append(t) }
         for taskId in tasks {
             let started = Date()
-            guard let events = try? await api.events(taskId), store.api?.pairing.id == sid else { continue }
+            let events: [ChatEvent]
+            do {
+                events = try await api.events(taskId)
+            } catch let error where Self.chatGone(error) {
+                // The task is gone (deleted on another device while this phone was away): no copy can come, so its
+                // messages go once and the service's refusal ends them (`send`), instead of waiting for a week.
+                events = []
+            } catch { continue }
+            guard store.api?.pairing.id == sid else { continue }
             settle(taskId: taskId, events: events)
             VoiceOutbox.shared.settle(taskId: taskId, events: events)
             loaded(taskId: taskId, started: started)

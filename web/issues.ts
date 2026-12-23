@@ -1,6 +1,7 @@
 // Issues (docs/todos.md): the pure rules shared by the server (server/issues.ts) and the web (Issues.tsx): statuses,
 // keys, labels, the board's lanes and the list's order. Tested in server/issues.test.ts.
 
+import { spellLetters } from '../kit/lib/letters.mjs';
 import type { Issue, IssueFields } from './api.ts';
 import { clip } from './imagerefs.ts';
 import { matches as searchMatches } from './search.ts';
@@ -31,9 +32,9 @@ export function duplicateLabel(labels: { name: string }[], name: string, before?
 }
 
 /** A short key for a group's issues: initials of several words ("Side project" → SP), else the first letters
- *  ("Dreamshift" → TAS), made unique against `taken` with a digit. */
+ *  ("Dreamshift" → TAS), made unique against `taken` with a digit. ø, ł, ß and the like are spelled out ("Łódź" → LOD). */
 export function groupKeyFor(name: string, taken: string[]): string {
-  const words = name.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Za-z0-9 ]/g, ' ').trim().split(/\s+/).filter(Boolean);
+  const words = spellLetters(name).normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Za-z0-9 ]/g, ' ').trim().split(/\s+/).filter(Boolean);
   let base = words.length > 1 ? words.map((w) => w[0]).join('').slice(0, 4) : (words[0] ?? 'G').slice(0, 3);
   base = base.toUpperCase();
   if (!/^[A-Z]/.test(base)) base = `G${base}`.slice(0, 4);
@@ -458,7 +459,7 @@ const plain: Tr = (k, v) => (v ? k.replace(/\{(\w+)\}/g, (m, x: string) => (x in
 
 /** What a change did, for the toast: "Moved “Buy milk” to Done". */
 export function issueChangeText(i: Issue, f: IssueFields, tr: Tr = plain): string {
-  const q = `“${i.text.length > 40 ? `${i.text.slice(0, 39)}…` : i.text}”`;
+  const q = `“${i.text.length > 40 ? `${clip(i.text, 39)}…` : i.text}”`;
   if (f.status !== undefined && f.status !== i.status) return tr('Moved {q} to {status}', { q, status: tr(STATUS_NAMES[f.status]) });
   if (f.assignee !== undefined && f.assignee !== i.assignee) return tr('Changed who does {q}', { q });
   if (f.title !== undefined) return tr('Renamed {q}', { q });

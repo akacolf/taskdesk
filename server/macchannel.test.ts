@@ -21,6 +21,13 @@ process.env.HOME = dir;
 process.env.TASKDESK_MODE = 'server';
 process.env.TASKDESK_MOBILE = '0';
 process.env.SHELL = '/bin/sh';
+// The Mac's end asks keep awake after every hello and command (`awakeHere` in macagent.ts): on Linux a synchronous
+// `systemd-inhibit` with a 5 s timeout, then `systemd-run`. Where systemd is only half there (WSL) each ask can hang
+// that long and the file ran past the 120 s limit (#7122): stand-ins that answer at once, so the host's systemd plays no part.
+const hostBin = path.join(dir, 'hostbin');
+fs.mkdirSync(hostBin);
+for (const cmd of ['systemd-inhibit', 'systemd-run']) fs.writeFileSync(path.join(hostBin, cmd), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+process.env.PATH = `${hostBin}${path.delimiter}${process.env.PATH}`;
 fs.writeFileSync(
   path.join(data, 'people.json'),
   JSON.stringify({
@@ -408,6 +415,20 @@ test('queued while the Mac is away, it still runs when a message answered its ca
   agent.startMacAgent();
   await until('run after reconnect', () => runsOf(ask.id).length === 1);
   await until('the agent hears it', () => heard.some((h) => /answered meanwhile/.test(h.text)));
+});
+
+test('Dreamshift restarted while a card command ran on the Mac: the card ends and the agent hears it, and it never runs twice', async () => {
+  agent.stopMacAgent();
+  await until('offline', () => !mc.macConnected('ann'));
+  const ask = card('echo must not run again');
+  // What the start after a restart finds on disk: the card says running, and no run of this process belongs to it.
+  store.patchEvent(task.id, ask.id, { mac: { 0: { state: 'running', by: 'Ann' } } });
+  heard.length = 0;
+  agent.startMacAgent();
+  await until('the card ends', () => runsOf(ask.id).length === 1);
+  assert.equal((runsOf(ask.id)[0] as { exitCode: number | null }).exitCode, null);
+  assert.deepEqual((store.getEvents(task.id).find((e) => e.id === ask.id) as { mac?: unknown }).mac, {});
+  assert.ok(heard.some((h) => /its result is lost/.test(h.text)));
 });
 
 test('a handover or archive drops a command queued for the away Mac: it never runs later', async () => {

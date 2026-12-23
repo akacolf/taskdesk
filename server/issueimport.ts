@@ -311,9 +311,11 @@ export async function importGithub(personId: string | null, repos: string[]): Pr
   for (const id of gone) {
     const [repo, n] = id.split('#');
     try {
-      items.push(fromGithub(repo, JSON.parse(await ghApi(person, [`repos/${repo}/issues/${n}`, '--jq', GH_ISSUE])) as GithubIssue, personOf));
+      const g = JSON.parse(await ghApi(person, [`repos/${repo}/issues/${n}`, '--jq', GH_ISSUE])) as GithubIssue;
+      // Moved to another repository: GitHub answers with the issue there, whose number is another issue's here.
+      if (g.number === Number(n)) items.push(fromGithub(repo, g, personOf));
     } catch {
-      // deleted or moved there: it stays as it is here
+      // deleted there: it stays as it is here
     }
   }
   return importIssues(personId, items);
@@ -329,7 +331,7 @@ export function parseCsv(text: string): string[][] {
   const directive = /^sep=([,;\t|])(?:\r\n?|\n)/i.exec(input);
   const t = directive ? input.slice(directive[0].length) : input;
   // The header line without its quoted names, so "Due date, local" in a ;-file is no comma separator.
-  const head = t.slice(0, t.search(/\r?\n/) >>> 0 || t.length).replace(/"(?:[^"]|"")*"/g, '');
+  const head = t.slice(0, t.search(/\r\n?|\n/) >>> 0 || t.length).replace(/"(?:[^"]|"")*"/g, '');
   const [best, parts] = [',', ';', '\t'].map((s) => [s, head.split(s).length] as const).sort((a, b) => b[1] - a[1])[0];
   const sep = directive?.[1] ?? (parts > 1 ? best : null);
   const rows: string[][] = [];
@@ -390,6 +392,10 @@ export function csvColumns(header: string[]): Partial<Record<CsvField, number[]>
       if (at < 0) continue;
       out[f] = [at];
       used.add(at);
+      if (f === 'assignee' && name === 'assignee') {
+        const email = norm.indexOf('assignee email');
+        if (email >= 0) out[f].push(email);
+      }
       break;
     }
   }
@@ -400,11 +406,14 @@ export function csvColumns(header: string[]): Partial<Record<CsvField, number[]>
 export function csvStatus(s: string): IssueStatus {
   const v = s.trim().toLowerCase();
   if (!v) return 'todo';
-  if (/cancel|won'?t|wont|declined|rejected|duplicate|obsolete|not planned/.test(v)) return 'canceled';
+  // "Won’t Do" with a curly apostrophe, as a spreadsheet or an export may write it, is the same status.
+  if (/cancel|won['’]?t|wont|declined|rejected|duplicate|obsolete|not planned/.test(v)) return 'canceled';
+  // "Not done", "Not completed": the word that follows says what is missing, so the task is still open.
+  if (/^not\b/.test(v)) return 'todo';
   if (/\b(done|closed|complete|completed|resolved|finished|shipped|released|erledigt)\b/.test(v)) return 'done';
   if (/review|qa\b|testing|to check|verify/.test(v)) return 'review';
-  // Jira's "Selected for Development", "Ready", "Not started": not begun yet.
-  if (/^(to ?do|open|new|selected|ready|planned|next|not started)\b/.test(v)) return 'todo';
+  // Jira's "Selected for Development", "Ready", "Not started", "Unstarted": not begun yet.
+  if (/^(to ?do|open|new|selected|ready|planned|next|not started|unstarted)\b/.test(v)) return 'todo';
   if (/progress|doing|started|active|in dev|development|working|blocked/.test(v)) return 'progress';
   if (/backlog|icebox|triage|someday|idea|later|unscheduled/.test(v)) return 'backlog';
   return 'todo';
@@ -430,16 +439,18 @@ function ymd(y: number, m: number, d: number): string | null {
   return d <= lastDay ? `${year}-${pad(m)}-${pad(d)}` : null;
 }
 
-const SLASH_DATE = /^(\d{1,2})\/(\d{1,2})\/(\d{2,4})/;
+// 12/16/2026 or 16-12-2026: the same separator twice, so 16/12-2026 is no date.
+const NUMERIC_DATE = /^(\d{1,2})([/-])(\d{1,2})\2(\d{2,4})/;
 
-/** Whether a column's d/d/yyyy dates put the day first (UK, Europe, India: 16/12/2026) rather than the month (US):
- *  one date whose first number cannot be a month, and none whose second one cannot, as a spreadsheet decides. */
+/** Whether a column's d/d/yyyy dates put the day first (UK, Europe, India: 16/12/2026, 16-12-2026) rather than the
+ *  month (US): one date whose first number cannot be a month, and none whose second one cannot, as a spreadsheet
+ *  decides. */
 export function dayFirstDates(cells: string[]): boolean {
   let dayFirst = false;
   for (const cell of cells) {
-    const match = SLASH_DATE.exec(cell.trim());
+    const match = NUMERIC_DATE.exec(cell.trim());
     if (!match) continue;
-    const [, first, second, year] = match.map(Number);
+    const [first, second, year] = [match[1], match[3], match[4]].map(Number);
     // Only a real date can decide the order. A valid US date still wins in a mixed column.
     if (second > 12 && ymd(year, first, second)) return false;
     if (first > 12 && ymd(year, second, first)) dayFirst = true;
@@ -453,8 +464,8 @@ function dayInZone(ms: number, tz?: string | null): string | null {
   return ymd(d.getUTCFullYear(), d.getUTCMonth() + 1, d.getUTCDate());
 }
 
-/** A date in the exports' forms as YYYY-MM-DD: ISO, Jira's 16/Dec/26, US 12/16/2026 (16/12/2026 with `dayFirst`, see
- *  dayFirstDates), German 16.12.2026, "Dec 16, 2026",
+/** A date in the exports' forms as YYYY-MM-DD: ISO, Jira's 16/Dec/26, US 12/16/2026 or 12-16-2026 (16/12/2026 with
+ *  `dayFirst`, see dayFirstDates), German 16.12.2026, "Dec 16, 2026", "Dec 16" in the current year,
  *  and Unix time in milliseconds or seconds (ClickUp's Due Date and Date Created; the text is in its "… Text" columns),
  *  as the day it is in `tz` (the person's zone, personZone; the service's own without one). */
 export function csvDate(s: string, dayFirst = false, tz?: string | null): string | null {
@@ -464,25 +475,32 @@ export function csvDate(s: string, dayFirst = false, tz?: string | null): string
     // anyone more than 4 hours east, so a server reads the day in the person's zone (#4696).
     return dayInZone(v.length === 10 ? +v * 1000 : +v, tz);
   }
-  const iso = /^(\d{4})-(\d{2})-(\d{2})[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})$/i.exec(v);
+  const iso = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)\s*(Z|UTC|GMT|[+-]\d{2}(?::?\d{2})?)$/i.exec(v);
   if (iso) {
     // Date.parse can roll an impossible date such as February 30 into March.
     if (!ymd(+iso[1], +iso[2], +iso[3])) return null;
-    return dayInZone(Date.parse(v), tz);
+    const zone = /^[+-]/.test(iso[5]) ? iso[5].replace(/^([+-]\d{2})$/, '$1:00') : 'Z';
+    return dayInZone(Date.parse(`${v.slice(0, 10)}T${iso[4]}${zone}`), tz);
   }
   let m = /^(\d{4})-(\d{2})-(\d{2})/.exec(v);
   if (m) return ymd(+m[1], +m[2], +m[3]);
   m = /^(\d{1,2})\/([A-Za-z]{3})[a-z]*\/(\d{2,4})/.exec(v);
   if (m && MONTHS.includes(m[2].toLowerCase())) return ymd(+m[3], MONTHS.indexOf(m[2].toLowerCase()) + 1, +m[1]);
-  m = SLASH_DATE.exec(v);
-  if (m) return dayFirst ? ymd(+m[3], +m[2], +m[1]) : ymd(+m[3], +m[1], +m[2]);
+  m = NUMERIC_DATE.exec(v);
+  if (m) return dayFirst ? ymd(+m[4], +m[3], +m[1]) : ymd(+m[4], +m[1], +m[3]);
   m = /^(\d{1,2})\.(\d{1,2})\.(\d{2,4})/.exec(v);
   if (m) return ymd(+m[3], +m[2], +m[1]);
-  const t = Date.parse(v);
+  let t = Date.parse(v);
+  // Date.parse puts a day without a year ("Dec 16", "16 Dec") in 2001. A spreadsheet reads it in the current year;
+  // so do we, the year as it is in `tz`. The only number left without the time and zone is then the day.
+  const numbers = v.replace(/\d{1,2}:\d{2}(?::\d{2})?|[+-]\d{2}:?\d{2}\b/g, ' ').match(/\d+/g) ?? [];
+  if (!Number.isNaN(t) && numbers.length === 1 && numbers[0].length <= 2) {
+    t = Date.parse(`${v} ${dayInZone(Date.now(), tz)?.slice(0, 4)}`);
+  }
   if (!Number.isNaN(t) && /[a-z]/i.test(v)) {
     // Text timestamps that carry a time and zone (RFC 2822, "Dec 16, 2026 11:30 PM UTC") read as the day in `tz`;
     // date-only text ("Dec 16, 2026") keeps its written day.
-    const zoned = /\d:\d/.test(v) && /(?:[+-]\d{2}:?\d{2}\b|\b(?:utc|gmt|z)\b)/i.test(v);
+    const zoned = /\d:\d/.test(v) && /(?:[+-]\d{2}:?\d{2}\b|\b(?:utc|gmt|z|[ecmp][sd]t)\b)/i.test(v);
     if (zoned) return dayInZone(t, tz);
     const d = new Date(t);
     return ymd(d.getFullYear(), d.getMonth() + 1, d.getDate());
@@ -529,6 +547,7 @@ export function fromCsv(rows: string[][], name: string, personOf: (cell: string)
   const createdDayFirst = dayFirst('created');
   const fileGroup = clip(name.replace(/\.(csv|tsv|txt)$/i, '').replace(/[_-]+/g, ' ').trim(), 60) || 'Imported';
   const items: ImportedIssue[] = [];
+  const seen = new Map<string, number>();
   for (const r of body) {
     const text = cell(r, 'title');
     if (!text) continue;
@@ -539,7 +558,8 @@ export function fromCsv(rows: string[][], name: string, personOf: (cell: string)
     const completed = cell(r, 'completed');
     let status = csvStatus(cell(r, 'status'));
     if (completed && !/^(false|no|n|off|unchecked|0)$/i.test(completed) && status !== 'canceled') status = 'done';
-    const assignee = personOf(listCell(cell(r, 'assignee')));
+    const email = col.assignee?.[1];
+    const assignee = personOf(listCell(cell(r, 'assignee'))) ?? (email === undefined ? null : personOf(listCell(r[email] ?? '')));
     if (status === 'todo' && !assignee) status = 'backlog';
     const labels = [...new Set((col.labels ?? []).flatMap((i) => listCell(r[i] ?? '').split(/[,;|]/).map((l) => clip(l.trim(), 30)).filter(Boolean)))];
     const due = csvDate(cell(r, 'due'), dueDayFirst, tz);
@@ -547,7 +567,14 @@ export function fromCsv(rows: string[][], name: string, personOf: (cell: string)
     const notes = cell(r, 'notes');
     const url = cell(r, 'url');
     // The same row again (the same file once more, or a newer export): its id, else its title, group and date.
-    const ext = `${groupName.toLowerCase()}/${id || createHash('sha1').update(`${text}\n${created ?? ''}`).digest('hex').slice(0, 12)}`;
+    // Two id-less rows can share that identity (monthly "Pay rent" rows with different due dates): number the
+    // repeats within the file, so both import and the same file again still matches row for row.
+    let ext = `${groupName.toLowerCase()}/${id || createHash('sha1').update(`${text}\n${created ?? ''}`).digest('hex').slice(0, 12)}`;
+    if (!id) {
+      const n = (seen.get(ext) ?? 0) + 1;
+      seen.set(ext, n);
+      if (n > 1) ext = `${ext}#${n}`;
+    }
     items.push({
       ext: { csv: ext, ...(/^https?:\/\//.test(url) ? { url } : {}) },
       key,

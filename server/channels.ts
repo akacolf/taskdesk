@@ -280,20 +280,34 @@ export function claimCode(id: ChannelId, owner: string | null, text: string, now
 
 // ---------- text ----------
 
+/** Markdown's bold and italic at once (`***word***`, or `___word___`, `__*word*__` and `*__word__*`, not inside a word),
+ *  read before `**` and `__`: those rules would take two of the three marks and leave one on each side as text (on
+ *  Telegram also a tag closed around half of it). The text is `$1`, `$2`, `$3` or `$4`, one for each form, so a
+ *  replacement uses `$1$2$3$4`. */
+export const BOLD_ITALIC = /\*\*\*(?=[^\s*])(.+?)(?<=[^\s*])\*\*\*|(?<!\w)___(?=[^\s_])(.+?)(?<=[^\s_])___(?!\w)|(?<!\w)__\*(?=[^\s*])([^*\n]+)(?<=\S)\*__(?!\w)|\*__(?=[^\s_])([^_\n]+)(?<=\S)__\*/g;
+
+// Markdown's __bold__ with underscores, as `___word___` above: never inside a word (`author__name__icontains`,
+// `foo__bar__baz` stay as they are) and no space on its inside.
+export const BOLD_UNDER = /(?<!\w)__(?=[^\s_])(.+?)(?<=[^\s_])__(?!\w)/g;
+
+// Markdown's **bold**. Marks with a space on their inside (`a ** 2 + b ** 2`) or between two slashes (`src/**/*.ts`) are text.
+export const BOLD = /(?<!\/(?=\*\*\/))\*\*(?!\s)((?:(?!\*\*).|(?<=\/)\*\*(?=\/))+)(?<!\s|\/(?=\*\*\/))\*\*/g;
+
 /** A heading's own bold marks (`## **Summary**`): the heading is bold already, and a bold inside it would close it. */
-export const unbold = (h: string) => h.replace(/\*\*(.+?)\*\*/g, '$1').replace(/__(.+?)__/g, '$1');
+export const unbold = (h: string) => h.replace(BOLD_ITALIC, '$1$2$3$4').replace(BOLD, '$1').replace(BOLD_UNDER, '$1');
 
 /** Bare web addresses in the text, each replaced by `aside(url)`, so no mark rule (`__init__`, `*`, `~~`) runs inside
  *  one: `…/pkg/__init__.py` stays a working address. As GitHub's autolinks: the address ends before a space or `<`,
  *  and the punctuation that ends a sentence after it (`.`, `,`, `)` without its `(`, a closing `**`) is not part of it.
- *  The `\u0000` of a part set aside already ends it too. A Markdown autolink in text escaped already (`toTelegram`,
- *  `toSlack`: `&lt;https://…&gt;`, `&lt;ada@example.com&gt;`) is its address without the brackets, as `toChatText`
- *  keeps it. */
+ *  The `\u0000` of a part set aside already ends it too, and so does Chinese and Japanese punctuation (`，。；！？、【】（）`,
+ *  as for mail's links in `web/mailview.ts`), which has no space after it. A Markdown autolink in text escaped already
+ *  (`toTelegram`, `toSlack`: `&lt;https://…&gt;`, `&lt;ada@example.com&gt;`) is its address without the brackets, as
+ *  `toChatText` keeps it. */
 export function asideUrls(s: string, aside: (url: string) => string): string {
   s = s
     .replace(/&lt;((?:https?|mailto):[^\s<>\u0000]+?)&gt;/gi, (_m, url: string) => aside(url))
     .replace(/&lt;([^\s<>@&;\u0000]+@[^\s<>@&;\u0000]+\.[a-z]{2,})&gt;/gi, (_m, mail: string) => aside(mail));
-  return s.replace(/https?:\/\/[^\s<>\u0000]+/gi, (m) => {
+  return s.replace(/https?:\/\/[^\s<>\u0000，。；！？、【】（）]+/gi, (m) => {
     let url = m;
     for (;;) {
       const end = /[.,:;!?*_~'"]+$/.exec(url);
@@ -326,8 +340,9 @@ export function toChatText(md: string): string {
     .replace(/<([^\s<>@]+@[^\s<>@]+\.[a-z]{2,})>/gi, (_m, mail: string) => aside(mail));
   return asideUrls(s, aside)
     .replace(/^#{1,6}\s+(.+)$/gm, (_m, h: string) => `*${unbold(h)}*`)
-    .replace(/\*\*(.+?)\*\*/g, '*$1*')
-    .replace(/__(.+?)__/g, '*$1*')
+    .replace(BOLD_ITALIC, '*_$1$2$3$4_*')
+    .replace(BOLD, '*$1*')
+    .replace(BOLD_UNDER, '*$1*')
     .replace(/~~(.+?)~~/g, '~$1~')
     // Only HTML's own tags go (`<b>`, `<details>`; `<br>` is a new line): `Promise<void>` or `Map<string, number>` is text.
     .replace(/<br\s*\/?>/gi, '\n')
@@ -344,8 +359,8 @@ export function toPlainText(md: string): string {
   return toChatText(md)
     .replace(/```(?:[^\s`]*[ \t]*\n)?([\s\S]*?)```/g, (_m, body: string) => aside(body))
     .replace(/`([^`\n]+)`/g, (_m, body: string) => aside(body))
-    .replace(/(^|[\s(])\*([^*\n]+)\*(?=[\s).,:;!?]|$)/g, '$1$2')
-    .replace(/(^|[\s(])_([^_\n]+)_(?=[\s).,:;!?]|$)/g, '$1$2')
+    .replace(/(^|[\s(])\*([^\s*](?:[^*\n]*[^\s*])?)\*(?=[\s).,:;!?]|$)/g, '$1$2')
+    .replace(/(^|[\s(])_([^\s_](?:[^_\n]*[^\s_])?)_(?=[\s).,:;!?]|$)/g, '$1$2')
     .replace(/\u0000(\d+)\u0000/g, (m, i: string) => code[Number(i)] ?? m);
 }
 
@@ -403,10 +418,12 @@ export function chunks(text: string, max = 3500): string[] {
 type AskEv = Extract<ChatEvent, { kind: 'ask' }>;
 type DoneEv = Extract<ChatEvent, { kind: 'done' }>;
 
-/** Numbers the person typed as a pick: "2", "1, 3", "1 und 3" → [1, 3] (1-based), within 1..n; else null. */
+/** Numbers the person typed as a pick: "2", "1, 3", "1 und 3", "1 y 3", "1 et 3" → [1, 3] (1-based), within 1..n; else null.
+ *  The word between them is "and" in each of the app's languages. */
 export function picks(text: string, n: number): number[] | null {
-  const t = text.trim();
-  if (!/^\d{1,2}(\s*(,|\+|&|and|und|\s)\s*\d{1,2})*\.?$/i.test(t)) return null;
+  // A full-width digit or comma, as a Japanese or Chinese keyboard types it ("２", "1，3"), is the same number (NFKC).
+  const t = text.normalize('NFKC').trim();
+  if (!/^\d{1,2}(\s*(,|\+|&|and|und|y|et|\s)\s*\d{1,2})*\.?$/i.test(t)) return null;
   const nums = [...new Set((t.match(/\d+/g) ?? []).map(Number))];
   return nums.length && nums.every((x) => x >= 1 && x <= n) ? nums : null;
 }
