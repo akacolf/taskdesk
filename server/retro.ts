@@ -64,10 +64,12 @@ function save(s: Record<string, Entry>) {
 export const isRetroJob = (prompt: string) => prompt.includes('kit/retro/NIGHTLY.md');
 const hasRetroJob = (t: Task | undefined) => !!t && !!t.workflow?.jobs?.some((j) => isRetroJob(j.prompt));
 
+/** No nightly care on this install: turned off for everyone, or a computer linked to a server (the server runs it there). */
+export const nightlyOffHere = () => process.env.TASKDESK_RETRO === 'off' || (!isServer() && !!linkedServer());
+
 /** Makes sure every person has their nightly retro task (once; never again after they turned it off). */
 export function ensureRetro(): string[] {
-  // A computer linked to a server: the server runs the person's nightly care.
-  if (process.env.TASKDESK_RETRO === 'off' || (!isServer() && linkedServer())) return [];
+  if (nightlyOffHere()) return [];
   const state = load();
   const made: string[] = [];
   const people = isMultiplayer() ? listPeople().map((p) => p.id) : [SINGLE];
@@ -267,6 +269,7 @@ export type NightSignals = { episodes: number; messages: number; openFailures: n
 /**
  * Whether tonight's care run has work (pure): a quiet night (no interruptions, no messages of the person, no open
  * failure, the update fine) costs no model call. It still runs once a week. Returns the reason, or null to skip.
+ * Nightly care's own chat (its morning card, the answer to it) does not count toward a quiet night.
  */
 export function nightWork(s: NightSignals, now = Date.now()): string | null {
   if (s.episodes > 0) return `${s.episodes} interruption(s)`;
@@ -278,10 +281,10 @@ export function nightWork(s: NightSignals, now = Date.now()): string | null {
 }
 
 /** The signals for one person's nightly care since its last run (all local reads, no model call). */
-export function nightSignals(owner: string | null, lastRunAt: number | undefined, now = Date.now()): NightSignals {
+export function nightSignals(owner: string | null, lastRunAt: number | undefined, now = Date.now(), nightlyTask?: string): NightSignals {
   const since = lastRunAt ?? now - 864e5;
-  const episodes = retroEpisodes(owner, since, now).episodes.length;
-  const tasks = listTasks().filter((t) => !t.incognito && (owner === null || t.owner === owner));
+  const tasks = listTasks().filter((t) => !t.incognito && (owner === null || t.owner === owner) && t.id !== nightlyTask);
+  const episodes = extract({ tasks, eventsOf: (id) => getEvents(id), person: owner, since, until: now }).episodes.length;
   const messages = dayMessages(tasks, (id) => getEvents(id), owner, since, { max: 1 }).messages;
   const openFailures = loadCare(owner).failures.filter((f) => !f.fixedAt && !f.cause).length;
   let updateProblem = false;

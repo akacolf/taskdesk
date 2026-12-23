@@ -147,7 +147,12 @@ export function parseAddress(v) {
   return { name: s, email: s.toLowerCase() }
 }
 
-const NAMED = { nbsp: ' ', amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", zwnj: '\u200c', zwj: '\u200d', shy: '', ndash: '–', mdash: '—', hellip: '…', laquo: '«', raquo: '»', bdquo: '„', ldquo: '“', rdquo: '”', lsquo: '‘', rsquo: '’', sbquo: '‚', euro: '€', copy: '©', reg: '®', trade: '™', middot: '·', bull: '•', auml: 'ä', ouml: 'ö', uuml: 'ü', Auml: 'Ä', Ouml: 'Ö', Uuml: 'Ü', szlig: 'ß', eacute: 'é', egrave: 'è', agrave: 'à', Eacute: 'É', Egrave: 'È', Agrave: 'À' }
+// The names of U+00A0 to U+00FF (HTML's Latin-1 set) in their order: the letters of Spanish, Portuguese, French, …
+const LATIN1 = 'nbsp iexcl cent pound curren yen brvbar sect uml copy ordf laquo not shy reg macr deg plusmn sup2 sup3 acute micro para middot cedil sup1 ordm raquo frac14 frac12 frac34 iquest Agrave Aacute Acirc Atilde Auml Aring AElig Ccedil Egrave Eacute Ecirc Euml Igrave Iacute Icirc Iuml ETH Ntilde Ograve Oacute Ocirc Otilde Ouml times Oslash Ugrave Uacute Ucirc Uuml Yacute THORN szlig agrave aacute acirc atilde auml aring aelig ccedil egrave eacute ecirc euml igrave iacute icirc iuml eth ntilde ograve oacute ocirc otilde ouml divide oslash ugrave uacute ucirc uuml yacute thorn yuml'
+const NAMED = {
+  ...Object.fromEntries(LATIN1.split(' ').map((n, i) => [n, String.fromCharCode(0xa0 + i)])),
+  nbsp: ' ', amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", zwnj: '\u200c', zwj: '\u200d', shy: '', ndash: '–', mdash: '—', hellip: '…', bdquo: '„', ldquo: '“', rdquo: '”', lsquo: '‘', rsquo: '’', sbquo: '‚', euro: '€', trade: '™', bull: '•', OElig: 'Œ', oelig: 'œ',
+}
 /** Character references (named, decimal, hex) to their characters; an unknown name stays as it is. Names are
  * case-sensitive (&Eacute; is É, &eacute; is é); only an all-caps name (&AMP;, &LT;) reads as its lowercase one. */
 export function decodeEntities(t) {
@@ -1011,6 +1016,18 @@ export function splitAddresses(v) {
 const mimeWord = s => (/^[\x20-\x7e]*$/.test(s) ? s : `=?UTF-8?B?${Buffer.from(s, 'utf8').toString('base64')}?=`)
 const noBreaks = s => String(s ?? '').replace(/[\r\n]+/g, ' ').trim()
 
+/** An address header of the thread view: split while still encoded, as gmailReply does, and a decoded name with a comma
+ *  quoted, so "Müller, Jürgen" stays one person when the compose sends the To it shows. */
+function addressHeader(p, name) {
+  const raw = rawHeader(p, name)
+  if (!raw.includes('=?')) return raw
+  return splitAddresses(noBreaks(raw)).map(a => {
+    const d = decodeWords(a)
+    const m = /^([^"].*?)\s*<([^<>]+)>$/.exec(d)
+    return m && /[",:;<>@]/.test(m[1]) ? `"${m[1].replace(/["\\]/g, '')}" <${m[2]}>` : d
+  }).join(', ')
+}
+
 /** Gmail's plain-text "Forwarded message" block of one message (headers + body), as Gmail writes it. Pure. */
 export function forwardBlock(m) {
   const h = n => noBreaks(header(m?.payload, n))
@@ -1386,6 +1403,10 @@ export function mailParts(payload) {
   }
   walk(payload)
   out.html = bodyPart(payload, 'text/html', (p) => Boolean(p.filename))
+  // An attached photo can have a Content-ID too: a named image that the HTML does not show is an attachment.
+  const attached = f => f.name && splitCid(out.html ?? '', `cid:${f.cid}`).length === 1
+  for (const { cid: _, ...f } of out.inline.filter(attached)) out.files.push(f)
+  out.inline = out.inline.filter(f => !attached(f))
   out.text = bodyPart(payload, 'text/plain', (p) => Boolean(p.filename))
   return out
 }
@@ -1428,11 +1449,11 @@ export async function readMail(a, { fetcher = fetch, dir = CONFIG_DIR } = {}) {
         id: m.id,
         html: html ?? undefined,
         text: html ? undefined : clip(tidyText(parts.text ?? '')) || undefined,
-        from: cutText(header(m.payload, 'From'), 400),
+        from: cutText(addressHeader(m.payload, 'From'), 400),
         // Where a reply goes (gmailReply answers Reply-To before From): the compose shows it in To.
-        replyTo: cutText(header(m.payload, 'Reply-To'), 400) || undefined,
-        to: cutText(header(m.payload, 'To'), 2000) || undefined,
-        cc: cutText(header(m.payload, 'Cc'), 2000) || undefined,
+        replyTo: cutText(addressHeader(m.payload, 'Reply-To'), 400) || undefined,
+        to: cutText(addressHeader(m.payload, 'To'), 2000) || undefined,
+        cc: cutText(addressHeader(m.payload, 'Cc'), 2000) || undefined,
         files: parts.files.slice(0, 30).map(f => ({ name: f.name, size: f.size, mime: f.mime })),
       })
     }

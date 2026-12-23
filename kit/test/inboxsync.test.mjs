@@ -242,11 +242,18 @@ test('gmailThread: a long attachment name cut at 200 keeps a whole emoji', () =>
 })
 
 test('decodeEntities: a capital letter stays capital, an all-caps name still reads', () => {
-  assert.equal(s.decodeEntities('&Eacute;cole, &Egrave;re, &Agrave; bient&ocirc;t'), 'École, Ère, À bient&ocirc;t')
+  assert.equal(s.decodeEntities('&Eacute;cole, &Egrave;re, &Agrave; bient&ocirc;t'), 'École, Ère, À bientôt')
   assert.equal(s.decodeEntities('&eacute;t&eacute;'), 'été')
   assert.equal(s.decodeEntities('&AMP; &LT;b&GT;'), '& <b>')
   assert.equal(s.decodeEntities('&EUml;'), '&EUml;', 'a mixed-case name it does not know stays as it is')
   assert.equal(s.decodeEntities('&constructor;&CONSTRUCTOR;&toString;&valueOf;'), '&constructor;&CONSTRUCTOR;&toString;&valueOf;')
+})
+
+test('decodeEntities: the letters of Spanish, Portuguese and French, and signs as £ and °', () => {
+  assert.equal(s.decodeEntities('&iquest;Ma&ntilde;ana la reuni&oacute;n, Mar&iacute;a?'), '¿Mañana la reunión, María?')
+  assert.equal(s.decodeEntities('Jo&atilde;o, condi&ccedil;&otilde;es'), 'João, condições')
+  assert.equal(s.decodeEntities('No&euml;l, c&oelig;ur, re&ccedil;u, &Ccedil;a'), 'Noël, cœur, reçu, Ça')
+  assert.equal(s.decodeEntities('5 &pound;, 20 &deg;C, &frac12;'), '5 £, 20 °C, ½')
 })
 
 test('tidyText: a ZWJ/ZWNJ between characters is text, at the edges it is filler (#2315)', () => {
@@ -1372,12 +1379,14 @@ test('readMail: a message gives its Reply-To, where a reply goes (the compose sh
   const thread = { messages: [
     { id: 'm1', payload: { ...body, headers: [{ name: 'From', value: 'GitHub <notifications@github.com>' }, { name: 'Reply-To', value: 'acme/app <reply+abc@reply.github.com>' }, { name: 'To', value: 'me@example.com' }] } },
     { id: 'm2', payload: { ...body, headers: [{ name: 'From', value: 'jane@example.com' }, { name: 'To', value: `${'t'.repeat(1999)}📅tail` }] } },
+    { id: 'm3', payload: { ...body, headers: [{ name: 'From', value: '=?UTF-8?Q?M=C3=BCller=2C_J=C3=BCrgen?= <juergen@example.com>' }, { name: 'To', value: 'me@example.com' }] } },
   ] }
   const r = await s.readMail({ channel: 'email', connector: 'google-work', account: 'me@example.com', ext: 't1' }, { fetcher: async () => new Response(JSON.stringify(thread), { status: 200 }), dir })
   assert.equal(r.ok, true)
   assert.equal(r.messages[0].replyTo, 'acme/app <reply+abc@reply.github.com>')
   assert.equal(r.messages[1].replyTo, undefined)
   assert.equal(r.messages[1].to, 't'.repeat(1999), 'a long To header is cut without half an emoji')
+  assert.equal(r.messages[2].from, '"Müller, Jürgen" <juergen@example.com>', 'an encoded name with a comma stays one person')
 })
 
 test('readMail: an image named many times stays a cid: address (no copy per mention); a normal newsletter still inlines', async () => {
@@ -1461,4 +1470,13 @@ test('Gmail uses the outer message body even when an attached message is listed 
   })
   assert.equal(s.bodyOf({ ...payload, parts: [{ ...attachment, filename: '' }, ...payload.parts.slice(1)] }), 'Please read the attachment.')
 
+})
+
+test('mailParts: a photo with a Content-ID that no HTML shows is an attachment', () => {
+  const p = s.mailParts({ mimeType: 'multipart/mixed', parts: [
+    { mimeType: 'text/plain', body: { data: enc('See the photo') } },
+    { mimeType: 'image/jpeg', filename: 'IMG_0042.jpeg', headers: [{ name: 'Content-ID', value: '<ABC-123>' }, { name: 'Content-Disposition', value: 'inline; filename=IMG_0042.jpeg' }], body: { attachmentId: 'A1', size: 900 } },
+  ] })
+  assert.deepEqual(p.files, [{ name: 'IMG_0042.jpeg', size: 900, mime: 'image/jpeg', id: 'A1' }])
+  assert.deepEqual(p.inline, [])
 })
