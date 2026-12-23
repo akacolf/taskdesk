@@ -756,6 +756,26 @@ test('pptx: a cropped picture shows only the part its crop leaves', () => {
   assert.equal(crop('l="x;color:red"'), '');
 });
 
+test('pptx: lines and connectors show, with their colour, width, dashes, corners and arrow heads', () => {
+  const cxn = (prst: string, ln: string, at = '', style = '') => `<p:cxnSp><p:spPr><a:xfrm${at}><a:off x="100000" y="200000"/><a:ext cx="400000" cy="600000"/></a:xfrm><a:prstGeom prst="${prst}"><a:avLst/></a:prstGeom>${ln}</p:spPr>${style}</p:cxnSp>`;
+  const red = '<a:solidFill><a:srgbClr val="FF0000"/></a:solidFill>';
+  const style = '<p:style><a:lnRef idx="1"><a:srgbClr val="0000FF"/></a:lnRef></p:style>';
+  const html = pptxPage('d.pptx', zip({
+    'ppt/presentation.xml': `<p:presentation xmlns:p="p" xmlns:r="${R}"><p:sldSz cx="1000000" cy="1000000"/><p:sldIdLst><p:sldId id="256" r:id="rId2"/></p:sldIdLst></p:presentation>`,
+    'ppt/_rels/presentation.xml.rels': `<Relationships><Relationship Id="rId2" Type="${R}/slide" Target="slides/slide1.xml"/></Relationships>`,
+    'ppt/slides/slide1.xml': `<p:sld xmlns:p="p" xmlns:a="a" xmlns:mc="mc" xmlns:r="${R}"><p:cSld><p:spTree>${cxn('line', `<a:ln w="20000">${red}<a:prstDash val="dash"/></a:ln>`)}${cxn('straightConnector1', '', ' flipV="1"', style)}${cxn('bentConnector3', `<a:ln w="20000">${red}</a:ln>`, ' rot="5400000"')}${cxn('line', `<a:ln w="20000">${red}<a:tailEnd type="triangle"/></a:ln>`)}${cxn('line', '<a:ln><a:noFill/></a:ln>', '', style)}${cxn('line', '')}${cxn('line', `<a:ln>${red}</a:ln>`).replaceAll('p:cxnSp', 'p:sp')}</p:spTree></p:cSld></p:sld>`,
+  }), '');
+  const lines = [...html.matchAll(/<svg class="ln" viewBox="0 0 1000000 1000000"><g([^>]*)><path d="([^"]*)" fill="none" ([^>]*)\/>(.*?)<\/g>/g)].map((m) => m.slice(1));
+  assert.deepEqual(lines.map((l) => l.slice(0, 3)).filter((_, i) => i !== 3), [
+    ['', 'M100000 200000L500000 800000', 'stroke="#FF0000" stroke-width="20000" stroke-dasharray="80000 60000"'],
+    ['', 'M100000 800000L500000 200000', 'stroke="#0000FF" stroke-width="9525"'],
+    [' transform="rotate(90 300000 500000)"', 'M100000 200000L300000 200000L300000 800000L500000 800000', 'stroke="#FF0000" stroke-width="20000"'],
+    ['', 'M100000 200000L500000 800000', 'stroke="#FF0000" stroke-width="9525"'],
+  ], 'no line for "No line" and for one without any colour');
+  assert.match(lines[3]![3]!, /^<path d="M500000 800000L[^"]*Z" fill="#FF0000"\/>$/, 'the arrow head points at the end of the line');
+  assert.deepEqual(lines.map((l) => l[3]!).filter(Boolean).length, 1);
+});
+
 test('pptx: a layout can hide the shapes of its master, a slide those of both', () => {
   const shape = (text: string) => `<p:cSld><p:spTree><p:sp><p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="100" cy="100"/></a:xfrm></p:spPr><p:txBody><a:p><a:r><a:t>${text}</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld>`;
   const rel = (type: string, target: string) => `<Relationships><Relationship Id="rId1" Type="${R}/${type}" Target="${target}"/></Relationships>`;

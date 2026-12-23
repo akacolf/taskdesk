@@ -42,6 +42,8 @@ Crossed-out text (`strike` on an Excel font or a PowerPoint run, `server/docview
 
 Excel custom formats apply the text section to shared strings, inline strings, and cached text from formulas. An unescaped `@` inserts the cell text, so `0;-0;0;"SKU "@` displays `SKU 0042` for the string `0042`. Test `server/docview.test.ts`.
 
+Lines and connectors on a slide (`p:cxnSp`, and a `p:sp` with the `line` shape; `lineSvg` in `server/docview.ts`) are each an SVG over the whole slide in its own units, so they keep their place in the stack: straight, elbow and curved, with colour and width from the line itself, else from its style and the theme, dashes and arrow heads. The outline of other shapes is not drawn. Test `server/docview.test.ts`.
+
 Shapes a slide takes over (`showMasterSp` in `slideHtml`, `server/docview.ts`): a slide with `showMasterSp="0"` shows neither its layout's nor its master's shapes; a layout with it hides only the master's. Test `server/docview.test.ts`.
 
 A cropped picture on a slide (`a:srcRect`, `cropCss` in `server/docview.ts`) shows only the part inside its crop, by the size and place of its background. The picture's data still goes into the page once, however often and however cropped it shows. Test `server/docview.test.ts`.

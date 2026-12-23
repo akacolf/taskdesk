@@ -937,6 +937,7 @@ const SLIDE_CSS = `body{background:#e9e9ee}.slides{padding:14px;display:flex;fle
 .slide{position:relative;width:100%;background:#fff;color:#000;box-shadow:0 1px 4px rgba(0,0,0,.18);overflow:hidden;container-type:inline-size}
 .slide .sh{position:absolute;display:flex;flex-direction:column;overflow:hidden}.slide .sh.ctr{justify-content:center}.slide .sh.b{justify-content:flex-end}
 .slide p{margin:0;line-height:1.15;white-space:pre-wrap;overflow-wrap:break-word}.slide .pic{position:absolute;background-size:100% 100%;background-repeat:no-repeat}
+.slide .ln{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
 .slide .sh.chart svg{width:100%;height:100%;display:block}.slide .sh.chart .empty{font-size:1.2cqw;color:#777;padding:1cqw}
 .slide table{border-collapse:collapse;width:100%;height:100%}.slide td{border:1px solid #bbb;padding:.3cqw .6cqw;vertical-align:top}
 .sw .num{position:absolute;right:8px;bottom:8px;font-size:11px;line-height:1;color:#fff;background:rgba(40,40,44,.78);border-radius:4px;padding:4px 7px;pointer-events:none}
@@ -1072,6 +1073,66 @@ export function autoNumber(n: number, type = 'arabicPeriod'): string {
   return end === 'ParenBoth' ? `(${s})` : end === 'ParenR' ? `${s})` : end === 'Plain' ? s : `${s}.`;
 }
 
+/** Dashes of a line (`a:prstDash`), in line widths. */
+const DASHES: Record<string, number[]> = { dot: [1, 3], sysDot: [1, 1], dash: [4, 3], sysDash: [3, 1], lgDash: [8, 3], dashDot: [4, 3, 1, 3], sysDashDot: [3, 1, 1, 1], lgDashDot: [8, 3, 1, 3], sysDashDotDot: [3, 1, 1, 1, 1, 1], lgDashDotDot: [8, 3, 1, 3, 1, 3] };
+
+/** A line or connector as an SVG over the whole slide, in the slide's own units. `color` is checked by the caller. */
+function lineSvg(n: XmlNode, b: Box, color: string, width: number, cx: number, cy: number): string {
+  const spPr = child(n, 'spPr');
+  const x = child(spPr, 'xfrm');
+  const ln = child(spPr, 'ln');
+  const geom = child(spPr, 'prstGeom');
+  const kind = geom?.attrs.prst ?? 'line';
+  const adj = (i: number) => {
+    const v = Number(/^val (-?\d+)$/.exec(kids(child(geom, 'avLst'), 'gd').find((g) => g.attrs.name === `adj${i}`)?.attrs.fmla ?? '')?.[1] ?? 50_000);
+    return v / 100_000;
+  };
+  // The corners in a box of 1×1, before it is mirrored; an elbow leaves and arrives along the box's width.
+  const steps = Number(/^(?:bent|curved)Connector([2-5])$/.exec(kind)?.[1] ?? 1);
+  const unit: [number, number][] =
+    steps === 2 ? [[0, 0], [1, 0], [1, 1]]
+    : steps === 3 ? [[0, 0], [adj(1), 0], [adj(1), 1], [1, 1]]
+    : steps === 4 ? [[0, 0], [adj(1), 0], [adj(1), adj(2)], [1, adj(2)], [1, 1]]
+    : steps === 5 ? [[0, 0], [adj(1), 0], [adj(1), adj(2)], [adj(3), adj(2)], [adj(3), 1], [1, 1]]
+    : [[0, 0], [1, 1]];
+  const on = (v: string | undefined) => v === '1' || v === 'true';
+  const at = ([u, v]: [number, number]): [number, number] => [b.x + (on(x?.attrs.flipH) ? 1 - u : u) * b.w, b.y + (on(x?.attrs.flipV) ? 1 - v : v) * b.h];
+  const pts = unit.map(at);
+  const p = (q: [number, number]) => `${Math.round(q[0])} ${Math.round(q[1])}`;
+  // An end's arrow head: about three line widths, and never too small to see. The line stops inside it.
+  const head = (end: XmlNode | undefined, i: number, from: number): string => {
+    const type = end?.attrs.type ?? 'none';
+    if (type === 'none') return '';
+    const tip = pts[i]!;
+    // The nearest corner that is not the tip itself says where the line comes from.
+    const step = from < i ? -1 : 1;
+    let k = from;
+    while (pts[k] && Math.hypot(tip[0] - pts[k]![0], tip[1] - pts[k]![1]) < 1) k += step;
+    if (!pts[k]) return '';
+    const len = Math.hypot(tip[0] - pts[k]![0], tip[1] - pts[k]![1]);
+    const [dx, dy] = [(tip[0] - pts[k]![0]) / len, (tip[1] - pts[k]![1]) / len];
+    const s = 3 * Math.max(width, 19050);
+    if (type === 'oval') return `<circle cx="${Math.round(tip[0])}" cy="${Math.round(tip[1])}" r="${Math.round(s / 2)}" fill="${color}"/>`;
+    const go = (a: number, c: number): [number, number] => [tip[0] + dx * a * s - dy * c * s, tip[1] + dy * a * s + dx * c * s];
+    const shape = type === 'diamond' ? [go(0.5, 0), go(0, 0.5), go(-0.5, 0), go(0, -0.5)] : [tip, go(-1, 0.5), go(-1, -0.5)];
+    if (type !== 'diamond') pts[i] = go(-Math.min(0.5, len / s), 0);
+    return `<path d="M${shape.map(p).join('L')}Z" fill="${color}"/>`;
+  };
+  const heads = head(child(ln, 'headEnd'), 0, 1) + head(child(ln, 'tailEnd'), pts.length - 1, pts.length - 2);
+  const [first, last] = [pts[0]!, pts[pts.length - 1]!];
+  const mid = (a: [number, number], c: [number, number]): [number, number] => [(a[0] + c[0]) / 2, (a[1] + c[1]) / 2];
+  let d = `M${pts.map(p).join('L')}`;
+  if (kind === 'curvedConnector2') d = `M${p(first)}C${p(mid(first, pts[1]!))} ${p(mid(pts[1]!, last))} ${p(last)}`;
+  if (kind === 'curvedConnector3') {
+    const half = mid(pts[1]!, pts[2]!);
+    d = `M${p(first)}C${p(mid(first, pts[1]!))} ${p(mid(pts[1]!, half))} ${p(half)}C${p(mid(half, pts[2]!))} ${p(mid(pts[2]!, last))} ${p(last)}`;
+  }
+  const dash = DASHES[child(ln, 'prstDash')?.attrs.val ?? ''];
+  const rot = (Number(x?.attrs.rot) || 0) / 60_000;
+  const turn = rot ? ` transform="rotate(${Number(rot.toFixed(3))} ${Math.round(b.x + b.w / 2)} ${Math.round(b.y + b.h / 2)})"` : '';
+  return `<svg class="ln" viewBox="0 0 ${cx} ${cy}"><g${turn}><path d="${d}" fill="none" stroke="${color}" stroke-width="${width}"${dash ? ` stroke-dasharray="${dash.map((v) => v * width).join(' ')}"` : ''}/>${heads}</g></svg>`;
+}
+
 function slideHtml(zip: Zip, part: string, load: (p: string) => { tree: XmlNode; rels: Rels }, cx: number, cy: number, pics: Pics): string {
   const slide = load(part);
   const layoutPart = [...slide.rels.values()].find((r) => r.type.endsWith('/slideLayout'))?.target;
@@ -1199,7 +1260,17 @@ function slideHtml(zip: Zip, part: string, load: (p: string) => { tree: XmlNode;
   const walk = (tree: XmlNode | undefined, partRels: Rels, map: (b: Box) => Box, isSlide: boolean): string => {
     let h = '';
     for (const n of tree?.children ?? []) {
-      if (n.name === 'sp') {
+      if (n.name === 'cxnSp' || (n.name === 'sp' && child(child(n, 'spPr'), 'prstGeom')?.attrs.prst === 'line')) {
+        // A line or connector: its own colour and width, else those of its style ("No line" is one of its own).
+        const box = xfrmOf(n);
+        const ln = child(child(n, 'spPr'), 'ln');
+        const lnRef = child(child(n, 'style'), 'lnRef');
+        const nth = Number(lnRef?.attrs.idx) || 0;
+        const c = child(ln, 'noFill') ? undefined : color(ln) ?? (nth && lnRef ? color({ name: 'solidFill', attrs: {}, text: '', children: lnRef.children }) : undefined);
+        if (!box || !c || ![box.x, box.y, box.w, box.h].every(Number.isFinite)) continue;
+        const width = Number(ln?.attrs.w ?? find(themeTree, 'lnStyleLst')?.children[nth - 1]?.attrs.w) || 9525;
+        h += lineSvg(n, map(box), c, width, cx, cy);
+      } else if (n.name === 'sp') {
         const ph = find(child(n, 'nvSpPr'), 'ph');
         // A layout's or master's placeholders are empty frames on the slide itself; only their other shapes show.
         if (!isSlide && ph) continue;
