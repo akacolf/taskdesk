@@ -87,6 +87,29 @@ test('chartSvg: a line chart’s axis labels keep the tick step, so each label i
   assert.deepEqual(labels([1201, 1224, 1238, 1262]), ['1,200', '1,220', '1,240', '1,260', '1,280']);
 });
 
+test('a chart of percentages has percent on its value axis', () => {
+  const nums = (tag: string, vals: number[], code: string) => `<c:${tag}><c:numRef><c:numCache><c:formatCode>${code}</c:formatCode><c:ptCount val="${vals.length}"/>${vals.map((v, i) => `<c:pt idx="${i}"><c:v>${v}</c:v></c:pt>`).join('')}</c:numCache></c:numRef></c:${tag}>`;
+  const axis = (id: number, pos: string, fmt: string) => `<c:valAx><c:axId val="${id}"/><c:axPos val="${pos}"/>${fmt}</c:valAx>`;
+  const labels = (plot: string, anchor = 'end') => {
+    const svg = chartSvg(readChart(parseXml(`<c:chartSpace ${C}><c:chart><c:plotArea>${plot}</c:plotArea></c:chart></c:chartSpace>`), noColor)!, 16, 9, []);
+    return [...svg.matchAll(new RegExp(`text-anchor="${anchor}"[^>]*>([^<]+)<`, 'g'))].map((m) => m[1]);
+  };
+  const columns = (vals: number[], code: string, fmt = '', grouping = 'clustered') =>
+    labels(`<c:barChart><c:barDir val="col"/><c:grouping val="${grouping}"/><c:ser>${nums('val', vals, code)}</c:ser><c:axId val="1"/><c:axId val="2"/></c:barChart>${axis(2, 'l', fmt)}`);
+  const linked = '<c:numFmt formatCode="General" sourceLinked="1"/>';
+  assert.deepEqual(columns([0.12, 0.4], '0%', linked), ['0%', '10%', '20%', '30%', '40%'], 'linked to the source');
+  assert.deepEqual(columns([0.12, 0.4], '0.0%'), ['0%', '10%', '20%', '30%', '40%'], 'no format of its own');
+  assert.deepEqual(columns([0.12, 0.4], 'General', '<c:numFmt formatCode="0%" sourceLinked="0"/>'), ['0%', '10%', '20%', '30%', '40%']);
+  assert.deepEqual(columns([0.02, 0.1], '0%', linked), ['0%', '2%', '4%', '6%', '8%', '10%']);
+  assert.deepEqual(columns([0.004, 0.0124], '0.0%', linked), ['0%', '0.25%', '0.5%', '0.75%', '1%', '1.25%']);
+  assert.deepEqual(columns([0.12, 0.4], '0%', '<c:numFmt formatCode="0.0" sourceLinked="0"/>'), ['0', '0.1', '0.2', '0.3', '0.4'], 'the axis has its own format');
+  assert.deepEqual(columns([12, 40], '0" %"', linked), ['0', '10', '20', '30', '40'], 'a quoted % is only text');
+  assert.deepEqual(columns([0.3, 0.5], '0%', linked, 'percentStacked'), ['0%', '20%', '40%', '60%', '80%', '100%'], 'a 100 % stack stays as it was');
+  const scatter = `<c:scatterChart><c:ser>${nums('xVal', [0.1, 0.3], '0%')}${nums('yVal', [100, 400], 'General')}</c:ser><c:axId val="1"/><c:axId val="2"/></c:scatterChart>${axis(1, 'b', linked)}${axis(2, 'l', linked)}`;
+  assert.deepEqual(labels(scatter), ['0', '100', '200', '300', '400']);
+  assert.deepEqual(labels(scatter, 'middle').filter((t) => t !== 'Series 1'), ['10%', '15%', '20%', '25%', '30%']);
+});
+
 test('scatter charts do not invent an x coordinate for an uncached point', () => {
   const tree = parseXml('<c:chartSpace><c:chart><c:plotArea><c:scatterChart><c:ser>'
     + '<c:xVal><c:numLit><c:ptCount val="3"/><c:pt idx="0"><c:v>10</c:v></c:pt><c:pt idx="2"><c:v>30</c:v></c:pt></c:numLit></c:xVal>'

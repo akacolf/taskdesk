@@ -18,6 +18,8 @@ File previews (`server/localbrowser.ts`): `ui` open_local_browser `path` (or a `
 
 PowerPoint chart previews (`server/pptxchart.ts`): literal series names appear in the legend and in an automatic chart title, just like names from a cached cell. Line and scatter charts read `dispBlanksAs` from the chart part. Gap (the default) starts a new line segment, span connects across empty points, and zero plots blanks in the value cache as zero. Only complete scatter points contribute to either axis range or draw a marker. The shared value axis includes zero whenever the chart contains columns, bars or filled areas, whichever series comes first. Axis labels (`shortNum`) keep the decimals of the tick step in every range, 1,000 to 9,999 too, so two gridlines never share a label (1,012.5, not 1,013). Tests `server/docview.test.ts` and `server/pptxchart.test.ts`.
 
+A PowerPoint chart of percentages (`percentAxis` in `server/pptxchart.ts`): they are fractions in the file, so the axis shows 0.25 as 25%, by the axis' own number format or, when it is linked to the source, by that of its values. A 100 % stack counts in percent already. Test `server/pptxchart.test.ts`.
+
 Numbered lists on a slide (`a:buAutoNum`, `autoNumber` in `server/docview.ts`) show their numbers, letters or Roman numerals, in a plain text box too. Each level counts on past the levels under it and starts again after another kind of paragraph; `startAt` sets the first number. Test `server/docview.test.ts`.
 
 A PowerPoint chart uses the earliest series label at each category position. Longer series supply labels for categories beyond those in the earlier series. Test `server/docview.test.ts`.

@@ -11,7 +11,7 @@ const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&
 type Kind = 'bar' | 'line' | 'area' | 'pie' | 'doughnut' | 'scatter';
 export type Series = { name: string; cats: string[]; vals: (number | null)[]; xs?: (number | null)[]; color?: string; points: Map<number, string>; noLine?: boolean; noMarker?: boolean };
 export type Group = { kind: Kind; horizontal: boolean; grouping: string; series: Series[]; hole?: number };
-export type Chart = { title?: string; groups: Group[]; legend?: string; displayBlanksAs?: 'gap' | 'span' | 'zero' };
+export type Chart = { title?: string; groups: Group[]; legend?: string; displayBlanksAs?: 'gap' | 'span' | 'zero'; percent?: boolean; percentX?: boolean };
 
 const KINDS: Record<string, Kind> = {
   barChart: 'bar', bar3DChart: 'bar', lineChart: 'line', line3DChart: 'line', stockChart: 'line', radarChart: 'line',
@@ -30,6 +30,15 @@ function cache(n: XmlNode | undefined): { pts: Map<number, string>; count: numbe
 
 const text = (n: XmlNode | undefined): string => findAll(n, 't').map((t) => t.text).join('');
 
+/** Whether an axis shows its numbers as percentages (0.25 as 25%): by its own number format, or by the one of the
+ *  values it is linked to. */
+function percentAxis(axis: XmlNode | undefined, values: XmlNode | undefined): boolean {
+  const own = child(axis, 'numFmt');
+  const linked = !own || /^(?:1|true)$/.test(own.attrs.sourceLinked ?? '');
+  const code = (linked ? find(values, 'formatCode')?.text : undefined) ?? own?.attrs.formatCode ?? '';
+  return code.replace(/"[^"]*"|\\./g, '').includes('%');
+}
+
 /** Reads a chart part. `color` turns an spPr (or anything with a solidFill) into a checked colour. Pure. */
 export function readChart(tree: XmlNode, color: (n: XmlNode | undefined) => string | undefined): Chart | undefined {
   const plot = find(tree, 'plotArea');
@@ -38,6 +47,8 @@ export function readChart(tree: XmlNode, color: (n: XmlNode | undefined) => stri
   const blanks = child(chart, 'dispBlanksAs')?.attrs.val;
   const displayBlanksAs = blanks === 'span' || blanks === 'zero' ? blanks : 'gap';
   const groups: Group[] = [];
+  const pctY: boolean[] = [];
+  const pctX: boolean[] = [];
   for (const g of plot.children) {
     const kind = KINDS[g.name];
     if (!kind) continue;
@@ -72,6 +83,13 @@ export function readChart(tree: XmlNode, color: (n: XmlNode | undefined) => stri
       series.push({ name, cats, vals, xs, color: col, points, noLine, noMarker });
     }
     if (!series.length) continue;
+    // The group's value axis; a scatter has two, the one along the bottom for its x values.
+    const axes = kids(g, 'axId').map((a) => a.attrs.val ?? '');
+    const valAxes = kids(plot, 'valAx').filter((a) => axes.includes(child(a, 'axId')?.attrs.val ?? '-'));
+    const lies = (a: XmlNode) => /^[bt]$/.test(child(a, 'axPos')?.attrs.val ?? '');
+    const one = kids(g, 'ser')[0];
+    pctY.push(percentAxis(kind === 'scatter' ? valAxes.find((a) => !lies(a)) : valAxes[0], child(one, 'val') ?? child(one, 'yVal')));
+    pctX.push(kind === 'scatter' && percentAxis(valAxes.find(lies), child(one, 'xVal')));
     const grouping = child(g, 'grouping')?.attrs.val ?? (kind === 'bar' ? 'clustered' : 'standard');
     groups.push({ kind, horizontal: child(g, 'barDir')?.attrs.val === 'bar', grouping, series, hole: Number(child(g, 'holeSize')?.attrs.val) || undefined });
   }
@@ -82,7 +100,7 @@ export function readChart(tree: XmlNode, color: (n: XmlNode | undefined) => stri
   let title = t ? cache(child(t, 'tx')).pts.get(0) || text(t) || (all.length === 1 ? all[0]!.name : undefined) : undefined;
   if (!t && deleted !== '1' && deleted !== 'true' && all.length === 1) title = all[0]!.name;
   const lg = child(chart, 'legend');
-  return { title: title?.trim() || undefined, groups, legend: lg ? (child(lg, 'legendPos')?.attrs.val ?? 'r') : undefined, displayBlanksAs };
+  return { title: title?.trim() || undefined, groups, legend: lg ? (child(lg, 'legendPos')?.attrs.val ?? 'r') : undefined, displayBlanksAs, percent: pctY.every(Boolean), percentX: pctX[0] };
 }
 
 /** A round step for about `n` ticks between lo and hi. Pure. */
@@ -127,6 +145,9 @@ export function shortNum(v: number, pct = false, step?: number): string {
   }
   return `${text}${['k', 'M', 'B'][u]}`;
 }
+
+/** A fraction as a percentage for an axis label: 0.25 is 25%, with the decimals the tick step needs (2.5%). */
+const percentNum = (v: number, step: number) => `${Number((v * 100).toFixed(places(step * 100))).toLocaleString('en-US', { maximumFractionDigits: 4 })}%`;
 
 const clip = (s: string, n: number) => (s.length > n ? `${cutAt(s, n - 1)}…` : s);
 
@@ -252,7 +273,9 @@ export function chartSvg(chart: Chart, w: number, h: number, palette: string[]):
   const tickStep = ticks.length > 1 ? Math.abs(ticks[1]! - ticks[0]!) : 0;
   const vMin = ticks[0]!;
   const vMax = ticks[ticks.length - 1]!;
-  const tickW = Math.max(...ticks.map((t) => shortNum(t, pctAll, tickStep).length)) * fs * 0.58 + fs * 0.6;
+  // A 100 % stack counts in percent already.
+  const valueLabel = (t: number) => (chart.percent && !pctAll ? percentNum(t, tickStep) : shortNum(t, pctAll, tickStep));
+  const tickW = Math.max(...ticks.map((t) => valueLabel(t).length)) * fs * 0.58 + fs * 0.6;
   const catW = horizontal ? Math.min((right0 - left0) * 0.3, Math.max(...cats.map((c) => clip(c, 18).length)) * fs * 0.55 + fs * 0.6) : 0;
   const L = left0 + (horizontal ? catW : tickW);
   const R = right0 - fs * 0.5;
@@ -273,12 +296,12 @@ export function chartSvg(chart: Chart, w: number, h: number, palette: string[]):
   for (const t of ticks) {
     const p = vPos(t);
     svg += horizontal
-      ? `<line x1="${p}" y1="${T}" x2="${p}" y2="${B}" stroke="#d9d9d9" stroke-width="1"/><text x="${p}" y="${B + fs * 1.2}" text-anchor="middle" font-size="${fs * 0.85}" fill="#595959">${esc(shortNum(t, pctAll, tickStep))}</text>`
-      : `<line x1="${L}" y1="${p}" x2="${R}" y2="${p}" stroke="#d9d9d9" stroke-width="1"/><text x="${L - fs * 0.4}" y="${p + fs * 0.3}" text-anchor="end" font-size="${fs * 0.85}" fill="#595959">${esc(shortNum(t, pctAll, tickStep))}</text>`;
+      ? `<line x1="${p}" y1="${T}" x2="${p}" y2="${B}" stroke="#d9d9d9" stroke-width="1"/><text x="${p}" y="${B + fs * 1.2}" text-anchor="middle" font-size="${fs * 0.85}" fill="#595959">${esc(valueLabel(t))}</text>`
+      : `<line x1="${L}" y1="${p}" x2="${R}" y2="${p}" stroke="#d9d9d9" stroke-width="1"/><text x="${L - fs * 0.4}" y="${p + fs * 0.3}" text-anchor="end" font-size="${fs * 0.85}" fill="#595959">${esc(valueLabel(t))}</text>`;
   }
   // Category labels (or the scatter's x values), thinned so they do not overlap.
   if (xTicks) {
-    for (const t of xTicks) svg += `<text x="${xPos(t)}" y="${B + fs * 1.2}" text-anchor="middle" font-size="${fs * 0.85}" fill="#595959">${esc(shortNum(t, false, xStep))}</text>`;
+    for (const t of xTicks) svg += `<text x="${xPos(t)}" y="${B + fs * 1.2}" text-anchor="middle" font-size="${fs * 0.85}" fill="#595959">${esc(chart.percentX ? percentNum(t, xStep) : shortNum(t, false, xStep))}</text>`;
   } else {
     const room = horizontal ? fs * 1.1 : Math.max(...cats.map((c) => clip(c, 14).length), 1) * fs * 0.5 + fs * 0.4;
     const every = Math.max(1, Math.ceil(room / Math.max(1, band)));
