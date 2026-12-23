@@ -15,7 +15,7 @@ import path from 'node:path';
 import { MEDIA_MAX, readMediaFor } from './routes/media.ts';
 import { addChannelApi } from './routes/channels.ts';
 import { getPerson, isMultiplayer } from './people.ts';
-import { asideUrls, BOLD, BOLD_ITALIC, BOLD_UNDER, botTaken, claimCode, clip, dropCodes, unbold, inOrder, inbound, keyOf, linkCode, ownWords, pairSafe, personOfKey, registerChannel, saveFile, say, store, type Channel } from './channels.ts';
+import { asideEscapes, asideUrls, BOLD, BOLD_ITALIC, BOLD_UNDER, botTaken, claimCode, clip, dropCodes, unbold, inOrder, inbound, keyOf, linkCode, ownWords, plainUrl, pairSafe, personOfKey, registerChannel, saveFile, say, store, type Channel } from './channels.ts';
 
 /** `names`: how each allowed user is called ("Ada Lovelace"), shown next to their id in Settings. */
 type DmCursor = { channel: string; lastTs?: string };
@@ -79,12 +79,14 @@ const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replac
 export function toSlack(md: string): string {
   const blocks: string[] = [];
   let s = md.replace(/[\r\u0000\u0001]/g, '').replace(/```(?:[^\s`]*[ \t]*\n)?([\s\S]*?)```/g, (_m, code: string) => `\u0000${blocks.push('```' + esc(code.replace(/\n$/, '')) + '```') - 1}\u0000`);
-  s = s.replace(/`([^`\n]+)`/g, (_m, code: string) => `\u0000${blocks.push('`' + esc(code) + '`') - 1}\u0000`);
   const aside = (m: string) => `\u0000${blocks.push(m) - 1}\u0000`;
+  const back = (t: string) => t.replace(/\u0000(\d+)\u0000/g, (m, i: string) => blocks[Number(i)] ?? m);
+  const address = (url: string) => aside(plainUrl(back(url)).replace(/\|/g, '%7C'));
+  s = asideEscapes(s, (m) => aside(esc(m)), (c) => aside(esc(c)));
   s = esc(s)
     .replace(/^#{1,6}\s+(.+)$/gm, (_m, h: string) => `\u0001${unbold(h)}\u0001`)
-    .replace(/!\[[^\]]*\]\(((?:[^()\s]|\([^()\s]*\))+)\)/g, (_m, url: string) => aside(url))
-    .replace(/\[([^\]]+)\]\((https?:(?:[^()\s]|\([^()\s]*\))+)\)/gi, (_m, label: string, url: string) => `<${aside(url.replace(/\|/g, '%7C'))}|${label}>`);
+    .replace(/!\[[^\]]*\]\(((?:[^()\s]|\([^()\s]*\))+)\)/g, (_m, url: string) => aside(plainUrl(back(url))))
+    .replace(/\[([^\]]+)\]\((https?:(?:[^()\s]|\([^()\s]*\))+)\)/gi, (_m, label: string, url: string) => `<${address(url)}|${label}>`);
   s = asideUrls(s, aside)
     .replace(BOLD_ITALIC, '\u0001_$1$2$3$4_\u0001')
     .replace(BOLD, '\u0001$1\u0001')
@@ -94,7 +96,7 @@ export function toSlack(md: string): string {
     .replace(/(^|[\s(])\*([^\s*](?:[^*\n]*[^\s*])?)\*(?=[\s).,:;!?]|$)/g, '$1_$2_')
     .replace(/\u0001/g, '*')
     .replace(/\n{3,}/g, '\n\n');
-  return s.replace(/\u0000(\d+)\u0000/g, (m, i: string) => blocks[Number(i)] ?? m).trim();
+  return back(s).trim();
 }
 
 /** Slack's Block Kit section text limit. */

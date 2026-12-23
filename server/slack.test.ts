@@ -370,6 +370,14 @@ test('a missed DM more than 24 hours old does not run; one line says so', async 
   sl.slackUnlink(null);
 });
 
+test('mrkdwn: a Markdown escape shows its character; a mark Slack would read keeps its backslash', () => {
+  assert.equal(sl.toSlack('1\\. not a list, \\# not a heading, a \\<tag\\> \\& more'), '1. not a list, # not a heading, a &lt;tag&gt; &amp; more');
+  assert.equal(sl.toSlack('Set MY\\_ENV\\_VAR, **done\\!**'), 'Set MY_ENV_VAR, *done!*');
+  assert.equal(sl.toSlack('Use \\*literal\\* stars'), 'Use \\*literal\\* stars');
+  assert.equal(sl.toSlack('See [docs](https://example.com/a\\_b/\\_c)'), 'See <https://example.com/a_b/_c|docs>');
+  assert.equal(sl.toSlack('Run `a\\.b` in C:\\Users\\Jane'), 'Run `a\\.b` in C:\\Users\\Jane');
+});
+
 test('mrkdwn: bold inside a heading is not doubled', () => {
   assert.equal(sl.toSlack('## **Summary**'), '*Summary*');
   assert.equal(sl.toSlack('### Step 1: **Install** it'), '*Step 1: Install it*');

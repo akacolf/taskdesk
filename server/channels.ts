@@ -320,6 +320,21 @@ export function asideUrls(s: string, aside: (url: string) => string): string {
   });
 }
 
+/** Sets inline code (`code`) and Markdown escapes (`\#`, `1\.`: a backslash before ASCII punctuation; `char` gets what
+ *  shows) aside in one pass, so no mark rule reads them and an escaped backtick opens no code. For the messengers with
+ *  marks of their own (WhatsApp, Slack): the character alone, but a `*`, `_`, `~` or backtick keeps its backslash, since
+ *  the app would read it as a mark, except inside a word (`MY\_ENV\_VAR`), where it is none. */
+export function asideEscapes(s: string, code: (m: string) => string, char: (c: string) => string): string {
+  return s.replace(/`[^`\n]+`|\\([!-/:-@[-`{-~])/g, (m, c: string | undefined, at: number, all: string) => {
+    if (c === undefined) return code(m);
+    const inWord = /[\p{L}\p{N}]$/u.test(all.slice(0, at).slice(-2)) && /^[\p{L}\p{N}]/u.test(all.slice(at + 2, at + 4));
+    return char(c === '`' || (/[*_~]/.test(c) && !inWord) ? m : c);
+  });
+}
+
+/** A link's address without Markdown escapes (`a\_b`): the messenger opens it as it is written. */
+export const plainUrl = (url: string) => url.replace(/\\([!-/:-@[-`{-~])/g, '$1');
+
 /** The HTML tags an agent's Markdown may carry, opening or closing, with or without attributes. */
 const HTML_TAG = /<\/?(?:a|abbr|b|big|blockquote|br|center|code|dd|del|details|div|dl|dt|em|font|h[1-6]|hr|i|img|ins|kbd|li|mark|ol|p|pre|s|small|span|strike|strong|sub|summary|sup|table|tbody|td|tfoot|th|thead|tr|tt|u|ul|var)\b[^<>]*>/gi;
 
@@ -329,12 +344,10 @@ const HTML_TAG = /<\/?(?:a|abbr|b|big|blockquote|br|center|code|dd|del|details|d
 export function toChatText(md: string): string {
   const code: string[] = [];
   const aside = (m: string) => `\u0000${code.push(m) - 1}\u0000`;
-  const s = md
-    .replace(/[\r\u0000]/g, '')
-    .replace(/```[\s\S]*?```/g, aside)
-    .replace(/`([^`\n]+)`/g, aside)
-    .replace(/!\[[^\]]*\]\(((?:[^()\s]|\([^()\s]*\))+)\)/g, (_m, url: string) => aside(url))
-    .replace(/\[([^\]]+)\]\(((?:[^()\s]|\([^()\s]*\))+)\)/g, (_m, label: string, url: string) => (label === url ? aside(url) : `${label} (${aside(url)})`))
+  const back = (t: string) => t.replace(/\u0000(\d+)\u0000/g, (m, i: string) => code[Number(i)] ?? m);
+  const s = asideEscapes(md.replace(/[\r\u0000]/g, '').replace(/```[\s\S]*?```/g, aside), aside, aside)
+    .replace(/!\[[^\]]*\]\(((?:[^()\s]|\([^()\s]*\))+)\)/g, (_m, url: string) => aside(plainUrl(back(url))))
+    .replace(/\[([^\]]+)\]\(((?:[^()\s]|\([^()\s]*\))+)\)/g, (_m, label: string, url: string) => (plainUrl(back(label)) === plainUrl(back(url)) ? aside(plainUrl(back(url))) : `${label} (${aside(plainUrl(back(url)))})`))
     // Markdown's autolinks (`<https://…>`, `<ada@example.com>`) are the address itself, not a tag to drop.
     .replace(/<((?:https?|mailto):[^\s<>]+)>/gi, (_m, url: string) => aside(url))
     .replace(/<([^\s<>@]+@[^\s<>@]+\.[a-z]{2,})>/gi, (_m, mail: string) => aside(mail));
@@ -349,7 +362,7 @@ export function toChatText(md: string): string {
     .replace(HTML_TAG, '')
     .replace(/\n{3,}/g, '\n\n')
     .trim()
-    .replace(/\u0000(\d+)\u0000/g, (m, i: string) => code[Number(i)] ?? m);
+    .replace(/\u0000\d+\u0000/g, back);
 }
 
 /** Markdown without any marks, for messengers that show none (iMessage, an email's plain part). */
@@ -358,7 +371,8 @@ export function toPlainText(md: string): string {
   const aside = (m: string) => `\u0000${code.push(m) - 1}\u0000`;
   return toChatText(md)
     .replace(/```(?:[^\s`]*[ \t]*\n)?([\s\S]*?)```/g, (_m, body: string) => aside(body))
-    .replace(/`([^`\n]+)`/g, (_m, body: string) => aside(body))
+    // The marks that kept their backslash (`asideEscapes`) are plain characters here.
+    .replace(/`([^`\n]+)`|\\([*_~`])/g, (_m, body: string | undefined, c: string) => aside(body ?? c))
     .replace(/(^|[\s(])\*([^\s*](?:[^*\n]*[^\s*])?)\*(?=[\s).,:;!?]|$)/g, '$1$2')
     .replace(/(^|[\s(])_([^\s_](?:[^_\n]*[^\s_])?)_(?=[\s).,:;!?]|$)/g, '$1$2')
     .replace(/\u0000(\d+)\u0000/g, (m, i: string) => code[Number(i)] ?? m);

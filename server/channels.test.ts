@@ -329,6 +329,21 @@ test('toChatText and toPlainText: ***bold italic*** leaves no stray stars', () =
   assert.equal(ch.toPlainText('## Use author__name__icontains'), 'Use author__name__icontains');
 });
 
+test('toChatText: a Markdown escape shows its character; a mark WhatsApp would read keeps its backslash', () => {
+  assert.equal(ch.toChatText('1\\. not a list, \\# not a heading, a \\<b\\> tag and \\[x\\](y)'), '1. not a list, # not a heading, a <b> tag and [x](y)');
+  assert.equal(ch.toChatText('\\# still text\n**Done\\!**'), '# still text\n*Done!*');
+  // Inside a word an underscore or a star is no mark on WhatsApp.
+  assert.equal(ch.toChatText('Set MY\\_ENV\\_VAR and größe\\_ä, 2\\*3'), 'Set MY_ENV_VAR and größe_ä, 2*3');
+  assert.equal(ch.toChatText('Use \\*literal\\* stars and \\_\\_init\\_\\_.py'), 'Use \\*literal\\* stars and \\_\\_init\\_\\_.py');
+  // An address opens as written: without its escapes.
+  assert.equal(ch.toChatText('[docs](https://example.com/a\\_b/\\_c)'), 'docs (https://example.com/a_b/_c)');
+  assert.equal(ch.toChatText('[https://example.com/a\\_b](https://example.com/a_b)'), 'https://example.com/a_b');
+  assert.equal(ch.toChatText('![img](https://example.com/a\\_b.png)'), 'https://example.com/a_b.png');
+  // Code keeps its backslashes, and one before a letter is no escape.
+  assert.equal(ch.toChatText('Run `a\\.b` in C:\\Users\\Jane\n```\n\\# x\n```'), 'Run `a\\.b` in C:\\Users\\Jane\n```\n\\# x\n```');
+  assert.equal(ch.toPlainText('Use \\*literal\\* stars, \\`ticks\\` and `a\\*b`'), 'Use *literal* stars, `ticks` and a\\*b');
+});
+
 test('toChatText: an autolink keeps its address, a type in angle brackets stays, HTML tags go', () => {
   assert.equal(ch.toChatText('Docs: <https://example.com/setup>'), 'Docs: https://example.com/setup');
   assert.equal(ch.toChatText('Write to Ada <ada@example.com>'), 'Write to Ada ada@example.com');
