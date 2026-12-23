@@ -943,7 +943,8 @@ const SLIDE_CSS = `body{background:#e9e9ee}.slides{padding:14px;display:flex;fle
 const IMG_TYPES: Record<string, string> = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.svg': 'image/svg+xml', '.bmp': 'image/bmp', '.webp': 'image/webp' };
 
 type Rels = ReturnType<typeof rels>;
-type Box = { x: number; y: number; w: number; h: number };
+/** `rot`: turned clockwise around its centre, in degrees; `flipH`/`flipV`: mirrored. */
+type Box = { x: number; y: number; w: number; h: number; rot?: number; flipH?: boolean; flipV?: boolean };
 type Ph = { box?: Box; size?: number; anchor?: string; algn?: string; color?: string };
 
 function xfrmOf(n: XmlNode | undefined): Box | undefined {
@@ -951,7 +952,14 @@ function xfrmOf(n: XmlNode | undefined): Box | undefined {
   const off = child(x, 'off');
   const ext = child(x, 'ext');
   if (!off || !ext) return undefined;
-  return { x: Number(off.attrs.x), y: Number(off.attrs.y), w: Number(ext.attrs.cx), h: Number(ext.attrs.cy) };
+  const on = (v: string | undefined) => v === '1' || v === 'true';
+  return { x: Number(off.attrs.x), y: Number(off.attrs.y), w: Number(ext.attrs.cx), h: Number(ext.attrs.cy), rot: ((Number(x!.attrs.rot) || 0) / 60_000) % 360, flipH: on(x!.attrs.flipH), flipV: on(x!.attrs.flipV) };
+}
+
+/** A box's turn as CSS, '' when it stands upright. Only a picture shows mirrored: PowerPoint keeps a shape's text readable. */
+function turnCss(b: Box, picture = false): string {
+  const t = [b.rot ? `rotate(${Number(b.rot.toFixed(3))}deg)` : '', picture && (b.flipH || b.flipV) ? `scale(${b.flipH ? -1 : 1},${b.flipV ? -1 : 1})` : ''].filter(Boolean).join(' ');
+  return t ? `;transform:${t}` : '';
 }
 
 export function pptxPage(name: string, buf: Buffer, shim: string): string {
@@ -1198,7 +1206,7 @@ function slideHtml(zip: Zip, part: string, load: (p: string) => { tree: XmlNode;
         const fontRef = child(child(n, 'style'), 'fontRef');
         const fontColor = (fontRef ? color({ name: 'solidFill', attrs: {}, text: '', children: fontRef.children }) : undefined) ?? info.color ?? (ph ? defColor(kind) : undefined);
         if (!text.replace(/<[^>]+>|&#8203;/g, '').trim() && !fill) continue;
-        h += `<div class="sh${anchor === 'ctr' ? ' ctr' : anchor === 'b' ? ' b' : ''}" style="${esc(`${pct(map(box))}${fill ? `;background:${fill}` : ''}${fontColor ? `;color:${fontColor}` : ''};${family(kind === 'title' ? major : minor)};padding:${(91440 / cx) * 100}cqw ${(91440 / cx) * 100 * 1.4}cqw`)}">${text}</div>`;
+        h += `<div class="sh${anchor === 'ctr' ? ' ctr' : anchor === 'b' ? ' b' : ''}" style="${esc(`${pct(map(box))}${turnCss(box)}${fill ? `;background:${fill}` : ''}${fontColor ? `;color:${fontColor}` : ''};${family(kind === 'title' ? major : minor)};padding:${(91440 / cx) * 100}cqw ${(91440 / cx) * 100 * 1.4}cqw`)}">${text}</div>`;
       } else if (n.name === 'pic') {
         const box = xfrmOf(n);
         const id = find(child(n, 'blipFill'), 'blip')?.attrs.embed;
@@ -1214,7 +1222,7 @@ function slideHtml(zip: Zip, part: string, load: (p: string) => { tree: XmlNode;
           pics.bytes += data.length;
           pics.set(target.target, (pic = { cls: `im${pics.size}`, css: `.${`im${pics.size}`}{background-image:url(data:${type};base64,${data.toString('base64')})}` }));
         }
-        h += `<div class="pic ${pic.cls}" style="${esc(pct(map(box)))}"></div>`;
+        h += `<div class="pic ${pic.cls}" style="${esc(pct(map(box)) + turnCss(box, true))}"></div>`;
       } else if (n.name === 'graphicFrame') {
         const box = xfrmOf(child(n, 'xfrm'));
         // A chart: its own part, drawn from the values it keeps (pptxchart.ts).

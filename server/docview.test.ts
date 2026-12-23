@@ -785,6 +785,19 @@ test('Excel hour-only clocks omit minutes and honor the hour token width', () =>
   assert.equal(formatNumber(morning + 0.5, 'hh AM/PM'), '06 PM');
 });
 
+test('pptx: a turned shape shows turned, a mirrored picture mirrored', () => {
+  const html = pptxPage('d.pptx', zip({
+    'ppt/presentation.xml': `<p:presentation xmlns:p="p" xmlns:r="${R}"><p:sldIdLst><p:sldId id="256" r:id="rId2"/></p:sldIdLst></p:presentation>`,
+    'ppt/_rels/presentation.xml.rels': `<Relationships><Relationship Id="rId2" Type="${R}/slide" Target="slides/slide1.xml"/></Relationships>`,
+    'ppt/slides/slide1.xml': `<p:sld xmlns:p="p" xmlns:a="a" xmlns:r="${R}"><p:cSld><p:spTree><p:sp><p:spPr><a:xfrm ><a:off x="0" y="0"/><a:ext cx="100" cy="100"/></a:xfrm></p:spPr><p:txBody><a:p><a:r><a:t>Upright</a:t></a:r></a:p></p:txBody></p:sp><p:sp><p:spPr><a:xfrm rot="16200000"><a:off x="0" y="0"/><a:ext cx="100" cy="100"/></a:xfrm></p:spPr><p:txBody><a:p><a:r><a:t>Side label</a:t></a:r></a:p></p:txBody></p:sp><p:sp><p:spPr><a:xfrm rot="-900000" flipH="1"><a:off x="0" y="0"/><a:ext cx="100" cy="100"/></a:xfrm></p:spPr><p:txBody><a:p><a:r><a:t>Stamp</a:t></a:r></a:p></p:txBody></p:sp><p:grpSp><p:grpSpPr/><p:sp><p:spPr><a:xfrm rot="5400000"><a:off x="0" y="0"/><a:ext cx="100" cy="100"/></a:xfrm></p:spPr><p:txBody><a:p><a:r><a:t>Grouped</a:t></a:r></a:p></p:txBody></p:sp></p:grpSp><p:pic><p:blipFill><a:blip r:embed="rId9"/></p:blipFill><p:spPr><a:xfrm ><a:off x="0" y="0"/><a:ext cx="100" cy="100"/></a:xfrm></p:spPr></p:pic><p:pic><p:blipFill><a:blip r:embed="rId9"/></p:blipFill><p:spPr><a:xfrm rot="5400000"><a:off x="0" y="0"/><a:ext cx="100" cy="100"/></a:xfrm></p:spPr></p:pic><p:pic><p:blipFill><a:blip r:embed="rId9"/></p:blipFill><p:spPr><a:xfrm flipH="1"><a:off x="0" y="0"/><a:ext cx="100" cy="100"/></a:xfrm></p:spPr></p:pic><p:pic><p:blipFill><a:blip r:embed="rId9"/></p:blipFill><p:spPr><a:xfrm rot="2700000" flipV="1"><a:off x="0" y="0"/><a:ext cx="100" cy="100"/></a:xfrm></p:spPr></p:pic></p:spTree></p:cSld></p:sld>`,
+    'ppt/slides/_rels/slide1.xml.rels': `<Relationships><Relationship Id="rId9" Type="${R}/image" Target="../media/image1.png"/></Relationships>`,
+    'ppt/media/image1.png': Buffer.from('png'),
+  }), '');
+  const turns = (cls: string) => [...html.matchAll(new RegExp(`<div class="${cls}" style="([^"]*)"`, 'g'))].map((m) => /transform:([^;]*)/.exec(m[1]!)?.[1]);
+  assert.deepEqual(turns('sh'), [undefined, 'rotate(270deg)', 'rotate(-15deg)', 'rotate(90deg)'], 'the text of a mirrored shape stays readable');
+  assert.deepEqual(turns('pic im0'), [undefined, 'rotate(90deg)', 'scale(-1,1)', 'rotate(45deg) scale(1,-1)']);
+});
+
 test('fontStack keeps a long font name whole at 64 characters', () => {
   const stack = fontStack(`${'a'.repeat(63)}\u{1D400}tail`);
   assert.equal(stack.split(',')[0], 'a'.repeat(63));
