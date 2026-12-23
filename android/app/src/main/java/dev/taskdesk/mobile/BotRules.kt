@@ -109,6 +109,14 @@ object BotRules {
         }
     }
 
+    /** What a goal says to someone who cannot pause it (a teammate on a shared server): it tracks only while its check job
+     *  is there and not paused (web/botlist.ts `isGoalTrackingActive`, the iPhone's `BotGoalState`). */
+    fun goalState(tracking: Boolean, job: dev.taskdesk.mobile.api.TaskItem.Workflow.Job?): String? = when {
+        !tracking -> null
+        job != null && job.paused == null -> tr("Tracking")
+        else -> tr("Tracking paused")
+    }
+
     /** "Personal": the person's own matters; these Bots group with the assistant (web Bots.tsx `isPersonal`). */
     fun isPersonal(c: String?): Boolean = c?.trim()?.lowercase() == "personal"
 

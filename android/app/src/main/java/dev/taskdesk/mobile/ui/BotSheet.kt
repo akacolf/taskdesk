@@ -215,8 +215,8 @@ fun BotSheet(
                                                 if (preview != null) trackingPrompt = goal to preview
                                             }
                                         }) { Text(tr("Start tracking"), Modifier.busy(busy == goal.id)) }
-                                    } else if (goal.tracking) {
-                                        Text(tr("Tracking"), color = p.inkMuted)
+                                    } else {
+                                        BotRules.goalState(goal.tracking, schedule)?.let { Text(it, color = p.inkMuted) }
                                     }
                                 }
                             }

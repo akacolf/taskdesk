@@ -213,8 +213,8 @@ struct BotSheet: View {
                     } else if canManage, goal.latestValue != nil {
                         Button(tr("Start tracking")) { Task { await previewTracking(goal) } }
                             .disabled(store.offline || busy != nil).shimmer(busy == goal.id)
-                    } else if goal.tracking {
-                        Text(tr("Tracking")).foregroundStyle(Palette.inkMuted)
+                    } else if let state = BotGoalState.words(tracking: goal.tracking, job: schedule) {
+                        Text(state).foregroundStyle(Palette.inkMuted)
                     }
                 }
             }
@@ -515,6 +515,15 @@ private struct LastRunStyle: LabelStyle {
             configuration.title
             Text("· \(when)").foregroundStyle(Palette.inkMuted)
         }
+    }
+}
+
+/// What a goal says to someone who cannot pause it (a teammate on a shared server): it tracks only while its check job is
+/// there and not paused (web/botlist.ts `isGoalTrackingActive`, Android `BotRules.goalState`).
+enum BotGoalState {
+    static func words(tracking: Bool, job: TaskItem.Workflow.Job?) -> String? {
+        guard tracking else { return nil }
+        return job != nil && job?.paused == nil ? tr("Tracking") : tr("Tracking paused")
     }
 }
 

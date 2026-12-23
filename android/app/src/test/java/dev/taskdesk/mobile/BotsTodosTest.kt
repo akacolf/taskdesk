@@ -47,6 +47,14 @@ class BotsTodosTest {
         assertEquals("*/30 * * * 6", BotRules.cronWords("*/30 * * * 6"))
     }
 
+    @Test fun goalStateFollowsItsCheckJob() {
+        val job = dev.taskdesk.mobile.api.TaskItem.Workflow.Job(id = "g1")
+        assertEquals("Tracking", BotRules.goalState(true, job))
+        assertEquals("Tracking paused", BotRules.goalState(true, job.copy(paused = 1.0)))
+        assertEquals("Tracking paused", BotRules.goalState(true, null))
+        assertEquals(null, BotRules.goalState(false, job))
+    }
+
     @Test fun whenText() {
         val now = 1_800_000_000_000L
         assertEquals("08:00", BotRules.whenText((now / 86_400_000 * 86_400_000 + 8 * 3_600_000L).toDouble(), now, ZoneOffset.UTC))
