@@ -1094,6 +1094,32 @@ function slideHtml(zip: Zip, part: string, load: (p: string) => { tree: XmlNode;
     if (sc?.attrs.val && scheme[sc.attrs.val]) return withMods(scheme[sc.attrs.val]!, sc) || undefined;
     return undefined;
   };
+  // A gradient fill as CSS. Its stops keep their transparency: a fade over a picture must not cover it.
+  const gradient = (n: XmlNode | undefined): string | undefined => {
+    const g = child(n, 'gradFill');
+    const stops = kids(child(g, 'gsLst'), 'gs')
+      .map((s) => {
+        const alpha = Number(find(s, 'alpha')?.attrs.val ?? 100_000) / 100_000;
+        const c = color({ name: 'solidFill', attrs: {}, text: '', children: s.children });
+        const clear = Number.isFinite(alpha) && alpha < 1 ? Math.round(Math.max(0, alpha) * 255).toString(16).padStart(2, '0').toUpperCase() : '';
+        return { at: Math.min(100, Math.max(0, Number(s.attrs.pos) / 1000 || 0)), color: c && c + clear };
+      })
+      .filter((s) => s.color)
+      .sort((a, b) => a.at - b.at);
+    if (stops.length < 2) return stops[0]?.color;
+    const list = stops.map((s) => `${s.color} ${Number(s.at.toFixed(2))}%`).join(',');
+    const path = child(g, 'path');
+    if (path) {
+      // From a point outwards: the first stop is at the middle of `fillToRect`.
+      const to = child(path, 'fillToRect');
+      const edge = (k: string) => (Number(to?.attrs[k]) || 0) / 1000;
+      const mid = (a: string, b: string) => Number(((edge(a) + 100 - edge(b)) / 2).toFixed(2));
+      return `radial-gradient(farthest-corner at ${mid('l', 'r')}% ${mid('t', 'b')}%,${list})`;
+    }
+    // 0 runs from left to right in the file, from bottom to top in CSS; both turn clockwise.
+    const deg = ((Number(child(g, 'lin')?.attrs.ang) || 0) / 60_000 + 90) % 360;
+    return `linear-gradient(${Number(deg.toFixed(2))}deg,${list})`;
+  };
   // The theme's fonts: headings (major) and body (minor).
   const themeTree = themePart ? parseXml(zip.text(themePart) ?? '') : undefined;
   const major = child(find(themeTree, 'majorFont'), 'latin')?.attrs.typeface;
@@ -1212,7 +1238,7 @@ function slideHtml(zip: Zip, part: string, load: (p: string) => { tree: XmlNode;
         const ownFill = spPr?.children.some((c) => /^(?:noFill|solidFill|gradFill|blipFill|pattFill|grpFill)$/.test(c.name));
         const fillRef = ownFill ? undefined : child(child(n, 'style'), 'fillRef');
         const styleFill = fillRef && Number(fillRef.attrs.idx) % 1000 ? color({ name: 'solidFill', attrs: {}, text: '', children: fillRef.children }) : undefined;
-        const fill = color(spPr) ?? styleFill;
+        const fill = color(spPr) ?? gradient(spPr) ?? styleFill;
         if (!box || (!body && !fill)) continue;
         const kind = ph ? (/title/i.test(ph.attrs.type ?? '') ? 'title' : 'body') : 'other';
         const anchor = find(body, 'bodyPr')?.attrs.anchor ?? info.anchor ?? (kind === 'title' ? 'ctr' : 't');
@@ -1259,7 +1285,7 @@ function slideHtml(zip: Zip, part: string, load: (p: string) => { tree: XmlNode;
             if (tc.attrs.hMerge === '1' || tc.attrs.vMerge === '1') continue;
             const n = (v: string | undefined) => Math.min(100, Math.max(1, Math.floor(Number(v)) || 1));
             const span = `${tc.attrs.gridSpan ? ` colspan="${n(tc.attrs.gridSpan)}"` : ''}${tc.attrs.rowSpan ? ` rowspan="${n(tc.attrs.rowSpan)}"` : ''}`;
-            const bg = color(child(tc, 'tcPr'));
+            const bg = color(child(tc, 'tcPr')) ?? gradient(child(tc, 'tcPr'));
             t += `<td${span}${bg ? ` style="background:${esc(bg)}"` : ''}>${paras(child(tc, 'txBody'), 'other', 1400, false)}</td>`;
           }
           t += '</tr>';

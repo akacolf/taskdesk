@@ -18,6 +18,8 @@ File previews (`server/localbrowser.ts`): `ui` open_local_browser `path` (or a `
 
 A shape's fill on a slide (`slideHtml` in `server/docview.ts`): its own (`p:spPr`; "No fill" counts as one), else the colour of its style's `a:fillRef`, which is all a shape in PowerPoint's default style has. Test `server/docview.test.ts`.
 
+A gradient fill (`a:gradFill`, `gradient` in `slideHtml`) of a shape or table cell shows as a CSS gradient, straight or from a point, with the transparency of its stops. A gradient behind the whole slide is not drawn. Test `server/docview.test.ts`.
+
 PowerPoint chart previews (`server/pptxchart.ts`): literal series names appear in the legend and in an automatic chart title, just like names from a cached cell. Line and scatter charts read `dispBlanksAs` from the chart part. Gap (the default) starts a new line segment, span connects across empty points, and zero plots blanks in the value cache as zero. Only complete scatter points contribute to either axis range or draw a marker. The shared value axis includes zero whenever the chart contains columns, bars or filled areas, whichever series comes first. Axis labels (`shortNum`) keep the decimals of the tick step in every range, 1,000 to 9,999 too, so two gridlines never share a label (1,012.5, not 1,013). Tests `server/docview.test.ts` and `server/pptxchart.test.ts`.
 
 Numbered lists on a slide (`a:buAutoNum`, `autoNumber` in `server/docview.ts`) show their numbers, letters or Roman numerals, in a plain text box too. Each level counts on past the levels under it and starts again after another kind of paragraph; `startAt` sets the first number. Test `server/docview.test.ts`.

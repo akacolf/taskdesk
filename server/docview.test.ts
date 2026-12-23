@@ -735,6 +735,25 @@ test('a picture on every slide goes into the page once', () => {
   assert.equal(html.split('class="pic im0"').length, 4, 'shown on all three slides');
 });
 
+test('pptx: a shape or table cell with a gradient shows it', () => {
+  const stops = '<a:gsLst><a:gs pos="100000"><a:srgbClr val="0000FF"/></a:gs><a:gs pos="0"><a:srgbClr val="FF0000"/></a:gs></a:gsLst>';
+  const fade = '<a:gsLst><a:gs pos="0"><a:srgbClr val="000000"><a:alpha val="0"/></a:srgbClr></a:gs><a:gs pos="50000"><a:srgbClr val="000000"><a:alpha val="50000"/></a:srgbClr></a:gs></a:gsLst>';
+  const sp = (fill: string) => `<p:sp><p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="100" cy="100"/></a:xfrm><a:gradFill>${fill}</a:gradFill></p:spPr></p:sp>`;
+  const html = pptxPage('d.pptx', zip({
+    'ppt/presentation.xml': `<p:presentation xmlns:p="p" xmlns:r="${R}"><p:sldSz cx="1000" cy="1000"/><p:sldIdLst><p:sldId id="256" r:id="rId2"/></p:sldIdLst></p:presentation>`,
+    'ppt/_rels/presentation.xml.rels': `<Relationships><Relationship Id="rId2" Type="${R}/slide" Target="slides/slide1.xml"/></Relationships>`,
+    'ppt/slides/slide1.xml': `<p:sld xmlns:p="p" xmlns:a="a" xmlns:mc="mc" xmlns:r="${R}"><p:cSld><p:spTree>${sp(`${stops}<a:lin ang="0"/>`)}${sp(`${stops}<a:lin ang="5400000"/>`)}${sp(`${fade}<a:lin ang="18900000"/>`)}${sp(`${stops}<a:path path="circle"><a:fillToRect l="50000" t="100000" r="50000"/></a:path>`)}${sp('<a:gsLst><a:gs pos="0"><a:srgbClr val="00FF00"/></a:gs></a:gsLst>')}${sp('<a:gsLst><a:gs pos="0"><a:srgbClr val="red;}"/></a:gs></a:gsLst>')}<p:graphicFrame><p:xfrm><a:off x="0" y="0"/><a:ext cx="100" cy="100"/></p:xfrm><a:graphic><a:graphicData><a:tbl><a:tr><a:tc><a:tcPr><a:gradFill>${stops}</a:gradFill></a:tcPr></a:tc></a:tr></a:tbl></a:graphicData></a:graphic></p:graphicFrame></p:spTree></p:cSld></p:sld>`,
+  }), '');
+  assert.deepEqual([...html.matchAll(/<(?:div class="sh"|td) style="[^"]*?background:([^;"]*)/g)].map((m) => m[1]), [
+    'linear-gradient(90deg,#FF0000 0%,#0000FF 100%)',
+    'linear-gradient(180deg,#FF0000 0%,#0000FF 100%)',
+    'linear-gradient(45deg,#00000000 0%,#00000080 50%)',
+    'radial-gradient(farthest-corner at 50% 100%,#FF0000 0%,#0000FF 100%)',
+    '#00FF00',
+    'linear-gradient(90deg,#FF0000 0%,#0000FF 100%)',
+  ]);
+});
+
 test('pptx: a cropped picture shows only the part its crop leaves', () => {
   const html = pptxPage('d.pptx', zip({
     'ppt/presentation.xml': `<p:presentation xmlns:p="p" xmlns:r="${R}"><p:sldIdLst><p:sldId id="256" r:id="rId2"/></p:sldIdLst></p:presentation>`,
