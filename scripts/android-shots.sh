@@ -4,7 +4,8 @@
 # (`--es open <page>`); nothing leaves the emulator.
 set -euo pipefail
 apk="$1"; out="$2"
-pkg=dev.taskdesk.mobile
+pkg=dev.dreamshift.mobile
+activity="$pkg/dev.taskdesk.mobile.MainActivity"
 mkdir -p "$out"
 adb wait-for-device
 adb install -r "$apk"
@@ -21,18 +22,23 @@ dump_ui() {
 
 start_map() {
   adb shell am force-stop "$pkg"
-  adb shell am start -n "$pkg/.MainActivity" --ez demo true --es open devices
+  adb shell am start -n "$activity" --ez demo true --es open devices
 }
 
 wait_for_map() {
   for attempt in $(seq 1 20); do
-    if dump_ui && grep -Fq 'text="Taskdesk network"' "$out/ui.xml"; then return 0; fi
+    if dump_ui && grep -Fq 'text="Dreamshift network"' "$out/ui.xml"; then return 0; fi
     # Deliver the page intent again after startup if the first frame was still the welcome page.
     if [ "$attempt" -eq 5 ]; then
-      adb shell am start -n "$pkg/.MainActivity" --ez demo true --es open devices
+      adb shell am start -n "$activity" --ez demo true --es open devices
+    elif [ "$attempt" -eq 10 ]; then
+      # Re-delivering the intent can leave the same activity in front throughout startup.
+      shot map-before-restart
+      start_map
     fi
     sleep 2
   done
+  shot map-timeout
   echo "The Environments map did not load" >&2
   return 1
 }
@@ -88,4 +94,83 @@ wait_for_map
 tap_card "Old box"
 show_details
 shot 3-environments-map-offline
+
+open_list() {
+  local page="$1" name="$2" marker="$3"
+  adb shell am force-stop "$pkg"
+  adb shell am start -n "$activity" --ez demo true --ez demoLists true --es open "$page"
+  for attempt in $(seq 1 15); do
+    if dump_ui && grep -Fq "$marker" "$out/ui.xml"; then break; fi
+    if [ "$attempt" -eq 5 ]; then
+      adb shell am start -n "$activity" --ez demo true --ez demoLists true --es open "$page"
+    fi
+    sleep 2
+  done
+  sleep 1
+  shot "$name"
+}
+
+# The task list while the server updates itself (RestartNotice): the calm line instead of "Offline · view only".
+adb shell am force-stop "$pkg"
+adb shell am start -n "$activity" --ez demo true --ez demoRestart true
+for attempt in $(seq 1 15); do
+  if dump_ui && grep -Fq 'Updating your server' "$out/ui.xml"; then break; fi
+  sleep 2
+done
+sleep 1
+shot 8-task-list-updating
+adb shell am force-stop "$pkg"
+
+# The task list during a slow update (ListStatus): the small sync mark at the end of the open search field, then an
+# old list's line.
+adb shell am start -n "$activity" --ez demo true --ez demoSyncing true
+for attempt in $(seq 1 15); do
+  if dump_ui && grep -Fq 'Updating…' "$out/ui.xml"; then break; fi
+  sleep 2
+done
+sleep 1
+shot 8b-task-list-syncing
+adb shell am force-stop "$pkg"
+
+adb shell am start -n "$activity" --ez demo true --ez demoStaleList true
+for attempt in $(seq 1 15); do
+  if dump_ui && grep -Fq 'Showing the list from' "$out/ui.xml"; then break; fi
+  sleep 2
+done
+sleep 1
+shot 8c-task-list-stale
+adb shell am force-stop "$pkg"
+
+open_list connectors 4-connectors "google-work"
+open_list keys 5-keys "OPENAI_API_KEY"
+open_list computer 6-computer "Alice"
+open_list passwords 7-passwords "Alice"
+
+# Settings › Passwords and keys › Connect a password manager: each manager's dialog with its Step by step closed, then open
+# and scrolled down (ConnectGuide.kt; the demo's guides from web/demo.json), English, then German (`--es demoLang de` last:
+# the app keeps the language it was given).
+pw_dialog() {
+  local lang="$1" m="$2" open="$3" name="$4"
+  adb shell am force-stop "$pkg"
+  adb shell am start -n "$activity" --ez demo true --ez demoLists true --es open passwords --es demoPwConnect "$m" --ez demoPwGuide "$open" --es demoLang "$lang"
+  for _ in $(seq 1 15); do
+    if dump_ui && grep -Fq 'android.widget.EditText' "$out/ui.xml"; then break; fi
+    sleep 2
+  done
+  sleep 1
+  shot "$name-1"
+  local width height
+  read -r width height < <(adb shell wm size | tail -1 | tr -d '\r' | awk '{split($NF, size, "x"); print size[1], size[2]}')
+  for i in 2 3 4 5; do
+    adb shell input swipe "$((width / 2))" "$((height * 3 / 5))" "$((width / 2))" "$((height / 4))" 400
+    sleep 1
+    shot "$name-$i"
+  done
+}
+for m in onepassword bitwarden keepassxc; do
+  pw_dialog en "$m" false "9-pwguide-en-$m-closed"
+  pw_dialog en "$m" true "9-pwguide-en-$m-open"
+done
+for m in onepassword bitwarden keepassxc; do pw_dialog de "$m" true "9-pwguide-de-$m-open"; done
+adb shell am force-stop "$pkg"
 rm -f "$out/ui.xml"

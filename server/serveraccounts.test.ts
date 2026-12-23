@@ -116,7 +116,7 @@ test('a rejected token is skipped like a limit without an end', () => {
 
 test('tidy drops accounts that are gone and falls back to the first one', () => {
   const a = parseServerAccounts(ENV);
-  const s = tidy(a, state({ active: 'gone', limited: { gone: NOW + 1000, bob: NOW + 1000 }, rejected: { gone: 1 } }), NOW);
+  const s = tidy(a, state({ active: 'gone', limited: { gone: NOW + 1000, bob: NOW + 1000 }, rejected: { gone: 'hash' } }), NOW);
   assert.equal(s.active, 'claude@example.com');
   assert.deepEqual(Object.keys(s.limited), ['bob']);
   assert.deepEqual(s.rejected, {});
@@ -303,6 +303,10 @@ test('checks: the unified rate-limit headers and what a refusal means for the ac
     auth: false,
   });
   assert.equal((checkResult(401, hdr({}), '{"error":{"message":"OAuth token has been revoked"}}', NOW) as { auth: boolean }).auth, true);
+  // The provider's words cut at 200 keep a whole emoji.
+  const longReason = (checkResult(401, hdr({}), JSON.stringify({ error: { message: `${'a'.repeat(199)}📅tail` } }), NOW) as { reason: string }).reason;
+  assert.equal(longReason.length, 199);
+  assert.ok(!/[\uD800-\uDBFF]/.test(longReason));
   assert.equal(checkResult(400, hdr({}), '{"error":{"message":"Your credit balance is too low"}}', NOW).kind, 'problem');
   assert.equal(checkResult(500, hdr({}), 'oops', NOW).kind, 'unknown');
   // A refused weekly claim that extra usage pays for (company accounts): the account works.

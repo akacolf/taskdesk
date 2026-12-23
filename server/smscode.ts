@@ -1,5 +1,5 @@
 // SMS codes from the person's iPhone (`sms_code`, tools.ts). iOS lets no app read SMS, so the iPhone gets them in
-// one of two ways (ios/Taskdesk/SMSCodes.swift): a Shortcuts automation ("When I get a message containing Code / TAN")
+// one of two ways (ios/Dreamshift/SMSCodes.swift): a Shortcuts automation ("When I get a message containing Code / TAN")
 // hands the message to the app's intent, which keeps it on the phone for a few minutes; or the person taps iOS's own
 // code suggestion above the keyboard in the request's code field. Either way the code reaches the server only when an
 // agent asked for one and the person approved that request with Face ID on the phone (`/api/vault/sms/<id>/approve`,
@@ -115,7 +115,10 @@ export function sweepSms(now = Date.now()) {
   for (const r of ended) {
     const n = (per.get(r.person) ?? 0) + 1;
     per.set(r.person, n);
-    if (n > 20 || now - (r.decidedAt ?? r.createdAt) > 24 * 3600_000) dropped = requests.delete(r.id) || dropped;
+    if (n > 20 || now - (r.decidedAt ?? r.createdAt) > 24 * 3600_000) {
+      dropped = requests.delete(r.id) || dropped;
+      endedInFill.delete(r.id);
+    }
   }
   if (dropped) save();
 }
@@ -138,8 +141,15 @@ export function requestSms(input: { person: string; taskId: string; taskTitle: s
     }
     return { req: open, joined: true };
   }
-  const recent = [...requests.values()].filter((r) => r.taskId === input.taskId && now - r.createdAt < 10 * 60_000).length;
-  if (recent >= MAX_REQUESTS_10MIN) throw new Error(`This task asked for SMS codes ${recent} times in 10 minutes. Wait for the answers on the phone.`);
+  // One the person approved (a code came: `via`) never counts, like website logins (sitelogins.ts recentAsks).
+  const counted = [...requests.values()].filter((r) => r.taskId === input.taskId && now - r.createdAt < 10 * 60_000 && !(r.via && r.state !== 'denied'));
+  const recent = counted.length;
+  if (recent >= MAX_REQUESTS_10MIN) {
+    const hasOpen = counted.some((r) => r.state === 'pending');
+    const oldest = Math.min(...counted.map((r) => r.createdAt));
+    const mins = Math.max(1, Math.ceil((oldest + 10 * 60_000 - now) / 60_000));
+    throw new Error(`This chat asked for SMS codes ${recent} times in 10 minutes without an approval. ${hasOpen ? 'Wait for the answers on the phone.' : `Ask again in ${mins} minute${mins === 1 ? '' : 's'}.`}`);
+  }
   const openOfTask = [...requests.values()].filter((r) => r.taskId === input.taskId && r.state === 'pending').sort((a, b) => a.createdAt - b.createdAt);
   for (const r of openOfTask.slice(0, Math.max(0, openOfTask.length - MAX_OPEN_PER_TASK + 1))) finish(r, 'expired', now, 'replaced');
   const reason = input.reason.trim().slice(0, 200);
@@ -155,8 +165,14 @@ export const getSms = (id: string) => all().get(id);
 /** The tasks with an open request or an approved code (for the check at start, taskapprovals.ts). */
 export const openSmsTaskIds = () => [...new Set([...all().values()].filter((r) => r.state === 'pending' || r.state === 'approved').map((r) => r.taskId))];
 
-/** The task is archived, deleted or handed over to another person: its open SMS code requests close. */
+/** Requests whose task ended while a fill had their code: the fill may not hand it back (returnCode). Memory only,
+ *  like the codes. */
+const endedInFill = new Set<string>();
+
+/** The task is archived, deleted or handed over to another person: its open SMS code requests close, and a code a
+ *  fill holds right now does not come back. */
 export function endTaskSms(taskId: string): number {
+  for (const r of all().values()) if (r.taskId === taskId && r.state === 'used') endedInFill.add(r.id);
   const open = [...all().values()].filter((r) => r.taskId === taskId && (r.state === 'pending' || r.state === 'approved'));
   for (const r of open) finish(r, 'expired', Date.now(), 'task');
   return open.length;
@@ -211,10 +227,10 @@ export function takeCode(id: string): string | null {
 }
 
 /** The fill typed nothing (no code field in any frame): the code is not spent, so it waits again for the rest of its
- *  time (CODE_MS from the approval). Only for a fill that put the code nowhere. */
+ *  time (CODE_MS from the approval), unless its task ended meanwhile. Only for a fill that put the code nowhere. */
 export function returnCode(id: string, code: string, now = Date.now()): boolean {
   const r = all().get(id);
-  if (!r || r.state !== 'used' || now - (r.decidedAt ?? r.createdAt) > CODE_MS) return false;
+  if (!r || r.state !== 'used' || endedInFill.has(id) || now - (r.decidedAt ?? r.createdAt) > CODE_MS) return false;
   r.state = 'approved';
   codes.set(r.id, code);
   save();
@@ -246,7 +262,7 @@ export function smsView(person: string, now = Date.now()) {
   sweepSms(now);
   return [...all().values()]
     .filter((r) => r.person === person)
-    .sort((a, b) => b.createdAt - a.createdAt)
+    .sort((a, b) => (a.state === 'pending' ? 0 : 1) - (b.state === 'pending' ? 0 : 1) || b.createdAt - a.createdAt)
     .slice(0, 20)
     .map((r) => ({ id: r.id, taskId: r.taskId, taskTitle: r.taskTitle, reason: r.reason, site: r.site, host: r.host, from: r.from ?? null, state: r.state, createdAt: r.createdAt, decidedAt: r.decidedAt ?? null, sender: r.sender ?? null, until: r.state === 'approved' ? (r.decidedAt ?? r.createdAt) + CODE_MS : 0 }));
 }
@@ -255,6 +271,7 @@ export function _resetSms() {
   all().clear();
   save();
   codes.clear();
+  endedInFill.clear();
   waiters.clear();
 }
 

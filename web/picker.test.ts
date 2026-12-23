@@ -4,8 +4,11 @@ import { test } from 'node:test';
 import { PICKED_HEAD, pickBlock, pickLines, pickName, pickScript, sourceOf, splitPicks, type Picked } from './picker.ts';
 import { excerptOf } from './quote.ts';
 
+/** Whether the text holds half an emoji: an unpaired surrogate (not text, and strict APIs refuse it). */
+const halfEmoji = (s: string) => /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(s);
+
 const pick = (over: Partial<Picked> = {}): Picked => ({
-  url: 'https://box.tailXXXX.ts.net:8443/versions.html',
+  url: 'https://box.example.com:8443/versions.html',
   title: 'Hire a Bot: 4 versions',
   tag: 'a',
   classes: ['btn', 'primary'],
@@ -24,7 +27,7 @@ const pick = (over: Partial<Picked> = {}): Picked => ({
 test('one element: its image, the tag with text, page, selector, box, styles, html', () => {
   const lines = pickLines(pick(), 2);
   assert.equal(lines[0], '- [image #2]: <a class="btn primary"> "Open B live"');
-  assert.equal(lines[1], '  page: Hire a Bot: 4 versions · https://box.tailXXXX.ts.net:8443/versions.html');
+  assert.equal(lines[1], '  page: Hire a Bot: 4 versions · https://box.example.com:8443/versions.html');
   assert.equal(lines[2], '  selector: section.v-b > a.btn.primary');
   assert.ok(lines.includes('  box: 143×44 px at 1487,668 in a 1100×900 viewport @2x'));
   assert.ok(lines.includes('  styles: display: inline-flex; padding: 10px 18px; color: rgb(255, 255, 255)'));
@@ -56,6 +59,9 @@ test('a long text and HTML are cut on one line', () => {
   assert.ok(lines[0].length < 200);
   assert.ok(lines[lines.length - 1].length < 1600);
   assert.ok(lines.every((l) => !l.slice(1).includes('\n')));
+  // Never half an emoji at the cut (a lone surrogate is not text): the text cut lands right after a first half.
+  const cut = pickLines(pick({ text: `${'a'.repeat(79)}😀b`, html: `<div>${'x'.repeat(1494)}😀</div>` }), 1);
+  assert.ok(cut.every((l) => !halfEmoji(l)), cut.join('\n'));
 });
 
 test('the block reads back: the text stays the person\'s, each element a row', () => {
@@ -68,7 +74,7 @@ test('the block reads back: the text stays the person\'s, each element a row', (
   const { body, picks } = splitPicks(text);
   assert.equal(body, 'Make [image #1] like [image #2]\n\nAttached files (open them with the Read tool):\n- /tmp/a.png (image #1)\n- /tmp/b.png (image #2)');
   assert.equal(picks.length, 2);
-  assert.deepEqual(picks[0], { n: 1, what: '<a class="btn primary"> "Open B live"', source: '', selector: 'section.v-b > a.btn.primary', url: 'https://box.tailXXXX.ts.net:8443/versions.html' });
+  assert.deepEqual(picks[0], { n: 1, what: '<a class="btn primary"> "Open B live"', source: '', selector: 'section.v-b > a.btn.primary', url: 'https://box.example.com:8443/versions.html' });
   assert.equal(picks[1].source, 'src/Nav.tsx:9');
   assert.equal(picks[1].selector, 'nav > a');
 });
@@ -98,7 +104,7 @@ test('the page script is one expression that calls the function with its options
   assert.doesNotThrow(() => new Function(`return ${s.replace(/\(\{"stop":true\}\)$/, '')}`));
 });
 
-// The same cases the phone apps read back (ios/TaskdeskTests/PicksTests.swift): change them together.
+// The same cases the phone apps read back (ios/DreamshiftTests/PicksTests.swift): change them together.
 test('the shared cases of web/picker.cases.json', () => {
   const { cases } = JSON.parse(fs.readFileSync(new URL('./picker.cases.json', import.meta.url), 'utf8')) as {
     cases: Array<{ name: string; text: string; body: string; picks: ReturnType<typeof splitPicks>['picks'] }>;
@@ -113,6 +119,8 @@ test('pickName: the last step of the selector, short', () => {
   assert.equal(pickName('ul > li:nth-of-type(3)'), 'li');
   assert.equal(pickName('div.a-very-long-class-name-that-goes-on-and-on'), 'div.a-very-long-class-name-…');
   assert.equal(pickName(''), '');
+  // Not half an emoji either.
+  assert.ok(!halfEmoji(pickName(`div.${'😀'.repeat(20)}`)));
 });
 
 test('a marked area says so in the block, after the selector', () => {

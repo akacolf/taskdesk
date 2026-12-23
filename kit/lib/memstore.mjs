@@ -1,9 +1,9 @@
-// Taskdesk memory: one memory per person that every engine shares (Claude Code, Codex, Antigravity, local models).
+// Dreamshift memory: one memory per person that every engine shares (Claude Code, Codex, Antigravity, local models).
 // docs/memory.md is the spec. The store is a plain folder in the person's home, by default ~/.taskdesk/memory:
 //   - one fact per file (<name>.md) with frontmatter: name, description, metadata.type (user | feedback | project |
 //     reference), metadata.updated, metadata.source, optional metadata.project (a folder the note is only for);
 //   - MEMORY.md, the index: one line per note, `- [Title](name.md) — hook`.
-// That is exactly the format of Claude Code's own auto memory, so Claude Code uses the store natively (Taskdesk points
+// That is exactly the format of Claude Code's own auto memory, so Claude Code uses the store natively (Dreamshift points
 // its autoMemoryDirectory here) and the other engines use it through the taskdesk `memory_*` tools (server/memory.ts).
 // A note that goes is moved to .trash/ (undo) and gets a tombstone in .tombstones.json, so memsync deletes it on the
 // other side too and an import does not bring it back.
@@ -62,6 +62,11 @@ export const slugOf = (s) =>
 /** A letter of a script other than Latin (Bengali, Japanese, Cyrillic, …): the slug drops it. */
 const OTHER_SCRIPT = /(?!\p{Script=Latin})\p{L}/u
 
+/** A short hash of a text with case, Unicode form and spaces folded. */
+const textHash = (s) => sha1(String(s ?? '').trim().normalize('NFKC').toLowerCase().replace(/\s+/g, ' ')).slice(0, 8)
+/** What is left of the text's slug, or `note`, and its hash (at most 60 characters). */
+const hashedName = (s) => `${slugOf(s).slice(0, 51).replace(/-+$/, '') || 'note'}-${textHash(s)}`
+
 /** A note's name. Text in Latin letters and digits is its slug. Text with letters of another script loses them in
  *  the slug, so two different notes could get one name ("会議は毎週10時から" and "締め切りは毎月10日" are both
  *  `10`) and the second would replace the first. It gets what is left of the slug, or `note`, and a short hash of
@@ -70,24 +75,46 @@ const noteName = (s) => {
   const t = String(s ?? '').trim()
   const slug = slugOf(t)
   if (!t || (slug && !OTHER_SCRIPT.test(t))) return slug
-  const hash = crypto.createHash('sha1').update(t.normalize('NFKC').toLowerCase().replace(/\s+/g, ' ')).digest('hex').slice(0, 8)
-  return `${slug.slice(0, 51).replace(/-+$/, '') || 'note'}-${hash}`
+  return hashedName(t)
 }
 
 // ---------- one note ----------
 
 /** Frontmatter + body → { meta, body }. Reads Claude Code's notes too (type at the top or under metadata). */
 export function parseNote(text) {
+  text = text.replace(/^\uFEFF/, '') // an editor's byte order mark (Windows) is no part of the note: it would hide the frontmatter
   const m = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/.exec(text)
   if (!m) return { meta: {}, body: text.trim() }
   const meta = {}
   let block = null
-  for (const line of m[1].split(/\r?\n/)) {
-    const top = /^([A-Za-z_][\w-]*):\s*(.*)$/.exec(line)
-    const sub = /^\s+([A-Za-z_][\w-]*):\s*(.*)$/.exec(line)
+  let last = null // the top key whose plain value an indented line may go on
+  const lines = m[1].split(/\r?\n/)
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]
+    // [\s\S], not .: a value can hold U+2028 or U+2029 (JSON.stringify keeps them as they are) and . stops there,
+    // which lost the whole line (a note's source, project or name came back null).
+    const top = /^([A-Za-z_][\w-]*):\s*([\s\S]*)$/.exec(line)
+    const sub = /^\s+([A-Za-z_][\w-]*):\s*([\s\S]*)$/.exec(line)
+    // A YAML block value (`description: >-` or `|` and its indented lines below): the lines are the value.
+    const scalar = top && /^([|>])[-+]?\d*[-+]?\s*$/.exec(top[2])
+    if (scalar) {
+      const own = []
+      while (i + 1 < lines.length && (/^\s+\S/.test(lines[i + 1]) || !lines[i + 1].trim())) own.push(lines[++i])
+      while (own.length && !own.at(-1).trim()) own.pop()
+      const indent = Math.min(...own.filter((l) => l.trim()).map((l) => /^\s*/.exec(l)[0].length))
+      const text = own.map((l) => l.slice(indent).trimEnd())
+      // `>` folds: lines join with a space, an empty line is a new line. `|` keeps the lines.
+      meta[top[1]] = scalar[1] === '|' ? text.join('\n') : text.join('\n').replace(/([^\n])\n(?=[^\n])/g, '$1 ').replace(/\n\n/g, '\n')
+      block = null
+      last = null
+      continue
+    }
     if (top) {
+      const raw = top[2].trim()
       const v = unquote(top[2])
-      if (v === '') {
+      last = v === '' || /^["']/.test(raw) ? null : top[1]
+      // Only a key with nothing after it starts a block. `description: ""` is a value that happens to be empty.
+      if (raw === '') {
         block = top[1]
         meta[block] = meta[block] ?? {}
       } else {
@@ -95,6 +122,8 @@ export function parseNote(text) {
         meta[top[1]] = v
       }
     } else if (sub && block) meta[block][sub[1]] = unquote(sub[2])
+    // A plain value that goes on on the next, indented line ("description: Long text\n  that goes on").
+    else if (!sub && last && /^\s+\S/.test(line)) meta[last] += ` ${line.trim()}`
   }
   const md = typeof meta.metadata === 'object' ? meta.metadata : {}
   return {
@@ -119,10 +148,19 @@ const unquote = (v) => {
       return JSON.parse(v)
     } catch {}
   }
-  if ((v.startsWith('"') && v.endsWith('"')) || (v.startsWith("'") && v.endsWith("'"))) return v.slice(1, -1).replace(/\\"/g, '"')
+  // YAML's single quotes write a quote inside as two: 'Don''t push to main'.
+  if (v.length > 1 && v.startsWith("'") && v.endsWith("'")) return v.slice(1, -1).replace(/''/g, "'")
+  if (v.length > 1 && v.startsWith('"') && v.endsWith('"')) return v.slice(1, -1).replace(/\\"/g, '"')
   return v
 }
-const yamlValue = (v) => (/^[\w./@~ -]*$/.test(v) && !/^\s|\s$/.test(v) && v !== '' ? v : JSON.stringify(v))
+// YAML reads more in a plain value than it looks: "- x" is a list, "yes"/"on"/"null" a boolean or null, "2026-12-14" a
+// date, "1.5" a number, and "@home" or "#x" do not even start a plain scalar. Only a word (a letter or _ first, then
+// letters, digits, . / - and spaces) goes as it is; anything else is a JSON string, which YAML reads as that string.
+const YAML_WORD = /^(?:y|n|yes|no|true|false|on|off|null)$/i
+const yamlValue = (v) => {
+  const s = String(v ?? '')
+  return /^[A-Za-z_][\w./ -]*$/.test(s) && !/\s$/.test(s) && !YAML_WORD.test(s) ? s : JSON.stringify(s)
+}
 
 /** { name, description, type, updated, source, project }, body → the file's text. */
 export function renderNote(meta, body) {
@@ -209,7 +247,8 @@ export class Store {
 
   file(name) {
     const f = name.endsWith('.md') ? name : `${name}.md`
-    if (!NOTE_FILE.test(f) || f === INDEX) throw new Error(`Not a note name: ${name}`)
+    // Also in lower case: on a case-insensitive disk (macOS's default) memory.md is the index.
+    if (!NOTE_FILE.test(f) || f.toLowerCase() === INDEX.toLowerCase()) throw new Error(`Not a note name: ${name}`)
     return path.join(this.dir, f)
   }
 
@@ -314,8 +353,15 @@ export class Store {
     // the import renames a clash to `<name>--<project>`, and the slug of such a name is another note (a second copy,
     // or a near-duplicate refusal that names the note it cannot reach). Only a new note's name is made from the text.
     const given = typeof input.name === 'string' ? input.name.trim().replace(/\.md$/, '') : ''
-    const name = given && all.some((n) => n.name === given) ? given : noteName(from)
+    let name = given && all.some((n) => n.name === given) ? given : noteName(from)
     if (!name) throw new Error('name is required')
+    // The slug is cut at 60 characters, so a name made from the description can be another note's: this one gets the
+    // hashed name then (and keeps it), instead of replacing that note.
+    if (!input.name) {
+      const hashed = hashedName(description)
+      const taken = all.find((n) => n.name === name)
+      if (all.some((n) => n.name === hashed) || (taken && textHash(taken.description) !== textHash(description))) name = hashed
+    }
     const existing = this.get(name)
     if (!existing) {
       if (!input.new) {
@@ -333,18 +379,25 @@ export class Store {
       project: input.project === undefined ? (existing?.project ?? null) : input.project || null,
     }
     writeAtomic(this.file(name), renderNote(meta, text))
-    // The index: the note's line (a title given now wins, else the line it had).
+    // The index: the note's line with its description now (a title given now wins, else the title the line had), so the
+    // index agents get never keeps a description the note no longer has.
     const lines = this.indexLines()
     const f = `${name}.md`
-    if (input.title || !lines.has(f)) {
+    const had = lines.get(f)
+    const kept = !input.title && had ? lineTitle(had) : undefined
+    if (input.title || !had || kept) {
       // A hashed name says little: the index line keeps the words it came from.
-      const line = indexLine({ ...meta, file: f, title: input.title || (name === given || name === slugOf(from) ? undefined : [...oneLine(from)].slice(0, 80).join('')) })
+      const line = indexLine({ ...meta, file: f, title: input.title || kept || (name === given || name === slugOf(from) ? undefined : [...oneLine(from)].slice(0, 80).join('')) })
       const idx = this.indexText()
-      const next = lines.has(f) ? idx.replace(lines.get(f), () => line) : `${idx.replace(/\n*$/, idx ? '\n' : '')}${line}\n`
-      writeAtomic(path.join(this.dir, INDEX), next)
+      const next = had ? idx.replace(had, () => line) : `${idx.replace(/\n*$/, idx ? '\n' : '')}${line}\n`
+      if (next !== idx) writeAtomic(path.join(this.dir, INDEX), next)
     }
     const stones = this.tombstones()
     if (stones[f]) {
+      // Saved again under a forgotten name: it is newer than the forget, dated as restore dates it (past the sync's
+      // clock tolerance), so the next sync copies it over instead of deleting it on both sides again (#6154).
+      const at = new Date(Math.max(now, stones[f] + RESTORE_MARGIN_MS))
+      fs.utimesSync(this.file(name), at, at)
       delete stones[f]
       writeAtomic(path.join(this.dir, '.tombstones.json'), JSON.stringify(stones, null, 2))
     }
@@ -524,6 +577,7 @@ export const indexLine = (n) => {
   const title = oneLine(n.title || titleOf(n.name))
   return `- [${title}](${n.file ?? `${n.name}.md`}) — ${[...oneLine(n.description)].slice(0, 150).join('')}`
 }
+const lineTitle = (line) => /^\s*[-*]\s*\[(.+?)\]\([^)\s]+\.md\)/.exec(line)?.[1]
 const titleOf = (name) => {
   const t = String(name).replace(/[-_]+/g, ' ').trim()
   return t.charAt(0).toUpperCase() + t.slice(1)
@@ -634,10 +688,12 @@ export function importClaude({ home = os.homedir(), store = new Store(storeDir(h
       taken.add(src)
       if (stones[fname]) delete stones[fname]
       ;(have ? res.updated : res.imported).push(fname.slice(0, -3))
-      if (!lines.has(fname)) {
-        const theirs = fname === f ? theirLines.get(f) : null
-        const line = theirs ?? indexLine({ name: fname.slice(0, -3), file: fname, description: meta.description || firstLine(body) })
-        index = `${index.replace(/\n*$/, index ? '\n' : '')}${line}\n`
+      const had = lines.get(fname)
+      const kept = had ? lineTitle(had) : undefined
+      if (!had || kept) {
+        const theirs = !had && fname === f ? theirLines.get(f) : null
+        const line = theirs ?? indexLine({ name: fname.slice(0, -3), file: fname, title: kept, description: meta.description || firstLine(body) })
+        index = had ? index.replace(had, () => line) : `${index.replace(/\n*$/, index ? '\n' : '')}${line}\n`
         lines.set(fname, line)
       }
     }
@@ -665,14 +721,32 @@ export function antigravityFolders(home = os.homedir()) {
   return [path.join(home, '.gemini', 'antigravity', 'knowledge'), path.join(home, '.gemini', 'antigravity-cli', 'knowledge')].filter((d) => fs.existsSync(d))
 }
 
-const clip = (body) => (body.length > LIMITS.body ? `${body.slice(0, LIMITS.body - 20).trimEnd()}\n\n(shortened)` : body)
+/** An imported body over the store's limit, cut at whole characters with a line that says so. The limit is in bytes, as
+ *  `save` and `lint` count it: a cut by UTF-16 units left a body in Chinese or Urdu (three bytes a character) far over
+ *  it, so lint called the note too long, and a cut through an emoji kept half of it. */
+const clip = (body) => {
+  if (Buffer.byteLength(body) <= LIMITS.body) return body
+  const room = LIMITS.body - 20
+  let used = 0
+  let end = 0
+  for (const ch of body) {
+    used += Buffer.byteLength(ch)
+    if (used > room) break
+    end += ch.length
+  }
+  return `${body.slice(0, end).trimEnd()}\n\n(shortened)`
+}
+/** `s` cut to `n` UTF-16 units (what `save` counts for a description), never between the two halves of an emoji. */
+const cutText = (s, n) => (s.length <= n ? s : s.slice(0, /[\uD800-\uDBFF]/.test(s[n - 1]) ? n - 1 : n))
 const sectionOf = (text, heading) => {
   const m = new RegExp(`^## ${heading}\\s*$([\\s\\S]*?)(?=^#{1,2} |(?![\\s\\S]))`, 'mi').exec(text)
   return m ? m[1].trim() : ''
 }
 
-/** Codex: one note per "# Task Group" of MEMORY.md, and the profile and preferences of memory_summary.md / MEMORY.md. */
-export function codexItems(dir) {
+/** Codex: one note per "# Task Group" of MEMORY.md, and the profile and preferences of memory_summary.md / MEMORY.md.
+ * A group's folder (applies_to: cwd=…) is kept as ~/… under the home, as Claude Code's project notes are, so the note
+ * fits the same project on another computer or the server after memory sync. */
+export function codexItems(dir, home = os.homedir()) {
   const items = []
   const read = (f) => {
     try {
@@ -693,7 +767,7 @@ export function codexItems(dir) {
       const body = block.replace(/^# Task Group:.*\n?/, '').replace(/^### rollout_summary_files[\s\S]*?(?=^#{1,3} |(?![\s\S]))/gm, '').trim()
       const sub = noteName(title)
       if (!sub) continue
-      items.push({ key: `${mem.src}#${title}`, name: `codex-${sub}`, ...(sub === slugOf(title) ? {} : { title }), type: 'project', description: scope || title, body, mtime: mem.mtime, project: cwd && path.isAbsolute(cwd) ? cwd : null })
+      items.push({ key: `${mem.src}#${title}`, name: `codex-${sub}`, ...(sub === slugOf(title) ? {} : { title }), type: 'project', description: scope || title, body, mtime: mem.mtime, project: cwd && path.isAbsolute(cwd) ? homeRelative(cwd, home) : null })
     }
   }
   const profile = [sum && sectionOf(sum.text, 'User Profile'), mem && sectionOf(mem.text, 'User Profile')].filter(Boolean).join('\n')
@@ -747,7 +821,7 @@ export function antigravityItems(dir) {
  */
 export function importOthers({ home = os.homedir(), store = new Store(storeDir(home), home), env = process.env, now = Date.now(), tz = null } = {}) {
   const sources = [
-    ...codexFolders(home, env).map((d) => ({ from: d, source: 'codex', items: () => codexItems(d) })),
+    ...codexFolders(home, env).map((d) => ({ from: d, source: 'codex', items: () => codexItems(d, home) })),
     ...antigravityFolders(home).map((d) => ({ from: d, source: 'antigravity', items: () => antigravityItems(d) })),
   ]
   const res = { imported: [], updated: [], skipped: 0, secrets: [], renamed: [], from: sources.map((s) => s.from) }
@@ -795,14 +869,16 @@ export function importOthers({ home = os.homedir(), store = new Store(storeDir(h
         fs.mkdirSync(trash, { recursive: true })
         fs.copyFileSync(dest, path.join(trash, `${now}-${fname}`))
       }
-      const description = oneLine(it.description).slice(0, LIMITS.description)
+      const description = cutText(oneLine(it.description), LIMITS.description)
       writeAtomic(dest, renderNote({ name: it.name, description, type: it.type, updated: today(it.mtime, tz), source: s.source, project: it.project }, clip(it.body.trim())), it.mtime)
       if (stones[fname]) delete stones[fname]
       ;(have ? res.updated : res.imported).push(it.name)
-      if (!lines.has(fname)) {
-        const title = it.title ? [...oneLine(it.title)].slice(0, 80).join('') : undefined
+      const had = lines.get(fname)
+      const kept = had ? lineTitle(had) : undefined
+      if (!had || kept) {
+        const title = kept || (it.title ? [...oneLine(it.title)].slice(0, 80).join('') : undefined)
         const line = indexLine({ name: it.name, file: fname, title, description })
-        index = `${index.replace(/\n*$/, index ? '\n' : '')}${line}\n`
+        index = had ? index.replace(had, () => line) : `${index.replace(/\n*$/, index ? '\n' : '')}${line}\n`
         lines.set(fname, line)
       }
     }
@@ -822,18 +898,24 @@ export function importAll({ home = os.homedir(), store = new Store(storeDir(home
 }
 
 /**
- * The folder of a Claude Code project from its folder name in ~/.claude/projects (the path with every "/" and "." made
- * "-"): walks the disk from / and takes the parts that exist. null when no folder fits (then the note stays for all).
+ * The folder of a Claude Code project from its folder name in ~/.claude/projects (the path with every character but
+ * letters and digits made "-"): walks the disk from / and takes the parts that exist. null when no folder fits (then the note stays for all).
  */
 export function projectPath(encoded, home = os.homedir()) {
   if (!/^-/.test(encoded)) return null
   const parts = encoded.slice(1).split('-')
   const walk = (dir, i) => {
     if (i === parts.length) return dir
+    // Claude Code writes every character but letters and digits as "-" (a space, "_", "@"): the folders here that read so.
+    let here = []
+    try {
+      here = fs.readdirSync(dir)
+    } catch {}
     for (let j = parts.length; j > i; j--) {
       const seg = parts.slice(i, j)
       // A part with "-" or "." inside (a hidden folder "-.x" shows as "--x"): try both joins.
-      for (const name of new Set([seg.join('-'), seg.join('.'), seg[0] === '' ? `.${seg.slice(1).join('-')}` : null].filter(Boolean))) {
+      const same = here.filter((x) => x.replace(/[^A-Za-z0-9]/g, '-') === seg.join('-'))
+      for (const name of new Set([seg.join('-'), seg.join('.'), seg[0] === '' ? `.${seg.slice(1).join('-')}` : null, ...same].filter(Boolean))) {
         const next = path.join(dir, name)
         try {
           if (fs.statSync(next).isDirectory()) {
@@ -846,13 +928,15 @@ export function projectPath(encoded, home = os.homedir()) {
     return null
   }
   const found = walk('/', 0)
-  if (!found) return null
-  return found === home || found.startsWith(`${home}/`) ? found.replace(home, '~') : found
+  return found ? homeRelative(found, home) : null
 }
-const firstLine = (body) => oneLine(body.split('\n').find((l) => l.trim()) ?? '').replace(/^[#>*-]+\s*/, '').slice(0, 150)
+/** A folder under the home as ~/…; others as they are. */
+const homeRelative = (p, home) => (p === home || p.startsWith(`${home}/`) ? `~${p.slice(home.length)}` : p)
+// Characters, not UTF-16 units (as indexLine's own 150): a cut never leaves half an emoji.
+const firstLine = (body) => [...oneLine(body.split('\n').find((l) => l.trim()) ?? '').replace(/^[#>*-]+\s*/, '')].slice(0, 150).join('')
 
 /**
- * Claude Code outside Taskdesk (a terminal on this computer) uses the store too: ~/.claude/settings.json's
+ * Claude Code outside Dreamshift (a terminal on this computer) uses the store too: ~/.claude/settings.json's
  * autoMemoryDirectory points at it. Only when it is unset or one of Claude Code's own folders (never another folder the
  * person chose). The settings file before goes to settings.json.before-taskdesk-memory once.
  * Returns { changed, from }.
@@ -865,7 +949,7 @@ export function adoptClaude({ home = os.homedir(), store = STORE_SETTING } = {})
   const from = typeof s.autoMemoryDirectory === 'string' ? s.autoMemoryDirectory : null
   if (from === store || (from && path.resolve(expand(from, home)) === path.resolve(expand(store, home)))) return { changed: false, from }
   const own = !from || from === LEGACY || path.resolve(expand(from, home)) === path.resolve(home, '.claude', 'memory')
-  if (!own) return { changed: false, from, why: 'autoMemoryDirectory points at a folder of your own; Taskdesk leaves it' }
+  if (!own) return { changed: false, from, why: 'autoMemoryDirectory points at a folder of your own; Dreamshift leaves it' }
   const backup = `${file}.before-taskdesk-memory`
   if (fs.existsSync(file) && !fs.existsSync(backup)) fs.copyFileSync(file, backup)
   writeAtomic(file, `${JSON.stringify({ ...s, autoMemoryDirectory: store }, null, 2)}\n`)
@@ -894,6 +978,12 @@ export function unadoptClaude({ home = os.homedir(), store = STORE_SETTING } = {
 
 // ---------- the command line (`taskdesk memory <op> --json`, input as JSON on stdin) ----------
 
+/** The note's name for get, forget and restore: given as the argument or in the JSON; else a line that says how. */
+function named(op, name) {
+  if (typeof name === 'string' && name.trim()) return name.trim()
+  throw new Error(`${op} needs a note name: memory ${op} <name>, or {"name": "..."} as JSON on stdin`)
+}
+
 /** One operation for the server (server/memory.ts). Every answer is JSON-safe. */
 export function runOp(op, input = {}, { home = os.homedir(), dir = null } = {}) {
   const store = new Store(dir ? expand(dir, home) : storeDir(home), home)
@@ -901,7 +991,7 @@ export function runOp(op, input = {}, { home = os.homedir(), dir = null } = {}) 
     case 'list':
       return { dir: store.dir, notes: store.notes().map(({ body, ...n }) => n), lint: store.lint({ home }), trash: store.trash().slice(0, 50) }
     case 'get':
-      return store.get(input.name)
+      return store.get(named(op, input.name))
     case 'search':
       return store.search(input.query ?? '', { limit: input.limit, project: input.project ?? null })
     case 'brief':
@@ -909,9 +999,9 @@ export function runOp(op, input = {}, { home = os.homedir(), dir = null } = {}) 
     case 'save':
       return store.save(input, { tz: input.tz ?? null })
     case 'forget':
-      return store.forget(input.name)
+      return store.forget(named(op, input.name))
     case 'restore':
-      return store.restore(input.name)
+      return store.restore(named(op, input.name))
     case 'reindex':
       return { index: store.reindex() }
     case 'lint':

@@ -1,25 +1,34 @@
 // Dictation into a box (the reply box, New task): the mic records, the text comes into the box to edit, and Send while
 // it is still being transcribed sends the text once it is ready. The speech goes the way the person picked
-// (Settings › Voice): through Taskdesk (the service transcribes the uploaded recording and cleans it up, server/voice.ts)
+// (Settings › Voice): through Dreamshift (the service transcribes the uploaded recording and cleans it up, server/voice.ts)
 // or Apple Speech on this Mac (the desktop app, electron/dictation.cjs `appleTest`, with the same clean-up).
 // The jobs live here, not in a box: leaving the task (or closing the box) keeps them. A text nobody shows goes into that
-// box's saved draft; a send waits for it in the background (with Taskdesk transcribing, the service does the wait, so
+// box's saved draft; a send waits for it in the background (with Dreamshift transcribing, the service does the wait, so
 // even closing the app loses nothing once the upload is done).
 import { api } from "./api.ts";
 import { getLang, translate } from "./i18n.ts";
+import { joinTranscript } from "./imagerefs.ts";
+import { textWindow } from "./textwindow.ts";
+import { isLost } from "./unsent.ts";
 import type { Recording } from "./voice.ts";
 
 /** The pure parts (tested in voicetext.test.ts). */
 
-/** `said` put into `text` at the cursor, with a space or a line break on each side as needed. */
+/** Text the words follow without a space: whitespace, an opening bracket or quote ("(", "¿", a `"` that starts a word). */
+const JOINS_BEFORE = /(?:\s|[([{¿¡„«‚]|(?:^|[\s([{])["'“‘])$/;
+/** Text that follows the words without a space: whitespace, or punctuation and closing marks that end there (never the
+ *  dot of ".env" or the quote that opens the next word). Chinese and Japanese punctuation has no space after it. */
+const JOINS_AFTER = /^(?:\s|[.,;:!?…)\]}»"'”“’‘]+(?=\s|$)|[，。、；：！？）】」』])/;
+
+/** `said` put into `text` at the cursor, with a space on each side where the text around it needs one. */
 export function insertAt(text: string, at: number, said: string): { text: string; caret: number } {
   const s = said.trim();
   if (!s) return { text, caret: at };
   const i = Math.max(0, Math.min(at, text.length));
   const before = text.slice(0, i);
   const after = text.slice(i);
-  const pre = before && !/\s$/.test(before) ? " " : "";
-  const post = after && !/^\s/.test(after) ? " " : "";
+  const pre = before && !JOINS_BEFORE.test(before) ? " " : "";
+  const post = after && !JOINS_AFTER.test(after) ? " " : "";
   const out = before + pre + s + post + after;
   return { text: out, caret: (before + pre + s).length };
 }
@@ -30,17 +39,20 @@ export type BoxDraft = { before: string; after: string };
 export function around(el: { value: string; selectionStart: number | null } | null | undefined, focused: boolean): BoxDraft {
   const text = el?.value ?? "";
   const at = focused && el?.selectionStart != null ? el.selectionStart : text.length;
-  return { before: text.slice(0, at).slice(-1500), after: text.slice(at).slice(0, 1500) };
+  return textWindow(text.slice(0, at), text.slice(at), 1500);
 }
 
-/** Typed text and dictated text as one message (as server/voice.ts joinVoice). */
-export const joinSaid = (typed: string, said: string) => [typed.trim(), said.trim()].filter(Boolean).join("\n\n");
+/** Typed text and dictated text as one message, the dictated text before the picked elements and the file list (as
+ *  server/voice.ts joinVoice): Apple Speech here, or several recordings, join it in the app. */
+export const joinSaid = joinTranscript;
 
 /** A box's saved text with dictated text added at its end. */
 export const appendSaid = (saved: string, said: string) => (saved.trim() ? `${saved.replace(/\s+$/, "")} ${said.trim()}` : said.trim());
 
 type Job = {
-  /** the service's recording (Taskdesk transcribes), null for Apple Speech on this Mac */
+  recording: Recording;
+  draft?: BoxDraft;
+  /** the service's recording (Dreamshift transcribes), null for Apple Speech on this Mac */
   rec: Promise<string | null>;
   text: Promise<string>;
   /** the recording's length, for the sent message's wave while it is written down */
@@ -51,13 +63,15 @@ type Job = {
   result?: { said: string; error?: string };
 };
 
+type Failed = { error: string; recording: Recording; draft?: BoxDraft };
+
 /** Recording order per box (a task id, or "new"). Transcriptions run in parallel. */
 const jobs = new Map<string, Job[]>();
 const watchers = new Set<() => void>();
 /** The box that shows a text now (its cursor); else the text goes into the box's saved draft. */
 const boxes = new Map<string, (said: string) => void>();
-/** Errors per box, shown in it until the next recording. */
-const errors = new Map<string, string>();
+/** Failed recordings per box, shown until retried or closed. */
+const errors = new Map<string, Failed[]>();
 
 const changed = () => watchers.forEach((w) => w());
 
@@ -65,7 +79,7 @@ const changed = () => watchers.forEach((w) => w());
 export const draftKey = (box: string) => (box === "new" ? "new-draft" : `draft:${box}`);
 
 type DesktopSpeech = { appleSpeech?: () => Promise<{ on: boolean }>; appleSpeechTest?: (wav: ArrayBuffer) => Promise<{ raw: string; text: string }> };
-const desktop = () => (typeof window === "undefined" ? undefined : (window as Window & { taskdeskApp?: DesktopSpeech }).taskdeskApp);
+const desktop = () => (typeof window === "undefined" ? undefined : (window as Window & { dreamshiftApp?: DesktopSpeech }).dreamshiftApp);
 
 /** Apple Speech on this Mac is on (Settings › Voice, the desktop app showing a server): asked once per recording. */
 async function appleHere(): Promise<boolean> {
@@ -86,8 +100,7 @@ async function serverText(id: string): Promise<string> {
 }
 
 /** Starts writing down a recording for a box. */
-export function dictate(box: string, recording: Recording, draft?: BoxDraft): void {
-  errors.delete(box);
+function transcribe(recording: Recording, draft?: BoxDraft): Job {
   let resolveRec: (id: string | null) => void = () => {};
   const rec = new Promise<string | null>((ok) => (resolveRec = ok));
   const text = (async () => {
@@ -109,7 +122,12 @@ export function dictate(box: string, recording: Recording, draft?: BoxDraft): vo
     resolveRec(id);
     return (await serverText(id)).trim();
   })();
-  const job: Job = { rec, text, seconds: recording.seconds, preview: (recording.live ?? "").trim() };
+  return { recording, draft, rec, text, seconds: recording.seconds, preview: (recording.live ?? "").trim() };
+}
+
+export function dictate(box: string, recording: Recording, draft?: BoxDraft): void {
+  const job = transcribe(recording, draft);
+  const { text } = job;
   const queue = jobs.get(box) ?? [];
   queue.push(job);
   jobs.set(box, queue);
@@ -127,9 +145,13 @@ function finish(box: string, job: Job, said: string, error?: string) {
   if (queue?.[0] !== job) return; // An earlier recording is pending, or Send or Drop already took this job.
   const parts: string[] = [];
   while (queue[0]?.result) {
-    const result = queue[0].result;
-    queue.shift();
-    if (result.error) errors.set(box, result.error);
+    const finished = queue.shift()!;
+    const result = finished.result!;
+    if (result.error) {
+      const failed = errors.get(box) ?? [];
+      failed.push({ error: result.error, recording: finished.recording, draft: finished.draft });
+      errors.set(box, failed);
+    }
     if (result.said) parts.push(result.said);
   }
   if (!queue.length) jobs.delete(box);
@@ -156,10 +178,24 @@ export type Dictated = { rec: Promise<string | null>; text: () => Promise<string
 export const working = (box: string) => jobs.get(box)?.length ?? 0;
 /** Combined live preview of pending jobs for this box (shown in grey until the final cleaned text replaces it). */
 export const previewOf = (box: string) => (jobs.get(box) ?? []).map((j) => j.preview).filter(Boolean).join(" ");
-export const errorOf = (box: string) => errors.get(box) ?? null;
+export const errorOf = (box: string) => errors.get(box)?.[0]?.error ?? null;
 export const clearError = (box: string) => {
-  if (errors.delete(box)) changed();
+  const failed = errors.get(box);
+  if (!failed?.length) return;
+  failed.shift();
+  if (!failed.length) errors.delete(box);
+  changed();
 };
+
+/** Try the oldest failed recording again; the same audio is kept if it fails once more. */
+export function retryFailed(box: string): boolean {
+  const pending = errors.get(box);
+  const failed = pending?.shift();
+  if (!failed) return false;
+  if (!pending?.length) errors.delete(box);
+  dictate(box, failed.recording, failed.draft);
+  return true;
+}
 
 /** Drops the box's texts still being written down (the box's ×). */
 export function dropWorking(box: string) {
@@ -167,18 +203,25 @@ export function dropWorking(box: string) {
 }
 
 /** What Send does while the box's text is still being written down: the service's recording when it is the only one
- *  and Taskdesk transcribes it (the service then waits for the text, also when the app closes), else a promise of the
+ *  and Dreamshift transcribes it (the service then waits for the text, also when the app closes), else a promise of the
  *  text (Apple Speech here, or several recordings). Null when nothing is being written down. The jobs are taken: their
  *  text no longer comes into the box. */
 export function takeWorking(box: string): Dictated | null {
   const mine = jobs.get(box);
   if (!mine) return null;
   dropWorking(box);
+  // The pending message owns the audio until it is sent or deleted. A retry must not replay
+  // a rejected promise. Upload only the recordings that failed, keeping their original order.
+  let retry = new Set<number>();
   const all = async () => {
+    for (const i of retry) mine[i] = transcribe(mine[i].recording, mine[i].draft);
     const got = await Promise.allSettled(mine.map((j) => j.text));
+    retry = new Set(got.flatMap((g, i) => g.status === "rejected" && isLost(g.reason) ? [i] : []));
+    const failed = got.find((g): g is PromiseRejectedResult => g.status === "rejected" && isLost(g.reason));
+    if (failed) throw failed.reason;
     const texts = got.flatMap((g) => (g.status === "fulfilled" && g.value ? [g.value] : []));
-    const failed = got.find((g): g is PromiseRejectedResult => g.status === "rejected");
-    if (!texts.length && failed) throw failed.reason;
+    const error = got.find((g): g is PromiseRejectedResult => g.status === "rejected");
+    if (!texts.length && error) throw error.reason;
     return texts.join(" ");
   };
   return { rec: mine.length === 1 ? mine[0].rec : Promise.resolve(null), text: all, seconds: Math.round(mine.reduce((s, j) => s + j.seconds, 0) * 10) / 10 };

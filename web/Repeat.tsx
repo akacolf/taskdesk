@@ -16,12 +16,14 @@ import { KIND_LABEL, WEEKDAYS, cronProblem, repeatWords, toCron, type Repeat, ty
  *  button (it opens and closes it), `frame` a box to open at instead of the button (the composer). The picker inside
  *  keeps its own keys and focus; Radix closes it on Esc or a click outside. `returnFocus` false: the caller puts the
  *  focus back itself (New task: into the text). */
-export function PickPopover({ open, onOpenChange, trigger, frame, label, align = "start", className = "", returnFocus = true, children }: { open: boolean; onOpenChange: (open: boolean) => void; trigger: ReactNode; frame?: { current: { getBoundingClientRect: () => DOMRect } }; label: string; align?: "start" | "center" | "end"; className?: string; returnFocus?: boolean; children: ReactNode }) {
+/** `below`: always open under the trigger (New task's pickers), never flipped above it when the space below is short;
+ *  the content then gets shorter and scrolls (its max height is the space below, --radix-popover-content-available-height). */
+export function PickPopover({ open, onOpenChange, trigger, frame, label, align = "start", className = "", returnFocus = true, below = false, children }: { open: boolean; onOpenChange: (open: boolean) => void; trigger: ReactNode; frame?: { current: { getBoundingClientRect: () => DOMRect } }; label: string; align?: "start" | "center" | "end"; className?: string; returnFocus?: boolean; below?: boolean; children: ReactNode }) {
   return (
     <Popover open={open} onOpenChange={onOpenChange}>
       {frame && <PopoverAnchor virtualRef={frame} />}
       <PopoverTrigger asChild>{trigger}</PopoverTrigger>
-      <PopoverContent side="bottom" align={align} sideOffset={6} className={`pick-pop ${className}`} aria-label={label} onOpenAutoFocus={(e) => e.preventDefault()} onCloseAutoFocus={returnFocus ? undefined : (e) => e.preventDefault()}>
+      <PopoverContent side="bottom" align={align} sideOffset={6} avoidCollisions={!below} className={`pick-pop ${className}`} aria-label={label} onOpenAutoFocus={(e) => e.preventDefault()} onCloseAutoFocus={returnFocus ? undefined : (e) => e.preventDefault()}>
         {children}
       </PopoverContent>
     </Popover>

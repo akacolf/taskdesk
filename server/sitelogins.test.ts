@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createECDH } from 'node:crypto';
+import { until } from './testuntil.ts';
 
 process.env.TASKDESK_DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'td-logins-'));
 process.env.TASKDESK_SECRETS_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'td-logins-secrets-'));
@@ -13,8 +14,9 @@ const sl = await import('./sitelogins.ts');
 const sealed = await import('./sealed.ts');
 const op = await import('./onepass.ts');
 const flow = await import('./loginflow.ts');
+const pw = await import('./pwstore.ts');
 const { FILL_FN, sameSiteFrame } = await import('./loginfill.ts');
-const { _personOf, _openRequests, _phoneOnly } = await import('./routes/sitelogins.ts');
+const { _personOf, _openRequests, _phoneOnly, _macGuards, _failedApprovals } = await import('./routes/sitelogins.ts');
 
 // ---------- fakes ----------
 
@@ -330,6 +332,16 @@ test('a child frame on the same registrable domain as the tab may get the login,
   assert.equal(run({ ancestors: ['http://www.apple.com', 'https://appstoreconnect.apple.com'] }).r.error, 'host', 'a frame in between that is not https');
   assert.equal(run({ ancestors: ['https://www.apple.com', 'https://appstoreconnect.apple.com'] }).r.ok, true, 'frames in between on the same site');
   assert.equal(run({ tabSite: undefined }).r.error, 'host', 'without the site the server computed: refused');
+  // A frame on the tab host itself follows the same rules as a frame of the site: never under a third-party frame.
+  const tabHostFrame = (ancestors: string[]) => run({ hostname: 'appstoreconnect.apple.com', ancestors, frameHost: 'appstoreconnect.apple.com' });
+  const nested = tabHostFrame(['https://widgets.other-site.com', 'https://appstoreconnect.apple.com']);
+  assert.equal(nested.r.error, 'host', 'a frame on the tab host nested in a third-party frame');
+  assert.deepEqual(nested.typed, ['', ''], 'nothing typed into it');
+  assert.equal(tabHostFrame(['https://evil.example']).r.error, 'host', 'a frame on the tab host whose top page is another host');
+  assert.equal(tabHostFrame(['http://appstoreconnect.apple.com']).r.error, 'host', 'a frame on the tab host under a top page that is not https');
+  assert.equal(tabHostFrame(['https://appstoreconnect.apple.com']).r.ok, true, 'a frame on the tab host right under its own page');
+  assert.equal(tabHostFrame(['https://www.apple.com', 'https://appstoreconnect.apple.com']).r.ok, true, 'a frame on the tab host with frames of the site in between');
+  assert.equal(run({ top: true, hostname: 'appstoreconnect.apple.com' }).r.ok, true, 'the tab page itself');
 });
 
 test('the page function sends the form only to https on the same site, else fills and leaves it', () => {
@@ -541,6 +553,81 @@ test('the free token lives only in the service-only secret store, 0600', async (
   assert.throws(() => sl.putVault('alice', { name: 'Privat (auf Anfrage)', account: 'x', tier: 'request', token: PRIV_TOKEN, sealed: sealed.seal(phone.pub, PRIV_TOKEN, sealed.aadFor('release', 'alice', 'privat-auf-anfrage')) }));
 });
 
+test("a password changed in Passwords is never typed from the approval's old copy: the next fill asks again", async () => {
+  await setup();
+  const v = pw.createVault('alice', { name: 'Bank', level: 'approval' });
+  const it = pw.putItem('alice', v.slug, { title: 'Bank', urls: ['https://bank.example.com'], username: 'alice', password: 'old-pw' });
+  const b = browser('https://bank.example.com/login');
+  const first = flow.loginFill(ctx, { reason: 'Download the statement' }, 'login', b.deps);
+  const grant = await until('login approval request', () => sl.loginGrantsOf('alice')[0]);
+  await phoneApprove(grant.id);
+  assert.ok(!(await first).isError);
+  pw.putItem('alice', v.slug, { id: it.id, password: 'new-pw' });
+  const again = await flow.loginFill(ctx, { reason: 'Try again' }, 'login', { ...b.deps, waitMs: 10 });
+  assert.ok(again.waiting, again.text);
+  assert.deepEqual(b.state.fills.map((f) => f.password), ['old-pw']);
+});
+
+test('a removed on-request vault: its running approval no longer fills', async () => {
+  await setup();
+  const b = browser('https://banking.mybank.de/login');
+  const pending = flow.loginFill(ctx, { reason: 'Download the November statement' }, 'login', { ...b.deps, waitMs: 5_000 });
+  const g = await until('login approval request', () => sl.loginGrantsOf('alice')[0]);
+  assert.equal((await phoneApprove(g.id)).state, 'active');
+  assert.ok(!(await pending).isError);
+  assert.equal(b.state.fills.length, 1);
+  assert.equal(sl.removeVault('alice', sl.slugOf('Privat (auf Anfrage)')), true);
+  assert.equal(sl.getLoginGrant(g.id)?.state, 'ended');
+  assert.equal(sl.getLoginGrant(g.id)?.endedBy, 'vault');
+  await flow.loginFill(ctx, { reason: 'again' }, 'login', { ...b.deps, waitMs: 10 });
+  assert.equal(b.state.fills.length, 1, 'a login of the removed vault was typed again');
+});
+
+test('a vault set from "Asks you" to "Never for agents": its running approval no longer fills', async () => {
+  await setup();
+  const v = pw.createVault('alice', { name: 'Bank never', level: 'approval' });
+  pw.putItem('alice', v.slug, { title: 'Bank', urls: ['https://bank.example.com'], username: 'alice', password: 'pw' });
+  const b = browser('https://bank.example.com/login');
+  const first = flow.loginFill(ctx, { reason: 'Download the statement' }, 'login', b.deps);
+  const grant = await until('login approval request', () => sl.loginGrantsOf('alice')[0]);
+  await phoneApprove(grant.id);
+  assert.ok(!(await first).isError);
+  pw.setLevel('alice', v.slug, 'never');
+  assert.equal(sl.getLoginGrant(grant.id)?.state, 'ended');
+  assert.equal(sl.approvedItems(grant.taskId, grant.sites[0]).length, 0);
+  await flow.loginFill(ctx, { reason: 'Try again' }, 'login', { ...b.deps, waitMs: 10 });
+  assert.equal(b.state.fills.length, 1, 'a login of a "Never for agents" vault was typed');
+});
+
+test("a login moved to other websites is never typed from the approval's old copy: the next fill asks again", async () => {
+  await setup();
+  const v = pw.createVault('alice', { name: 'Bank moved', level: 'approval' });
+  const it = pw.putItem('alice', v.slug, { title: 'Bank', urls: ['https://bank.example.com'], username: 'alice', password: 'pw' });
+  const b = browser('https://bank.example.com/login');
+  const first = flow.loginFill(ctx, { reason: 'Download the statement' }, 'login', b.deps);
+  const grant = await until('login approval request', () => sl.loginGrantsOf('alice')[0]);
+  await phoneApprove(grant.id);
+  assert.ok(!(await first).isError);
+  pw.putItem('alice', v.slug, { id: it.id, title: 'Bank (renamed)' });
+  assert.equal(sl.approvedItems(grant.taskId, grant.sites[0]).length, 1, 'a new title keeps the copy');
+  pw.putItem('alice', v.slug, { id: it.id, urls: ['https://other-bank.example.net'] });
+  assert.equal(sl.approvedItems(grant.taskId, grant.sites[0]).length, 0);
+  const again = await flow.loginFill(ctx, { reason: 'Try again' }, 'login', { ...b.deps, waitMs: 10 });
+  assert.equal(b.state.fills.length, 1, again.text);
+});
+
+test('an approved card whose item changes or is deleted is not filled from the old copy', async () => {
+  await setup();
+  const v = pw.createVault('alice', { name: 'Cards held', level: 'approval' });
+  const it = pw.putItem('alice', v.slug, { kind: 'card', title: 'Visa', card: { number: '4111 1111 1111 1111', expMonth: '7', expYear: '29', cvc: '123' } });
+  const g = sl.requestCard({ person: 'alice', taskId: 'tcard', taskTitle: 'x', reason: 'pay the bill', site: 'shop.example', host: 'shop.example', card: { vault: v.slug, id: it.id, title: 'Visa', last4: '1111' }, amount: '$5', submit: false });
+  assert.equal((await phoneApprove(g.id)).state, 'active');
+  assert.ok(sl.cardSecretsOf(g.id));
+  pw.deleteItem('alice', v.slug, it.id);
+  assert.equal(sl.cardSecretsOf(g.id), null);
+  assert.equal(sl.activeCard('tcard', 'shop.example', it.id, false, '$5'), undefined);
+});
+
 test('grant expiry: an approval ends after its minutes and its secrets are gone', async () => {
   await setup();
   const b = browser('https://admin.example.com/');
@@ -637,8 +724,8 @@ test('a site without a known item: the approval lists the vault once and fetches
 });
 
 test('setup routes: the person or their own agent (a task tool), never another person\'s agent', () => {
-  assert.equal(_personOf({ person: null, actor: { kind: 'system' } }, true), '');
-  assert.equal(_personOf({ person: null, actor: { kind: 'system' }, via: 't1' }, true), '');
+  assert.equal(_personOf({ person: null, actor: { kind: 'system' } }), '');
+  assert.equal(_personOf({ person: null, actor: { kind: 'system' }, via: 't1' }), '');
 });
 
 test('review fixes: the approval is the one the phone showed, a deny during the fetch wins, only the setup\'s token opens a vault', async () => {
@@ -649,7 +736,7 @@ test('review fixes: the approval is the one the phone showed, a deny during the 
   sl.requestLogin({ person: 'alice', taskId: 't20', taskTitle: 'x', reason: 'bank too', site: 'mybank.de', host: 'banking.mybank.de', vaults: ['privat-auf-anfrage'], item: { vault: 'privat-auf-anfrage', id: ids.bank, title: 'Bank' } });
   await assert.rejects(sl.approveLogin('alice', q.grant.id, { 'server-prod-freigabe': PROD_TOKEN, 'privat-auf-anfrage': PRIV_TOKEN }, shown, fakeOp), /changed/);
   assert.equal(sl.getLoginGrant(q.grant.id)!.state, 'pending');
-  // Deny while Taskdesk fetches: no secrets stay.
+  // Deny while Dreamshift fetches: no secrets stay.
   const slow: import('./onepass.ts').OpRunner = async (t, a) => (sl.denyLogin('alice', q.grant.id), fakeOp(t, a));
   const g = await sl.approveLogin('alice', q.grant.id, { 'server-prod-freigabe': PROD_TOKEN, 'privat-auf-anfrage': PRIV_TOKEN }, sl.getLoginGrant(q.grant.id)!.rev, slow);
   assert.equal(g.state, 'denied');
@@ -720,8 +807,8 @@ test('the browser scrubs a filled password from everything agents get (evaluate,
   internal.send(JSON.stringify({ id: 1, method: 'Runtime.evaluate', params: {} }));
   await new Promise((r) => setTimeout(r, 20));
   assert.ok(got.length && got.every((x) => !x.includes(PASSWORD)), 'the agent never gets it');
-  assert.ok(got.some((x) => x.includes('[filled by Taskdesk]')));
-  assert.ok(own.some((x) => x.includes(PASSWORD)), 'Taskdesk itself is not scrubbed');
+  assert.ok(got.some((x) => x.includes('[filled by Dreamshift]')));
+  assert.ok(own.some((x) => x.includes(PASSWORD)), 'Dreamshift itself is not scrubbed');
   // The sent form: URL-encoded body text and its bytes.
   const form = `user=bot&password=${encodeURIComponent(PASSWORD)}`;
   t.emit('message', JSON.stringify({ method: 'Network.requestWillBeSent', sessionId: agent.browserSession, params: { request: { postData: form, postDataEntries: [{ bytes: Buffer.from(form).toString('base64') }] } } }));
@@ -729,7 +816,7 @@ test('the browser scrubs a filled password from everything agents get (evaluate,
   assert.ok(!last.includes(encodeURIComponent(PASSWORD)) && !last.includes('postDataEntries'));
 });
 
-test('setup routes refuse requests that start on the server itself (tailscale serve names the node owner)', async () => {
+test('setup routes refuse requests that start on the server itself (they act as nobody)', async () => {
   const { fromThisMachine } = await import('./identity.ts');
   const req = (xff?: string, unix = true) => ({ headers: xff ? { 'x-forwarded-for': xff } : {}, socket: { server: { address: () => (unix ? '/run/taskdesk/http.sock' : { port: 1 }) } } }) as never;
   const mine = new Set(['100.64.0.34']);
@@ -781,6 +868,7 @@ test('a failed approval on the phone is not a denial: the agent learns why and m
   assert.equal(failed.endedBy, 'error');
   assert.equal(failed.failedOn, 'phone');
   assert.equal(failed.retry, true);
+  assert.ok(_failedApprovals('alice').some((r) => r.id === g.id && r.error.length > 0), 'failed retryable approval shows on the web card');
   const r = await p;
   assert.ok(r.isError);
   assert.doesNotMatch(r.text, /denied the login|do not try another way/i);
@@ -795,12 +883,23 @@ test('a failed approval on the phone is not a denial: the agent learns why and m
   assert.equal(again.state, 'pending');
   assert.deepEqual(again.items, g.items);
   assert.equal(again.retryOf, g.id);
+  assert.equal(_failedApprovals('alice').some((r) => r.id === g.id), false, 'retried failure leaves the failed list');
   assert.equal(sl.retryLogin('alice', g.id).id, again.id);
   // Only a failed request can be tried again, and only by its person.
   assert.throws(() => sl.retryLogin('bob', g.id));
   sl.denyLogin('alice', again.id);
   assert.throws(() => sl.retryLogin('alice', again.id), /cannot be tried again/);
   assert.equal(b.state.fills.length, 0);
+});
+
+test('a failed approval marked non-retryable is hidden and refused by retryLogin', async () => {
+  await setup();
+  const q = sl.requestLogin({ person: 'alice', taskId: 't32', taskTitle: 'x', reason: 'bank', site: 'mybank.de', host: 'banking.mybank.de', vaults: ['privat-auf-anfrage'], item: { vault: 'privat-auf-anfrage', id: ids.bank, title: 'Bank' } });
+  const failed = sl.failLogin('alice', q.grant.id, '1Password: item is not in an active state');
+  assert.equal(failed.retry, false);
+  assert.equal(_failedApprovals('alice').some((r) => r.id === failed.id), false, 'not offered in the failed list');
+  assert.throws(() => sl.retryLogin('alice', failed.id), /cannot be tried again/);
+  assert.equal(sl.loginGrantsOf('alice').filter((x) => x.retryOf === failed.id).length, 0);
 });
 
 test('a 1Password rate limit pauses the vault: login_fill and card_fill say so at once and ask nobody', async () => {
@@ -890,4 +989,67 @@ test('free-vault fill history survives a service restart and subsequent saves', 
   sl.setPhoneKey('alice', phone.pub, undefined);
   sl._restart();
   assert.equal(sl.freeFillsOf('alice').length, 2);
+});
+
+test('a site that locks server sign-ins (Meta): a warning card first, the fill only after the person chose Sign in anyway; the own browser is never warned', async () => {
+  await setup();
+  const store = await import('./store.ts');
+  const task = store.createTask({ prompt: 'Post in Meta Business Suite', cwd: os.tmpdir(), model: 'sonnet' });
+  const c = { ...ctx, taskId: task.id };
+  const b = browser('https://business.facebook.com/login');
+  const server: import('./loginflow.ts').FlowDeps = { ...b.deps, tab: async () => b.state.tab && { ...b.state.tab, where: 'server' as const } };
+  type Ask = Extract<import('./store.ts').ChatEvent, { kind: 'ask' }>;
+  const cards = () => store.getEvents(task.id).filter((e): e is Ask => e.kind === 'ask' && e.proposal?.kind === 'risky-login');
+
+  const r = await flow.loginFill(c, { reason: 'Post the update' }, 'login', server);
+  assert.ok(!r.isError);
+  assert.match(r.text, /Not filled: Meta often locks/);
+  assert.equal(b.state.fills.length, 0, 'nothing filled');
+  assert.equal(opCalls.length, 0, 'not even the password manager was asked');
+  assert.equal(cards().length, 1);
+  assert.equal((cards()[0].proposal as { site?: string }).site, 'facebook.com');
+  assert.deepEqual(cards()[0].options.map((o) => o.reply), ['risky-yes', 'risky-setup', 'risky-no']);
+
+  // Asked again while the card is open: no second card.
+  const again = await flow.loginFill(c, { reason: 'Post the update' }, 'login', server);
+  assert.match(again.text, /still open/);
+  assert.equal(cards().length, 1);
+
+  // Not from the server: the card is answered but nothing is allowed.
+  store.patchEvent(task.id, cards()[0].id, { answered: true, proposal: { ...cards()[0].proposal, ok: false } });
+  await flow.loginFill(c, { reason: 'Post the update' }, 'login', server);
+  assert.equal(cards().length, 2, 'a new warning; the no did not allow it');
+
+  // Sign in anyway (the person's click, answerProposal): the flow goes on for that site in that task.
+  store.patchEvent(task.id, cards()[1].id, { answered: true, proposal: { ...cards()[1].proposal, ok: true } });
+  const go = await flow.loginFill(c, { reason: 'Post the update' }, 'login', server);
+  assert.doesNotMatch(go.text, /Not filled: Meta/);
+  assert.match(go.text, /No login for business\.facebook\.com/, 'it went on to the vaults');
+  assert.equal(cards().length, 2);
+
+  // The person's own Chrome (browser_mac) is no server: no warning there.
+  const other = store.createTask({ prompt: 'x', cwd: os.tmpdir(), model: 'sonnet' });
+  const computer: import('./loginflow.ts').FlowDeps = { ...b.deps, tab: async () => b.state.tab && { ...b.state.tab, where: 'computer' as const } };
+  const own = await flow.loginFill({ ...ctx, taskId: other.id }, { reason: 'x', browser: 'computer' }, 'login', computer);
+  assert.doesNotMatch(own.text, /Not filled: Meta/);
+  assert.equal(store.getEvents(other.id).filter((e) => e.kind === 'ask').length, 0);
+
+  // Other sites are not on the list.
+  const { riskyOf } = await import('./hardsites.ts');
+  assert.equal(riskyOf('github.com'), null);
+  assert.equal(riskyOf('instagram.com'), 'Meta');
+  assert.equal(riskyOf('linkedin.com'), 'LinkedIn');
+  assert.equal(riskyOf('paypal.com'), 'PayPal');
+  assert.equal(riskyOf('whatsapp.com'), null);
+
+  // A server with a residential IP (here its own settings name the careful exit, like Dreamshift Cloud) never warns again.
+  process.env.TASKDESK_BROWSER_EXITS = 'careful=http://127.0.0.1:9';
+  try {
+    const later = store.createTask({ prompt: 'x', cwd: os.tmpdir(), model: 'sonnet' });
+    const lr = await flow.loginFill({ ...ctx, taskId: later.id }, { reason: 'x' }, 'login', server);
+    assert.doesNotMatch(lr.text, /Not filled/);
+    assert.equal(store.getEvents(later.id).filter((e) => e.kind === 'ask').length, 0);
+  } finally {
+    delete process.env.TASKDESK_BROWSER_EXITS;
+  }
 });

@@ -20,6 +20,20 @@ test('soundName: file name without extension, dashes as spaces, no markup', () =
   assert.equal(soundName('.mp3'), 'My sound');
 });
 
+test('soundName: vowel signs and accents stay with their letters', () => {
+  assert.equal(soundName('डार्क मोड.mp3'), 'डार्क मोड');
+  assert.equal(soundName('สวัสดี.ogg'), 'สวัสดี');
+  assert.equal(soundName('மணி.wav'), 'மணி');
+  // A Mac file name with a separate accent (e + U+0301) keeps it, as one letter.
+  assert.equal(soundName('cafe\u0301-bell.mp3'), 'caf\u00e9 bell');
+});
+
+test('soundName: a cut at 40 never leaves half a character', () => {
+  const name = soundName('a'.repeat(39) + '\u{1D49C}\u{1D49C}.mp3');
+  assert.equal(name, 'a'.repeat(39));
+  assert.ok(!/[\ud800-\udbff]$/.test(name));
+});
+
 test('add, list, read and remove a shared sound; only its owner or an admin removes it', () => {
   const data = fs.mkdtempSync(path.join(os.tmpdir(), 'td-sounds-'));
   const s = addSound(mp3, 'fahhhh.mp3', 'alice', data);
@@ -52,5 +66,22 @@ test('no list of sounds yet: empty, and the first add makes it', () => {
   assert.deepEqual(listSounds(data), []);
   addSound(mp3, 'door.mp3', 'alice', data);
   assert.equal(listSounds(data).length, 1);
+  fs.rmSync(data, { recursive: true });
+});
+
+test('duplicate sound name or identical audio content is rejected', () => {
+  const data = fs.mkdtempSync(path.join(os.tmpdir(), 'td-sounds-'));
+  const mp3Two = Buffer.concat([Buffer.from('ID3'), Buffer.alloc(200, 1)]);
+  const first = addSound(mp3, 'Chime.mp3', 'alice', data);
+  assert.throws(() => addSound(mp3Two, 'chime.mp3', 'bob', data), /A sound named "Chime" is already there/);
+  assert.throws(() => addSound(mp3, 'Other Name.mp3', 'bob', data), /This sound is already there as "Chime"/);
+  // Legacy entries without sha256 in index.json still trigger content deduplication via on-disk hash.
+  const index = path.join(data, 'sounds', 'index.json');
+  const legacy = JSON.parse(fs.readFileSync(index, 'utf8')).map(({ sha256: _s, ...rest }: Record<string, unknown>) => rest);
+  fs.writeFileSync(index, JSON.stringify(legacy));
+  assert.throws(() => addSound(mp3, 'Third Name.mp3', 'bob', data), /This sound is already there as "Chime"/);
+  assert.equal(addSound(mp3Two, 'Chime 2.mp3', 'bob', data).name, 'Chime 2');
+  assert.equal(listSounds(data).length, 2);
+  assert.ok(first.sha256);
   fs.rmSync(data, { recursive: true });
 });

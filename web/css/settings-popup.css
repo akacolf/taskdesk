@@ -1,12 +1,15 @@
-/* settings-popup: on a wide screen Settings fills the whole app window, edge to edge like a page (the base `.settings`
-   in styles.css: fixed, inset 0), with the sections on the left, a centred title and the close button (esc closes
-   too). It covers the window's top-left corner, so in the Mac app its top bar keeps the room for the window buttons
-   (`.electron .settings-top` in the "Mac app window buttons" block of styles.css). Under 700 px it is the phone's
-   list-then-page (web/css/settings-phone.css); beside the chat it is a column (web/css/settings-beside.css). */
-.settings.popup { animation: set-pop-in 140ms ease-out; }
-/* The title bar: a centred title and a close button, no back link. */
+/* settings-popup: on a wide screen Settings is a large window over the app (as wide as its content: the 248 px nav plus the 720 px content column (settings-apple.css), so no empty strip at the right, the full height less
+   a margin). The app stays behind a strongly blurred, lightly washed backdrop, so Settings is the focus; a click on it or esc closes. Under 700 px it stays full
+   screen (web/css/settings-phone.css). */
+.settings-scrim { position: fixed; inset: 0; z-index: 44; /* design-lint: allow just under .settings (45, styles.css): the app's dialogs (50 and up) still open over Settings */ background: color-mix(in srgb, var(--bg) 35%, transparent); -webkit-backdrop-filter: blur(18px) saturate(0.85); backdrop-filter: blur(18px) saturate(0.85); animation: set-scrim-in 160ms ease-out; }
+.settings.popup { inset: auto; top: 50%; left: 50%; width: min(968px, calc(100vw - 64px)); height: calc(100vh - 64px); transform: translate(-50%, -50%); border-radius: var(--radius-bubble); overflow: hidden; box-shadow: var(--shadow-dialog), 0 0 0 1px var(--line); animation: set-pop-in 180ms cubic-bezier(0.2, 0.8, 0.2, 1); }
+/* The window's title bar: a centred title and a close button, no back link (the app is right behind it). */
 .settings.popup .settings-top { height: 44px; padding: 0 8px 0 16px; }
 .settings.popup .settings-top h1 { text-align: center; padding-left: 64px; }
-.electron .settings.popup .settings-top { padding-left: var(--mac-buttons, 16px); }
-@keyframes set-pop-in { from { opacity: 0; } to { opacity: 1; } }
-@media (prefers-reduced-motion: reduce) { .settings.popup { animation: none; } }
+.electron .settings.popup .settings-top { padding-left: 16px; -webkit-app-region: no-drag; }
+/* Dark: the backdrop keeps the blur with a darker wash, and the window's edge goes lighter. */
+:where([data-theme="dark"]) .settings-scrim { background: color-mix(in srgb, var(--scrim) 70%, transparent); }
+:where([data-theme="dark"]) .settings.popup { box-shadow: var(--shadow-dialog), 0 0 0 1px color-mix(in srgb, var(--ink) 18%, transparent); }
+@keyframes set-scrim-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes set-pop-in { from { opacity: 0; transform: translate(-50%, -48%) scale(0.98); } to { opacity: 1; transform: translate(-50%, -50%); } }
+@media (prefers-reduced-motion: reduce) { .settings-scrim, .settings.popup { animation: none; } }

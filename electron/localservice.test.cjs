@@ -1,6 +1,9 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
 const L = require('./localservice.cjs');
 
 const RES = '/Applications/Taskdesk.app/Contents/Resources';
@@ -58,7 +61,7 @@ test('serviceEnv: the app’s Node and kit first, ~/.local/bin for Claude Code, 
 test('launchdPlist: install.sh’s job, run by the app’s own Node, marked as the app’s', () => {
   const env = L.serviceEnv({ bundle, home: '/Users/alice', version: '1.2.3', platform: 'darwin' });
   const p = L.launchdPlist({ bundle, env, home: '/Users/alice' });
-  assert.match(p, /<key>AssociatedBundleIdentifiers<\/key><array><string>dev.taskdesk.app<\/string><\/array>/, "Login Items name the job Taskdesk, not the node binary's signer");
+  assert.match(p, /<key>AssociatedBundleIdentifiers<\/key><array><string>dev.taskdesk.app<\/string><\/array>/, "Login Items name the job Dreamshift, not the node binary's signer");
   assert.match(p, /<key>Label<\/key><string>dev\.taskdesk\.service<\/string>/);
   assert.match(p, /<string>\/Applications\/Taskdesk\.app\/Contents\/Resources\/service\/runtime\/bin\/node<\/string><string>\/Applications\/Taskdesk\.app\/Contents\/Resources\/service\/server\/index\.ts<\/string>/);
   assert.match(p, /<key>TASKDESK_DESKTOP<\/key><string>1\.2\.3<\/string>/);
@@ -272,10 +275,10 @@ test('shouldStart: the app\'s own address always; a Mac with a server too, at ap
   const srv = 'http://127.0.0.1:5270';
   assert.equal(L.shouldStart({ bundle, selfService: true, platform: 'linux' }), true);
   assert.equal(L.shouldStart({ bundle, selfService: true, platform: 'darwin' }), true);
-  assert.equal(L.shouldStart({ bundle, selfService: false, platform: 'darwin', privateUrl: srv }), true, 'the Mac\'s link to the server runs in it');
-  assert.equal(L.shouldStart({ bundle, selfService: false, platform: 'darwin', privateUrl: null }), false, 'no server and not its own address: nothing');
-  assert.equal(L.shouldStart({ bundle, selfService: false, platform: 'darwin', privateUrl: srv, smoke: true }), false, 'the smoke test makes no launchd job');
-  assert.equal(L.shouldStart({ bundle, selfService: false, platform: 'linux', privateUrl: srv }), false, 'Linux: the link runs inside the app');
+  assert.equal(L.shouldStart({ bundle, selfService: false, platform: 'darwin', beside: srv }), true, 'the Mac\'s link to the server runs in it');
+  assert.equal(L.shouldStart({ bundle, selfService: false, platform: 'darwin', beside: null }), false, 'no server and not its own address: nothing');
+  assert.equal(L.shouldStart({ bundle, selfService: false, platform: 'darwin', beside: srv, smoke: true }), false, 'the smoke test makes no launchd job');
+  assert.equal(L.shouldStart({ bundle, selfService: false, platform: 'linux', beside: srv }), false, 'Linux: the link runs inside the app');
   assert.equal(L.shouldStart({ bundle: null, selfService: true, platform: 'darwin' }), false, 'a build without the service');
 });
 
@@ -299,4 +302,216 @@ test('an app update swaps the launchd job: it waits until launchd let the old jo
   assert.deepEqual(waits, [250, 250, 1000]);
   assert.ok(logs.includes('launchd: loaded'));
   assert.equal(r.busy(), false);
+});
+
+// An AppImage (#3937): the app is mounted at a new random folder on every start.
+function appImageHome(t) {
+  const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'td-appimage-')));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const mount = (name) => {
+    const root = path.join(home, `.mount_${name}`, 'taskdesk', 'resources', 'service');
+    fs.mkdirSync(root, { recursive: true });
+    return root;
+  };
+  return { home, mount };
+}
+
+test('linkService: the link follows each start’s mount, also when the old mount is gone', { skip: process.platform === 'win32' }, (t) => {
+  const { home, mount } = appImageHome(t);
+  const link = L.serviceLink(home);
+  const one = mount('TaskdeAAAAAA');
+  assert.equal(L.linkService({ home, root: one }), true);
+  assert.equal(fs.realpathSync(link), one);
+  assert.equal(L.linkService({ home, root: one }), true, 'the same mount again');
+  fs.rmSync(path.join(home, '.mount_TaskdeAAAAAA'), { recursive: true });
+  const two = mount('TaskdeBBBBBB');
+  assert.equal(L.linkService({ home, root: two }), true);
+  assert.equal(fs.realpathSync(link), two);
+  assert.deepEqual(fs.readdirSync(path.dirname(link)), ['service'], 'no temp link left');
+});
+
+test('linkService leaves a folder at that path alone', (t) => {
+  const { home, mount } = appImageHome(t);
+  const link = L.serviceLink(home);
+  fs.mkdirSync(link, { recursive: true });
+  fs.writeFileSync(path.join(link, 'mine'), 'x');
+  assert.equal(L.linkService({ home, root: mount('TaskdeAAAAAA') }), false);
+  assert.equal(fs.readFileSync(path.join(link, 'mine'), 'utf8'), 'x');
+});
+
+test('linkService replaces a temp link a crashed start left behind', { skip: process.platform === 'win32' }, (t) => {
+  const { home, mount } = appImageHome(t);
+  const link = L.serviceLink(home);
+  const root = mount('TaskdeAAAAAA');
+  fs.mkdirSync(path.dirname(link), { recursive: true });
+  fs.symlinkSync(root, `${link}.7.tmp`);
+  assert.equal(L.linkService({ home, root, pid: 7 }), true);
+  assert.deepEqual(fs.readdirSync(path.dirname(link)), ['service']);
+});
+
+/** What a build from before the stable link wrote into a home, with `root` as the service's folder. */
+function writtenBy(root) {
+  const node = `${root}/runtime/bin/node`;
+  const bin = `${root}/kit/bin/taskdesk`;
+  const own = { type: 'command', command: 'node /tmp/.mount_TaskdeOLD123/taskdesk/resources/service/kit/hooks/mine.mjs' };
+  return {
+    claudeJson: {
+      mcpServers: {
+        local: { type: 'stdio', command: node, args: [bin, 'run', 'local'], env: { KEEP: node } },
+        web: { type: 'http', url: 'https://example.com/mcp', headersHelper: `TASKDESK_KIT_HOME='/home/a b' '${node}' '${bin}' headers web` },
+        other: { type: 'stdio', command: '/tmp/.mount_OtherAbc/usr/bin/tool', args: ['--x'] },
+        broken: null,
+      },
+      projects: { '/src': { note: bin } },
+    },
+    settings: {
+      hooks: { Stop: [{ hooks: [{ type: 'command', command: `'${node}' '${root}/kit/hooks/status-reminder.mjs'`, timeout: 15 }, own] }], Odd: null },
+      statusLine: { type: 'command', command: `'${node}' '${bin}' statusline`, refreshInterval: 60 },
+    },
+    claudeMd: `# Mine\n@${root}/kit/profiles/team/CLAUDE.md\nsee ${root}/kit/README.md\n`,
+    skill: `${root}/kit/coordinator/skills/subagents`,
+    bin,
+  };
+}
+const OLD = '/tmp/.mount_TaskdeOLD123/taskdesk/resources/service';
+
+function oldHome(t) {
+  const { home, mount } = appImageHome(t);
+  const at = (p) => path.join(home, p);
+  const w = writtenBy(OLD);
+  for (const d of ['.claude/skills', '.local/bin']) fs.mkdirSync(at(d), { recursive: true });
+  fs.writeFileSync(at('.claude.json'), JSON.stringify(w.claudeJson), { mode: 0o600 });
+  fs.writeFileSync(at('.claude/settings.json'), JSON.stringify(w.settings), { mode: 0o644 });
+  fs.writeFileSync(at('.claude/CLAUDE.md'), w.claudeMd);
+  fs.symlinkSync(w.skill, at('.claude/skills/subagents'));
+  fs.symlinkSync('/home/a/mine', at('.claude/skills/mine'));
+  fs.symlinkSync(w.bin, at('.local/bin/taskdesk'));
+  const json = (p) => JSON.parse(fs.readFileSync(at(p), 'utf8'));
+  return { home, mount, at, json };
+}
+
+test('repairMounts moves everything an older build wrote to the link, and nothing else', { skip: process.platform === 'win32' }, (t) => {
+  const { home, at, json } = oldHome(t);
+  const link = L.serviceLink(home);
+  const changed = L.repairMounts({ home });
+  assert.deepEqual(changed, ['.claude.json', '.claude/settings.json', '.claude/CLAUDE.md', '.claude/skills/subagents', '.local/bin/taskdesk']);
+
+  const want = writtenBy(link);
+  // Not a launcher path: an env value, another project's data and plain text stay as they were.
+  want.claudeJson.mcpServers.local.env.KEEP = `${OLD}/runtime/bin/node`;
+  want.claudeJson.projects['/src'].note = `${OLD}/kit/bin/taskdesk`;
+  assert.deepEqual(json('.claude.json'), want.claudeJson);
+  assert.deepEqual(json('.claude/settings.json'), want.settings);
+  assert.equal(fs.readFileSync(at('.claude/CLAUDE.md'), 'utf8'), `# Mine\n@${link}/kit/profiles/team/CLAUDE.md\nsee ${OLD}/kit/README.md\n`);
+  assert.equal(fs.readlinkSync(at('.claude/skills/subagents')), want.skill);
+  assert.equal(fs.readlinkSync(at('.claude/skills/mine')), '/home/a/mine');
+  assert.equal(fs.readlinkSync(at('.local/bin/taskdesk')), want.bin);
+  assert.equal(fs.statSync(at('.claude.json')).mode & 0o777, 0o600);
+  assert.deepEqual(L.repairMounts({ home }), [], 'nothing left to do at the next start');
+});
+
+test('repairMounts leaves a file alone that is missing, not JSON or being saved, and repairs the rest', { skip: process.platform === 'win32' }, (t) => {
+  const { home, at } = oldHome(t);
+  fs.writeFileSync(at('.claude/settings.json'), '{');
+  fs.rmSync(at('.claude/CLAUDE.md'));
+  fs.mkdirSync(at('.claude.json.lock'));
+  const before = fs.readFileSync(at('.claude.json'), 'utf8');
+  assert.deepEqual(L.repairMounts({ home }), ['.claude/skills/subagents', '.local/bin/taskdesk']);
+  assert.equal(fs.readFileSync(at('.claude.json'), 'utf8'), before);
+  assert.equal(fs.readFileSync(at('.claude/settings.json'), 'utf8'), '{');
+  assert.deepEqual(fs.readdirSync(home).filter((f) => f.endsWith('.tmp')), []);
+  fs.rmdirSync(at('.claude.json.lock'));
+  assert.deepEqual(L.repairMounts({ home }), ['.claude.json'], 'the next start repairs it');
+  assert.deepEqual(L.repairMounts({ home: path.join(home, 'nobody') }), []);
+});
+
+test('repairMounts keeps a settings file that is a link (dotfiles) a link', { skip: process.platform === 'win32' }, (t) => {
+  const { home, at } = oldHome(t);
+  fs.renameSync(at('.claude/settings.json'), at('dotfiles.json'));
+  fs.symlinkSync(at('dotfiles.json'), at('.claude/settings.json'));
+  assert.ok(L.repairMounts({ home }).includes('.claude/settings.json'));
+  assert.ok(fs.lstatSync(at('.claude/settings.json')).isSymbolicLink());
+  assert.ok(!fs.readFileSync(at('dotfiles.json'), 'utf8').includes(`'${OLD}`));
+});
+
+test('start from an AppImage links the service and repairs old paths before the service runs', { skip: process.platform === 'win32' }, async (t) => {
+  const { home, mount, json } = oldHome(t);
+  const launch = async (root, appImage = true) => {
+    let seen = null;
+    const spawn = () => {
+      seen = { linked: fs.existsSync(L.serviceLink(home)) && fs.realpathSync(L.serviceLink(home)), command: json('.claude.json').mcpServers.local.command };
+      return Object.assign(new EventEmitter(), { pid: 1, kill: () => {} });
+    };
+    const b = { root, node: path.join(root, 'runtime/bin/node'), bin: path.join(root, 'bin'), index: path.join(root, 'server/index.ts') };
+    L.start({ bundle: b, url: 'http://127.0.0.1:5391', version: '1.2.3', home, platform: 'linux', appImage, env: {}, deps: { spawn, execFile: () => assert.fail('starts nothing else'), log: () => {}, fetchOk: async () => false } });
+    await new Promise((res) => setImmediate(res));
+    return seen;
+  };
+  const stable = `${L.serviceLink(home)}/runtime/bin/node`;
+
+  // A .deb, .rpm or plain folder has lasting paths of its own.
+  const one = mount('TaskdeAAAAAA');
+  assert.deepEqual(await launch(one, false), { linked: false, command: `${OLD}/runtime/bin/node` });
+  assert.deepEqual(await launch(one), { linked: one, command: stable });
+  const two = mount('TaskdeBBBBBB');
+  assert.deepEqual(await launch(two), { linked: two, command: stable });
+});
+
+test('Dreamshift folders: moved after launchd let the old job go and before the new bootstrap; before a child starts', async () => {
+  const order = [];
+  const lc = fakeLaunchctl({ loaded: true, linger: 2 });
+  const execFile = (cmd, a, cb) => (order.push(a[0]), lc.execFile(cmd, a, cb));
+  const moveFolders = () => order.push(`move (job loaded: ${lc.st.loaded})`);
+  const plist = '/Users/alice/Library/LaunchAgents/dev.taskdesk.service.plist';
+  const env = L.serviceEnv({ bundle, home: '/Users/alice', version: '1.2.2', platform: 'darwin' });
+  const fsx = fakeFs({ [plist]: L.launchdPlist({ bundle, env, home: '/Users/alice' }) });
+  const r = L.start({ bundle, url: 'http://127.0.0.1:5270', version: '1.2.3', home: '/Users/alice', platform: 'darwin', appPath: '/Applications/Taskdesk.app', env: {}, uid: 501, deps: { execFile, wait: noWait, spawn: () => assert.fail('no child'), log: () => {}, fs: fsx, fetchOk: async () => false, canReplace: async () => true, moveFolders } });
+  for (let i = 0; i < 30 && r.busy(); i++) await new Promise((res) => setImmediate(res));
+  assert.deepEqual(order.slice(0, order.indexOf('bootstrap') + 1), ['bootout', 'print', 'print', 'print', 'move (job loaded: false)', 'bootstrap']);
+
+  // An existing job that is not swapped (the same plist) never moves anything: its service runs on the folders.
+  const seen = [];
+  const same = fakeFs({ [plist]: L.launchdPlist({ bundle, env: L.serviceEnv({ bundle, home: '/Users/alice', version: '1.2.3', platform: 'darwin' }), home: '/Users/alice' }) });
+  L.start({ bundle, url: 'http://127.0.0.1:5270', version: '1.2.3', home: '/Users/alice', platform: 'darwin', appPath: '/Applications/Taskdesk.app', env: {}, uid: 501, deps: { execFile: fakeLaunchctl({ loaded: true }).execFile, wait: noWait, spawn: () => assert.fail('no child'), log: () => {}, fs: same, fetchOk: async () => false, moveFolders: () => seen.push('move') } });
+  await new Promise((res) => setImmediate(res));
+  assert.deepEqual(seen, []);
+
+  // Linux child: moved before the spawn; not at all while another service answers on the port.
+  const steps = [];
+  const spawn = () => {
+    steps.push('spawn');
+    const c = new EventEmitter();
+    c.pid = 1;
+    c.kill = () => {};
+    return c;
+  };
+  const child = L.start({ bundle, url: 'http://127.0.0.1:5391', version: '1.2.3', home: '/home/alice', platform: 'linux', env: {}, deps: { spawn, execFile: () => assert.fail('no launchd'), log: () => {}, fs: fakeFs(), fetchOk: async () => false, moveFolders: () => steps.push('move') } });
+  await new Promise((res) => setImmediate(res));
+  assert.deepEqual(steps, ['move', 'spawn']);
+  child.stop();
+  const busy = [];
+  L.start({ bundle, url: 'http://127.0.0.1:5270', version: '1.2.3', home: '/home/alice', platform: 'linux', env: {}, deps: { spawn: () => busy.push('spawn'), execFile: () => {}, log: () => {}, fs: fakeFs(), fetchOk: async () => true, moveFolders: () => busy.push('move') } });
+  await new Promise((res) => setImmediate(res));
+  assert.deepEqual(busy, []);
+});
+
+test('moveFolders on a throwaway home: ~/.taskdesk becomes ~/.dreamshift, the old name a link; off with TASKDESK_MOVE_PATHS=0', () => {
+  const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ds-app-')));
+  fs.mkdirSync(path.join(home, '.taskdesk'));
+  fs.writeFileSync(path.join(home, '.taskdesk', 'service.log'), 'x');
+  const logged = [];
+  assert.deepEqual(L.moveFolders({ home, env: { TASKDESK_MOVE_PATHS: '0' }, log: (l) => logged.push(l) }), []);
+  assert.ok(!fs.lstatSync(path.join(home, '.taskdesk')).isSymbolicLink());
+  const lines = L.moveFolders({ home, env: {}, log: (l) => logged.push(l) });
+  assert.match(lines.join('\n'), /~\/\.taskdesk → ~\/\.dreamshift: moved/);
+  assert.ok(fs.lstatSync(path.join(home, '.taskdesk')).isSymbolicLink());
+  assert.equal(fs.readFileSync(path.join(home, '.taskdesk', 'service.log'), 'utf8'), 'x');
+  // The service link of the AppImage follows: ~/.local/share/taskdesk until that folder moved.
+  assert.equal(L.serviceLink(home), path.join(home, '.local', 'share', 'taskdesk', 'service'));
+  fs.mkdirSync(path.join(home, '.local', 'share', 'taskdesk'), { recursive: true });
+  L.moveFolders({ home, env: {} });
+  assert.equal(L.serviceLink(home), path.join(home, '.local', 'share', 'dreamshift', 'service'));
+  // A failing engine never throws into the app.
+  assert.match(L.moveFolders({ home, move: () => { throw new Error('boom'); } }).join('\n'), /not moved: boom/);
+  fs.rmSync(home, { recursive: true });
 });

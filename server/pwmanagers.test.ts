@@ -15,6 +15,7 @@ const pwm = await import('./pwmanagers.ts');
 const bw = await import('./bitwarden.ts');
 const kpx = await import('./keepassxc.ts');
 const sl = await import('./sitelogins.ts');
+const pw = await import('./pwstore.ts');
 const sealed = await import('./sealed.ts');
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'td-pwm-run-'));
@@ -141,6 +142,53 @@ test('Bitwarden: a read signs in, unlocks and wipes its folder; secrets only in 
   }
 });
 
+test('Bitwarden: a vault is copied in with one sign-in, because servers refuse the 11th in a minute', async () => {
+  const { bin, log } = fakeBw();
+  fs.rmSync(log, { force: true });
+  process.env.TASKDESK_BW_BIN = bin;
+  try {
+    sl.putVault('copy', { name: '*', account: 'vault.example.com', tier: 'free', manager: 'bitwarden', token: bwToken() });
+    const to = pw.createVault('copy', { name: 'Copied', level: 'free' });
+    assert.deepEqual(await pw.copyConnected('copy', sl.vaultsOf('copy')[0].slug, to.slug, false), { added: 3, updated: 0, failed: 0 });
+    const github = pw.itemsOf('copy', to.slug).find((i) => i.title === 'GitHub')!;
+    assert.deepEqual(pw.revealItem('copy', to.slug, github.id), { username: 'bot@example.com', password: PASSWORD, otp: 'JBSWY3DPEHPK3PXP' });
+    assert.equal(fs.readFileSync(log, 'utf8').match(/"login"/g)?.length, 1);
+  } finally {
+    delete process.env.TASKDESK_BW_BIN;
+  }
+});
+
+test('copy: a vault renamed in 1Password is read by its new name through getItems too (byName)', async () => {
+  const op = path.join(tmp, 'op');
+  fs.writeFileSync(op, `#!${process.execPath}\nprocess.stdout.write(JSON.stringify([{ name: 'New' }]));\n`, { mode: 0o755 });
+  const reads: string[] = [];
+  const fake: import('./pwmanagers.ts').Manager = {
+    id: 'onepassword',
+    label: '1Password',
+    listItems: async () => [],
+    getItem: async () => ({ meta: null, secrets: {} }),
+    getItems: async (_t, scope) => {
+      reads.push(scope);
+      if (scope !== 'New') throw new Error(`"${scope}" isn't a vault`);
+      return [{ meta: { id: U(1), title: 'GitHub', hosts: ['github.com'] }, secrets: { username: 'bot@example.com', password: PASSWORD } }];
+    },
+    listCards: async () => [],
+    getCard: async () => ({ meta: null, secrets: null }),
+  };
+  pwm._setManager('onepassword', fake);
+  process.env.TASKDESK_OP_BIN = op;
+  try {
+    const src = sl.putVault('renamed', { name: 'Old', account: 'my.1password.com', tier: 'free', token: `ops_${'A'.repeat(60)}` });
+    const to = pw.createVault('renamed', { name: 'Copied', level: 'free' });
+    assert.deepEqual(await pw.copyConnected('renamed', src.slug, to.slug, false), { added: 1, updated: 0, failed: 0 });
+    assert.deepEqual(reads, ['Old', 'New']);
+    assert.equal(sl.vaultsOf('renamed').find((x) => x.slug === src.slug)?.name, 'New');
+  } finally {
+    pwm._setManager('onepassword', null);
+    delete process.env.TASKDESK_OP_BIN;
+  }
+});
+
 const kxml = (b: string) => `<?xml version="1.0" encoding="utf-8" standalone="yes"?><KeePassFile><Meta><RecycleBinEnabled>True</RecycleBinEnabled><RecycleBinUUID>${b}</RecycleBinUUID></Meta><Root>`;
 const uuid = (hex: string) => Buffer.from(hex, 'hex').toString('base64');
 const entry = (hex: string, f: Record<string, string>) => `<Entry><UUID>${uuid(hex)}</UUID>${Object.entries(f).map(([k, v]) => `<String><Key>${k}</Key><Value>${v}</Value></String>`).join('')}<History><Entry><UUID>${uuid(hex)}</UUID><String><Key>Password</Key><Value>old</Value></String></Entry></History></Entry>`;
@@ -166,6 +214,8 @@ test('KeePassXC: entries with their group path; recycle bin and history are neve
   assert.deepEqual(kpx.itemOf(all, 'Agents', '1'.repeat(32)), { meta: null, secrets: {} });
   assert.equal(kpx.itemOf(all, 'Agents', '5'.repeat(32)).secrets.otp, 'otpauth://totp/KeePass?secret=JBSWY3DP&period=30&digits=8');
   assert.throws(() => kpx.parseXml('<a><b></a>'), /well-formed/);
+  assert.equal(kpx.parseXml('<a>&constructor;&toString;&amp;</a>').kids[0].text, '&constructor;&toString;&');
+  assert.equal(kpx.parseXml('<a>&#xD800;&#55296;ok</a>').kids[0].text, 'ok');
   assert.throws(() => kpx.credOf(pwm.encodeToken('keepassxc', { file: 'relative.kdbx', password: 'x' })), /absolute/);
   assert.throws(() => kpx.credOf(pwm.encodeToken('keepassxc', { file: '/a/../b.kdbx', password: 'x' })), /absolute/);
 });

@@ -5,7 +5,7 @@ import { briefTitlePrompt, cleanTitle, mayRetitle, parseBriefTitle, promptTitle 
 test('promptTitle: first line, cut at 80, New task when empty', () => {
   assert.equal(promptTitle('  fix the login\nmore text'), 'fix the login');
   assert.equal(promptTitle('x'.repeat(100)), `${'x'.repeat(77)}…`);
-  assert.equal(promptTitle('   \n  '), 'New task');
+  assert.equal(promptTitle('   \n  '), 'New chat');
 });
 
 test('promptTitle: the cut at 80 never splits an emoji (a lone surrogate failed the phones\' task list)', () => {
@@ -14,12 +14,12 @@ test('promptTitle: the cut at 80 never splits an emoji (a lone surrogate failed 
 });
 
 test('promptTitle: strips [image #n] chips and attached-files blocks', () => {
-  assert.equal(promptTitle('[image #1] [image #2] Zwei Bugs in Taskdesk'), 'Zwei Bugs in Taskdesk');
+  assert.equal(promptTitle('[image #1] [image #2] Zwei Bugs in Dreamshift'), 'Zwei Bugs in Dreamshift');
   assert.equal(promptTitle('[image #1] [image #2]Please make medium default'), 'Please make medium default');
   assert.equal(promptTitle('[image #1]\n\nFix the title bug\n\nAttached files (open them with the Read tool):\n- /tmp/a.png (image #1)'), 'Fix the title bug');
   assert.equal(promptTitle('Check [image\u00A0#1] for details'), 'Check for details');
-  assert.equal(promptTitle('[image #1]\n\nAttached files (open them with the Read tool):\n- /tmp/a.png (image #1)'), 'New task');
-  assert.equal(promptTitle('Attached files (open them with the Read tool):\n- /tmp/a.pdf'), 'New task');
+  assert.equal(promptTitle('[image #1]\n\nAttached files (open them with the Read tool):\n- /tmp/a.png (image #1)'), 'New chat');
+  assert.equal(promptTitle('Attached files (open them with the Read tool):\n- /tmp/a.pdf'), 'New chat');
 });
 
 test('parseBriefTitle: reads both lines and cleans the title', () => {
@@ -60,21 +60,43 @@ test('cleanTitle: keeps _, # and * that belong to the text, Markdown marks still
 test('mayRetitle: only while the title is the automatic one', () => {
   assert.equal(mayRetitle({ title: 'fix the login', prompt: 'fix the login\nplease' }), true);
   assert.equal(mayRetitle({ title: 'Login fix', prompt: 'fix the login\nplease' }), false);
-  assert.equal(mayRetitle({ title: 'New task', prompt: '' }), true);
+  assert.equal(mayRetitle({ title: 'New chat', prompt: '' }), true);
 });
 
 test('briefTitlePrompt names the owner and caps the text', () => {
   const p = briefTitlePrompt('Alice', 'y'.repeat(7000));
-  assert.match(p, /Task as Alice wrote it/);
+  assert.match(p, /Request as Alice wrote it/);
   assert.ok(!p.includes('y'.repeat(6001)));
   assert.match(p, /Title:/);
   assert.match(p, /Summary:/);
 });
 
 test('briefTitlePrompt: the task language by default, a fixed one when given', () => {
-  assert.match(briefTitlePrompt('Alice', 'Hallo'), /language the task is written in/);
+  assert.match(briefTitlePrompt('Alice', 'Hallo'), /language the request is written in/);
   const en = briefTitlePrompt('Alice', 'Hallo', 'English');
   assert.match(en, /Write it in English\./);
-  assert.ok(!/language the task is written in/.test(en));
+  assert.ok(!/language the request is written in/.test(en));
   assert.ok(!/English sentence/.test(briefTitlePrompt('Alice', 'Hallo')));
+});
+
+test('briefTitlePrompt: the task cut at 6000 never ends in half an emoji (strict model APIs refuse a lone surrogate)', () => {
+  const p = briefTitlePrompt('Alex', `${'a'.repeat(5999)}😀 and more`);
+  assert.ok(p.includes(`${'a'.repeat(5999)}\n`), 'the emoji is left out whole');
+  assert.doesNotMatch(p, /[\uD800-\uDBFF](?![\uDC00-\uDFFF])/);
+});
+
+test('cleanTitle: a quoted word at the end keeps both quotes; quotes around the whole title or a stray one go', () => {
+  assert.equal(cleanTitle('Title: Explain "git rebase"'), 'Explain "git rebase"');
+  assert.equal(cleanTitle("Title: Rename the 'Inbox'"), "Rename the 'Inbox'");
+  assert.equal(cleanTitle('Title: Review Q3 “budget”'), 'Review Q3 “budget”');
+  assert.equal(cleanTitle('Title: Compare "git" and "svn"'), 'Compare "git" and "svn"');
+  assert.equal(cleanTitle('Title: „Login reparieren“'), 'Login reparieren');
+  assert.equal(cleanTitle('Title: "Fix login".'), 'Fix login');
+  assert.equal(cleanTitle('Title: "Fix login'), 'Fix login');
+  assert.equal(cleanTitle("Title: Don't break the build"), "Don't break the build");
+  assert.equal(parseBriefTitle('Title: X\nSummary: Asks what the setting "Smart order" does').brief, 'Asks what the setting "Smart order" does');
+  assert.equal(parseBriefTitle('Title: X\nSummary: Asks what the setting "Smart order"').brief, 'Asks what the setting "Smart order"');
+  assert.equal(parseBriefTitle('Title: X\nSummary: "Fix the login."').brief, 'Fix the login.');
+  assert.equal(parseBriefTitle('Title: Fix login\n**Summary:** Fix the login bug**').brief, 'Fix the login bug');
+  assert.equal(parseBriefTitle('Title: Fix login\n**Summary:** Fix **auth**').brief, 'Fix **auth**');
 });

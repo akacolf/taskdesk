@@ -48,7 +48,7 @@ test('sessionGrepScript + chainParent find the entry in a real session file', ()
     fs.mkdirSync(dir, { recursive: true });
     fs.writeFileSync(path.join(dir, `${SID}.jsonl`), lines.join('\n') + '\n');
     const script = sessionGrepScript(SID, uuidNeedle(MSG)!)!;
-    const out = execFileSync('bash', ['-c', script], { encoding: 'utf8', env: { ...process.env, HOME: home } });
+    const out = execFileSync('bash', ['--norc', '-c', script], { encoding: 'utf8', env: { ...process.env, HOME: home } });
     assert.equal(out.trim().split('\n').length, 1, 'only the entry itself, not its child');
     assert.equal(chainParent(out, MSG), SYNTHETIC);
   } finally {
@@ -63,7 +63,7 @@ test('sessionGrepScript reads where Claude Code keeps sessions: CLAUDE_CONFIG_DI
     fs.writeFileSync(path.join(dir, 'projects', '-tmp-proj', `${SID}.jsonl`), lines.join('\n') + '\n');
   };
   const run = (configDir: string, env: Record<string, string>) =>
-    execFileSync('bash', ['-c', sessionGrepScript(SID, uuidNeedle(MSG)!, configDir)! + '; true'], { encoding: 'utf8', env: { PATH: process.env.PATH ?? '', HOME: home, ...env } });
+    execFileSync('bash', ['--norc', '-c', sessionGrepScript(SID, uuidNeedle(MSG)!, configDir)! + '; true'], { encoding: 'utf8', env: { PATH: process.env.PATH ?? '', HOME: home, ...env } });
   try {
     // A place: Claude Code there runs with the mirror as its config folder.
     put(path.join(home, '.taskdesk-mirror', 'claude'));

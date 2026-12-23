@@ -32,7 +32,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -78,7 +77,7 @@ import java.io.File
 import java.security.MessageDigest
 
 /**
- * Reads the agents' images and videos and the voice recordings from the Taskdesk (`/media`, with the phone's token),
+ * Reads the agents' images and videos and the voice recordings from the Dreamshift (`/media`, with the phone's token),
  * images kept in memory, videos and recordings in the app's cache folder.
  */
 class MediaLoader(private val api: Api?, private val cacheDir: File) {
@@ -124,12 +123,26 @@ class MediaLoader(private val api: Api?, private val cacheDir: File) {
             runCatching {
                 Api.http.newCall(a.mediaRequest(query, value)).execute().use { r ->
                     if (!r.isSuccessful) return@use null
-                    val tmp = File(dir, "$name.part")
-                    r.body?.byteStream()?.use { input -> tmp.outputStream().use { input.copyTo(it) } }
-                    tmp.renameTo(f)
-                    f
+                    val body = r.body ?: return@use null
+                    saveDownload(f) { out -> body.byteStream().use { it.copyTo(out) } }
                 }
             }.getOrNull()
+        }
+    }
+
+    companion object {
+        /** Writes a download to `target` through a temp file of its own, so two loads of the same media at once never
+         *  write into one file (#5619), and moves it into place only once it is whole. A failed or empty download
+         *  leaves nothing behind. Null when nothing landed. */
+        fun saveDownload(target: File, write: (java.io.OutputStream) -> Unit): File? {
+            val tmp = File.createTempFile("${target.nameWithoutExtension}.", ".part", target.parentFile)
+            try {
+                tmp.outputStream().use(write)
+                if (tmp.length() == 0L) return null
+                return if (tmp.renameTo(target) || (target.exists() && target.length() > 0)) target else null
+            } finally {
+                tmp.delete()
+            }
         }
     }
 }
@@ -221,10 +234,13 @@ private fun MediaThumb(path: String, size: Modifier = Modifier.widthIn(max = 320
         }
         return
     }
-    val img by produceState<ImageBitmap?>(null, path) { value = loader.image(path, 1024) }
+    var tried by remember(path) { mutableStateOf(false) }
+    val img by produceState<ImageBitmap?>(null, path) { value = loader.image(path, 1024); tried = true }
     Box(size.heightIn(min = 80.dp, max = 360.dp).clip(shape).background(p.surfaceStrong).clickable(onClick = onClick), contentAlignment = Alignment.Center) {
         val b = img
-        if (b == null) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+        // While it loads, the picture's place shimmers; one that did not load shows its name.
+        if (b == null && !tried) Skeleton(height = 160.dp, radius = 0.dp)
+        else if (b == null) Text(path.substringAfterLast('/'), color = p.inkMuted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(12.dp))
         else Image(b, path.substringAfterLast('/'), contentScale = ContentScale.Fit, modifier = Modifier.fillMaxWidth())
     }
 }
@@ -251,7 +267,8 @@ fun MediaViewer(paths: List<String>, start: Int, onClose: () -> Unit) {
 @Composable
 private fun ZoomImage(path: String) {
     val loader = LocalMedia.current
-    val img by produceState<ImageBitmap?>(null, path) { value = loader.image(path) }
+    var tried by remember(path) { mutableStateOf(false) }
+    val img by produceState<ImageBitmap?>(null, path) { value = loader.image(path); tried = true }
     var scale by remember { mutableFloatStateOf(1f) }
     var offset by remember { mutableStateOf(Offset.Zero) }
     Box(
@@ -266,7 +283,8 @@ private fun ZoomImage(path: String) {
         contentAlignment = Alignment.Center,
     ) {
         val b = img
-        if (b == null) CircularProgressIndicator(color = Color.White)
+        if (b == null && !tried) ShimmerMark(size = 28.dp)
+        else if (b == null) Text(path.substringAfterLast('/'), color = Color.White)
         else Image(b, null, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize().graphicsLayer(scaleX = scale, scaleY = scale, translationX = offset.x, translationY = offset.y))
     }
 }
@@ -274,10 +292,12 @@ private fun ZoomImage(path: String) {
 @Composable
 private fun VideoPage(path: String) {
     val loader = LocalMedia.current
-    val file by produceState<File?>(null, path) { value = loader.file("path", path) }
+    var tried by remember(path) { mutableStateOf(false) }
+    val file by produceState<File?>(null, path) { value = loader.file("path", path); tried = true }
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         val f = file
-        if (f == null) CircularProgressIndicator(color = Color.White)
+        if (f == null && !tried) ShimmerMark(size = 28.dp)
+        else if (f == null) Text(path.substringAfterLast('/'), color = Color.White)
         else AndroidView(
             factory = { c -> VideoView(c).apply { setMediaController(MediaController(c).also { it.setAnchorView(this) }); setVideoPath(f.path); start() } },
             modifier = Modifier.fillMaxWidth(),
@@ -285,7 +305,7 @@ private fun VideoPage(path: String) {
     }
 }
 
-/** A voice message's recording: play / pause, read from the Taskdesk on the first tap. */
+/** A voice message's recording: play / pause, read from the Dreamshift on the first tap. */
 @Composable
 fun VoicePlay(id: String, seconds: Double?) {
     val p = LocalPalette.current
@@ -312,8 +332,8 @@ fun VoicePlay(id: String, seconds: Double?) {
             }
         }
     }.padding(vertical = 2.dp)) {
-        if (loading) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-        else Icon(if (playing) Glyphs.Pause else Icons.Filled.PlayArrow, if (playing) tr("Pause") else tr("Play"), tint = p.ink, modifier = Modifier.size(20.dp))
+        if (loading) ShimmerMark(size = 18.dp)
+        else Icon(if (playing) Glyphs.Pause else Icons.Filled.PlayArrow, if (playing) tr("Pause") else tr("Play"), tint = p.ink, modifier = Modifier.size(IconSize.row))
         Text(
             seconds?.let { tr("Voice message · {time}", "time" to "%d:%02d".format(it.toInt() / 60, it.toInt() % 60)) } ?: tr("Voice message"),
             style = MaterialTheme.typography.labelMedium, color = p.inkMuted, modifier = Modifier.padding(start = 6.dp),

@@ -9,7 +9,7 @@ import java.util.Date
 import java.util.Locale
 import kotlin.math.roundToInt
 
-/** GET /api/devices (server/devices.ts `SeenDevice`): one device of the person, its Taskdesk version and channel;
+/** GET /api/devices (server/devices.ts `SeenDevice`): one device of the person, its Dreamshift version and channel;
  *  `channels`: where a phone build can be when it is not known for sure. */
 @Serializable data class SeenDevice(
     val id: String = "",
@@ -65,7 +65,7 @@ object CareRules {
 
     /** id, label, tip; the web's REPORT_CHOICES. Label and tip in the app's language (a getter: they follow a change). */
     val reports: List<Triple<String, String, String>> get() = listOf(
-        Triple("issue", tr("Issue"), tr("A GitHub issue for each problem in Taskdesk itself, masked, after a search for the same one (default)")),
+        Triple("issue", tr("Issue"), tr("A GitHub issue for each problem in Dreamshift itself, masked, after a search for the same one (default)")),
         Triple("off", tr("Off"), tr("Nothing leaves by itself; Report a bug still works")),
     )
 
@@ -105,7 +105,7 @@ object CareRules {
 
     /** What the last nightly care run did, in one line. `now` in milliseconds. */
     fun nightlyLine(n: CareStatus.Nightly, now: Double = System.currentTimeMillis().toDouble()): String {
-        if (!n.available) return n.why ?: tr("Not on this install")
+        if (!n.available) return n.why?.let { tr(it) } ?: tr("Not on this install")
         if (!n.on) return tr("Off")
         fun whenOf(t: Double): String {
             val h = ((now - t) / 3_600_000).roundToInt()
@@ -174,7 +174,7 @@ object CareRules {
 
     private fun lineOf(phase: String): String = when (phase) {
         "starting" -> tr("Looking for the newest version…")
-        "waiting" -> tr("Waiting for a moment without a working task…")
+        "waiting" -> tr("Waiting for a moment without a working chat…")
         "downloading" -> tr("Downloading the new version…")
         "installing" -> tr("Installing packages…")
         "building" -> tr("Building the new version…")
@@ -182,7 +182,7 @@ object CareRules {
         "app" -> tr("Building the desktop app again…")
         "finishing" -> tr("Setting up connectors and tools…")
         "ready" -> tr("The new version is installed")
-        "latest" -> tr("Taskdesk is up to date")
+        "latest" -> tr("Dreamshift is up to date")
         else -> tr("The update stopped")
     }
 
@@ -217,7 +217,7 @@ object CareRules {
         if (f.phase in ENDED) {
             val done = f.phase != "failed"
             val title = if (f.phase == "latest") tr("Up to date") else if (done) tr("Updated{version}", "version" to version) else tr("Update failed")
-            val text = if (f.phase == "latest") (if (server) tr("Taskdesk is up to date on this server") else tr("Taskdesk is up to date on this computer"))
+            val text = if (f.phase == "latest") (if (server) tr("Dreamshift is up to date on this server") else tr("Dreamshift is up to date on this computer"))
                 else if (done) (if (f.where == "windows") tr("Restarting into the new version…") else tr("The new version loads in a moment")) else lineOf("failed")
             return UpdateProgressView(title, text, f.message, 100.0, false, if (done) "done" else "failed", steps.map { UpdateProgressView.Step(stepLabel(it.first), if (done) "done" else "todo") })
         }
@@ -253,8 +253,8 @@ object CareRules {
         if (wasRunning != null && s.running != null && s.running != wasRunning && (s.state == "updated" || s.state == "current")) return UpdateFeed("server", "ready", message = s.message)
         if (s.state == "waiting") {
             val parts = mutableListOf<String>()
-            s.working?.takeIf { it != 0 }?.let { parts += if (it == 1) tr("{n} task working", "n" to it) else tr("{n} tasks working", "n" to it) }
-            s.waitUntil?.takeIf { it != 0.0 }?.let { parts += tr("by {time} at the latest", "time" to DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(it.toLong()))) }
+            s.working?.takeIf { it != 0 }?.let { parts += if (it == 1) tr("{n} chat working", "n" to it) else tr("{n} chats working", "n" to it) }
+            s.waitUntil?.takeIf { it != 0.0 }?.let { parts += tr("by {time} at the latest", "time" to DateFormat.getTimeInstance(DateFormat.SHORT, dev.taskdesk.mobile.I18n.locale).format(Date(it.toLong()))) }
             return UpdateFeed("server", "waiting", message = if (parts.isEmpty()) s.message else parts.joinToString(" · "))
         }
         if (s.state == "updating") return UpdateFeed("server", "installing", message = s.message)

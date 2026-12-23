@@ -20,7 +20,7 @@ export const smsWaited = (id: string) => waiting.has(id);
 
 async function tabHost(ctx: SmsCtx, url: string | undefined, deps: SmsDeps): Promise<{ tab: TaskTab; host: string } | SmsOut> {
   const tab = await deps.tab(ctx.person || null, ctx.taskId, url);
-  if (!tab) return { text: `This task has no open tab in the server browser${url ? ` whose address contains "${url}"` : ''}. Open the page that asks for the SMS code first, then call again.`, isError: true };
+  if (!tab) return { text: `This chat has no open tab in the server browser${url ? ` whose address contains "${url}"` : ''}. Open the page that asks for the SMS code first, then call again.`, isError: true };
   try {
     const u = new URL(tab.url);
     if (u.protocol !== 'https:') return { text: `The tab is not on https (${u.protocol}//${u.hostname}): no code is typed there.`, isError: true };
@@ -92,5 +92,5 @@ export async function smsCode(ctx: SmsCtx, args: { reason?: string; url?: string
   }
   if (after?.state === 'denied') return { text: `${ctx.name} denied the SMS code for ${site}. Accept it; do not try another way to get it.` };
   if (after && after.state !== 'pending') return { text: `The request ended without a code (${after.state}).`, isError: true };
-  return { text: `Waiting for ${ctx.name} to send the SMS code from the phone (fingerprint or face) for ${site}. End your turn now with one short line saying so; Taskdesk sends you a message when ${ctx.name} decides, then call sms_code again (keep the code page open).`, waiting: req.id };
+  return { text: `Waiting for ${ctx.name} to send the SMS code from the phone (fingerprint or face) for ${site}. End your turn now with one short line saying so; Dreamshift sends you a message when ${ctx.name} decides, then call sms_code again (keep the code page open).`, waiting: req.id };
 }

@@ -61,11 +61,25 @@ export function rowWord(t: RowTask, view: string, needsYou: boolean, hasRun = fa
   return ({ bad: 'error', done: 'done', need: 'yourTurn', idle: 'done' } as const)[kind];
 }
 
+/** A Scheduled row's next run (`hasRun`): the soonest job that is not paused, else null. A paused job keeps its old
+ *  `nextRunAt` until Resume but does not run, as the phone apps' `nextRunAt` (RowStatus.swift) and `nextRun` (RowStatus.kt). */
+export function nextRunOf(t: { workflow?: { jobs: { nextRunAt: number; paused?: number | null }[] } | null }): number | null {
+  const runs = (t.workflow?.jobs ?? []).filter((j) => !j.paused).map((j) => j.nextRunAt);
+  return runs.length ? Math.min(...runs) : null;
+}
+
 /** The round mark at the start of a row, so the state reads at a glance: a spinner while it works, "?" when it is the
  * person's turn, a key for a passkey, "!" for an error, a gauge for a limit, a check when done, a clock in Later, the
  * repeat arrows for a workflow between runs, the box when archived, an empty ring else. */
 export type RowMark =
   | 'working' | 'question' | 'passkey' | 'error' | 'limit' | 'done' | 'later' | 'workflow' | 'archived' | 'idle';
+
+/** A mark's spoken label (English; translated where it is shown, StatusMark's `label`). */
+export const ROW_MARK_TEXT: Record<RowMark, string> = { // i18n-ignore
+  // i18n-ignore
+  working: 'Working', question: 'Needs you', passkey: 'Waits for your passkey', error: 'Error', limit: 'Limit',
+  done: 'Done', later: 'Later', workflow: 'Scheduled', archived: 'Archived', idle: 'Idle',
+};
 
 export function rowMark(t: RowTask, view: string, needsYou: boolean): RowMark {
   const kind = rowKind(t, view, needsYou);
@@ -83,8 +97,13 @@ export function rowMarkLabel(t: RowTask, mark: RowMark): string | null {
   return w === 'limit' ? null : ROW_WORD_TEXT[w];
 }
 
+/** What a row's mark says to a screen reader and on hover (English, translate it where it is shown). */
+export function rowMarkText(t: RowTask, mark: RowMark): string {
+  return rowMarkLabel(t, mark) ?? ROW_MARK_TEXT[mark];
+}
+
 /** The plain English text of a word without a time ("Your turn", "Error", …); `now`, `back`, `nextRun` need theirs. */
 export const ROW_WORD_TEXT: Record<RowWord, string> = {
-  room: 'Waiting for room', now: 'Working', passkey: 'Passkey', back: 'Later', later: 'Later', nextRun: 'Workflow',
-  workflow: 'Workflow', loginExpired: 'Login expired', noModel: 'No model', limit: 'Limit', turnFailed: 'Turn failed', error: 'Error', done: 'Done', yourTurn: 'Your turn', '': '',
+  room: 'Waiting for room', now: 'Working', passkey: 'Passkey', back: 'Later', later: 'Later', nextRun: 'Scheduled',
+  workflow: 'Scheduled', loginExpired: 'Login expired', noModel: 'No model', limit: 'Limit', turnFailed: 'Turn failed', error: 'Error', done: 'Done', yourTurn: 'Your turn', '': '',
 };

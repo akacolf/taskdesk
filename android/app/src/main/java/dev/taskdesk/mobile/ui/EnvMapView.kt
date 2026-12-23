@@ -119,8 +119,8 @@ internal fun EnvMapView(
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Icon(Glyphs.Shield, contentDescription = null, modifier = Modifier.size(14.dp), tint = p.info)
-                        Text(tr("Taskdesk network"), color = p.info, style = MaterialTheme.typography.labelMedium)
+                        Icon(Glyphs.Shield, contentDescription = null, modifier = Modifier.size(IconSize.inline), tint = p.info)
+                        Text(tr("Dreamshift network"), color = p.info, style = MaterialTheme.typography.labelMedium)
                     }
                     for (pill in layout.pills) {
                         Text("SSH", Modifier.offset((pill.x - 15).dp, (pill.y - 9).dp).background(p.surface, shape).padding(horizontal = 4.dp),
@@ -169,7 +169,7 @@ internal fun EnvMapView(
                                     Modifier.size(32.dp).background(if (device.me) p.ink else p.surfaceStrong, card),
                                     contentAlignment = Alignment.Center,
                                 ) {
-                                    Icon(icon, null, Modifier.size(17.dp), tint = if (device.me) p.onInk else p.inkMuted)
+                                    Icon(icon, null, Modifier.size(IconSize.row), tint = if (device.me) p.onInk else p.inkMuted)
                                 }
                                 EnvDeviceLabel(device, inMap = true, compact = !wide)
                             }
@@ -179,7 +179,7 @@ internal fun EnvMapView(
                                         .size(18.dp).background(p.ink, CircleShape),
                                     contentAlignment = Alignment.Center,
                                 ) {
-                                    Icon(Icons.Filled.Check, tr("New chats run here"), Modifier.size(12.dp), tint = p.onInk)
+                                    Icon(Icons.Filled.Check, tr("New chats run here"), Modifier.size(IconSize.inline), tint = p.onInk)
                                 }
                             }
                         }
@@ -195,10 +195,10 @@ internal fun EnvDeviceLabel(device: EnvMap.EnvDevice, inMap: Boolean = false, co
     val p = LocalPalette.current
     val state = when (device.state) {
         "working" -> when {
-            compact && device.tasks == 1 -> tr("1 session")
-            compact -> tr("{n} sessions", "n" to device.tasks)
-            device.tasks == 1 -> tr("Working · 1 session")
-            else -> tr("Working · {n} sessions", "n" to device.tasks)
+            compact && device.tasks == 1 -> tr("1 chat")
+            compact -> tr("{n} chats", "n" to device.tasks)
+            device.tasks == 1 -> tr("Working · 1 chat")
+            else -> tr("Working · {n} chats", "n" to device.tasks)
         }
         "online" -> tr("Online")
         "offline" -> tr("Offline")
@@ -210,7 +210,7 @@ internal fun EnvDeviceLabel(device: EnvMap.EnvDevice, inMap: Boolean = false, co
         val sub = if (device.me) device.netName ?: device.name else state
         if (sub != null) Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
             val working = !device.me && device.state == "working"
-            if (inMap && working) Box(Modifier.size(5.dp).background(p.live, CircleShape))
+            if (inMap && working) Dot(DotTone.ok, PartSize.sm)
             Text(sub, color = if (working) p.live else p.inkFaint,
                 style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
@@ -218,4 +218,24 @@ internal fun EnvDeviceLabel(device: EnvMap.EnvDevice, inMap: Boolean = false, co
             Text(it, color = p.inkFaint, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
+}
+
+/** A place's icon, the same as its kind on the Environments map (web Places.tsx placeIcon): SSH a terminal, a linked
+ *  computer a laptop, this computer a laptop when it is no server, a server the server; Auto the sparkle. Red while the
+ *  place cannot be reached. `server`: the app talks to a server (the phone's usual case), so the "mac" place is it. */
+/** Whether the app talks to a shared server (`me.multiplayer`, like iOS Host.isServer); Store sets it with `me`. */
+internal object PlaceHost { var server by androidx.compose.runtime.mutableStateOf(true) }
+
+@Composable
+internal fun PlaceIcon(place: dev.taskdesk.mobile.api.Place?, modifier: Modifier = Modifier, server: Boolean = PlaceHost.server) {
+    val p = LocalPalette.current
+    val icon = when {
+        place == null -> Glyphs.Server
+        place.isAuto -> LineIcons.Sparkle
+        !place.ssh.isNullOrEmpty() -> Glyphs.Terminal
+        place.mac == true || (place.id == "mac" && !server) -> Glyphs.Laptop
+        else -> Glyphs.Server
+    }
+    val bad = place != null && !place.isAuto && place.status?.ok == false
+    Icon(icon, null, modifier.size(IconSize.inline), tint = if (bad) p.danger else p.inkMuted)
 }

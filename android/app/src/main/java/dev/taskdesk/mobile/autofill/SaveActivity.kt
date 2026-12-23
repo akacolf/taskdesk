@@ -17,11 +17,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
@@ -50,7 +48,9 @@ import dev.taskdesk.mobile.secure.Auth
 import dev.taskdesk.mobile.tr
 import dev.taskdesk.mobile.secure.Cancelled
 import dev.taskdesk.mobile.ui.LocalPalette
-import dev.taskdesk.mobile.ui.TaskdeskTheme
+import dev.taskdesk.mobile.ui.SkeletonRows
+import dev.taskdesk.mobile.ui.DreamshiftTheme
+import dev.taskdesk.mobile.ui.busy
 import dev.taskdesk.mobile.vault.Passwords
 import dev.taskdesk.mobile.vault.PwItem
 import dev.taskdesk.mobile.vault.PwKeys
@@ -62,7 +62,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
- * Saving a login from another app into a Taskdesk vault (docs/passwords.md, "Saving from other apps"): the autofill
+ * Saving a login from another app into a Dreamshift vault (docs/passwords.md, "Saving from other apps"): the autofill
  * service's save (the person tapped Save in the system's sheet) and Credential Manager's create (an app saves a
  * password) open it. It shows the login, the site or app and the vault; Save asks for the approval (fingerprint, face
  * or screen lock), and only then are the fields sealed here to the vault's public key and sent
@@ -99,7 +99,7 @@ class SaveActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        // Runs outside MainActivity (autofill, Credential Manager): the language is loaded by TaskdeskApp, this only covers a miss.
+        // Runs outside MainActivity (autofill, Credential Manager): the language is loaded by DreamshiftApp, this only covers a miss.
         if (I18n.german.isEmpty()) I18n.init(this)
         window.setFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE, android.view.WindowManager.LayoutParams.FLAG_SECURE)
         Auth.attach(this)
@@ -118,7 +118,7 @@ class SaveActivity : ComponentActivity() {
             password = intent.getStringExtra(PASS).orEmpty()
         }
         if (password.isEmpty()) return cancel()
-        setContent { TaskdeskTheme { SaveScreen() } }
+        setContent { DreamshiftTheme { SaveScreen() } }
     }
 
     override fun onResume() { super.onResume(); Auth.attach(this) }
@@ -159,7 +159,7 @@ class SaveActivity : ComponentActivity() {
         val body = PwSave.body(list.person, v, title, url, username, password, existing)
         val waits = Passwords.sendSave(this, Passwords.api(this), body)
         done(when {
-            waits -> tr("Saved on this phone. It goes to {vault} when your Taskdesk answers.", "vault" to v.name)
+            waits -> tr("Saved on this phone. It goes to {vault} when your Dreamshift answers.", "vault" to v.name)
             existing != null -> tr("Password changed in {vault}", "vault" to v.name)
             else -> tr("Saved to {vault}", "vault" to v.name)
         })
@@ -181,21 +181,27 @@ class SaveActivity : ComponentActivity() {
         var busy by remember { mutableStateOf(false) }
         var error by remember { mutableStateOf<String?>(null) }
         // The newest vaults first (a login saved elsewhere since), then the suggestion.
-        LaunchedEffect(Unit) { Passwords.api(this@SaveActivity)?.let { a -> withTimeoutOrNull(4_000) { runCatching { Passwords.refresh(this@SaveActivity, a) } } } }
+        // Until that answer (or 4 s), no vaults means "still loading", not "none".
+        var refreshing by remember { mutableStateOf(true) }
+        LaunchedEffect(Unit) {
+            Passwords.api(this@SaveActivity)?.let { a -> withTimeoutOrNull(4_000) { runCatching { Passwords.refresh(this@SaveActivity, a) } } }
+            refreshing = false
+        }
         if (chosen == null || vaults.none { it.slug == chosen }) chosen = PwSave.suggestedVault(vaults, items, pkg, domain)?.slug
         val vault = vaults.firstOrNull { it.slug == chosen }
         val appUrl = url.startsWith("androidapp://")
         Column(Modifier.fillMaxSize().background(p.bg).safeDrawingPadding().padding(16.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text(tr("Save to Taskdesk"), fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.titleLarge)
+                    Text(tr("Save to Dreamshift"), fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.titleLarge)
                     Text(tr("A login for {target}", "target" to target), style = MaterialTheme.typography.bodyMedium, color = p.inkMuted)
                 }
                 TextButton(onClick = ::cancel) { Text(tr("Not now")) }
             }
             error?.let { Text(it, color = p.danger, style = MaterialTheme.typography.bodyMedium) }
-            if (!Passwords.usable()) { Text(tr("Open Taskdesk › Settings › Passwords and keys and set up website logins first."), color = p.inkMuted); return@Column }
-            if (vaults.isEmpty()) { Text(tr("No Taskdesk vaults on this phone yet. Open Taskdesk › Settings › Passwords and keys once while your server is reachable."), color = p.inkMuted); return@Column }
+            if (!Passwords.usable()) { Text(tr("Open Dreamshift › Settings › Passwords and keys and set up website logins first."), color = p.inkMuted); return@Column }
+            if (vaults.isEmpty() && refreshing) { SkeletonRows(3); return@Column }
+            if (vaults.isEmpty()) { Text(tr("No Dreamshift vaults on this phone yet. Open Dreamshift › Settings › Passwords and keys once while your server is reachable."), color = p.inkMuted); return@Column }
             OutlinedTextField(title, { title = it }, singleLine = true, label = { Text(tr("Title")) }, modifier = Modifier.fillMaxWidth())
             // An app's address is fixed (it is how the fill finds the app again); a page's can be corrected.
             OutlinedTextField(url, { url = it }, singleLine = true, enabled = !appUrl, label = { Text(if (appUrl) tr("App") else tr("Website")) }, modifier = Modifier.fillMaxWidth())
@@ -214,8 +220,7 @@ class SaveActivity : ComponentActivity() {
                 }
             }
             if (vault != null && vault.keep == null) Text(tr("This vault does not open on this phone, so the login is added as a new one even if the vault has it already."), style = MaterialTheme.typography.bodySmall, color = p.inkFaint)
-            if (busy) CircularProgressIndicator(Modifier.size(28.dp))
-            else Button(enabled = vault != null, onClick = {
+            Button(enabled = vault != null && !busy, onClick = {
                 val v = vault ?: return@Button
                 busy = true; error = null
                 scope.launch {
@@ -223,7 +228,7 @@ class SaveActivity : ComponentActivity() {
                     catch (_: Cancelled) { busy = false }
                     catch (e: Exception) { error = e.message ?: tr("Failed."); busy = false }
                 }
-            }, modifier = Modifier.fillMaxWidth()) { Text(tr("Save")) }
+            }, modifier = Modifier.fillMaxWidth()) { Text(tr("Save"), Modifier.busy(busy)) }
         }
     }
 }

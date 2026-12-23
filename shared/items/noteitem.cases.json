@@ -1,0 +1,406 @@
+{
+ "about": "Dreamshift's own lines in the chat (web/noteitem.ts): `ev` (kind, text, by) as the server writes it, `item` what noteItem gives it (labelKey, labelVars, labelSubs, icon, tone), `en`/`de` the line each client shows from the item (noteText; a text without a key as it came). shared/items/noteitem.test.ts, ios NoteRowTests and Android NoteRowTest run every case.",
+ "cases": [
+  {
+   "name": "a retry with a reason that is a line of its own",
+   "ev": {
+    "kind": "status",
+    "text": "The Claude Code session of this task is gone; Dreamshift starts a new one with the conversation so far. Trying again in 30 s (1/3)."
+   },
+   "item": {
+    "labelKey": "{why} Trying again in {s} s ({tries}/{max}).",
+    "labelVars": {
+     "why": "The Claude Code session of this task is gone; Dreamshift starts a new one with the conversation so far.",
+     "s": "30",
+     "tries": "1",
+     "max": "3"
+    },
+    "labelSubs": {
+     "why": {
+      "key": "The {engine} session of this task is gone; Dreamshift starts a new one with the conversation so far.",
+      "vars": {
+       "engine": "Claude Code"
+      }
+     }
+    },
+    "icon": "retry",
+    "tone": "retry"
+   },
+   "en": "The Claude Code session of this task is gone; Dreamshift starts a new one with the conversation so far. Trying again in 30 s (1/3).",
+   "de": "Die Claude Code-Sitzung dieses Chats ist weg; Dreamshift startet eine neue mit der bisherigen Unterhaltung. Neuer Versuch in 30 s (1/3)."
+  },
+  {
+   "name": "a retry with a provider's own words",
+   "ev": {
+    "kind": "status",
+    "text": "OpenRouter: Rate limited. Trying again in 20 s (2/3)."
+   },
+   "item": {
+    "labelKey": "{provider}: {text} Trying again in {s} s ({tries}/{max}).",
+    "labelVars": {
+     "provider": "OpenRouter",
+     "text": "Rate limited.",
+     "s": "20",
+     "tries": "2",
+     "max": "3"
+    },
+    "icon": "retry",
+    "tone": "retry"
+   },
+   "en": "OpenRouter: Rate limited. Trying again in 20 s (2/3).",
+   "de": "OpenRouter: Rate limited. Neuer Versuch in 20 s (2/3)."
+  },
+  {
+   "name": "a rewind: the quoted message stays as typed, the code part is translated",
+   "ev": {
+    "kind": "status",
+    "text": "Rewound to before “Continue where you stopped.”; restored 2 files (+3 −1)."
+   },
+   "item": {
+    "labelKey": "Rewound to before “{text}”; {code}.",
+    "labelVars": {
+     "text": "Continue where you stopped.",
+     "code": "restored 2 files (+3 −1)"
+    },
+    "labelSubs": {
+     "code": {
+      "key": "restored {n} files (+{added} −{removed})",
+      "vars": {
+       "n": "2",
+       "added": "3",
+       "removed": "1"
+      }
+     }
+    },
+    "icon": "rewind",
+    "tone": "info"
+   },
+   "en": "Rewound to before “Continue where you stopped.”; restored 2 files (+3 −1).",
+   "de": "Zurückgespult auf vor „Continue where you stopped.“; 2 Dateien wiederhergestellt (+3 −1)."
+  },
+  {
+   "name": "a rewind that kept the code",
+   "ev": {
+    "kind": "status",
+    "text": "Rewound to before “fix the login”; the code stays as it is."
+   },
+   "item": {
+    "labelKey": "Rewound to before “{text}”; {code}.",
+    "labelVars": {
+     "text": "fix the login",
+     "code": "the code stays as it is"
+    },
+    "labelSubs": {
+     "code": {
+      "key": "the code stays as it is"
+     }
+    },
+    "icon": "rewind",
+    "tone": "info"
+   },
+   "en": "Rewound to before “fix the login”; the code stays as it is.",
+   "de": "Zurückgespult auf vor „fix the login“; der Code bleibt, wie er ist."
+  },
+  {
+   "name": "a wait for room with a known reason",
+   "ev": {
+    "kind": "status",
+    "text": "Waiting for room: the server is busy. This task starts by itself as soon as the server or your computer has room (on the server after 10 min at the latest), or start it now on the server (Start now in the chat)."
+   },
+   "item": {
+    "labelKey": "Waiting for room: {reason}.",
+    "labelVars": {
+     "reason": "the server is busy"
+    },
+    "labelSubs": {
+     "reason": {
+      "key": "the server is busy"
+     }
+    },
+    "icon": "clock",
+    "tone": "info"
+   },
+   "en": "Waiting for room: the server is busy.",
+   "de": "Wartet auf Platz: der Server ist ausgelastet."
+  },
+  {
+   "name": "a dropped message: a warning",
+   "ev": {
+    "kind": "status",
+    "text": "The agent did not get your last message (Not on Fridays). Send it again."
+   },
+   "item": {
+    "labelKey": "The agent did not get your last message ({why}). Send it again.",
+    "labelVars": {
+     "why": "Not on Fridays"
+    },
+    "icon": "warn",
+    "tone": "warn"
+   },
+   "en": "The agent did not get your last message (Not on Fridays). Send it again.",
+   "de": "Der Agent hat deine letzte Nachricht nicht bekommen (Not on Fridays). Schick sie noch einmal."
+  },
+  {
+   "name": "a usage limit: a warning, the limit text as it came",
+   "ev": {
+    "kind": "status",
+    "text": "You have hit your limit · resets 5pm. Switch the account or provider (⇧A) to go on."
+   },
+   "item": {
+    "labelKey": "{text} Switch the account or provider (⇧A) to go on.",
+    "labelVars": {
+     "text": "You have hit your limit · resets 5pm."
+    },
+    "icon": "warn",
+    "tone": "warn"
+   },
+   "en": "You have hit your limit · resets 5pm. Switch the account or provider (⇧A) to go on.",
+   "de": "You have hit your limit · resets 5pm. Wechsle Konto oder Anbieter (⇧A), um weiterzumachen."
+  },
+  {
+   "name": "a Claude login that expired: Dreamshift's own text before the hint is a part of its own",
+   "ev": {
+    "kind": "status",
+    "text": "The Claude login expired and could not renew itself. Sign in again: ⇧A, then S on the account. Switch the account or provider (⇧A) to go on."
+   },
+   "item": {
+    "labelKey": "{text} Switch the account or provider (⇧A) to go on.",
+    "labelVars": {
+     "text": "The Claude login expired and could not renew itself. Sign in again: ⇧A, then S on the account."
+    },
+    "labelSubs": {
+     "text": {
+      "key": "The Claude login expired and could not renew itself. Sign in again: ⇧A, then S on the account."
+     }
+    },
+    "icon": "warn",
+    "tone": "warn"
+   },
+   "en": "The Claude login expired and could not renew itself. Sign in again: ⇧A, then S on the account. Switch the account or provider (⇧A) to go on.",
+   "de": "Die Claude-Anmeldung ist abgelaufen und konnte sich nicht selbst erneuern. Melde dich erneut an: ⇧A, dann S auf dem Konto. Wechsle Konto oder Anbieter (⇧A), um weiterzumachen."
+  },
+  {
+   "name": "an unknown status line: info, shown as it came",
+   "ev": {
+    "kind": "status",
+    "text": "Something the table does not know."
+   },
+   "item": {
+    "icon": "info",
+    "tone": "info"
+   },
+   "en": "Something the table does not know.",
+   "de": "Something the table does not know."
+  },
+  {
+   "name": "a removed provider: an error",
+   "ev": {
+    "kind": "error",
+    "text": "The provider \"openrouter-1\" of this task was removed. Pick another model: ⌘⇧M (⌘K → Model…)."
+   },
+   "item": {
+    "labelKey": "The provider \"{provider}\" of this task was removed. Pick another model: ⌘⇧M (⌘K → Model…).",
+    "labelVars": {
+     "provider": "openrouter-1"
+    },
+    "icon": "danger",
+    "tone": "danger"
+   },
+   "en": "The provider \"openrouter-1\" of this task was removed. Pick another model: ⌘⇧M (⌘K → Model…).",
+   "de": "Der Anbieter „openrouter-1“ dieser Aufgabe wurde entfernt. Wähle ein anderes Modell: ⌘⇧M (⌘K → Modell…)."
+  },
+  {
+   "name": "the chat's agent is not signed in on its computer: an error, with the agent, the computer and the place to move to",
+   "ev": {
+    "kind": "error",
+    "text": "Kiro is not signed in on Box. Install it and sign in on that computer, then press Resume, or move this chat to This computer (⌘K → Run this chat on…)."
+   },
+   "item": {
+    "labelKey": "{name} is not signed in on {computer}. Install it and sign in on that computer, then press Resume, or move this chat to {place} (⌘K → Run this chat on…).",
+    "labelVars": {
+     "name": "Kiro",
+     "computer": "Box",
+     "place": "This computer"
+    },
+    "icon": "computer",
+    "tone": "danger"
+   },
+   "en": "Kiro is not signed in on Box. Install it and sign in on that computer, then press Resume, or move this chat to This computer (⌘K → Run this chat on…).",
+   "de": "Kiro ist auf Box nicht angemeldet. Installiere es auf diesem Computer und melde dich dort an, drück dann auf Fortsetzen oder verschieb diesen Chat nach This computer (⌘K → Chat ausführen auf…)."
+  },
+  {
+   "name": "an engine error: danger, shown as it came",
+   "ev": {
+    "kind": "error",
+    "text": "API Error: 529 overloaded"
+   },
+   "item": {
+    "icon": "danger",
+    "tone": "danger"
+   },
+   "en": "API Error: 529 overloaded",
+   "de": "API Error: 529 overloaded"
+  },
+  {
+   "name": "Dreamshift's message after a crash",
+   "ev": {
+    "kind": "user",
+    "text": "The Claude Code process stopped unexpectedly. Check where you stopped and continue.",
+    "by": "system"
+   },
+   "item": {
+    "labelKey": "{engine} restarted.",
+    "labelVars": {
+     "engine": "Claude Code"
+    },
+    "icon": "retry",
+    "tone": "retry"
+   },
+   "en": "Claude Code restarted.",
+   "de": "Claude Code neu gestartet."
+  },
+  {
+   "name": "Dreamshift's long prompt: no key, info",
+   "ev": {
+    "kind": "user",
+    "text": "Look at this failure and repair it.\nMore lines.",
+    "by": "system"
+   },
+   "item": {
+    "icon": "retry",
+    "tone": "info"
+   },
+   "en": "Look at this failure and repair it.\nMore lines.",
+   "de": "Look at this failure and repair it.\nMore lines."
+  },
+  {
+   "name": "a folder chosen",
+   "ev": {
+    "kind": "status",
+    "text": "Dreamshift chose the folder ~/Source/app: it holds the code the task names."
+   },
+   "item": {
+    "labelKey": "Dreamshift chose the folder {dir}: {reason}.",
+    "labelVars": {
+     "dir": "~/Source/app",
+     "reason": "it holds the code the task names"
+    },
+    "icon": "folder",
+    "tone": "info"
+   },
+   "en": "Dreamshift chose the folder ~/Source/app: it holds the code the task names.",
+   "de": "Dreamshift hat den Ordner ~/Source/app gewählt: it holds the code the task names."
+  },
+  {
+   "name": "a folder chosen, in a chat from before the rename",
+   "ev": {
+    "kind": "status",
+    "text": "Taskdesk chose the folder ~/Source/app: it holds the code the task names."
+   },
+   "item": {
+    "labelKey": "Dreamshift chose the folder {dir}: {reason}.",
+    "labelVars": {
+     "dir": "~/Source/app",
+     "reason": "it holds the code the task names"
+    },
+    "icon": "folder",
+    "tone": "info"
+   },
+   "en": "Dreamshift chose the folder ~/Source/app: it holds the code the task names.",
+   "de": "Dreamshift hat den Ordner ~/Source/app gewählt: it holds the code the task names."
+  },
+  {
+   "name": "a chat taken over while it waited for the old owner's computer",
+   "ev": {
+    "kind": "status",
+    "text": "This task waited for Ann’s computer to connect again, so its last step there stopped. Check where it stopped and continue. Files that were not committed and pushed there are not here."
+   },
+   "item": {
+    "labelKey": "This task waited for {name}’s computer to connect again, so its last step there stopped. Check where it stopped and continue. Files that were not committed and pushed there are not here.",
+    "labelVars": {
+     "name": "Ann"
+    },
+    "icon": "computer",
+    "tone": "info"
+   },
+   "en": "This task waited for Ann’s computer to connect again, so its last step there stopped. Check where it stopped and continue. Files that were not committed and pushed there are not here.",
+   "de": "Dieser Chat hat darauf gewartet, dass sich der Computer von Ann wieder verbindet, deshalb wurde sein letzter Schritt dort gestoppt. Prüfe, wo er aufgehört hat, und mach weiter. Dateien, die dort nicht committet und gepusht waren, sind nicht hier."
+  },
+  {
+   "name": "Dreamshift's message with lines for the agent below: the first line is the line",
+   "ev": {
+    "kind": "user",
+    "text": "The Dreamshift service restarted while you were working. Check where you stopped and continue.\n\n[Dreamshift: still open for Alex, the card stays.]",
+    "by": "system"
+   },
+   "item": {
+    "labelKey": "Service restarted.",
+    "icon": "retry",
+    "tone": "retry"
+   },
+   "en": "Service restarted.",
+   "de": "Dienst neu gestartet."
+  },
+  {
+   "name": "a chat moved up to a provider that has room again: Dreamshift's message shows its short form",
+   "ev": {
+    "kind": "user",
+    "text": "Ollama has room again, so this chat is on it now. Continue where you stopped.",
+    "by": "system"
+   },
+   "item": {
+    "labelKey": "Moved to {to}.",
+    "labelVars": {
+     "to": "Ollama"
+    },
+    "icon": "retry",
+    "tone": "info"
+   },
+   "en": "Moved to Ollama.",
+   "de": "Zu Ollama verschoben."
+  },
+  {
+   "name": "a refused tool",
+   "ev": {
+    "kind": "status",
+    "text": "Refused Bash: the folder rule allows no shell here"
+   },
+   "item": {
+    "labelKey": "Refused {tool}: {why}",
+    "labelVars": {
+     "tool": "Bash",
+     "why": "the folder rule allows no shell here"
+    },
+    "icon": "lock",
+    "tone": "warn"
+   },
+   "en": "Refused Bash: the folder rule allows no shell here",
+   "de": "Bash abgelehnt: the folder rule allows no shell here"
+  },
+  {
+   "name": "a chat that waited for room starts on the server: the reason is a part of its own",
+   "ev": {
+    "kind": "status",
+    "text": "Starting on this server: waited 31 min for room."
+   },
+   "item": {
+    "labelKey": "Starting on this server: {reason}.",
+    "labelVars": {
+     "reason": "waited 31 min for room"
+    },
+    "labelSubs": {
+     "reason": {
+      "key": "waited {n} min for room",
+      "vars": {
+       "n": "31"
+      }
+     }
+    },
+    "icon": "computer",
+    "tone": "info"
+   },
+   "en": "Starting on this server: waited 31 min for room.",
+   "de": "Startet auf diesem Server: 31 Min. auf Platz gewartet."
+  }
+ ]
+}

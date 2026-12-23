@@ -5,6 +5,7 @@
 // browser). Pure, tested in updateprogress.test.ts.
 
 import { t as tr, uiLocale } from './i18n.ts';
+import { clip } from './imagerefs.ts';
 
 export type UpdatePhase =
   | 'starting' // asked, nothing reported yet
@@ -78,7 +79,7 @@ const STEPS: Record<UpdateFeed['where'], { label: string; phases: UpdatePhase[] 
 
 const LINES: Record<UpdatePhase, string> = {
   starting: 'Looking for the newest version…',
-  waiting: 'Waiting for a moment without a working task…',
+  waiting: 'Waiting for a moment without a working chat…',
   downloading: 'Downloading the new version…',
   installing: 'Installing packages…',
   building: 'Building the new version…',
@@ -86,7 +87,7 @@ const LINES: Record<UpdatePhase, string> = {
   app: 'Building the desktop app again…',
   finishing: 'Setting up connectors and tools…',
   ready: 'The new version is installed',
-  latest: 'Taskdesk is up to date',
+  latest: 'Dreamshift is up to date',
   failed: 'The update stopped',
 };
 
@@ -112,7 +113,7 @@ export function updateView(f: UpdateFeed): UpdateView {
     const done = f.phase !== 'failed';
     return {
       title: f.phase === 'latest' ? tr('Up to date') : done ? tr('Updated{version}', { version }) : tr('Update failed'),
-      line: f.phase === 'latest' ? (server ? tr('Taskdesk is up to date on this server') : tr('Taskdesk is up to date on this computer')) : done ? (f.where === 'windows' ? tr('Restarting into the new version…') : tr('The new version loads in a moment')) : tr(LINES.failed),
+      line: f.phase === 'latest' ? (server ? tr('Dreamshift is up to date on this server') : tr('Dreamshift is up to date on this computer')) : done ? (f.where === 'windows' ? tr('Restarting into the new version…') : tr('The new version loads in a moment')) : tr(LINES.failed),
       detail: f.message,
       percent: 100,
       moving: false,
@@ -144,17 +145,20 @@ export function parseMacProgress(text: string | null, since = 0): UpdateFeed | n
   if (!text) return null;
   let raw: Record<string, unknown>;
   try {
-    raw = JSON.parse(text) as Record<string, unknown>;
+    const parsed: unknown = JSON.parse(text);
+    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+    raw = parsed as Record<string, unknown>;
   } catch {
     return null;
   }
+  if (typeof raw.phase !== 'string' || !Object.hasOwn(LINES, raw.phase)) return null;
   const phase = raw.phase as UpdatePhase;
-  if (!(phase in LINES)) return null;
   const at = typeof raw.at === 'number' ? raw.at * (raw.at < 1e12 ? 1000 : 1) : 0;
   if (at && at < since) return null; // from an earlier update
   const f: UpdateFeed = { where: 'mac', phase, at: at || Date.now() };
   if (typeof raw.percent === 'number' && Number.isFinite(raw.percent)) f.percent = clamp(raw.percent);
-  if (typeof raw.message === 'string' && raw.message) f.message = raw.message.slice(0, 300);
+  // clip, not slice: the updater's own words never end in half an emoji.
+  if (typeof raw.message === 'string' && raw.message) f.message = clip(raw.message, 300);
   return f;
 }
 
@@ -182,7 +186,7 @@ export function serverFeed(s: ServerFacts | null, askedAt: number, unreachable =
   if (s.state === 'waiting') {
     // "2 tasks working · by 14:32 at the latest"
     const parts: string[] = [];
-    if (s.working) parts.push(tr(s.working === 1 ? '{n} task working' : '{n} tasks working', { n: s.working }));
+    if (s.working) parts.push(tr(s.working === 1 ? '{n} chat working' : '{n} chats working', { n: s.working }));
     if (s.waitUntil) parts.push(tr('by {time} at the latest', { time: new Date(s.waitUntil).toLocaleTimeString(uiLocale() ?? [], { hour: '2-digit', minute: '2-digit' }) }));
     return { ...base, phase: 'waiting', message: parts.length ? parts.join(' · ') : s.message };
   }

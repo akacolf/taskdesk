@@ -3,11 +3,11 @@
 // Only a title that is still the automatic one is replaced: a title the person, the agent (set_title), a to-do or a
 // next step gave stays. Pure, tested in firsttitle.test.ts.
 
-import { cutLine } from '../web/imagerefs.ts';
+import { clip, cutLine } from '../web/imagerefs.ts';
 
 const IMAGE_REF = /\[image[ \u00A0]#\d+\]/gi;
-const ATTACHED_MARKERS = ['\n\nAttached files (open them with the Read tool):', '\n\nElements picked in the preview'];
-const LEADING_MARKERS = ['Attached files (open them with the Read tool):', 'Elements picked in the preview'];
+const ATTACHED_MARKERS = ['\n\nAttached files (open them with the Read tool):', '\n\nElements picked in the local browser', '\n\nElements picked in the preview'];
+const LEADING_MARKERS = ['Attached files (open them with the Read tool):', 'Elements picked in the local browser', 'Elements picked in the preview'];
 
 /** Strips attached-file footers and inline `[image #n]` markers from a prompt before deriving a display title. */
 export function cleanPromptText(prompt: string): string {
@@ -28,19 +28,19 @@ export function promptTitle(prompt: string): string {
       .split('\n')
       .map((l) => l.replace(/[ \t]+/g, ' ').trim())
       .find(Boolean) ?? '';
-  return cutLine(first, 80) || 'New task';
+  return cutLine(first, 80) || 'New chat';
 }
 
 /** The small model's instructions: one title line and one summary line. */
-export const BRIEF_TITLE_SYSTEM = 'You name and summarize task requests for a task list. Reply with exactly two lines and nothing else.';
+export const BRIEF_TITLE_SYSTEM = 'You name and summarize requests for a chat list. Reply with exactly two lines and nothing else.';
 
 /** `lang`: the language to write both lines in (the person's setting "Task names in the app's language"); without it
  *  both follow the language the task is written in, like an agent's answer. */
 export function briefTitlePrompt(owner: string, prompt: string, lang?: string): string {
-  const inLang = lang ? `Write it in ${lang}.` : 'Write it in the language the task is written in.';
-  return `Task as ${owner} wrote it:\n${prompt.slice(0, 6000)}\n\nReply with exactly two lines:
-Title: a short title for the task list, 3 to 5 words, at most 38 characters so it fits the sidebar in one line, sentence case (only the first word and names capitalized), no quotes, no emoji, no period at the end. Say what the task does, starting with a verb when it fits (e.g. "Fix login redirect on mobile", "Explain task naming", "Plan trip to Lisbon"). ${inLang}
-Summary: one short sentence (max 25 words) that says what the task is. ${inLang}`;
+  const inLang = lang ? `Write it in ${lang}.` : 'Write it in the language the request is written in.';
+  return `Request as ${owner} wrote it:\n${clip(prompt, 6000)}\n\nReply with exactly two lines:
+Title: a short title for the chat list, 3 to 5 words, at most 38 characters so it fits the sidebar in one line, sentence case (only the first word and names capitalized), no quotes, no emoji, no period at the end. Say what the chat does, starting with a verb when it fits (e.g. "Fix login redirect on mobile", "Explain task naming", "Plan trip to Lisbon"). ${inLang}
+Summary: one short sentence (max 25 words) that says what the request is. ${inLang}`;
 }
 
 /** A title without Markdown's marks, but with the same characters where they belong to the text: `user_id`, `C#`, `#123`,
@@ -54,18 +54,37 @@ const unmark = (s: string) =>
     .replace(/(?<![\p{L}\p{N}*])\*(?=[^\s*])([^*]*[^\s*])\*(?![\p{L}\p{N}*])/gu, '$1')
     .replace(/^(__?)(?=[^\s_])([^_]*\s[^_]*[^\s_])\1$/, '$2'); // only around the whole title: `__init__` is a name
 
+/** A quote mark, not an apostrophe inside a word ("don't" has none). */
+const QUOTE_MARK = /(?<![\p{L}\p{N}])["'“”„«»‘’]|["'“”„«»‘’](?![\p{L}\p{N}])/gu;
+
+/** The model's quotes around the whole value go ("\"Fix login\"" → "Fix login"), and so does a stray one at an end with
+ *  no partner; a quoted word at the end keeps both of its quotes ("Explain \"git rebase\"" stays). */
+export function unwrapQuotes(s: string): string {
+  for (let i = 0; i < 2; i++) {
+    const n = s.match(QUOTE_MARK)?.length ?? 0;
+    const open = /^["'“„«‘]/.test(s);
+    const close = /["'”“»’]$/.test(s);
+    if (open && close && n === 2 && s.length > 1) s = s.slice(1, -1).trim();
+    else if ((open || close) && n === 1) s = (open ? s.slice(1) : s.slice(0, -1)).trim();
+    else break;
+  }
+  return s;
+}
+
 /** A model title cleaned for the list; '' when it is not usable. */
 export function cleanTitle(raw: string): string {
-  const t = unmark(
+  const t0 = unmark(
     raw
       .replace(/^\s*(?:[-*•]|\d+[.)])?\s*(?:\*\*)?\s*(?:title|titel)\s*(?:\*\*)?\s*:\s*(?:\*\*(?!\*))?/i, '')
       .replace(IMAGE_REF, ' '),
   )
-    .trim()
-    .replace(/^["'“„«]+|["'”“»]+$/g, '')
+    .trim();
+  const u = unwrapQuotes(t0)
     .replace(/[.。]+$/, '')
     .replace(/\s+/g, ' ')
     .trim();
+  // Once more after the period: quotes before a final period ("Fix login".) go too.
+  const t = unwrapQuotes(u);
   if (!t || t.length > 60) return '';
   return t;
 }
@@ -78,11 +97,9 @@ export function parseBriefTitle(text: string): { title: string; brief: string } 
   const titleLine = lines.find((l) => titleRe.test(l));
   const briefLine = lines.find((l) => briefRe.test(l));
   const title = titleLine ? cleanTitle(titleLine) : '';
-  const brief = (briefLine ? briefLine.replace(briefRe, '') : titleLine ? '' : text)
-    .trim()
-    .replace(/^["']|["']$/g, '')
-    .slice(0, 300);
-  return { title, brief };
+  const rawBrief = (briefLine ? briefLine.replace(briefRe, '') : titleLine ? '' : text).trim();
+  const brief = briefLine && /^\s*(?:[-*•]|\d+[.)])?\s*\*\*/.test(briefLine) && (rawBrief.match(/\*\*/g)?.length ?? 0) % 2 === 1 ? rawBrief.replace(/\*\*$/, '').trim() : rawBrief;
+  return { title, brief: clip(unwrapQuotes(brief), 300) };
 }
 
 /** Whether the model's title may replace the task's: only while the title is still the one made from the text. */

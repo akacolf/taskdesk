@@ -1,10 +1,14 @@
 package dev.taskdesk.mobile
 
 import dev.taskdesk.mobile.api.ChatEvent
+import dev.taskdesk.mobile.api.IssueList
 import dev.taskdesk.mobile.api.TaskItem
 import dev.taskdesk.mobile.api.TodosPage
 import dev.taskdesk.mobile.api.json
 import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -24,6 +28,29 @@ class DemoTest {
         org.junit.Assert.assertTrue(launch.isNotEmpty() && launch.all { info.taskProjects[it.id] == "p-launch" })
         val sections = Projects.projectSections(tasks(), info, emptyList(), true)
         org.junit.Assert.assertEquals(listOf("p-launch", "p-company", null), sections.map { it.projectId })
+    }
+
+    @Test fun localizeFollowsTheSharedRule() {
+        // web/demo.json's `i18n` rule, as web/demoi18n.test.ts checks it on the web.
+        val rule = mapOf("text" to listOf("title"), "lists" to listOf("labels"), "named" to listOf("issueLabels"), "json" to listOf("args"))
+        val d = mapOf(
+            "i18n" to rule, "person" to mapOf("name" to "Alice"),
+            "tasks" to listOf(mapOf("id" to "t1", "title" to "Renew the domain")),
+            "events" to mapOf("t4" to listOf(mapOf("name" to "TaskCreate", "args" to """{"title":"Fix it","taskId":"1"}"""), mapOf("title" to """{"ok":true}"""))),
+            "issueLabels" to listOf(mapOf("name" to "bug", "color" to "#e5484d")), "issues" to listOf(mapOf("labels" to listOf("bug"))),
+        )
+        val out = Demo.localize(d) { "«$it»" }
+        fun at(vararg path: Any): Any? = path.fold(out as Any?) { v, k -> if (k is Int) (v as List<*>)[k] else (v as Map<*, *>)[k] }
+        assertEquals("Alice", at("person", "name"))
+        assertEquals("t1", at("tasks", 0, "id"))
+        assertEquals("«Renew the domain»", at("tasks", 0, "title"))
+        val args = kotlinx.serialization.json.Json.parseToJsonElement(at("events", "t4", 0, "args") as String).jsonObject
+        assertEquals("«Fix it»", args["title"]?.jsonPrimitive?.content)
+        assertEquals("1", args["taskId"]?.jsonPrimitive?.content)
+        assertEquals("""{"ok":true}""", at("events", "t4", 1, "title"))
+        assertEquals("«bug»", at("issueLabels", 0, "name"))
+        assertEquals("#e5484d", at("issueLabels", 0, "color"))
+        assertEquals("«bug»", at("issues", 0, "labels", 0))
     }
 
     @Test fun samplesDecodeLikeTheServersJson() {
@@ -118,7 +145,7 @@ class DemoTest {
             val q = events("t1").first { it.id == "a3" }.qa.orEmpty().single()
             assertEquals("Explain \"US · Virginia (Recommended)\" before I decide.", q.q)
             assertEquals(0, q.option)
-            assertTrue(q.a.orEmpty().isNotEmpty())
+            assertTrue(q.a.orEmpty().startsWith("Option 1, in more detail"))
             assertTrue("no chat message", events("t1").none { it.kind == "assistant" && it.text.orEmpty().startsWith("In the demo nothing runs") })
             assertEquals(null, events("t1").first { it.id == "a3" }.answered)
         } finally { Demo.answerMs = 2_500L }
@@ -138,5 +165,34 @@ class DemoTest {
         assertEquals("Write the release notes", tasks().first().title)
         assertFalse(Pairing.demo.baseUrl.isEmpty())
         assertTrue(Pairing.demo.isDemo)
+    }
+
+    /** web/demo.json, the samples every app shares. */
+    private fun shared() = json.parseToJsonElement(javaClass.classLoader!!.getResourceAsStream("demo.json")!!.use { it.bufferedReader().readText() }).jsonObject
+    private fun ids(k: String) = shared()[k]!!.jsonArray.map { it.jsonObject["id"]!!.jsonPrimitive.content to (it.jsonObject["title"] ?: it.jsonObject["text"])!!.jsonPrimitive.content }
+
+    @Test fun theSharedSamplesComeFromWebDemoJson() {
+        val list = tasks()
+        for ((id, title) in ids("tasks")) assertEquals(title, list.firstOrNull { it.id == id }?.title)
+        val todos = json.decodeFromString(TodosPage.serializer(), Demo.handle("/api/todos", "GET", null))
+        assertEquals(ids("todos"), todos.todos.map { it.id to it.text })
+        assertEquals(shared()["todoGroups"]!!.jsonArray.map { it.jsonObject["id"]!!.jsonPrimitive.content }, todos.groups.map { it.id })
+        val issues = json.decodeFromString(IssueList.serializer(), Demo.handle("/api/issues", "GET", null))
+        assertEquals(ids("issues"), issues.issues.map { it.id to it.text })
+        // The person: "mine" are the issues assigned to them.
+        assertEquals("demo", issues.me)
+        assertTrue(IssueRules.filter(issues.issues, IssueRules.Who.MINE, null, "", issues.me).isNotEmpty())
+        // The shared events, e.g. t2's assistant message, and the working timers.
+        assertTrue(events("t2").any { it.id == "c2" && it.kind == "assistant" })
+        assertTrue(list.first { it.id == "t4" }.busy)
+        // Relative times became real ones: none of the file's keys reach the app.
+        for (path in listOf("/api/tasks", "/api/todos", "/api/issues")) {
+            val text = Demo.handle(path, "GET", null)
+            for (k in listOf("ago", "remindInDays", "pinnedAgo", "dueInDays", "dueTime", "doneAgo", "folder")) assertFalse("$k in $path", text.contains("\"$k\""))
+        }
+        val t7 = list.first { it.id == "t7" }
+        assertTrue((t7.remindAt ?: 0.0) > System.currentTimeMillis())
+        assertEquals(java.time.LocalDate.now().toString() + "T17:00", todos.todos.first { it.id == "o1" }.due)
+        assertEquals("/home/alice/Source/api", list.first { it.id == "t1" }.cwd)
     }
 }

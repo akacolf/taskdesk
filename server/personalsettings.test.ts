@@ -16,16 +16,18 @@ const { getSettings } = await import('./settings.ts');
 const { callApi } = await import('./tools.ts');
 const { LOCAL_CTX } = await import('./ctx.ts');
 
-type View = { smartOrder: boolean; bots: boolean; onlyMine: boolean; sameTask: boolean; quietFyi: boolean; fullContext: boolean; defaultFolder: string | null; routeMode: string; fallback: { by: string; order: string[] }; useMac: string; macTasks: number | null; captchaOnComputer: boolean; memory: string; features: Record<string, boolean>; gitSeen: boolean; inboxUsed: boolean; clipboard: boolean };
+type View = { smartOrder: boolean; bots: boolean; onlyMine: boolean; sameTask: boolean; quietFyi: boolean; fullContext: boolean; agentTodos: string; defaultFolder: string | null; routeMode: string; fallback: { by: string; order: string[] }; useMac: string; macTasks: number | null; captchaOnComputer: boolean; memory: string; features: Record<string, boolean>; gitSeen: boolean; inboxUsed: boolean; cuaUsed: boolean; clipboard: boolean; doneWindow?: string };
 
 test('GET /api/settings/personal reads the switches with their defaults', async () => {
   const r = await callApi(LOCAL_CTX, 'GET', '/api/settings/personal');
   assert.equal(r.status, 200);
-  const { routeMode, fallback, useMac, macTasks, captchaOnComputer, memory, features, gitSeen, inboxUsed, clipboard, ...switches } = r.body as View;
-  assert.deepEqual(switches, { smartOrder: false, bots: true, onlyMine: false, sameTask: false, quietFyi: true, fullContext: false, defaultFolder: null });
+  const { routeMode, fallback, useMac, macTasks, captchaOnComputer, memory, features, gitSeen, inboxUsed, cuaUsed, clipboard, ...switches } = r.body as View;
+  assert.deepEqual(switches, { smartOrder: false, bots: true, onlyMine: false, sameTask: false, quietFyi: true, fullContext: false, agentTodos: 'ask', defaultFolder: null, todoStyle: 'simple', doneWindow: '14d' });
   assert.deepEqual({ routeMode, useMac, macTasks, captchaOnComputer }, { routeMode: 'balanced', useMac: 'off', macTasks: 3, captchaOnComputer: true });
   assert.ok(fallback && (fallback.by === 'order' || fallback.by === 'room') && Array.isArray(fallback.order));
   assert.deepEqual({ memory, features, gitSeen, inboxUsed, clipboard }, { memory: 'taskdesk', features: {}, gitSeen: false, inboxUsed: false, clipboard: true });
+  // Cua Driver already there (`cuaUsed`): whatever this test computer has, always a boolean.
+  assert.equal(typeof cuaUsed, 'boolean');
 });
 
 test('Agents may use the clipboard: the phone reads it here and changes it only through its own route', async () => {
@@ -36,6 +38,13 @@ test('Agents may use the clipboard: the phone reads it here and changes it only 
   assert.equal(((await callApi(LOCAL_CTX, 'GET', '/api/settings/personal')).body as View).clipboard, false);
   await callApi(LOCAL_CTX, 'POST', '/api/settings/clipboard', { on: true });
   assert.equal(getSettings(null).clipboard, true);
+});
+
+test('single-user agents cannot change agentTodos through either settings route', async () => {
+  const agent = { ...LOCAL_CTX, via: 'task1234' };
+  assert.equal((await callApi(agent, 'POST', '/api/settings', { agentTodos: 'auto' })).status, 403);
+  assert.equal((await callApi(agent, 'POST', '/api/settings/personal', { agentTodos: 'off' })).status, 403);
+  assert.equal(getSettings(null).agentTodos, 'ask');
 });
 
 test('POST /api/settings/personal saves one switch at a time and answers the whole view', async () => {
@@ -113,4 +122,12 @@ test('Memory and Optional features from the phone: the mode, and the feature swi
   assert.deepEqual(getSettings(null).features, { developer: false, inbox: true });
   assert.equal((await post({ features: true })).status, 400);
   assert.equal((await post({ features: ['inbox'] })).status, 400);
+});
+
+test('the phone saves Show done ones (doneWindow) through /personal', async () => {
+  const r = await callApi(LOCAL_CTX, 'POST', '/api/settings/personal', { doneWindow: '7d' });
+  assert.equal(r.status, 200);
+  assert.equal((r.body as View).doneWindow, '7d');
+  assert.equal((await callApi(LOCAL_CTX, 'POST', '/api/settings/personal', { doneWindow: '3d' })).status, 400);
+  await callApi(LOCAL_CTX, 'POST', '/api/settings/personal', { doneWindow: '14d' });
 });

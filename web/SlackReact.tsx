@@ -5,9 +5,8 @@ import { useEffect, useMemo, useState } from "react";
 import { I } from "./icons.tsx";
 import { useT } from "./i18n.ts";
 import { emojiChar, searchEmoji } from "./slackview.ts";
-import { IconButton } from "./ui.tsx";
+import { IconButton, SearchField, SearchEmpty } from "./ui.tsx";
 import { Popover, PopoverContent, PopoverTrigger } from "./components/ui/popover.tsx";
-import { Input } from "./components/ui/input.tsx";
 
 export function EmojiFace({ name, map, custom }: { name: string; map: Record<string, string> | null; custom: Record<string, string> }) {
   const base = name.split("::")[0];
@@ -29,7 +28,6 @@ export function SlackReactPicker({ onPick, map, custom, small }: { onPick: (name
   useEffect(() => setAt(0), [q]);
   const pick = (n: string) => {
     setOpen(false);
-    setQ("");
     onPick(n);
   };
   // The field keeps the focus; the arrows move in the grid, ↵ picks (Esc and a click outside: Radix closes it).
@@ -42,15 +40,16 @@ export function SlackReactPicker({ onPick, map, custom, small }: { onPick: (name
       setAt((a) => Math.min(list.length - 1, Math.max(0, a + move[e.key])));
     }
   };
+  // The search is cleared when the picker opens, not when it closes: the grid keeps what it showed while it fades out.
   return (
-    <Popover open={open} onOpenChange={(o) => (setOpen(o), o || setQ(""))}>
+    <Popover open={open} onOpenChange={(o) => (o && setQ(""), setOpen(o))}>
       <PopoverTrigger asChild>
         <IconButton size="sm" label={tr("Add a reaction")} tip={tr("Add a reaction")} className={small ? "sl-react-add" : undefined}>
           <I.react />
         </IconButton>
       </PopoverTrigger>
-      <PopoverContent align={small ? "start" : "end"} className="sl-react-pick" aria-label={tr("Add a reaction")} onKeyDown={key}>
-        <Input className="sl-react-q" value={q} placeholder={tr("Search emoji")} aria-label={tr("Search emoji")} onChange={(e) => setQ(e.target.value)} />
+      <PopoverContent onEscapeKeyDown={(e) => { if (q) (e.preventDefault(), setQ("")); }} align={small ? "start" : "end"} className="sl-react-pick" aria-label={tr("Add a reaction")} onKeyDown={key}>
+        <SearchField className="sl-react-q" value={q} placeholder={tr("Search emoji")} onChange={setQ} />
         <span className="sl-react-grid" role="listbox" aria-label={tr("Emoji")}>
           {list.map((n, i) => (
             // One emoji of the grid, like Slack's: an option the arrows reach from the field, a click picks it.
@@ -58,8 +57,8 @@ export function SlackReactPicker({ onPick, map, custom, small }: { onPick: (name
               <EmojiFace name={n} map={map} custom={custom} />
             </span>
           ))}
-          {!list.length && <span className="muted sl-small">{tr("No emoji found")}</span>}
         </span>
+        {!list.length && <SearchEmpty query={q} things={tr("emoji")} onClear={() => setQ("")} />}
       </PopoverContent>
     </Popover>
   );

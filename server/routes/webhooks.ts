@@ -14,7 +14,7 @@ import {
   WEBHOOK_PREFIX,
   checkWebhookRateLimit,
   createWebhook,
-  deliveryLinks,
+  routeLinks,
   extractWebhookToken,
   formatWebhookPrompt,
   hasAnyWebhooks,
@@ -29,7 +29,7 @@ import {
   webhookTaskNote,
 } from '../webhooks.ts';
 import { idempotent } from '../idempotency.ts';
-import { allowedHost, expandHome, json, readBody, requestHost, route, type Router } from './router.ts';
+import { allowedHost, chunksOf, expandHome, json, readBody, requestHost, route, tooLarge, type Router } from './router.ts';
 import { replyTaskFromWebhook, startTaskFromWebhook } from './tasks.ts';
 
 const byAgent = (ctx: Ctx) => ctx.actor.kind === 'agent' || !!ctx.via;
@@ -42,16 +42,15 @@ function decodeId(raw: string): string | null {
   }
 }
 
-const LOCAL_HOSTS = new Set(['127.0.0.1', 'localhost', 'taskdesk.localhost']);
+const LOCAL_HOSTS = new Set(['127.0.0.1', 'localhost', 'taskdesk.localhost', 'dreamshift.localhost']);
 
-/** A name only a private network reaches: a tailnet (MagicDNS `*.ts.net`, a 100.64/10 address), the server's name on
- *  its Taskdesk network, the Taskdesk network's own control host (Headscale holds 443 there), this machine. CI or
- *  Sentry cannot post to it, so Settings never offers it as public (Tailscale Funnel may make a ts.net name public, but
- *  Taskdesk cannot tell, so it says so instead). Pure. */
+/** A name only a private network reaches: a 100.64/10 address, the server's name on its Dreamshift network, the Dreamshift
+ *  network's own control host (Headscale holds 443 there), this machine. CI or Sentry cannot post to it, so Settings
+ *  never offers it as public. Pure. */
 export function privateWebhookHost(host: string, mesh: { name?: string | null; control?: string | null } = {}): boolean {
   const h = host.toLowerCase().replace(/:\d+$/, '');
   if (LOCAL_HOSTS.has(h) || h.endsWith('.localhost') || h.endsWith('.local')) return true;
-  if (h.endsWith('.ts.net') || h.endsWith('.mesh.internal')) return true;
+  if (h.endsWith('.mesh.internal')) return true;
   if (/^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d+\.\d+$/.test(h)) return true;
   if (mesh.name && h === mesh.name.toLowerCase()) return true;
   if (mesh.control) {
@@ -81,8 +80,8 @@ export function viaPhoneListener(req: http.IncomingMessage): boolean {
 /** Base URL shown in Settings when copying a webhook URL, and whether it is reachable from the internet. */
 export function webhookBase(req: http.IncomingMessage): { url: string; public: boolean } {
   const cfg = meshConfig();
-  // Settings › Webhooks in the phone app comes through the phone listener (mobile.ts): its address (a Tailscale IP or
-  // 127.0.0.1 behind the network's node, port 5272) is not the server's web address, so the server's own names count.
+  // Settings › Webhooks in the phone app comes through the phone listener (mobile.ts): its address (127.0.0.1 behind
+  // the network's node, port 5272) is not the server's web address, so the server's own names count.
   const phone = viaPhoneListener(req);
   const hosts = publicHosts();
   return pickWebhookBase({
@@ -94,16 +93,13 @@ export function webhookBase(req: http.IncomingMessage): { url: string; public: b
   });
 }
 
-async function readRawBody(req: http.IncomingMessage, limit: number): Promise<{ ok: true; raw: string } | { ok: false; status: 413; error: string }> {
+async function readRawBody(req: http.IncomingMessage, limit: number): Promise<{ ok: true; raw: string } | { ok: false; error: string }> {
   let size = 0;
   const chunks: Buffer[] = [];
-  for await (const chunk of req) {
+  for await (const chunk of chunksOf(req)) {
     const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
     size += buf.length;
-    if (size > limit) {
-      req.resume();
-      return { ok: false, status: 413, error: `Webhook payload exceeds ${limit} bytes.` };
-    }
+    if (size > limit) return { ok: false, error: `Webhook payload exceeds ${limit} bytes.` };
     chunks.push(buf);
   }
   return { ok: true, raw: Buffer.concat(chunks).toString('utf8') };
@@ -171,7 +167,7 @@ export async function handleIncomingWebhook(
 
     const bodyRes = await readRawBody(req, ev ? WEBHOOK_SENDER_BODY_LIMIT : WEBHOOK_BODY_LIMIT);
     if (!bodyRes.ok) {
-      json(res, bodyRes.status, { error: bodyRes.error });
+      tooLarge(req, res, bodyRes.error);
       return;
     }
 
@@ -190,11 +186,11 @@ export async function handleIncomingWebhook(
     const result = await asPerson(rec.person, async () => {
       // With replies allowed, a delivery that names a link one of the person's open tasks produced (its PR, issue,
       // deploy) goes into that task instead of starting one.
-      const hit = !payload.taskId && rec.allowReply ? taskForLinks(rec.person, deliveryLinks(payload.text)) : null;
+      const hit = !payload.taskId && rec.allowReply ? taskForLinks(rec.person, routeLinks(payload)) : null;
       if (hit) return replyTask(ctx, hit.taskId, { prompt: formatWebhookPrompt(rec.name, payload, hit.link), webhookName: rec.name });
       if (payload.taskId) {
         if (!rec.allowReply) {
-          return { status: 403, body: { error: 'This webhook is not allowed to reply to existing tasks.' } };
+          return { status: 403, body: { error: 'This webhook is not allowed to reply to existing chats.' } };
         }
         return replyTask(ctx, payload.taskId, { prompt, webhookName: rec.name });
       }

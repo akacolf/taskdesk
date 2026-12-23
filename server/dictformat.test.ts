@@ -13,7 +13,7 @@ test('spokenMarks: marks that cannot mean anything else', () => {
   assert.equal(spokenMarks('Kommst du morgen Fragezeichen'), 'Kommst du morgen?');
   assert.equal(spokenMarks('Kommst du morgen Fragezeichen ich hoffe es Ausrufezeichen'), 'Kommst du morgen? Ich hoffe es!');
   assert.equal(spokenMarks('Wichtig Doppelpunkt alles fertig'), 'Wichtig: alles fertig');
-  assert.equal(spokenMarks('das Projekt Klammer auf Taskdesk Klammer zu läuft'), 'das Projekt (Taskdesk) läuft');
+  assert.equal(spokenMarks('das Projekt Klammer auf Dreamshift Klammer zu läuft'), 'das Projekt (Dreamshift) läuft');
   assert.equal(spokenMarks('er sagte Anführungszeichen unten ja Anführungszeichen oben'), 'er sagte „ja“');
 });
 
@@ -63,6 +63,13 @@ test('applySnippets: a cue inside a sentence, longest first, whole words only', 
   assert.deepEqual(applySnippets('nichts davon', s), { text: 'nichts davon', used: [] });
 });
 
+test('applySnippets: the full stop after a cue stays when the text goes on', () => {
+  const s = [{ cue: 'my link', text: 'https://cal.example/me' }, { cue: 'my sign-off', text: 'Best, Ada.' }];
+  assert.equal(applySnippets('Here is my link. Talk soon.', s).text, 'Here is https://cal.example/me. Talk soon.');
+  assert.equal(applySnippets('Here is my link.', s).text, 'Here is https://cal.example/me');
+  assert.equal(applySnippets('Add my sign-off. Then send it.', s).text, 'Add Best, Ada. Then send it.');
+});
+
 test('applySnippets: a cue inside another snippet\'s text is left alone; several cues in one text all go', () => {
   const s = [
     { cue: 'my email', text: 'alice@example.com' },
@@ -73,4 +80,14 @@ test('applySnippets: a cue inside another snippet\'s text is left alone; several
   assert.deepEqual(applySnippets('example and example', s), { text: 'Example Inc and Example Inc', used: ['example'] });
   // Snippet text with $-patterns is inserted as written.
   assert.equal(applySnippets('price my price', [{ cue: 'my price', text: '$& $1' }]).text, 'price $& $1');
+});
+
+test('spokenMarks: a bracket or quote keeps the sentence end the person said around it', () => {
+  assert.equal(spokenMarks('We meet tomorrow open bracket maybe close bracket. Then we eat.'), 'We meet tomorrow (maybe). Then we eat.');
+  assert.equal(spokenMarks('Er sagte Anführungszeichen unten ja Anführungszeichen oben. Dann ging er.'), 'Er sagte „ja“. Dann ging er.');
+  assert.equal(spokenMarks('It was good. Open bracket really close bracket'), 'It was good. (really)');
+  // A comma whisper put around the marks still goes; one after the closing bracket is the person's.
+  assert.equal(spokenMarks('We meet tomorrow, open bracket, maybe, close bracket, then we eat.'), 'We meet tomorrow (maybe), then we eat.');
+  assert.equal(spokenMarks('Klammer auf. siehe oben. Klammer zu'), '(siehe oben)');
+  assert.equal(spokenMarks('Is it done question mark. Yes.'), 'Is it done? Yes.');
 });

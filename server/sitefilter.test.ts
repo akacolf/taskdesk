@@ -2,6 +2,15 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { blockedSite, cookiesForSite, normSite, onSite, siteOf, sitesOf, storageForSite, type Cookie } from './sitefilter.ts';
 
+test('siteOf: an IPv6 address stays whole, a port goes', () => {
+  assert.equal(siteOf('fe80::1'), 'fe80::1');
+  assert.equal(siteOf('[::1]'), '[::1]');
+  assert.equal(siteOf('[::1]:8080'), '[::1]');
+  assert.equal(siteOf('localhost:5270'), 'localhost');
+  assert.equal(siteOf('app.stripe.com:443'), 'stripe.com');
+  assert.ok(!onSite('fe80::1', 'fe80::2'), 'two addresses are two sites');
+});
+
 test('siteOf: the registrable site of a host', () => {
   assert.equal(siteOf('.app.stripe.com'), 'stripe.com');
   assert.equal(siteOf('dashboard.stripe.com'), 'stripe.com');
@@ -13,6 +22,16 @@ test('siteOf: the registrable site of a host', () => {
   assert.equal(siteOf('127.0.0.1'), '127.0.0.1');
 });
 
+test('siteOf: two apps on a shared host are two sites', () => {
+  for (const suffix of ['europe-west1.run.app', 'a.run.app', 'gitlab.io', 'up.railway.app', 'hf.space']) {
+    const site = `alice.${suffix}`;
+    assert.equal(siteOf(`www.${site}`), site);
+    assert.equal(siteOf(site), site);
+    const jar = [site, `bob.${suffix}`].map((domain) => ({ name: 'sid', value: 'x', domain }));
+    assert.deepEqual(cookiesForSite(jar, normSite(site)!).map((c) => c.domain), [site]);
+  }
+});
+
 test('normSite: what the person types', () => {
   assert.equal(normSite('https://Dashboard.Stripe.com/login?x=1'), 'stripe.com');
   assert.equal(normSite('stripe.com'), 'stripe.com');
@@ -20,6 +39,13 @@ test('normSite: what the person types', () => {
   assert.equal(normSite(''), null);
   assert.equal(normSite('no spaces.com x'), null);
   assert.equal(normSite('localhost'), null);
+  for (const suffix of ['github.io', 'github.io..', 'https://github.io/alice', 'a.run.app', 'co.uk']) assert.equal(normSite(suffix), null, suffix);
+  assert.equal(normSite('alice.github.io'), 'alice.github.io');
+  assert.equal(normSite('127.0.0.1'), '127.0.0.1');
+  assert.equal(normSite('müller.de'), 'xn--mller-kva.de');
+  assert.equal(normSite('https://müller.de'), 'xn--mller-kva.de');
+  assert.equal(normSite('Müller.DE/login'), 'xn--mller-kva.de');
+  assert.equal(normSite('сбербанк.рф'), 'xn--80abap1arsf.xn--p1ai');
 });
 
 test('onSite: the site and its subdomains, nothing that only ends the same', () => {
@@ -54,6 +80,11 @@ test('sitesOf lists sites with counts; account and email logins are marked', () 
   assert.ok(blockedSite('mail.google.com'));
   assert.ok(blockedSite('icloud.com'));
   assert.equal(blockedSite('stripe.com'), null);
+});
+
+test('blockedSite: Google, Gmail and YouTube are blocked under any country suffix', () => {
+  for (const site of ['google.de', 'accounts.google.co.uk', 'mail.google.com.br', 'youtube.com.br', 'gmail.de', 'youtube.co.uk']) assert.ok(blockedSite(site), site);
+  for (const site of ['notgoogle.com', 'google-analytics.com', 'googleapis.com', 'google.github.io', 'google.evil.example', 'stripe.de']) assert.equal(blockedSite(site), null, site);
 });
 
 test('storageForSite: https origins of the site only', () => {

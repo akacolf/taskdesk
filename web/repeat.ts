@@ -79,7 +79,8 @@ const timeWords = (time: string) => {
 
 /** A translation (i18n.ts `t`, `useT`): the English text with {vars} filled in by default. */
 export type Tr = (key: string, vars?: Record<string, string | number>) => string;
-const plain: Tr = (key, vars) => key.replace(/\{(\w+)\}/g, (m, k: string) => (vars && k in vars ? String(vars[k]) : m));
+// English without the i18n layer: a key's context after "##" ("{n}st##1") is not shown, as in web/i18n.ts englishOf.
+const plain: Tr = (key, vars) => key.replace(/##.*$/, "").replace(/\{(\w+)\}/g, (m, k: string) => (vars && k in vars ? String(vars[k]) : m));
 
 /** A choice in plain words: "Every weekday 9:00", "Every Monday 9:00", "Every month on the 1st 9:00". */
 export function repeatWords(r: Repeat, t: Tr = plain): string {
@@ -92,7 +93,8 @@ export function repeatWords(r: Repeat, t: Tr = plain): string {
   // The ordinal is its own text ("{n}st", "{n}th"), so another language writes it its own way ("1.").
   const n = r.date;
   const suffix = n % 100 >= 11 && n % 100 <= 13 ? "th" : (["th", "st", "nd", "rd"][n % 10] ?? "th");
-  return t("Every month on the {date} {time}", { date: t(`{n}${suffix}`, { n }), time });
+  // The 1st has its own key: French writes "1er" there and the plain number for the 21st and 31st.
+  return t("Every month on the {date} {time}", { date: t(n === 1 ? "{n}st##1" : `{n}${suffix}`, { n }), time });
 }
 
 /** A cron in plain words: the simple kinds as words, a few common others too, else "Custom: <cron>". */
@@ -101,8 +103,14 @@ export function cronWords(cron: string, t: Tr = plain): string {
   const r = fromCron(c);
   if (r.kind !== "cron") return repeatWords(r, t);
   const f = c.split(" ");
-  if (f.length === 5 && /^\d+$/.test(f[0]) && f.slice(1).every((x) => x === "*")) return t("Every hour at :{min}", { min: two(Number(f[0])) });
+  if (f.length === 5 && /^\d+$/.test(f[0]) && Number(f[0]) <= 59 && f.slice(1).every((x) => x === "*")) return t("Every hour at :{min}", { min: two(Number(f[0])) });
   return t("Custom: {cron}", { cron: c });
+}
+
+/** A fixed month and date match just that date unless weekdays also match independently. */
+export function isOneDateCron(cron: string): boolean {
+  const f = cron.trim().split(/\s+/);
+  return f.length === 5 && /^\d+$/.test(f[2]) && /^\d+$/.test(f[3]) && f[4] === "*";
 }
 
 /**
@@ -113,7 +121,7 @@ export function cronProblem(cron: string): string | null {
   const f = cron.trim().split(/\s+/).filter(Boolean);
   if (f.length !== 5) return "Use 5 fields: minute hour day-of-month month day-of-week.";
   if (!f.every((x) => /^[\d*,/-]+$/.test(x))) return "Use only numbers, *, commas, - and /.";
-  if (!/^\d+$/.test(f[0]) || Number(f[0]) > 59) return "Give one minute (0-59): a task repeats at most once an hour.";
-  if (/^\d+$/.test(f[2]) && /^\d+$/.test(f[3])) return "This runs on one date only. Set a reminder instead.";
+  if (!/^\d+$/.test(f[0]) || Number(f[0]) > 59) return "Give one minute (0-59): a chat repeats at most once an hour.";
+  if (isOneDateCron(cron)) return "This runs on one date only. Set a reminder instead.";
   return null;
 }

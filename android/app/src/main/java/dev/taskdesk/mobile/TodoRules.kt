@@ -7,7 +7,7 @@ import java.time.temporal.ChronoUnit
 import java.util.Locale
 
 /**
- * The to-do list's rules (web/todos.ts, ios/Taskdesk/Todos.swift `TodoRules`): a due day without a time is due at 9:00;
+ * The to-do list's rules (web/todos.ts, ios/Dreamshift/Todos.swift `TodoRules`): a due day without a time is due at 9:00;
  * the list is grouped Overdue, Today, Next 7 days, Later, No date. Pure, tested.
  */
 object TodoRules {
@@ -35,7 +35,7 @@ object TodoRules {
     fun label(due: String, now: LocalDateTime = LocalDateTime.now()): Pair<String, Tone> {
         val d = date(due) ?: return due to Tone.LATER
         val de = I18n.lang == Lang.DE
-        val loc = if (de) Locale.GERMAN else Locale.ENGLISH
+        val loc = if (I18n.lang == Lang.EN) Locale.ENGLISH else I18n.locale
         val days = daysAway(d, now)
         val time = if (hasTime(due)) " " + d.format(DateTimeFormatter.ofPattern("HH:mm")) else ""
         val overdue = if (hasTime(due)) d.isBefore(now) else days < 0
@@ -86,16 +86,16 @@ object TodoRules {
     }
 
     /** One row: an own to-do (`ownId`) or an open to-do of a done card (`taskId` + `index`). */
-    data class Entry(val key: String, val text: String, val notes: String?, val due: String?, val group: String?, val at: Double, val ownId: String?, val taskId: String?, val index: Int?, val taskTitle: String?, val agentTask: String? = null, val remind: List<Int> = emptyList(), val priority: Int = 0)
+    data class Entry(val key: String, val text: String, val notes: String?, val due: String?, val group: String?, val at: Double, val ownId: String?, val taskId: String?, val index: Int?, val taskTitle: String?, val remind: List<Int> = emptyList(), val priority: Int = 0, val agentTask: String? = null)
 
     /** Open to-dos, own and from done cards, earliest due first; the ones without a date after them, newest first. */
     fun entries(own: List<dev.taskdesk.mobile.api.OwnTodo>, tasks: List<dev.taskdesk.mobile.api.TaskItem>, me: String?): List<Entry> {
         val out = own.filter { it.done != true }.map { t ->
-            Entry("own:${t.id}", t.text, t.notes, t.due, t.group, t.at, t.id, t.taskId, null, t.taskId?.let { id -> tasks.firstOrNull { it.id == id }?.title }, t.agentTask, t.remind.orEmpty(), t.priority)
+            Entry("own:${t.id}", t.text, t.notes, t.due, t.group, t.at, t.id, t.taskId, null, t.taskId?.let { id -> tasks.firstOrNull { it.id == id }?.title }, t.remind.orEmpty(), t.priority, agentTask = t.agentTask)
         }.toMutableList()
         for (t in tasks) {
             if (me != null && t.owner != null && t.owner != me) continue
-            for (td in t.openTodos.orEmpty()) out += Entry("${t.id}#${td.i}", td.text, null, td.due, td.group, t.updatedAt, null, t.id, td.i, t.title, td.agentTask, td.remind.orEmpty())
+            for (td in t.openTodos.orEmpty()) out += Entry("${t.id}#${td.i}", td.text, null, td.due, td.group, t.updatedAt, null, t.id, td.i, t.title, td.remind.orEmpty(), agentTask = td.agentTask)
         }
         return out.sortedWith { a, b ->
             val x = a.due?.let(::date)

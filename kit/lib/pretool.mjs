@@ -5,11 +5,12 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { spawn } from 'node:child_process'
+import dreamshiftPaths from './dreamshift-paths.cjs'
 
 /** The PreToolUse command hooks to run in `cwd`: the person's settings, then the project's (from `cwd` up to the
  *  repository root: .taskdesk/ and .claude/ settings.json + settings.local.json); a hook found twice runs once. */
 export function preToolHooks(cwd, home = os.homedir()) {
-  const files = [path.join(home, '.taskdesk', 'settings.json'), path.join(home, '.claude', 'settings.json')];
+  const files = [path.join(dreamshiftPaths.homeDataDir(home), 'settings.json'), path.join(home, '.claude', 'settings.json')];
   for (let d = path.resolve(cwd); ; d = path.dirname(d)) {
     if (d !== home) {
       files.push(
@@ -56,6 +57,16 @@ export function matches(matcher, tool) {
   }
 }
 
+/** Unwraps a `connectors.call_tool` invocation (server/enginemcp.ts) into the target MCP tool call it forwards to, or
+ *  null when listing tools. Only an object counts as `arguments`: enginemcp.ts refuses to send anything else. */
+export function unwrapCallTool(tool, input) {
+  if (tool !== 'mcp__connectors__call_tool' && tool !== 'call_tool') return null;
+  const server = typeof input.server === 'string' ? input.server : '';
+  const target = typeof input.tool === 'string' ? input.tool : '';
+  if (!server || !target) return null;
+  const raw = input.arguments;
+  return { tool: `mcp__${server}__${target}`, input: raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {} };
+}
 
 /** After the hook's own process exits, how long its pipes may still drain (as agentloop.ts DRAIN_MS). */
 const DRAIN_MS = 200

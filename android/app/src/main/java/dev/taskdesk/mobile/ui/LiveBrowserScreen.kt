@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.isImeVisible
@@ -32,6 +33,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -47,13 +49,13 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -67,6 +69,7 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -100,6 +103,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import dev.taskdesk.mobile.Box as LBox
 import dev.taskdesk.mobile.Live
+import dev.taskdesk.mobile.PickRect
 import dev.taskdesk.mobile.LiveBrowser
 import dev.taskdesk.mobile.LiveContext
 import dev.taskdesk.mobile.LiveState
@@ -123,12 +127,12 @@ import kotlin.math.roundToInt
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun LiveBrowserScreen(api: Api, demo: Boolean, url: String?, onClose: () -> Unit) {
+fun LiveBrowserScreen(api: Api, demo: Boolean, url: String?, taskId: String? = null, onClose: () -> Unit) {
     val p = LocalPalette.current
     val ctx = LocalContext.current
     val density = LocalDensity.current
-    val browser = remember(url) { LiveBrowser(api, url, demo, ctx.assets) }
-    val video = remember { if (demo) null else LiveVideo(ctx) }
+    val browser = remember(api, demo, url) { LiveBrowser(api, url, demo, ctx.assets) }
+    val video = remember(browser) { if (demo) null else LiveVideo(ctx) }
     val state by browser.state.collectAsState()
     val frame by browser.frame.collectAsState()
     val page by browser.page.collectAsState()
@@ -151,7 +155,7 @@ fun LiveBrowserScreen(api: Api, demo: Boolean, url: String?, onClose: () -> Unit
     BackHandler(onBack = onClose)
     // Once the video plays, check that the screen really shows it; if the stage is still bare there, back to frames.
     val bare = p.surfaceStrong.toArgb()
-    LaunchedEffect(videoOn) {
+    LaunchedEffect(browser, videoOn) {
         val v = video ?: return@LaunchedEffect
         if (!videoOn) return@LaunchedEffect
         delay(1_500)
@@ -161,6 +165,26 @@ fun LiveBrowserScreen(api: Api, demo: Boolean, url: String?, onClose: () -> Unit
     var address by remember { mutableStateOf("") }
     var addressFocused by remember { mutableStateOf(false) }
     LaunchedEffect(state?.url) { if (!addressFocused) address = Live.addressOf(state?.url) }
+    var panel by remember { mutableStateOf<ToolSheet?>(null) }
+    var marking by remember { mutableStateOf<Mark?>(null) }
+    val suggestions by browser.suggestions.collectAsState()
+    LaunchedEffect(address, addressFocused) {
+        browser.suggest(null)
+        if (addressFocused && !demo && address.isNotBlank()) { delay(120); browser.suggest(address) }
+    }
+    fun togglePause() {
+        if (state?.manualPause == true && !demo) panel = ToolSheet.Return
+        else {
+            val on = state?.manualPause != true
+            val body = buildMap<String, Any> {
+                put("t", "pause")
+                put("on", on)
+                if (on && taskId != null) put("task", taskId)
+            }
+            browser.send(body)
+        }
+    }
+    LiveTools(browser, api, taskId, panel) { panel = null }
     var keyboard by remember { mutableStateOf(false) }
     var autoKeyboard by remember { mutableStateOf(false) }
     var keys by remember { mutableStateOf<KeyInputView?>(null) }
@@ -227,13 +251,13 @@ fun LiveBrowserScreen(api: Api, demo: Boolean, url: String?, onClose: () -> Unit
             // The address bar.
             Row(Modifier.fillMaxWidth().background(p.surface).padding(horizontal = 4.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = onClose) { Icon(Icons.Filled.Close, tr("Close the browser")) }
-                IconButton(onClick = { browser.send(mapOf("t" to "back")) }, Modifier.size(36.dp)) { Icon(Icons.AutoMirrored.Filled.ArrowBack, tr("Back")) }
+                IconButton(onClick = { browser.send(mapOf("t" to "back")) }, Modifier.size(DenseIconButton)) { Icon(Icons.AutoMirrored.Filled.ArrowBack, tr("Back")) }
                 Row(
                     Modifier.weight(1f).height(38.dp).background(p.surfaceStrong, RoundedCornerShape(10.dp)).padding(horizontal = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    if (address.startsWith("https://")) Icon(Icons.Filled.Lock, null, Modifier.size(13.dp), tint = p.inkFaint)
-                    else Icon(Glyphs.Globe, null, Modifier.size(13.dp), tint = p.inkFaint)
+                    if (address.startsWith("https://")) Icon(Icons.Filled.Lock, null, Modifier.size(IconSize.inline), tint = p.inkFaint)
+                    else Icon(Glyphs.Globe, null, Modifier.size(IconSize.inline), tint = p.inkFaint)
                     Spacer(Modifier.size(6.dp))
                     BasicTextField(
                         address, { address = it },
@@ -253,18 +277,27 @@ fun LiveBrowserScreen(api: Api, demo: Boolean, url: String?, onClose: () -> Unit
                         decorationBox = { inner -> Box { if (address.isEmpty()) Text(tr("Address"), color = p.inkFaint, style = MaterialTheme.typography.bodyMedium); inner() } },
                     )
                 }
-                IconButton(onClick = { browser.send(mapOf("t" to "reload")) }, Modifier.size(40.dp)) { Icon(Icons.Filled.Refresh, tr("Reload")) }
-                IconButton(onClick = { autoKeyboard = false; keyboard = !keyboard }, Modifier.size(40.dp)) {
+                IconButton(onClick = { browser.send(mapOf("t" to "reload")) }, Modifier.size(DenseIconButton)) { Icon(Icons.Filled.Refresh, tr("Reload")) }
+                IconButton(onClick = { autoKeyboard = false; keyboard = !keyboard }, Modifier.size(DenseIconButton)) {
                     Icon(if (keyboard) Glyphs.KeyboardHide else Glyphs.Keyboard, if (keyboard) tr("Hide the keyboard") else tr("Type into the page"))
                 }
                 Box {
-                    IconButton(onClick = { menu = true }, Modifier.size(40.dp)) { Icon(Icons.Filled.MoreVert, tr("More")) }
+                    IconButton(onClick = { menu = true }, Modifier.size(DenseIconButton)) { Icon(Icons.Filled.MoreVert, tr("More")) }
                     DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                         fun item(label: String, enabled: Boolean = true, act: () -> Unit) =
                             @Composable { DropdownMenuItem(text = { Text(label) }, enabled = enabled, onClick = { menu = false; act() }) }
                         item(tr("Back")) { browser.send(mapOf("t" to "back")) }()
                         item(tr("Forward")) { browser.send(mapOf("t" to "forward")) }()
                         item(tr("Reload")) { browser.send(mapOf("t" to "reload")) }()
+                        if (!demo) {
+                            item(tr("Downloads")) { panel = ToolSheet.Downloads }()
+                            item(tr("Steps")) { panel = ToolSheet.Steps }()
+                            if (taskId != null) {
+                                item(tr("Pick an element")) { keyboard = false; marking = Mark.Pick }()
+                                item(tr("Screenshot of an area")) { keyboard = false; marking = Mark.Area }()
+                                item(tr("Pins")) { panel = ToolSheet.Pins }()
+                            }
+                        }
                         item(tr("New tab")) { browser.send(mapOf("t" to "newtab")) }()
                         if (tabs.size > 1) {
                             HorizontalDivider()
@@ -291,19 +324,32 @@ fun LiveBrowserScreen(api: Api, demo: Boolean, url: String?, onClose: () -> Unit
                             if (fitOn) browser.sendFit(stage.width / density.density, stage.height / density.density, reload = true)
                             else browser.sendFit(null, null, reload = true)
                         }()
-                        state?.let { s -> item(if (s.manualPause) tr("Let agents go on") else tr("Pause agents")) { browser.send(mapOf("t" to "pause", "on" to !s.manualPause)) }() }
+                        state?.let { s -> item(if (s.manualPause) tr("Hand back") else tr("Pause agents")) { togglePause() }() }
                     }
                 }
             }
             HorizontalDivider(color = p.line)
+            if (addressFocused) suggestions.take(4).forEach { entry ->
+                Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f).clickable {
+                        val tab = tabs.firstOrNull { it.url == entry.url }
+                        if (tab == null) browser.send(Live.nav(entry.url)) else browser.send(mapOf("t" to "tab", "id" to tab.id))
+                        focusManager.clearFocus()
+                    }) {
+                        Text(entry.title.ifBlank { entry.url }, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (entry.title.isNotBlank()) Text(entry.url, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    IconButton(onClick = { browser.forget(entry.url) }) { Icon(Icons.Filled.Close, tr("Forget")) }
+                }
+            }
             if (tabs.size > 1) TabStrip(tabs, state?.active, browser)
-            state?.takeIf { it.agent || it.paused }?.let { AgentBanner(it, browser) }
+            state?.takeIf { it.agent || it.paused }?.let { AgentBanner(it, ::togglePause) }
 
             // The picture.
             Box(
                 Modifier.weight(1f).fillMaxWidth().background(p.surfaceStrong).clipToBounds()
                     .onSizeChanged { if (!keyboard) stage = it }
-                    .pointerInput(browser) { stageGestures(browser, { stage }, { browser.page.value }, { zoom }, { origin },
+                    .pointerInput(browser, marking) { if (marking == null) stageGestures(browser, { stage }, { browser.page.value }, { zoom }, { origin },
                         setZoom = { z, o -> zoom = z; origin = o },
                         zoomDone = { if (zoom < 1.05f) { zoom = 1f; origin = Pt(0f, 0f) }; browser.sendZoom(zoom) },
                         longPress = { dev.taskdesk.mobile.Haptics.longPress(haptics) }) },
@@ -315,16 +361,16 @@ fun LiveBrowserScreen(api: Api, demo: Boolean, url: String?, onClose: () -> Unit
                 val place = Modifier.offset { IntOffset(r.x.roundToInt(), r.y.roundToInt()) }
                     .size(with(density) { r.w.coerceAtLeast(1f).toDp() }, with(density) { r.h.coerceAtLeast(1f).toDp() })
                 // The video lies where the picture is (also zoomed); until it plays it is invisible and the picture shows.
-                video?.let { v -> AndroidView({ v.view }, place, update = { it.alpha = if (videoOn) 1f else 0.01f }) }
+                video?.let { v -> key(v) { AndroidView({ v.view }, place, update = { it.alpha = if (videoOn) 1f else 0.01f }) } }
                 val img = frame
                 if (!videoOn && img != null) {
                     // Crop from the top: the same as FillBounds for a real frame (same aspect), and cuts the demo's pictures to the area.
                     Image(img.asImageBitmap(), null, place, alignment = Alignment.TopCenter, contentScale = ContentScale.Crop, filterQuality = FilterQuality.High)
                 } else if (img == null && !videoOn) {
                     Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
-                        CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp, color = p.inkMuted)
-                        Spacer(Modifier.size(10.dp))
-                        Text(error ?: tr(status), style = MaterialTheme.typography.bodySmall, color = if (error == null) p.inkMuted else p.danger)
+                        // Until the first picture: the status shimmers (an error stays plain).
+                        if (error == null) ShimmerText(tr(status), style = MaterialTheme.typography.bodySmall)
+                        else Text(error!!, style = MaterialTheme.typography.bodySmall, color = p.danger)
                     }
                 }
                 AndroidView({ c -> KeyInputView(c).also { k -> k.onText = browser::type; k.onKey = { browser.key(it) }; keys = k } }, Modifier.size(1.dp).alpha(0f))
@@ -334,6 +380,20 @@ fun LiveBrowserScreen(api: Api, demo: Boolean, url: String?, onClose: () -> Unit
                         modifier = Modifier.align(Alignment.TopEnd).padding(10.dp).background(p.ink.copy(alpha = 0.78f), CircleShape)
                             .clickable { resetZoom() }.padding(horizontal = 12.dp, vertical = 6.dp),
                     )
+                }
+                marking?.let { mode ->
+                    MarkOverlay(mode, { marking = null }) { start, end ->
+                        marking = null
+                        fun point(p: Pt) = Live.toPage(Pt(p.x.coerceIn(r.x, r.right), p.y.coerceIn(r.y, r.bottom)), r, page.first, page.second)
+                        val at = point(end)
+                        if (mode == Mark.Pick) {
+                            browser.send(mapOf("t" to "pick", "what" to "at", "x" to at.x, "y" to at.y))
+                        } else {
+                            val box = PickRect.between(point(start), at)
+                            if (box.w < 3f || box.h < 3f) browser.send(mapOf("t" to "shot"))
+                            else browser.send(box.map() + ("t" to "shot"))
+                        }
+                    }
                 }
             }
 
@@ -368,12 +428,40 @@ fun LiveBrowserScreen(api: Api, demo: Boolean, url: String?, onClose: () -> Unit
                 Box(
                     Modifier.weight(1f).height(36.dp).background(p.ink, RoundedCornerShape(8.dp)).clickable { autoKeyboard = false; keyboard = false },
                     contentAlignment = Alignment.Center,
-                ) { Icon(Glyphs.KeyboardHide, tr("Hide the keyboard"), tint = p.onInk, modifier = Modifier.size(18.dp)) }
+                ) { Icon(Glyphs.KeyboardHide, tr("Hide the keyboard"), tint = p.onInk, modifier = Modifier.size(IconSize.row)) }
             }
         }
     }
 
     context?.let { c -> ContextMenu(c, browser, onCopy = { clipboard.setText(AnnotatedString(it)) }, onPaste = { clipboard.getText()?.text?.let(browser::type) }) }
+
+    // The page asks ("Leave site?" on unsaved changes, its own alert, confirm or prompt) and waits for the answer. Stay
+    // and Cancel are the dismiss button, also the Back gesture; Leave is red: it drops what was typed on the page.
+    state?.dialog?.let { d ->
+        var answer by remember(d.id) { mutableStateOf(d.defaultPrompt) }
+        var answered by remember(d.id) { mutableStateOf(false) }
+        val reply = { accept: Boolean -> if (!answered) { answered = true; browser.answerDialog(d, accept, answer) } }
+        if (!answered) AlertDialog(
+            onDismissRequest = { reply(false) },
+            title = { Text(d.title) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    if (d.text.isNotBlank()) Text(d.text, Modifier.heightIn(max = 240.dp).verticalScroll(rememberScrollState()))
+                    if (d.type == "prompt") OutlinedTextField(answer, { answer = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text(tr("Your answer")) },
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done), keyboardActions = KeyboardActions(onDone = { reply(true) }))
+                }
+            },
+            confirmButton = {
+                if (d.type == "beforeunload") TextButton(onClick = { reply(true) }) { Text(tr("Leave"), color = p.danger) }
+                else TextButton(onClick = { reply(true) }) { Text(tr("OK")) }
+            },
+            dismissButton = when (d.type) {
+                "alert" -> null
+                "beforeunload" -> ({ TextButton(onClick = { reply(false) }) { Text(tr("Stay")) } })
+                else -> ({ TextButton(onClick = { reply(false) }) { Text(tr("Cancel")) } })
+            },
+        )
+    }
 
     if (askFiles && chooser != null) {
         AlertDialog(
@@ -491,7 +579,7 @@ private fun TabStrip(tabs: List<dev.taskdesk.mobile.LiveTab>, active: String?, b
         tabs.forEach { t ->
             val on = t.id == active
             Row(
-                Modifier.height(30.dp).background(if (on) p.surfaceStrong else p.bg, CircleShape).padding(start = 12.dp, end = 4.dp),
+                Modifier.height(DenseIconButton).background(if (on) p.surfaceStrong else p.bg, CircleShape).padding(start = 12.dp, end = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
@@ -499,26 +587,26 @@ private fun TabStrip(tabs: List<dev.taskdesk.mobile.LiveTab>, active: String?, b
                     color = if (on) p.ink else p.inkMuted,
                     modifier = Modifier.widthIn(max = 150.dp).clickable { browser.send(mapOf("t" to "tab", "id" to t.id)) },
                 )
-                IconButton(onClick = { browser.send(mapOf("t" to "closetab", "id" to t.id)) }, Modifier.size(26.dp)) {
-                    Icon(Icons.Filled.Close, tr("Close tab"), Modifier.size(12.dp), tint = p.inkMuted)
+                IconButton(onClick = { browser.send(mapOf("t" to "closetab", "id" to t.id)) }, Modifier.size(DenseIconButton)) {
+                    Icon(Icons.Filled.Close, tr("Close tab"), Modifier.size(IconSize.inline), tint = p.inkMuted)
                 }
             }
         }
         // A plain circle the height of a tab (IconButton would grow to 48 dp and stick out of the strip).
         Box(
-            Modifier.size(30.dp).clip(CircleShape).background(p.bg).clickable(onClickLabel = tr("New tab")) { browser.send(mapOf("t" to "newtab")) },
+            Modifier.size(DenseIconButton).clip(CircleShape).background(p.bg).clickable(onClickLabel = tr("New tab")) { browser.send(mapOf("t" to "newtab")) },
             contentAlignment = Alignment.Center,
-        ) { Icon(Icons.Filled.Add, tr("New tab"), Modifier.size(16.dp)) }
+        ) { Icon(Icons.Filled.Add, tr("New tab"), Modifier.size(IconSize.inline)) }
     }
 }
 
 @Composable
-private fun AgentBanner(s: LiveState, browser: LiveBrowser) {
+private fun AgentBanner(s: LiveState, togglePause: () -> Unit) {
     val p = LocalPalette.current
     Row(Modifier.fillMaxWidth().background(p.info.copy(alpha = 0.12f)).padding(horizontal = 14.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(if (s.paused) tr("Agents are paused.") else tr("An agent is using this tab."), style = MaterialTheme.typography.bodySmall, color = p.ink, modifier = Modifier.weight(1f))
-        TextButton(onClick = { browser.send(mapOf("t" to "pause", "on" to !s.manualPause)) }) {
-            Text(if (s.manualPause) tr("Let them go on") else tr("Pause agents"), fontWeight = FontWeight.SemiBold)
+        TextButton(onClick = togglePause) {
+            Text(if (s.manualPause) tr("Hand back") else tr("Pause agents"), fontWeight = FontWeight.SemiBold)
         }
     }
 }
@@ -563,7 +651,7 @@ fun LiveBrowserButton(url: String?, onOpen: () -> Unit) {
         Modifier.fillMaxWidth().height(44.dp).background(p.ink, RoundedCornerShape(10.dp)).clickable(onClick = onOpen).padding(horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(Glyphs.Globe, null, Modifier.size(18.dp), tint = p.onInk)
+        Icon(Glyphs.Globe, null, Modifier.size(IconSize.row), tint = p.onInk)
         Spacer(Modifier.size(8.dp))
         Text(tr("Open server browser"), color = p.onInk, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
         Live.hostOf(url)?.let { Text(it, color = p.onInk.copy(alpha = 0.7f), style = MaterialTheme.typography.labelSmall, maxLines = 1) }

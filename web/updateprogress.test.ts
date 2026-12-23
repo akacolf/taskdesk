@@ -25,6 +25,7 @@ test("updateView: after the Mac's restart, the kit and tools show as their own s
   assert.equal(v.line, "Setting up connectors and tools…");
   assert.deepEqual(v.steps.map((s) => [s.label, s.state]), [["Download", "done"], ["Install", "done"], ["Build", "done"], ["Restart", "done"], ["Finish", "now"]]);
   assert.equal(parseMacProgress('{"phase":"finishing","at":1000}', 0)?.phase, "finishing");
+  assert.equal(parseMacProgress(JSON.stringify({ phase: 'failed', message: `${'a'.repeat(299)}📅tail`, at: 3000 }), 0)?.message, 'a'.repeat(299));
 });
 
 test("updateView: the Mac's git download shows its percent", () => {
@@ -34,7 +35,7 @@ test("updateView: the Mac's git download shows its percent", () => {
 });
 
 test("updateView: the ends", () => {
-  assert.equal(updateView({ where: "server", phase: "latest" }).line, "Taskdesk is up to date on this server");
+  assert.equal(updateView({ where: "server", phase: "latest" }).line, "Dreamshift is up to date on this server");
   const failed = updateView({ where: "mac", phase: "failed", message: "Could not fetch" });
   assert.equal(failed.tone, "failed");
   assert.equal(failed.detail, "Could not fetch");
@@ -57,7 +58,9 @@ test("phasePercent and mb", () => {
 test("parseMacProgress: the script's file, never trusted as is", () => {
   assert.deepEqual(parseMacProgress('{"phase":"downloading","percent":12,"at":1000}', 0), { where: "mac", phase: "downloading", percent: 12, at: 1_000_000 });
   assert.equal(parseMacProgress('{"phase":"rm -rf"}'), null);
-  assert.equal(parseMacProgress("not json"), null);
+  for (const text of ['not json', 'null', '[]', '{"phase":"constructor"}', '{"phase":["ready"]}']) {
+    assert.equal(parseMacProgress(text), null, text);
+  }
   assert.equal(parseMacProgress(null), null);
   // From an earlier update: left out.
   assert.equal(parseMacProgress('{"phase":"ready","at":1000}', 2_000_000), null);
@@ -69,8 +72,8 @@ test("serverFeed: the server's update after an admin asked", () => {
   assert.equal(serverFeed({ pending: true, state: "current", checkedAt: asked - 60_000 }, asked).phase, "starting");
   assert.equal(serverFeed({ state: "current", checkedAt: asked - 60_000 }, asked).phase, "starting"); // not looked yet
   assert.equal(serverFeed({ state: "waiting", message: "2 working" }, asked).phase, "waiting");
-  assert.match(serverFeed({ state: "waiting", message: "long text", working: 2, waitUntil: asked + 600_000 }, asked).message!, /^2 tasks working · by \d{1,2}:\d\d.* at the latest$/);
-  assert.equal(serverFeed({ state: "waiting", message: "long text", working: 1 }, asked).message, "1 task working");
+  assert.match(serverFeed({ state: "waiting", message: "long text", working: 2, waitUntil: asked + 600_000 }, asked).message!, /^2 chats working · by \d{1,2}:\d\d.* at the latest$/);
+  assert.equal(serverFeed({ state: "waiting", message: "long text", working: 1 }, asked).message, "1 chat working");
   assert.equal(serverFeed({ state: "updating" }, asked).phase, "installing");
   assert.equal(serverFeed({ state: "updating" }, asked, true).phase, "restarting");
   assert.equal(serverFeed({ state: "updated", updatedAt: asked + 5000, checkedAt: asked + 5000 }, asked).phase, "ready");

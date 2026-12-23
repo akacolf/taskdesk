@@ -21,6 +21,9 @@ import { DE_PEOPLE } from './people.ts';
 import { DE_SECRETS } from './secrets.ts';
 import { DE_SERVERS } from './servers.ts';
 import { DE_KEYBINDINGS } from './keybindings.ts';
+import { DE_SEARCH } from './search.ts';
+import { DE_BOTS } from './bots.ts';
+import { DE_DEMO } from './demo.ts';
 
 export const PARTS: Record<string, Record<string, string>> = {
   app: DE_APP,
@@ -45,4 +48,7 @@ export const PARTS: Record<string, Record<string, string>> = {
   secrets: DE_SECRETS,
   servers: DE_SERVERS,
   keybindings: DE_KEYBINDINGS,
+  search: DE_SEARCH,
+  bots: DE_BOTS,
+  demo: DE_DEMO,
 };

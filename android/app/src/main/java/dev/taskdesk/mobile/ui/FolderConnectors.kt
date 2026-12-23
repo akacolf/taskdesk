@@ -12,8 +12,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -69,7 +67,7 @@ internal fun FolderConnectorsPage(api: Api, offline: Boolean, onBack: () -> Unit
     fun save() = scope.launch {
         saving = true
         runCatching { api.saveFolderConnectors(FolderRules.cleaned(rules), def) }
-            .onSuccess { data = it; rules = it.rules; def = it.default; note = Note(true, tr("Connectors saved. Sessions use them from their next turn.")) }
+            .onSuccess { data = it; rules = it.rules; def = it.default; note = Note(true, tr("Connectors saved. Chats use them from their next turn.")) }
             .onFailure { note = Note(false, tr("Could not save the connectors: {error}", "error" to (it.message ?: ""))) }
         saving = false
     }
@@ -79,7 +77,7 @@ internal fun FolderConnectorsPage(api: Api, offline: Boolean, onBack: () -> Unit
         note?.let { n -> item { NoteRow(n) } }
         error?.let { e -> item { Text(e, color = p.danger, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(16.dp)) } }
         if (data == null) {
-            if (error == null) item { CircularProgressIndicator(Modifier.padding(16.dp).size(20.dp), strokeWidth = 2.dp) }
+            if (error == null) item { SkeletonRows(3, leading = SkeletonLeading.ICON, trailing = SkeletonTrailing.CHEVRON) }
             return@Page
         }
         rules.forEachIndexed { i, r ->
@@ -118,7 +116,7 @@ internal fun FolderConnectorsPage(api: Api, offline: Boolean, onBack: () -> Unit
         item { Foot(tr("Give a folder only the connectors it needs; the longest matching folder wins")) }
         item {
             Button(onClick = { save() }, enabled = changed && !saving && !offline, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp).fillMaxWidth()) {
-                if (saving) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp) else Text(tr("Save"))
+                Text(tr("Save"), Modifier.busy(saving))
             }
         }
     }
@@ -131,14 +129,13 @@ private fun Chips(servers: List<FolderServer>, on: List<String>, onToggle: (Stri
     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         servers.forEach { s ->
             val sel = s.name in on
-            FilterChip(
-                selected = sel, onClick = { onToggle(s.name) },
-                label = { Text(if (s.local) s.name + " · " + tr("local") else s.name) },
-                leadingIcon = if (sel) ({ Icon(Icons.Filled.Check, null, Modifier.size(16.dp)) }) else null,
+            Chip(
+                on = sel, onClick = { onToggle(s.name) },
+                label = if (s.local) s.name + " · " + tr("local") else s.name,
             )
         }
         FolderRules.gone(on, servers).forEach { n ->
-            FilterChip(selected = true, onClick = { onToggle(n) }, label = { Text(n + " · " + tr("gone")) })
+            Chip(on = true, onClick = { onToggle(n) }, label = n + " · " + tr("gone"))
         }
     }
 }

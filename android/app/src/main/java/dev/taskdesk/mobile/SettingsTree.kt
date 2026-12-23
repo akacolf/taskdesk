@@ -2,10 +2,10 @@ package dev.taskdesk.mobile
 
 /**
  * Android's Settings as a plain list: the profile entry, the root's groups and sections in their order, and for every
- * page (Profile, Sessions, Notifications, Voice, App, AI providers, Memory, Connectors, Passwords and keys (Keys inside it), Agent
- * browser, Chat apps, Webhooks, Your computer, Environments, Maintenance, AI cost, Team) their group
+ * page (Profile, Sessions, To-dos (Import to-dos inside it), Notifications, Voice, App, Keybindings, AI providers, Memory, Connectors, GitHub, Passwords and keys (Keys inside it), Agent
+ * browser, Messenger apps, Webhooks, Your computer, Environments, Maintenance, AI cost, Team) their group
  * titles and row labels in order. web/settings.cases.json
- * is the spec (the same Settings on web, iPhone and Android; web/settingstree.ts and ios/Taskdesk/SettingsTree.swift keep
+ * is the spec (the same Settings on web, iPhone and Android; web/settingstree.ts and ios/Dreamshift/SettingsTree.swift keep
  * their own list); SettingsTreeTest checks this one against the spec's "android" entries. The screens read their headers
  * and labels from here (ui/SettingsScreen.kt walks `groups` and `sectionsIn`, the pages take `Profile.NAME`, …), so a
  * change in the spec fails the test until the app follows. Labels are English tr() keys, translated where they show.
@@ -29,26 +29,30 @@ object SettingsTree {
     val profile = Section("profile", "Profile settings", "")
     const val PROFILE_SUB = ""
 
-    val groups = listOf("Preferences", "AI agents", "Connections", "Taskdesk")
+    val groups = listOf("Preferences", "AI agents", "Connections", "Dreamshift")
 
     val sections = listOf(
         Section("behavior", "Chats", "Preferences"),
+        Section("todos", "To-dos", "Preferences"),
+        Section("todo-import", "Import to-dos", "Preferences", parent = "todos"),
         Section("notifications", "Notifications", "Preferences"),
         Section("voice", "Voice", "Preferences"),
         Section("app", "App", "Preferences"),
+        Section("keybindings", "Keybindings", "Preferences"),
         Section("accounts", "AI providers", "AI agents"),
         Section("memory", "Memory", "AI agents"),
         Section("usage", "AI cost", "AI agents"),
         Section("connectors", "Connectors", "Connections"),
+        Section("connector-github", "GitHub", "Connections"),
         Section("passwords", "Passwords and keys", "Connections"),
         Section("secrets", "Keys", "Connections", parent = "passwords"),
         Section("browser", "Agent browser", "Connections"),
-        Section("chats", "Chat apps", "Connections"),
+        Section("chats", "Messenger apps", "Connections"),
         Section("webhooks", "Webhooks", "Connections"),
-        Section("mac", "Your computer", "Taskdesk"),
-        Section("places", "Environments", "Taskdesk"),
-        Section("care", "Maintenance", "Taskdesk"),
-        Section("people", "Team", "Taskdesk"),
+        Section("mac", "Your computer", "Dreamshift"),
+        Section("places", "Environments", "Dreamshift"),
+        Section("care", "Maintenance", "Dreamshift"),
+        Section("people", "Team", "Dreamshift"),
     )
 
     /** Page ids of sections that were split or merged by domain (deep links, notifications, saved pages): the page that
@@ -75,7 +79,7 @@ object SettingsTree {
     /** Settings › Chats (BehaviorPage): the task list, what needs you, and how new tasks start. */
     object Behavior {
         const val TASK_LIST = "Chat list"
-        const val WORKING_SEPARATELY = "Working chats in their own tab"
+        const val WORKING_SEPARATELY = "Show working chats separately"
         const val SHOW_BOTS = "Show Bots"
         const val ONLY_MINE = "Only my chats"
         const val IN_CHAT = "In the chat"
@@ -96,12 +100,45 @@ object SettingsTree {
         )
     }
 
-    /** Settings › Notifications (NotificationsPage): this phone's push and the kinds that reach it. */
+    /** Settings › To-dos (ui/TodoSettings.kt TodosSettingsPage): how the To-dos tab looks, the groups, and the row into
+     *  Import to-dos (a page inside it). */
+    object Todos {
+        const val VIEW = "View"
+        /** The To-dos tab on this device (SideHide `todos`): its one switch, not under App › Sidebar. */
+        const val SHOW_IN_SIDEBAR = "Show in the sidebar"
+        const val TODO_STYLE = "To-do style"
+        const val SHOW_DONE = "Show done ones"
+        const val AI_AGENTS = "AI agents"
+        const val AGENT_TODOS = "Add and edit to-dos"
+        const val GROUPS = "Groups"
+        const val BRING_IN = "Bring in to-dos"
+        /** The row that opens Import to-dos (TodoImportPage), the spec's child `todo-import`. */
+        const val IMPORT = "Import to-dos"
+        val groups = listOf(
+            Group(VIEW, listOf(SHOW_IN_SIDEBAR, TODO_STYLE, SHOW_DONE)),
+            Group(AI_AGENTS, listOf(AGENT_TODOS)),
+            Group(GROUPS, emptyList()),
+            Group(BRING_IN, listOf(IMPORT)),
+        )
+    }
+
+    /** Settings › To-dos › Import to-dos (TodoImportPage): one row per source, each opening its own page. */
+    object TodoImport {
+        const val LINEAR = "Linear"
+        const val GITHUB = "GitHub Issues"
+        const val CSV = "CSV file"
+        val groups = listOf(
+            Group("", listOf(LINEAR, GITHUB, CSV)),
+        )
+    }
+
+    /** Settings › Notifications (NotificationsPage): this phone's push, its sound when a task needs you, and the kinds that reach it. */
     object Notifications {
         const val NOTIFICATIONS = "Notifications"
+        const val SOUND = "Sound when a chat needs you"
         const val REACHES = "What reaches this device"
         val groups = listOf(
-            Group("", listOf(NOTIFICATIONS)),
+            Group("", listOf(NOTIFICATIONS, SOUND)),
             Group(REACHES, emptyList()),
         )
     }
@@ -128,29 +165,38 @@ object SettingsTree {
         )
     }
 
-    /** Settings › App (AppPage): the app's language, Developer tools, links, this device and help. */
+    /** Settings › App (AppPage): the app's language, Developer tools, visible sections, links, this device and help. */
     object App {
         const val LANGUAGE = "Language"
+        const val APPEARANCE = "Appearance"
         const val DEVELOPER = "Developer tools"
         const val CLIPBOARD = "Agents may use the clipboard"
+        const val SIDEBAR = "Sidebar"
+        const val LATER = "Later"
+        const val SCHEDULED = "Scheduled"
+        const val TODOS = "To-dos"
         const val LINKS = "Links"
         const val OPEN_LINKS = "Open links in"
         const val THIS_DEVICE = "This device"
         const val FULL_WIDTH = "Chat full width on a wide screen"
         const val HAPTICS = "Haptics"
-        const val QUICK_LINK = "Quick link"
         const val HELP = "Help"
         const val WELCOME_TOUR = "Welcome tour"
+        const val ADVANCED = "Advanced"
+        const val INBOX = "Inbox"
+        const val UNDO_SEND = "Undo send"
         const val PRIVACY = "Privacy policy"
         val groups = listOf(
-            Group("", listOf(LANGUAGE, DEVELOPER, CLIPBOARD)),
+            Group("", listOf(LANGUAGE, APPEARANCE, DEVELOPER, CLIPBOARD)),
+            Group(SIDEBAR, listOf(LATER, SCHEDULED)),
             Group(LINKS, listOf(OPEN_LINKS)),
-            Group(THIS_DEVICE, listOf(FULL_WIDTH, HAPTICS, QUICK_LINK)),
+            Group(THIS_DEVICE, listOf(FULL_WIDTH, HAPTICS)),
             Group(HELP, listOf(WELCOME_TOUR, PRIVACY)),
+            Group(ADVANCED, listOf(INBOX, UNDO_SEND)),
         )
     }
 
-    /** Settings › Maintenance (CarePage): updates and their settings first, then the care of Taskdesk itself. */
+    /** Settings › Maintenance (CarePage): updates and their settings first, then the care of Dreamshift itself. */
     object Care {
         const val UPDATES = "Updates"
         const val UPDATE_SETTINGS = "Update settings"
@@ -164,11 +210,12 @@ object SettingsTree {
         const val SHOW_FAILURES = "Show all failures"
         const val ADVANCED = "Advanced"
         const val REPAIR = "Repair failures at once"
-        const val REPORT_PROBLEMS = "Send problems to the Taskdesk team"
-        const val OFFER_REPORT = "Offer a report when Taskdesk hits an error"
+        const val REPORT_PROBLEMS = "Send problems to the Dreamshift team"
+        const val OFFER_REPORT = "Offer a report when Dreamshift hits an error"
         val groups = listOf(
             Group("", listOf(UPDATES)),
             Group(UPDATE_SETTINGS, emptyList()),
+            Group(SecurityRules.TITLE, listOf("Who takes care of it", "Last scan", "Safety delay for updates", "Act at once on known exploited vulnerabilities the internet reaches", "Reboot window", "Open the Server Security bot")),
             Group(HEALTHY, listOf(NIGHTLY, LAST_NIGHTLY)),
             Group(BUG_REPORTS, listOf(REPORT, SHOW_REPORTS)),
             Group(FAILURES, listOf(SHOW_FAILURES)),
@@ -181,7 +228,7 @@ object SettingsTree {
         const val ADD_PROVIDER = "Add provider"
         const val PREFERRED_MODEL = "Preferred AI model"
         const val AUTOMATIC_PREFERS = "Automatic choice prefers"
-        const val SUBSCRIPTION_ORDER = "Priority of usage of subscriptions"
+        const val SUBSCRIPTION_ORDER = "Priority of usage"
         const val CLAUDE = "Claude"
         const val ADVANCED = "Advanced"
         const val COMPACT = "Compact long chats at"
@@ -257,7 +304,9 @@ object SettingsTree {
         /** The module's switch on top (web/features.ts "computerUse"). */
         const val COMPUTER_USE = "Computer use"
         const val IMPORT = "Import from your computer"
-        const val CLOSING = "Closing your computer? Move its tasks here first"
+        const val CLOSING = "Closing your computer? Move its chats here first"
+        const val KEEP_AWAKE = "Keep awake"
+        const val KEEP_AWAKE_ROW = "Keep the computer awake while chats work"
         const val SECURITY = "Security"
         const val RUN_WITHOUT_ASKING = "Run on my computer without asking"
         const val APPROVE_FIRST = "Approve commands first"
@@ -268,6 +317,7 @@ object SettingsTree {
         const val HISTORY = "Command history"
         val groups = listOf(
             Group("", listOf(COMPUTER_USE, IMPORT, CLOSING)),
+            Group(KEEP_AWAKE, listOf(KEEP_AWAKE_ROW)),
             Group(SECURITY, listOf(RUN_WITHOUT_ASKING, APPROVE_FIRST, APPROVAL_LASTS)),
             Group(ASKS, emptyList()),
             Group(ACCESS_NOW, emptyList()),
@@ -285,9 +335,9 @@ object SettingsTree {
         const val COMPUTERS = "Computers"
         const val PHONES = "Phones"
         const val SSH_ENVIRONMENTS = "SSH environments"
-        const val WHERE_NEW_TASKS = "Where new tasks run"
-        const val USE_MAC = "Use my computer for tasks"
-        const val TASKS_AT_ONCE = "Tasks on my computer at once"
+        const val WHERE_NEW_TASKS = "Where new chats run"
+        const val USE_MAC = "Use my computer for chats"
+        const val TASKS_AT_ONCE = "Chats on my computer at once"
         const val SHARED_LINKS = "Shared links"
         val groups = listOf(
             Group("", listOf(ADD_PHONE, ADD_COMPUTER, ADD_SERVER, ADD_SSH)),
@@ -306,7 +356,7 @@ object SettingsTree {
         const val BY_PROVIDER = "By provider"
         const val PER_DAY = "Per day"
         const val PER_PERSON = "Per person"
-        const val PER_TASK = "Per task"
+        const val PER_TASK = "Per chat"
         val groups = listOf(
             Group(WHAT_YOU_PAY, emptyList()),
             Group(BY_PROVIDER, emptyList()),
@@ -333,7 +383,7 @@ object SettingsTree {
         )
     }
 
-    /** Settings › Chat apps (ChatAppsPage): the Personal assistant switch, then one row per messenger, each opening its own
+    /** Settings › Messenger apps (ChatAppsPage): the Personal assistant switch, then one row per messenger, each opening its own
      *  page (a child, not in the spec). */
     object Chats {
         /** The module's switch on top (web/features.ts "assistant"). */
@@ -368,7 +418,7 @@ object SettingsTree {
         const val CREATE = "Create webhook"
         const val NAME = "Name"
         const val DEFAULT_FOLDER = "Default folder"
-        const val MAY_REPLY = "May reply to existing tasks"
+        const val MAY_REPLY = "May reply to existing chats"
         const val SECRET_TOKEN = "Secret token"
         val groups = listOf(
             Group(NEW_URL, emptyList()),
@@ -380,17 +430,33 @@ object SettingsTree {
     /** Settings › Agent browser (AgentBrowserPage): a server's browser, and your own Chrome on your computer. */
     object Browser {
         const val LIVE_VIEW = "Live view"
-        const val EXITS = "Network exit per site"
-        const val SIGN_OUT = "Sign out after each task"
-        // On the child pages Network exit per site and Sign out after each task (not in the spec).
+        const val RESIDENTIAL_IP = "Residential IP"
+        const val SIGN_OUT = "Sign out after each chat"
+        // On the child pages Residential IP and Sign out after each task (not in the spec).
         const val ADD_SITE = "Add a site"
         const val YOUR_CHROME = "Your Chrome"
         const val RETRY_ON_COMPUTER = "Retry failed browser steps on my computer"
-        // On the child page Network exit per site (not in the spec, like the web's `browser-sites`).
+        // On the child page Residential IP (not in the spec, like the web's `residential-ip`).
         const val ALL_OTHER = "All other sites"
         val groups = listOf(
-            Group("", listOf(LIVE_VIEW, EXITS, SIGN_OUT)),
+            Group("", listOf(LIVE_VIEW, RESIDENTIAL_IP, SIGN_OUT)),
             Group(YOUR_CHROME, listOf(YOUR_CHROME, RETRY_ON_COMPUTER)),
+        )
+    }
+
+    /** Settings › GitHub (GithubPage): the sign-in, the GitHub App and its repositories, then a self-hoster's own app. */
+    object Github {
+        const val SIGNED_IN = "Signed in"
+        const val APP = "GitHub App"
+        const val REPOSITORIES = "Repositories"
+        const val USE_OWN = "Use your own GitHub App"
+        const val OWN_APP = "Your own GitHub App"
+        const val SLUG = "App slug"
+        const val CLIENT_ID = "Client ID"
+        const val BACK_TO_DEFAULT = "Back to Dreamshift Agents"
+        val groups = listOf(
+            Group("", listOf(SIGNED_IN, APP, REPOSITORIES)),
+            Group(USE_OWN, listOf(OWN_APP, SLUG, CLIENT_ID, BACK_TO_DEFAULT)),
         )
     }
 
@@ -403,16 +469,28 @@ object SettingsTree {
         )
     }
 
+    /** Settings › Keybindings (ui/Keybindings.kt): listed while a hardware keyboard is connected (PhoneKeys.kt). */
+    object Keys {
+        const val HINTS = "Shortcut hints"
+        val groups = listOf(
+            Group("", listOf(HINTS)),
+        )
+    }
+
     /** The pages with a spec, by the spec's page id. */
     val pages: Map<String, List<Group>> = mapOf(
         "profile" to Profile.groups,
         "behavior" to Behavior.groups,
+        "todos" to Todos.groups,
+        "todo-import" to TodoImport.groups,
         "notifications" to Notifications.groups,
         "voice" to Voice.groups,
         "app" to App.groups,
+        "keybindings" to Keys.groups,
         "accounts" to Accounts.groups,
         "memory" to Memory.groups,
         "connectors" to Connectors.groups,
+        "connector-github" to Github.groups,
         "passwords" to Passwords.groups,
         "secrets" to Secrets.groups,
         "browser" to Browser.groups,

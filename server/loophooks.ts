@@ -6,23 +6,13 @@
 // always checked in process (`levelBlock`, the rule merge-needs-green runs as a hook), so a Bot below level 2 or 3
 // never merges or deploys, also without the team profile. And on a server the heavy-job slots wrap a heavy Bash
 // command (heavy.ts), as for Claude Code. Tests: agentloop.test.ts, loophooks.test.ts.
+import type { HookCallbackMatcher } from '@anthropic-ai/claude-agent-sdk';
 import { levelBlock } from '../kit/hooks/merge-needs-green.mjs';
-import { matches, preToolHooks, runHook, type GuardAnswer, type HookEntry } from '../kit/lib/pretool.mjs';
+import { matches, preToolHooks, runHook, unwrapCallTool, type GuardAnswer, type HookEntry } from '../kit/lib/pretool.mjs';
 
 // The hooks themselves live in the kit (kit/lib/pretool.mjs), so the hook Codex runs (kit/hooks/engine-guard.mjs) reads
 // and runs them the same way.
-export { matches, preToolHooks, runHook, type GuardAnswer, type HookEntry };
-
-/** Unwraps a `connectors.call_tool` invocation into the target MCP tool call it forwards to, or null when listing tools. */
-export function unwrapCallTool(tool: string, input: Record<string, unknown>): { tool: string; input: Record<string, unknown> } | null {
-  if (tool !== 'mcp__connectors__call_tool' && tool !== 'call_tool') return null;
-  const server = typeof input.server === 'string' ? input.server : '';
-  const target = typeof input.tool === 'string' ? input.tool : '';
-  if (!server || !target) return null;
-  const raw = input.arguments;
-  const args = raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
-  return { tool: `mcp__${server}__${target}`, input: args };
-}
+export { matches, preToolHooks, runHook, unwrapCallTool, type GuardAnswer, type HookEntry };
 
 /**
  * The loop's guard for one session: before each tool call, the Bot level, then every matching hook (in order; the
@@ -67,4 +57,25 @@ export function loopGuard(o: { cwd: string; env: Record<string, string>; session
     const next = o.rewrite?.(tool, current);
     return next ? { input: next } : changed ? { input: current } : null;
   };
+}
+
+/**
+ * A Bot's level for a Claude Code session (runner.ts `sessionHooks`): an SDK PreToolUse hook on every tool that refuses
+ * what `levelBlock` refuses, also inside `connectors.call_tool`. Claude Code runs with bypassPermissions, so without it
+ * the level held only with the team profile's merge-needs-green hook installed. None without a level (not a Bot).
+ */
+export function levelHooks(level: string | undefined): HookCallbackMatcher[] {
+  if (!level) return [];
+  return [{
+    hooks: [
+      async (h) => {
+        const { tool_name: tool, tool_input: raw, cwd } = h as { tool_name?: string; tool_input?: unknown; cwd?: string };
+        if (!tool) return {};
+        const input = raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
+        const inner = unwrapCallTool(tool, input);
+        const why = levelBlock({ tool_name: tool, tool_input: input, cwd }, level) ?? (inner ? levelBlock({ tool_name: inner.tool, tool_input: inner.input, cwd }, level) : null);
+        return why ? { hookSpecificOutput: { hookEventName: 'PreToolUse' as const, permissionDecision: 'deny' as const, permissionDecisionReason: `Blocked by taskdesk (merge-needs-green): ${why}` } } : {};
+      },
+    ],
+  }];
 }

@@ -52,6 +52,10 @@ export class RelayChild extends EventEmitter implements SpawnedProcess {
   lastWriteAt = 0;
   /** Claude Code's answer to `initialize` (kept for the next reattach). */
   initResponse: unknown;
+  /** The user messages (by uuid) the SDK wrote to Claude Code through this attach. The SDK takes a message from its
+   *  input before it writes it and may hold it (until Claude Code answers `initialize`): a detach must know which
+   *  ones really went out. */
+  private sentUsers = new Set<string>();
   private initId: string | null = null;
   private answerInit: boolean;
   private held: Buffer[] | null = null;
@@ -187,16 +191,13 @@ export class RelayChild extends EventEmitter implements SpawnedProcess {
     if (chunk.indexOf('"initialize"') < 0 || chunk[chunk.length - 1] !== 10) return chunk;
     const keep: string[] = [];
     for (const l of chunk.toString().split('\n').slice(0, -1)) {
-      let m: { type?: string; request_id?: string; request?: { subtype?: string; settings?: unknown } } | null = null;
+      let m: { type?: string; request_id?: string; request?: { subtype?: string } } | null = null;
       try {
         m = JSON.parse(l);
       } catch {}
       if (this.answerInit && m?.type === 'control_request' && m.request?.subtype === 'initialize' && m.request_id) {
         this.answerInit = false;
-        // The session has its settings since it started (on argv or in its own initialize): confirm them, or the SDK
-        // ends it. A session started before the settings went in the initialize request has no settings_applied.
-        const response = m.request.settings !== undefined ? { ...(this.initResponse as object), settings_applied: true } : this.initResponse;
-        const res = { type: 'control_response', response: { subtype: 'success', request_id: m.request_id, response } };
+        const res = { type: 'control_response', response: { subtype: 'success', request_id: m.request_id, response: this.initResponse } };
         setImmediate(() => this.stdout.write(`${JSON.stringify(res)}\n`));
       } else keep.push(`${l}\n`);
     }
@@ -227,6 +228,15 @@ export class RelayChild extends EventEmitter implements SpawnedProcess {
       return;
     }
     if (this.proto !== 'claude') return;
+    if (chunk.indexOf('"user"') >= 0) {
+      for (const l of chunk.toString().split('\n')) {
+        if (!l.includes('"user"')) continue;
+        try {
+          const m = JSON.parse(l) as { type?: string; uuid?: unknown };
+          if (m.type === 'user' && typeof m.uuid === 'string') this.sentUsers.add(m.uuid);
+        } catch {}
+      }
+    }
     if (this.initId === null && this.initResponse === undefined && chunk.indexOf('"initialize"') >= 0) {
       for (const l of chunk.toString().split('\n')) {
         try {
@@ -243,6 +253,12 @@ export class RelayChild extends EventEmitter implements SpawnedProcess {
         if (m.type === 'control_response' && m.response?.request_id) this.pending.delete(m.response.request_id);
       } catch {}
     }
+  }
+
+  /** The SDK wrote this user message to Claude Code (through this attach). Other engines (Codex, agy) send no such
+   *  lines: for them every message counts as given, as before. */
+  gaveUser(uuid: string): boolean {
+    return this.proto !== 'claude' || this.sentUsers.has(uuid);
   }
 
   /** Requests the SDK has not answered yet. */
@@ -287,6 +303,9 @@ export class RelayChild extends EventEmitter implements SpawnedProcess {
 
   kill(signal: NodeJS.Signals = 'SIGTERM'): boolean {
     if (this.detached) return true;
+    // After SIGTERM the Claude SDK can send SIGKILL five seconds later (exitCode stays null
+    // on a signal). The next provider may already be running under the same unit name.
+    if (this.exitCode !== null || this.signalCode !== null) return false;
     this.killed = true;
     this.opts.stopUnit();
     this.proc.kill(signal);

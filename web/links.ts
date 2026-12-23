@@ -5,24 +5,24 @@
 // computer keep opening links here.
 import type { Task } from './api.ts';
 
-/** A page of Taskdesk itself (`#/settings/voice`, `#/todos`, …): opens here in the app, never in a new window (where the
+/** A page of Dreamshift itself (`#/settings/voice`, `#/todos`, …): opens here in the app, never in a new window (where the
  *  desktop app hands it to the system browser on 127.0.0.1 and nothing opens). Link chips and Markdown links alike. */
 export const appPage = (href: string | null | undefined): boolean => !!href && href.startsWith('#/');
 
 /** Schemes an agent-supplied link may use. Rejects `javascript:`, `vbscript:`, `data:`, `blob:`, `file:`, etc. */
-const SAFE_SCHEMES = new Set(['https:', 'http:', 'mailto:', 'taskdesk:']);
+const SAFE_SCHEMES = new Set(['https:', 'http:', 'mailto:', 'taskdesk:', 'dreamshift:']); // the app's links under both names (deeplink.ts)
 const CTRL_RE = /[\u0000-\u001f\u007f]/;
 
 /**
  * Validates an agent-supplied URL before it is stored, rendered as `<a href>`, or passed to `window.open`.
- * Allows `https:`, `http:`, `mailto:`, `taskdesk:`, internal `#/...` app routes, and Taskdesk's own `/preview/...` and
+ * Allows `https:`, `http:`, `mailto:`, `taskdesk:` (and `dreamshift:`), internal `#/...` app routes, and Dreamshift's own `/local-browser/...` (and legacy `/preview/...`) and
  * `/s/...` paths; returns null for everything else (including `javascript:`, `vbscript:`, `data:`, control characters).
  */
 export function safeHref(raw: string | null | undefined): string | null {
   if (typeof raw !== 'string') return null;
   const s = raw.trim();
   if (!s || CTRL_RE.test(s)) return null;
-  if (s.startsWith('#/') || s.startsWith('/preview/') || s.startsWith('/s/')) return s;
+  if (s.startsWith('#/') || s.startsWith('/local-browser/') || s.startsWith('/preview/') || s.startsWith('/s/')) return s;
   let u: URL;
   try {
     u = new URL(s);
@@ -47,7 +47,7 @@ export function linksInServerBrowser(server: boolean, task: Task | null | undefi
   return server && !!task && mine && task.place !== MAC_PLACE;
 }
 
-/** A web address that belongs in the server browser: http(s), not Taskdesk's own pages and files. */
+/** A web address that belongs in the server browser: http(s), not Dreamshift's own pages and files. */
 export function serverBrowserUrl(href: string | null | undefined, origin: string): string | null {
   if (!href) return null;
   let u: URL;
@@ -67,7 +67,7 @@ export const plainClick = (e: Pick<MouseEvent, 'button' | 'metaKey' | 'ctrlKey' 
 
 /**
  * The pages the desktop app's preview next to the chat may load: claude.ai, pages on this computer (localhost,
- * 127.0.0.1), on the tailnet (*.ts.net) and the Taskdesk network's share links on the app's own proxy
+ * 127.0.0.1), an old chat's *.ts.net page and the Dreamshift network's share links on the app's own proxy
  * (`http://<id>.share.localhost:<port>`, server/meshshare.ts). The same rule as WEBVIEW_OK in electron/main.cjs, which
  * blocks every other page.
  */
@@ -81,13 +81,13 @@ export function localhostIsMac(server: boolean, task: Pick<Task, 'place'> | null
   return server ? task.place === MAC_PLACE : !task.place || task.place === 'mac';
 }
 
-/** A link a click opens in the preview next to the chat: a tailnet or claude.ai page, a share link of the Taskdesk
+/** A link a click opens in the local browser next to the chat: a claude.ai page (or an old chat's *.ts.net one), a share link of the Dreamshift
  *  network, or localhost when it is the computer's. */
 export function previewable(url: string, macLocalhost: boolean): boolean {
   return PREVIEW_OK.test(url) && (macLocalhost || !LOCAL.test(url));
 }
 
-/** Asks App to open a link in the preview (Mac app, a previewable page); false when App did not take it. */
+/** Asks App to open a link in the local browser (Mac app, a previewable page); false when App did not take it. */
 export const PREVIEW_LINK = 'taskdesk:preview-link';
 export function previewLink(l: { label: string; url: string }): boolean {
   return !window.dispatchEvent(new CustomEvent(PREVIEW_LINK, { detail: l, cancelable: true }));
@@ -107,7 +107,7 @@ export type LinkRemember = 'once' | 'session' | 'forever';
 const CHOICE_KEY = 'taskdesk:link-choice';
 export const isHow = (v: string | null): v is LinkHow => v === 'server' || v === 'here' || v === 'app';
 
-/** Asks App to open a link in the preview of the open task (the "Preview" choice); false when App did not take it
+/** Asks App to open a link in the local browser of the open task (the "Local browser (integrated)" choice); false when App did not take it
  *  (no open task). */
 export const APP_LINK = 'taskdesk:app-link';
 function appLink(url: string): boolean {

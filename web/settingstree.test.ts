@@ -1,5 +1,5 @@
 // One Settings for every app (.claude/rules/settings-parity.md): the web's list and pages against web/settings.cases.json.
-// The iPhone (ios/TaskdeskTests) and Android (android/app/src/test) check theirs against the same file.
+// The iPhone (ios/DreamshiftTests) and Android (android/app/src/test) check theirs against the same file.
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
@@ -134,4 +134,25 @@ test("every entry not on all three apps says why", () => {
     for (const app of s.on) assert.ok(p!.on.includes(app), `${s.id}: on ${app} but its parent is not`);
   }
   assert.equal(new Set(SETTINGS_SPEC.sections.map((s) => s.id)).size, SETTINGS_SPEC.sections.length, "a section id twice");
+});
+
+test("every app offers the same account action and status for new tasks", () => {
+  const { label, badge, on } = SETTINGS_SPEC.accountSelection;
+  assert.deepEqual(on, ALL);
+  const mobile = "../android/app/src/main/java/dev/taskdesk/mobile";
+  for (const files of [
+    ["ModelsPage.tsx", "ProviderAccounts.tsx", "dialogs.tsx"],
+    ["../ios/Dreamshift/ProviderWizard.swift", "../ios/Dreamshift/AccountMenu.swift"],
+    [mobile + "/ProviderWizardRules.kt", mobile + "/ui/SettingsPages.kt", mobile + "/SettingsRules.kt"],
+  ]) {
+    const source = files.map(src).join("\n");
+    for (const text of [label, badge]) assert.ok(source.includes("tr('" + text + "')") || source.includes('tr("' + text + '")'), text);
+  }
+});
+
+test("every Settings group has its tile colour in the stylesheet (a renamed group once left white icons on white)", () => {
+  const css = src("./css/settings-apple.css");
+  for (const g of SETTINGS_SPEC.groups) {
+    assert.ok(css.includes(`.set-tile[data-group="${g.toLowerCase()}"]`), `no tile colour for the group "${g}" in web/css/settings-apple.css`);
+  }
 });

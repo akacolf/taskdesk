@@ -63,7 +63,7 @@ export function LinkChoicePopup({ link, rect, onClose, onDone }: { link: Link; r
       </div>
       <button type="button" className="lch-opt" onClick={() => go("app")} autoFocus aria-keyshortcuts={ariaKeys("1")}>
         <I.panel />
-        <span className="lch-text">{tr("Preview")}</span>
+        <span className="lch-text">{tr("Local browser (integrated)")}</span>
         <Kbd hint>1</Kbd>
       </button>
       <button type="button" className="lch-opt" onClick={() => go("server")} aria-keyshortcuts={ariaKeys("2")}>

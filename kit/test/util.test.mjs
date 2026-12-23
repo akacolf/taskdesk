@@ -41,6 +41,11 @@ test('slug: accented letters lose the mark and keep the letter (#1157)', () => {
   assert.equal(slug('José Müller'), 'jose-muller')
 })
 
+test('slug: ß becomes ss, like the server\'s slug (server/folderpick.ts)', () => {
+  assert.equal(slug('Größe Über Ärger'), 'grosse-uber-arger')
+  assert.equal(slug('STRASSE ẞ'), 'strasse-ss')
+})
+
 test('fill: ${HOME} and ${TASKDESK_KIT_HOME} are paths, other names come from the lookup', () => {
   const keys = { API_KEY: 'k-123' }
   const lookup = name => keys[name] ?? ''
@@ -79,6 +84,16 @@ test('writeJson: makes the folders, writes mode 600 and leaves no temp file behi
   assert.equal(fs.readFileSync(file, 'utf8'), '{"b":2}\n')
   assert.deepEqual(readJson(file, null), { b: 2 })
   assert.deepEqual(fs.readdirSync(path.dirname(file)), ['data.json'])
+})
+
+test('writeJson: a linked file (dotfiles) stays a link', () => {
+  const real = path.join(root, 'dotfiles.json')
+  const link = path.join(root, 'linked.json')
+  fs.writeFileSync(real, '{}')
+  fs.symlinkSync(real, link)
+  writeJson(link, { a: 1 })
+  assert.ok(fs.lstatSync(link).isSymbolicLink())
+  assert.deepEqual(readJson(real), { a: 1 })
 })
 
 test('writeJson: removes its temp file if the rename fails', () => {

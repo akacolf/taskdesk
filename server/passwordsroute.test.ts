@@ -78,7 +78,7 @@ test('deleteAfter only touches a file on the computer: an uploaded file has noth
   assert.equal((r.body as { trashed?: boolean }).trashed, undefined);
 });
 
-test("an item from the API never gets a name Taskdesk keeps for itself: a connector's sign-in, its own services, the kit's own keys", async () => {
+test("an item from the API never gets a name Dreamshift keeps for itself: a connector's sign-in, its own services, the kit's own keys", async () => {
   const { findSecret, allSecrets, CRED_SERVICE } = await import('./secrets.ts');
   const { putItem } = await import('./pwstore.ts');
   const reserved = [
@@ -92,7 +92,7 @@ test("an item from the API never gets a name Taskdesk keeps for itself: a connec
     for (const secret of reserved) {
       const r = await callApi(ctx, 'POST', '/api/passwords/item', { slug: 'agents', kind: 'secret', title: 'x', value: '{"logins":{"accessToken":"planted"}}', secret });
       assert.equal(r.status, 400, `${ctx.via ?? 'person'} ${JSON.stringify(secret)}: ${JSON.stringify(r.body)}`);
-      assert.match(String((r.body as { error: string }).error), /Taskdesk keeps them|Taskdesk's own|the kit's own/);
+      assert.match(String((r.body as { error: string }).error), /Dreamshift keeps them|Dreamshift's own|the kit's own/);
     }
   }
   assert.equal(findSecret('', 'gmail', CRED_SERVICE), null, 'nothing planted for the connector');
@@ -103,10 +103,10 @@ test("an item from the API never gets a name Taskdesk keeps for itself: a connec
   const turn = await callApi(LOCAL_CTX, 'POST', '/api/passwords/item', { slug: 'agents', id, secret: { name: 'gmail', service: CRED_SERVICE } });
   assert.equal(turn.status, 400);
   assert.deepEqual(allSecrets('').map((f) => `${f.item.secret!.service}/${f.item.secret!.name}`), ['taskdesk/LINEAR_API_KEY']);
-  // Taskdesk itself still writes a connector's sign-in (connseal.ts).
+  // Dreamshift itself still writes a connector's sign-in (connseal.ts).
   putItem('', 'agents', { kind: 'secret', title: 'gmail sign-in', value: '{}', secret: { name: 'gmail', service: CRED_SERVICE } }, undefined, Date.now(), true);
   assert.equal(findSecret('', 'gmail', CRED_SERVICE)?.item.title, 'gmail sign-in');
-  assert.throws(() => putItem('', 'agents', { kind: 'secret', title: 'again', value: '{}', secret: { name: 'gmail', service: CRED_SERVICE } }), /Taskdesk keeps them/);
+  assert.throws(() => putItem('', 'agents', { kind: 'secret', title: 'again', value: '{}', secret: { name: 'gmail', service: CRED_SERVICE } }), /Dreamshift keeps them/);
 });
 
 test("a vault's Rename, Delete vault and its archive from the phone app: the person's own calls, the archive through the phone's vault calls", async () => {
@@ -163,4 +163,43 @@ test("Move to a protected vault… from the phone app: the suggestions (not the 
   assert.equal(moved.status, 200, JSON.stringify(moved.body));
   assert.equal((moved.body as { moved: number }).moved, 1);
   assert.deepEqual(((await callApi(LOCAL_CTX, 'GET', `/api/passwords/${from}/suggestions`)).body as { suggestions: unknown[] }).suggestions, []);
+});
+
+test('the one-time switch to the bound key: GET /api/passwords/switch says the phone, whether the device is known, and the computers', async () => {
+  const r = await callApi(LOCAL_CTX, 'GET', '/api/passwords/switch');
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  // In process there is no device to tell (no socket); no computer is set up here.
+  assert.deepEqual(r.body, { phone: false, viewer: false, computers: [] });
+  const page = (await callApi(LOCAL_CTX, 'GET', '/api/passwords')).body as { viewer: boolean; computers: unknown[] };
+  assert.equal(page.viewer, false);
+  assert.deepEqual(page.computers, []);
+});
+
+test('an agent asking to reveal a card is pointed to card_fill; any other reveal names the fill tools', async () => {
+  const { putItem } = await import('./pwstore.ts');
+  const card = putItem('', 'agents', { kind: 'card', title: 'Company card', card: { number: '4242424242424242', expMonth: '12', expYear: '2027', cvc: '737' } });
+  const r = await callApi(agent, 'POST', '/api/passwords/reveal', { slug: 'agents', id: card.id });
+  assert.equal(r.status, 403);
+  assert.match(String((r.body as { error: string }).error), /Pay with card_fill/);
+  assert.doesNotMatch(JSON.stringify(r.body), /4242|737/);
+  const other = await callApi(agent, 'POST', '/api/passwords/reveal', { slug: 'agents', id: 'nope' });
+  assert.equal(other.status, 403);
+  assert.match(String((other.body as { error: string }).error), /login_fill.*card_fill/);
+  // The person still reveals it.
+  assert.equal((await callApi(LOCAL_CTX, 'POST', '/api/passwords/reveal', { slug: 'agents', id: card.id })).status, 200);
+});
+
+test('an agent reads the step-by-step guides for connecting a password manager', async () => {
+  const page = (await callApi(agent, 'GET', '/api/passwords')).body as { connectGuides: { rules: string[]; managers: { manager: string; steps: string[] }[] } };
+  assert.ok(page.connectGuides.rules.length);
+  assert.deepEqual(page.connectGuides.managers.map((m) => m.manager).sort(), ['bitwarden', 'keepassxc', 'onepassword']);
+});
+
+test("removing a connected vault never takes a Dreamshift vault of the same name with it (the Mac's 1Password setup)", async () => {
+  const items = ((await callApi(LOCAL_CTX, 'GET', '/api/passwords/agents/items')).body as { items: { id: string; title: string }[] }).items;
+  const id = items.find((i) => i.title === 'Example')!.id;
+  const r = await callApi(LOCAL_CTX, 'POST', '/api/site-logins/remove', { slug: 'agents', keepOnComputer: true });
+  assert.equal(r.status, 400, JSON.stringify(r.body));
+  const shown = await callApi(LOCAL_CTX, 'POST', '/api/passwords/reveal', { slug: 'agents', id });
+  assert.equal(shown.status, 200, JSON.stringify(shown.body));
 });

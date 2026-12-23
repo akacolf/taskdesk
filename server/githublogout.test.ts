@@ -72,6 +72,15 @@ test('an agent cannot sign the person out of GitHub', async () => {
   assert.deepEqual(logouts(), []);
 });
 
+test('an agent cannot change the GitHub App (it would sign the person out)', async () => {
+  for (const ctx of [agent, { person: null, actor: { kind: 'agent', taskId: 't-1', person: 'alex' } } as import('./ctx.ts').Ctx]) {
+    const r = await callApi(ctx, 'POST', '/api/github/app', { reset: true });
+    assert.equal(r.status, 403);
+    assert.match(String((r.body as { error: string }).error), /Only the person/);
+  }
+  assert.ok(fs.existsSync(tokenFile), 'the token stays');
+});
+
 test('the person\'s own click signs gh out, drops the token and opens the GitHub item again', async () => {
   // Ticked by hand earlier ("I did it"): after the sign-out the page must offer Sign in again.
   saveStored(null, applyAction(loadStored(null), 'github', 'done', 'person'));

@@ -62,6 +62,7 @@ const file = process.env.FAKE_LOG + '/held';
 const { id, sessionId, text } = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : { id: 4, sessionId: 'kiro-1', text: 'Finished after the restart.' };
 out({ jsonrpc: '2.0', method: 'session/update', params: { sessionId, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } } } });
 out({ jsonrpc: '2.0', id, result: { stopReason: 'end_turn' } });
+if (id === 4) out({ jsonrpc: '2.0', id: 5, result: { stopReason: 'end_turn' } }); // a message steered into the turn
 process.stdin.resume();
 `,
 );
@@ -135,6 +136,17 @@ test('recover: an ACP agent turn under the relay is attached again and ends with
   assert.deepEqual(store.getEvents(t.id).filter((e) => e.kind === 'error'), []);
 });
 
+test('recover: a message steered into the turn before the restart does not start another turn', async () => {
+  fs.rmSync(path.join(log, 'prompts'), { force: true });
+  const t = newTask();
+  const snap = snapOf(unitForTask(t.id));
+  const relay = { ...snap, run: { ...snap.run, unread: [['uuid-1', { text: 'also mail Bob', evIds: [] }]] }, engine: { ...snap.engine, steeredPromptIds: [5], nextId: 6 } };
+  store.updateTask(t.id, { busy: true, status: 'working', sessionId: 'kiro-1', sessionProvider: 'kiro', relay: relay as never });
+  recover();
+  await until('the turn and its check ended', () => !store.getTask(t.id)?.busy && store.getTask(t.id)?.status !== 'working', 20_000);
+  assert.ok(!fs.readFileSync(path.join(log, 'prompts'), 'utf8').includes('also mail Bob'));
+});
+
 // Detach in a separate process so its in-memory job map cannot survive into recover().
 async function recoverJob(fresh: boolean, text: string) {
   const t = newTask();
@@ -195,6 +207,42 @@ for (const fresh of [false, true]) {
     }
   });
 }
+
+// The shutdown saves each task as still working: a Stop around that moment must win (#3399). In a process of its own, as
+// a drain cannot be taken back.
+test('Stop while the service shuts down ends the agent for good', () => {
+  execFileSync(process.execPath, ['--input-type=module', '-e', `
+    import assert from 'node:assert/strict';
+    import fs from 'node:fs';
+    import { send, stop, drain } from './runner.ts';
+    import { unitForTask } from './runas.ts';
+    import * as store from './store.ts';
+    import { until } from './testuntil.ts';
+    const held = ${JSON.stringify(path.join(log, 'held'))};
+    const working = async () => {
+      const t = store.createTask({ prompt: 'p', cwd: ${JSON.stringify(work)}, model: '', provider: 'kiro', owner: 'sam' });
+      void send(t.id, 'hold until restart', 'continue', 'person', undefined, { person: 'sam' });
+      await until('the prompt', () => fs.existsSync(held), 20_000);
+      fs.rmSync(held);
+      return t.id;
+    };
+    const [deleted, before, after] = [await working(), await working(), await working()];
+    await send(after, 'and also this', 'continue', 'person', undefined, { person: 'sam' });
+    stop(deleted);
+    store.deleteTask(deleted);
+    stop(before);
+    await drain(5000);
+    stop(after);
+    for (const id of [before, after]) {
+      const { busy, status, pending, relay, queue } = store.getTask(id);
+      const rows = store.getEvents(id).filter((e) => e.text === 'Stopped').length;
+      assert.deepEqual({ busy, status, pending, relay, queue, rows }, { busy: false, status: 'input', pending: 'stopped', relay: null, queue: [], rows: 1 });
+    }
+    assert.ok(store.getEvents(after).find((e) => e.text === 'and also this').queued);
+    await until('the unit stops', () => fs.readFileSync(${JSON.stringify(path.join(log, 'calls'))}, 'utf8').includes('stop ' + unitForTask(after)));
+    process.exit(0);
+  `], { cwd: import.meta.dirname, timeout: 60_000 });
+});
 
 test('recover: an ACP agent whose relay is gone resumes its session instead', async () => {
   fs.writeFileSync(path.join(log, 'gone'), '');

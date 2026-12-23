@@ -6,6 +6,7 @@
 // Pure apart from the shared `history` instance; tested in undo.test.ts.
 
 import { t as tr } from './i18n.ts';
+import { clip } from './imagerefs.ts';
 
 export const UNDO_MAX = 100;
 
@@ -103,6 +104,14 @@ export async function undoable<T>(what: string, run: () => Promise<T>, inverse: 
   }
 }
 
+/** Keeps `step` in the history while `run` is still going: Z says it has not finished and leaves it for a later Z
+ *  (as `undoable` does). For callers that record their own step (undoapi.ts withUndo). */
+export function pendingWhile<T>(step: UndoStep | null, run: Promise<T>): Promise<T> {
+  if (!step) return run;
+  pending.add(step);
+  return run.finally(() => pending.delete(step));
+}
+
 export type UndoOutcome = { ok: true; text: string } | { ok: false; text: string } | { ok: null; text: string };
 
 /** Z: takes the newest step off and runs it. The text is what the toast says. */
@@ -135,5 +144,6 @@ export async function undoLast(h: History = history): Promise<UndoOutcome> {
 export function quote(s: string | undefined | null, max = 40): string {
   const t = (s ?? "").replace(/\s+/g, " ").trim();
   if (!t) return "it";
-  return `“${t.length > max ? `${t.slice(0, max - 1)}…` : t}”`;
+  // clip, not slice: the toast's quote never holds half an emoji.
+  return `“${t.length > max ? `${clip(t, max - 1)}…` : t}”`;
 }

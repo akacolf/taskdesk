@@ -11,6 +11,8 @@ test('bar and tokens', () => {
   assert.equal(tok(168_000), '168k');
   assert.equal(tok(1_000_000), '1M');
   assert.equal(tok(1_500_000), '1.5M');
+  assert.equal(tok(999_499), '999k');
+  assert.equal(tok(999_600), '1M');
   assert.equal(resetIn(now + 125 * 60_000, now), 'resets in 2 h 5 min');
   assert.equal(resetIn(null, now), null);
 });
@@ -43,7 +45,9 @@ test('/usage: limits and this task', () => {
   assert.match(t, /30% used\nresets in 1 h/);
   assert.match(t, /Current week\n.*70% used/);
   assert.match(t, /Cost: +\$1\.23 at list price/);
-  assert.doesNotMatch(slashOutput('usage', { ...base, limits: { email: 'a@example.com', fiveHour: { pct: 1, resetsAt: null }, sevenDay: null, noFiveHour: true } }, now), /Current session/);
+  const noFive = slashOutput('usage', { ...base, limits: { email: 'a@example.com', fiveHour: { pct: 1, resetsAt: null }, sevenDay: null, noFiveHour: true } }, now);
+  assert.doesNotMatch(noFive, /Current session/);
+  assert.match(noFive, /No usage known yet for this account\./);
 });
 
 test('/todos and /agents, also empty', () => {

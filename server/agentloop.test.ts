@@ -1,4 +1,4 @@
-// Taskdesk's own agent loop (agentloop.ts) against a fake OpenAI-compatible server: a turn with tool calls, resume of
+// Dreamshift's own agent loop (agentloop.ts) against a fake OpenAI-compatible server: a turn with tool calls, resume of
 // a session, a failed tool, compaction near the context window, and the provider glue (loopturn.ts, ownLoop).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -7,7 +7,7 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { chatUrl, complete, loadSession, repair, runLoop, askOnce, runCommand, runBuiltin, LoopHttpError, type LoopUsage, type Msg } from './agentloop.ts';
-import { loopEndpoint, loopFunctionName, loopInstructions, loopIntro, loopWindow, _resetLoopWindowCache, ollamaWindow, OLLAMA_DEFAULT_WINDOW, INSTRUCTIONS_MAX } from './loopturn.ts';
+import { loopEndpoint, loopFunctionName, loopInstructions, loopIntro, loopWindow, _resetLoopWindowCache, ollamaWindow, OLLAMA_LOOP_WINDOW, INSTRUCTIONS_MAX } from './loopturn.ts';
 import { loopGuard, matches, preToolHooks } from './loophooks.ts';
 import { until } from './testuntil.ts';
 
@@ -207,6 +207,11 @@ test('a manual /compact only compacts; errors carry their status', async () => {
   await s.close();
 });
 
+test('LoopHttpError cuts a 500-character body without half an emoji', () => {
+  assert.equal(new LoopHttpError(400, `${'a'.repeat(499)}📅tail`).message, `HTTP 400: ${'a'.repeat(499)}`);
+  assert.equal(new LoopHttpError(500, 'boom').message, 'HTTP 500: boom');
+});
+
 test('ownLoop: the setting, the env switch, and Claude Code missing', async () => {
   const { engineOf, ownLoop } = await import('./providers.ts');
   const p = (kind: 'openrouter' | 'codex' | 'ollama', loop?: boolean) => ({ id: kind, kind, name: kind, models: [], ...(loop ? { loop } : {}) });
@@ -370,8 +375,8 @@ test('guard: a hook without "timeout" may run 600 s, as in Claude Code; its time
 });
 
 test('a tool output cut through an emoji still goes out as valid JSON', async () => {
-  // 1 + 20,000 emoji is 40,001 UTF-16 units: the cut to 30,000 keeps the first 15,000, which ends in half an emoji.
-  const s = await fakeServer([{ calls: [{ name: 'Bash', args: { command: `"${process.execPath}" -e "process.stdout.write('a' + '🎉'.repeat(20000))"` } }] }, { text: 'Seen.' }]);
+  // The output limit bisects an emoji in this string of surrogate pairs.
+  const s = await fakeServer([{ calls: [{ name: 'Bash', args: { command: `"${process.execPath}" -e "process.stdout.write('🎉'.repeat(20000))"` } }] }, { text: 'Seen.' }]);
   const r = await runLoop(base(s.url, 'emoji'), 'Print emoji', 'loop-emoji');
   await s.close();
   assert.equal(r.lastText, 'Seen.');
@@ -436,14 +441,14 @@ test('answers: an empty one is not saved, a cut one says so, reasoning_details g
   const cut = await fakeServer([{ text: 'Half an ans', finish: 'length' }]);
   const c = await runLoop(base(cut.url, 'cut'), 'long', 'loop-cut');
   await cut.close();
-  assert.match(c.lastText, /^Half an ans\n\n\[Taskdesk: this answer was cut/);
+  assert.match(c.lastText, /^Half an ans\n\n\[Dreamshift: this answer was cut/);
   // A cut answer with a tool call ends the turn too: the call may be incomplete, so it never runs (#2388).
   const cutCall = await fakeServer([{ text: 'Half', calls: [{ name: 'Bash', args: { command: 'true' } }], finish: 'length' }]);
   let ran = 0;
   const cc = await runLoop({ ...base(cutCall.url, 'cut-call'), onTool: () => void ran++ }, 'long', 'loop-cut-call');
   await cutCall.close();
   assert.equal(ran, 0);
-  assert.match(cc.lastText, /^Half\n\n\[Taskdesk: this answer was cut/);
+  assert.match(cc.lastText, /^Half\n\n\[Dreamshift: this answer was cut/);
 });
 
 test('compaction: never because the system prompt and tools alone are big, at most once per step', async () => {
@@ -474,11 +479,16 @@ test('extraBody goes into every request (OpenRouter usage)', async () => {
   assert.deepEqual(s.seen[0].req.usage, { include: true });
 });
 
-test('Ollama: the window it runs the model with, not the trained length', () => {
-  assert.equal(ollamaWindow({ model_info: { 'llama.context_length': 131072 } }), OLLAMA_DEFAULT_WINDOW);
-  assert.equal(ollamaWindow({ model_info: { 'llama.context_length': 131072 }, parameters: 'stop "<|eot|>"\nnum_ctx                        32768' }), 32768);
+test('Ollama: the window Dreamshift asks for, never the server default and never above the trained length (#5783)', () => {
+  // No num_ctx in the Modelfile: not the server's default (4k in many installs), Dreamshift's own size.
+  assert.equal(ollamaWindow({ model_info: { 'llama.context_length': 131072 } }), OLLAMA_LOOP_WINDOW);
+  // A Modelfile that sets less still gets enough for Dreamshift's prompt; one that sets more keeps it.
+  assert.equal(ollamaWindow({ model_info: { 'llama.context_length': 131072 }, parameters: 'num_ctx 4096' }), OLLAMA_LOOP_WINDOW);
+  assert.equal(ollamaWindow({ model_info: { 'llama.context_length': 131072 }, parameters: 'stop "<|eot|>"\nnum_ctx                        65536' }), 65536);
+  // Never above what the model was trained for.
   assert.equal(ollamaWindow({ model_info: { 'qwen.context_length': 4096 }, parameters: 'num_ctx 32768' }), 4096);
-  assert.equal(ollamaWindow({}), OLLAMA_DEFAULT_WINDOW);
+  assert.equal(ollamaWindow({ model_info: { 'qwen2.context_length': 16384 } }), 16384);
+  assert.equal(ollamaWindow({}), OLLAMA_LOOP_WINDOW);
 });
 
 test('loopWindow does not keep a failed OpenRouter lookup for 12 hours (#3253)', async (t) => {
@@ -541,6 +551,42 @@ test('instructions: the person\'s CLAUDE.md with imports, then the project\'s CL
   assert.equal(loopInstructions(fs.mkdtempSync(path.join(dir, 'none-')), fs.mkdtempSync(path.join(dir, 'nohome-'))), '');
 });
 
+test('instructions: @ imports as Claude Code reads them: inside a sentence too, never in code, relative to the file', () => {
+  const home = fs.mkdtempSync(path.join(dir, 'imp-home-'));
+  const repo = path.join(home, 'repo');
+  fs.mkdirSync(path.join(repo, '.git'), { recursive: true });
+  fs.mkdirSync(path.join(repo, 'docs', 'deep'), { recursive: true });
+  fs.writeFileSync(path.join(repo, 'README.md'), 'README TEXT');
+  fs.writeFileSync(path.join(repo, 'package.json'), '{"scripts":{"test":"PKG TEST"}}');
+  fs.writeFileSync(path.join(repo, 'docs', 'git.md'), 'GIT RULES, see @deep/more.md');
+  fs.writeFileSync(path.join(repo, 'docs', 'deep', 'more.md'), 'MORE RULES');
+  fs.writeFileSync(path.join(repo, 'docs', 'Design Docs.md'), 'DESIGN DOCS');
+  for (const f of ['inline.md', 'span.md', 'fence.md', 'quoted.md']) fs.writeFileSync(path.join(repo, f), f.toUpperCase());
+  fs.writeFileSync(path.join(repo, 'CLAUDE.md'), [
+    'See @README.md for project overview and @package.json for available npm commands.',
+    '- git workflow @docs/git.md',
+    '- API conventions @docs/Design\\ Docs.md',
+    'Mention `@span.md` in backticks, and a handle like @someone or a mail a@inline.md is no import.',
+    'A quoted one: @"quoted.md".',
+    '```',
+    '@fence.md',
+    '```',
+    '@inline.md',
+  ].join('\n'));
+  const text = loopInstructions(repo, home);
+  for (const t of ['README TEXT', 'PKG TEST', 'GIT RULES', 'MORE RULES', 'DESIGN DOCS', 'INLINE.MD']) assert.ok(text.includes(t), `imports ${t}`);
+  for (const t of ['SPAN.MD', 'FENCE.MD', 'QUOTED.MD']) assert.ok(!text.includes(t), `does not import ${t}`);
+  // A line that is only an import is replaced by the file, as before; the sentence keeps its words.
+  assert.match(text, /```\n@fence\.md\n```\nContents of .*inline\.md:\n\nINLINE\.MD/);
+  assert.match(text, /See @README\.md for project overview/);
+  // Imports follow the text of the file that has them, in order; a nested one is relative to its own file.
+  assert.ok(text.indexOf('A quoted one') < text.indexOf('README TEXT') && text.indexOf('README TEXT') < text.indexOf('PKG TEST'));
+  assert.ok(text.indexOf('GIT RULES') < text.indexOf('MORE RULES'));
+  // The sentence's own full stop is no part of the path.
+  fs.writeFileSync(path.join(repo, 'CLAUDE.md'), 'Read @README.md.');
+  assert.ok(loopInstructions(repo, home).includes('README TEXT'));
+});
+
 test('engines: a custom endpoint runs on the loop only by its own setting; loop session ids are foreign to Claude Code', async () => {
   const { engineOf } = await import('./providers.ts');
   const { foreignSession } = await import('./engines.ts');
@@ -578,6 +624,51 @@ test('Bash reports a signal exit as a failed tool call, keeping partial output',
   assert.match(r.text, /partial.*SIGTERM/s);
 });
 
+test('Write and Edit refuse malformed arguments before changing a file, but allow an empty string', async () => {
+  const file_path = path.join(dir, 'notes.txt');
+  const before = 'active active';
+  fs.writeFileSync(file_path, before);
+  for (const [tool, input] of [
+    ['Write', {}],
+    ['Write', { content: null }],
+    ['Edit', { old_string: before }],
+    ['Edit', { old_string: 'active', new_string: 'done', replace_all: 'false' }],
+  ] as const) {
+    const result = await runBuiltin(tool, { file_path, ...input }, { cwd: dir });
+    assert.equal(result.isError, true);
+    assert.equal(fs.readFileSync(file_path, 'utf8'), before);
+  }
+  await runBuiltin('Edit', { file_path, old_string: ' active', new_string: '' }, { cwd: dir });
+  assert.equal(fs.readFileSync(file_path, 'utf8'), 'active');
+  await runBuiltin('Write', { file_path, content: '' }, { cwd: dir });
+  assert.equal(fs.readFileSync(file_path, 'utf8'), '');
+});
+
+test('a path that starts with ~/ is in the home folder, also where HOME is not set (Windows)', async () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'td-loophome-'));
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'td-loopcwd-'));
+  const was = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
+  // os.homedir() reads USERPROFILE on Windows, where HOME is normally not set, and HOME everywhere else
+  if (process.platform === 'win32') {
+    delete process.env.HOME;
+    process.env.USERPROFILE = home;
+  } else {
+    process.env.HOME = home;
+  }
+  try {
+    const r = await runBuiltin('Write', { file_path: '~/note.txt', content: 'hello' }, { cwd });
+    assert.equal(r.isError, undefined);
+    assert.equal(fs.readFileSync(path.join(home, 'note.txt'), 'utf8'), 'hello');
+    assert.equal(fs.existsSync(path.join(cwd, '~')), false);
+    assert.equal((await runBuiltin('Read', { file_path: '~/note.txt' }, { cwd })).text.includes('hello'), true);
+  } finally {
+    for (const [k, v] of Object.entries(was)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  }
+});
+
 test('Edit refuses Latin-1 without changing the file', async () => {
   const file = path.join(dir, 'legacy.ini');
   const before = Buffer.from('name=café\nenabled=false', 'latin1');
@@ -587,11 +678,40 @@ test('Edit refuses Latin-1 without changing the file', async () => {
   assert.deepEqual(fs.readFileSync(file), before);
 });
 
+test('a long command reports the whole omitted count in the text sent to the model', async () => {
+  const { text } = await runBuiltin('Bash', { command: "head -c 200000 /dev/zero | tr '\\0' X; exit 1" }, { cwd: dir });
+  const result = 'Error: ' + text;
+  assert.ok(result.length <= 30_000);
+  assert.equal(Number(result.match(/\[(\d+) characters cut\]/)?.[1]) + (text.match(/X/g) ?? []).length, 200_000);
+});
+
 test('Read does not count a trailing newline as another line', async () => {
   const f = path.join(dir, 'read.txt');
   fs.writeFileSync(f, 'a\nb\n');
   const result = await runBuiltin('Read', { file_path: f, limit: 2 }, { cwd: dir });
   assert.equal(result.text, '     1\ta\n     2\tb');
+});
+
+test('Read cuts a very long line at 2,000 without half an emoji', async () => {
+  const f = path.join(dir, 'long-emoji.txt');
+  fs.writeFileSync(f, `${'a'.repeat(1999)}📅tail\nsecond\n`);
+  const r = await runBuiltin('Read', { file_path: f }, { cwd: dir });
+  assert.equal(r.isError, undefined, r.text);
+  assert.equal(r.text, `     1\t${'a'.repeat(1999)}…\n     2\tsecond`);
+});
+
+test('Read: a long file read on by its notes shows every line once', async () => {
+  const f = path.join(dir, 'long.txt');
+  const want = Array.from({ length: 2500 }, (_, i) => `line ${i + 1} ${'x'.repeat(60)}`);
+  fs.writeFileSync(f, want.join('\n') + '\n');
+  const got: string[] = [];
+  for (let offset = 1; offset; ) {
+    const { text } = await runBuiltin('Read', { file_path: f, offset }, { cwd: dir });
+    assert.ok(text.length <= 30_000);
+    got.push(...[...text.matchAll(/^ *\d+\t(.*)$/gm)].map((m) => m[1]));
+    offset = Number(text.match(/read on with offset (\d+)\]$/)?.[1] ?? 0);
+  }
+  assert.deepEqual(got, want);
 });
 
 test('Read: an empty file says so, and an offset past the end is an error with the line count, not "(empty file)"', async () => {
@@ -604,6 +724,24 @@ test('Read: an empty file says so, and an offset past the end is an error with t
   assert.equal(past.isError, true);
   assert.match(past.text, /past the end .* it has 3 lines\./);
   assert.equal((await runBuiltin('Read', { file_path: f, offset: 3 }, { cwd: dir })).text, '     3\tc');
+});
+
+test('Read: a binary file is an error that says what it is, not thousands of characters of mojibake', async () => {
+  // The first bytes of a real PNG (signature, IHDR with NUL bytes), padded with binary data.
+  const png = path.join(dir, 'shot.png');
+  fs.writeFileSync(png, Buffer.concat([Buffer.from('89504e470d0a1a0a0000000d49484452000002000000020008060000', 'hex'), Buffer.alloc(20000, 0xa7)]));
+  const r = await runBuiltin('Read', { file_path: png }, { cwd: dir });
+  assert.equal(r.isError, true);
+  assert.equal(r.text, `${png} is a binary file (20028 bytes, a PNG image): Read shows only text. Look at it with Bash (file, xxd, a converter) if you need to.`);
+  const blob = path.join(dir, 'data.bin');
+  fs.writeFileSync(blob, Buffer.from([1, 2, 0, 3]));
+  assert.match((await runBuiltin('Read', { file_path: blob }, { cwd: dir })).text, /data\.bin is a binary file \(4 bytes\): Read shows only text/);
+  // Text that is not UTF-8 (Latin-1) has no NUL byte and still reads, as before.
+  const latin = path.join(dir, 'latin1.txt');
+  fs.writeFileSync(latin, Buffer.from('caf\xe9\n', 'latin1'));
+  const t = await runBuiltin('Read', { file_path: latin }, { cwd: dir });
+  assert.equal(t.isError, undefined);
+  assert.match(t.text, /^ {5}1\tcaf/);
 });
 
 test('a CRLF file: Read shows plain line ends, a multi-line Edit written with \\n applies and the file keeps CRLF', async () => {
@@ -690,4 +828,62 @@ test('complete tries again when the connection drops mid-stream (#3251)', async 
   assert.equal(ans.finish, 'stop');
   assert.equal(calls, 2);
 
+});
+
+test('runLoop reads queued messages between tool calls and before ending a turn', async () => {
+  const queued = ['Also check README.md'];
+  const endQueued = ['One last question'];
+  const s = await fakeServer([
+    { calls: [{ name: 'Bash', args: { command: 'echo step1' } }] },
+    { text: 'Checked step1 and README.' },
+    { text: 'Answered the last question.' },
+  ]);
+  const r = await runLoop(
+    {
+      ...base(s.url, 'queued'),
+      takeMessages: () => {
+        if (queued.length) return queued.splice(0);
+        if (s.seen.length === 2 && endQueued.length) return endQueued.splice(0);
+        return [];
+      },
+    },
+    'start',
+    'loop-queued',
+  );
+  await s.close();
+  assert.equal(r.stopped, 'end');
+  assert.equal(r.steps, 3);
+  assert.equal(r.lastText, 'Answered the last question.');
+  // Step 2 received the tool result followed immediately by the queued user message.
+  const step2 = s.seen[1].req.messages;
+  assert.equal(step2.at(-2)?.role, 'tool');
+  assert.deepEqual(step2.at(-1), { role: 'user', content: 'Also check README.md' });
+  // Step 3 ran because another queued message arrived right as step 2 answered without tool calls.
+  const step3 = s.seen[2].req.messages;
+  assert.deepEqual(step3.at(-1), { role: 'user', content: 'One last question' });
+});
+
+test('runLoop: a message queued during the last step of a turn stays queued', async () => {
+  // maxSteps 1: the one model call is the turn's last, so nothing could read a message taken after it.
+  for (const reply of [{ text: 'first answer' }, { calls: [{ name: 'Bash', args: { command: 'echo one' } }] }] as Reply[]) {
+    const name = reply.text ? 'text' : 'tool';
+    const queued = ['late message'];
+    const s = await fakeServer([reply]);
+    const r = await runLoop({ ...base(s.url, `maxsteps-${name}`), maxSteps: 1, takeMessages: () => queued.splice(0) }, 'hello', `loop-maxsteps-${name}`);
+    await s.close();
+    assert.equal(s.seen.length, 1);
+    assert.deepEqual(queued, ['late message'], `${name}: the message no model call read is left for the next turn`);
+    // A text answer on the last step ended the turn normally; a tool call had no step left to answer it.
+    assert.equal(r.stopped, reply.text ? 'end' : 'max_steps', name);
+  }
+});
+
+test('onTool: one start before the end, also for a tool that throws and for arguments that are not JSON', async () => {
+  const bad = { choices: [{ delta: { tool_calls: [{ index: 1, id: 'bad', type: 'function', function: { name: 'mcp__x__boom', arguments: '{not' } }] } }] };
+  const s = await fakeServer([{ calls: [{ name: 'mcp__x__boom', args: {} }], raw: [bad] }, { text: 'done' }]);
+  const events: string[] = [];
+  const boom = { name: 'mcp__x__boom', description: 'throws', parameters: { type: 'object', properties: {} }, call: async () => { throw new Error('boom'); } };
+  await runLoop({ ...base(s.url, 'ontool'), tools: [boom], onTool: (id, _n, _a, res) => events.push(`${id}:${res ? 'end' : 'start'}`) }, 'go', 'loop-ontool');
+  await s.close();
+  assert.deepEqual(events, ['call_1_0:start', 'call_1_0:end', 'bad:start', 'bad:end']);
 });

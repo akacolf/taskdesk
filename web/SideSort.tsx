@@ -2,7 +2,7 @@
 // it sorts them: one list (default), by group (Personal and the companies) or by the person's own folders, which they
 // add and remove right in the menu. A task goes into a folder with a right click on its row (FolderPick) or by dragging
 // it onto a folder's heading. Rules in web/sidesort.ts.
-import { useState } from 'react';
+import { memo, useState } from 'react';
 import type { ProjectAppearance, Sidebar, SidebarProject } from './api.ts';
 import { I } from './icons.tsx';
 import { useT } from './i18n.ts';
@@ -18,7 +18,7 @@ type Who = 'mine' | 'all';
 /** Sort into One list or Projects (the person's projects and the groups of the To-dos page are one: web/sidesort.ts
  *  withGroupProjects). `bots`: the Bots view, whose projects are the Bots' own project and subfolders, so the menu
  *  has no project list to edit there. */
-export function SideSort({ sidebar, onChange, who, onWho, showWho, bots = false }: { sidebar: Sidebar; onChange: (s: Sidebar) => void; who: Who; onWho: (w: Who) => void; showWho: boolean; groups?: number; bots?: boolean }) {
+export const SideSort = memo(function SideSort({ sidebar, onChange, who, onWho, showWho, bots = false }: { sidebar: Sidebar; onChange: (s: Sidebar) => void; who: Who; onWho: (w: Who) => void; showWho: boolean; groups?: number; bots?: boolean }) {
   const tr = useT();
   const [name, setName] = useState('');
   const [editing, setEditing] = useState<SidebarProject | null>(null);
@@ -39,22 +39,14 @@ export function SideSort({ sidebar, onChange, who, onWho, showWho, bots = false 
     <div className="side-sort">
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <IconButton size="sm" className={`side-sort-btn ${active ? 'on' : ''}`} label={tr("Sort and filter tasks")}>
+          <IconButton size="sm" className={`side-sort-btn ${active ? 'on' : ''}`} label={tr("Sort and filter chats")}>
             <I.filter />
           </IconButton>
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="start" className="side-sort-menu" aria-label={tr("Sort and filter tasks")}>
+        <DropdownMenuContent align="start" className="side-sort-menu" aria-label={tr("Sort and filter chats")}>
           {showWho && (
             <>
-              <DropdownMenuLabel>{tr("Show")}</DropdownMenuLabel>
-              <DropdownMenuRadioGroup value={who} onValueChange={(w) => onWho(w as Who)}>
-                {(['mine', 'all'] as const).map((w) => (
-                  <DropdownMenuRadioItem key={w} value={w} onSelect={keep}>
-                    {w === 'all' ? <I.people /> : <I.user />}
-                    <span>{w === 'all' ? tr('Everyone') : tr('Only mine')}</span>
-                  </DropdownMenuRadioItem>
-                ))}
-              </DropdownMenuRadioGroup>
+              <ShowWho who={who} onWho={onWho} />
               <DropdownMenuSeparator />
             </>
           )}
@@ -104,6 +96,25 @@ export function SideSort({ sidebar, onChange, who, onWho, showWho, bots = false 
         }} />
       )}
     </div>
+  );
+});
+
+/** The filter menu's "Show" part: Only mine or Everyone. One for the chat list (above) and the To-dos page's filter
+ *  (web/Issues.tsx), so both read and act the same. A pick keeps the menu open: it filters the list behind it. */
+export function ShowWho({ who, onWho }: { who: Who; onWho: (w: Who) => void }) {
+  const tr = useT();
+  return (
+    <>
+      <DropdownMenuLabel>{tr("Show")}</DropdownMenuLabel>
+      <DropdownMenuRadioGroup value={who} onValueChange={(w) => onWho(w as Who)}>
+        {(['mine', 'all'] as const).map((w) => (
+          <DropdownMenuRadioItem key={w} value={w} onSelect={(e) => e.preventDefault()}>
+            {w === 'all' ? <I.people /> : <I.user />}
+            <span>{w === 'all' ? tr('Everyone') : tr('Only mine')}</span>
+          </DropdownMenuRadioItem>
+        ))}
+      </DropdownMenuRadioGroup>
+    </>
   );
 }
 

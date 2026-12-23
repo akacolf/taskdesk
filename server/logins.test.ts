@@ -198,6 +198,42 @@ test('summarize: a Google account the kit keeps is broken when signed out, with 
   );
 });
 
+test('summarize: an open Microsoft 365 connector uses codeLogin and reports needs-login when signed out', () => {
+  const s = L.summarize(
+    {
+      person: 'alice',
+      port: 7391,
+      connectors: [
+        { name: 'ms365-new', kind: 'local', email: 'a@outlook.example', codeLogin: true, signedIn: false },
+        { name: 'ms365-ok', kind: 'local', email: 'b@outlook.example', codeLogin: true, signedIn: true },
+        { name: 'ms365-locked', kind: 'local', email: 'c@outlook.example', codeLogin: true, signedIn: true, locked: true },
+        { name: 'ms365-noemail', kind: 'local', codeLogin: true, signedIn: false },
+      ],
+    },
+    [],
+  );
+  const by = Object.fromEntries(s.connectors.map((c) => [c.name, c]));
+  assert.equal(by['ms365-new'].state, 'needs-login');
+  assert.equal(by['ms365-new'].codeLogin, true);
+  assert.equal(by['ms365-new'].canLogin, false);
+  assert.equal(by['ms365-new'].group, 'account');
+  assert.equal(by['ms365-ok'].state, 'ok');
+  assert.equal(by['ms365-ok'].codeLogin, true);
+  assert.equal(by['ms365-ok'].canLogin, false);
+  assert.equal(by['ms365-locked'].state, 'needs-login');
+  assert.equal(by['ms365-locked'].codeLogin, true);
+  assert.equal(by['ms365-locked'].canLogin, false, 'locked ms365 still signs in with a device code, never the Google flow');
+  assert.equal(by['ms365-noemail'].group, 'account');
+  assert.deepEqual(
+    s.broken.map((b) => [b.id, b.reason]),
+    [
+      ['connector:ms365-locked', 'Sign in again: no linked device opens its sign-in'],
+      ['connector:ms365-new', 'Not signed in'],
+      ['connector:ms365-noemail', 'Not signed in'],
+    ],
+  );
+});
+
 test('a newly broken login also goes to WhatsApp once, with where to fix it', async () => {
   const lines: string[] = [];
   const g = { person: 'carol', port: 7391, connectors: [{ name: 'google-work', kind: 'local', email: 'c@work.example', loginable: true, signedIn: false, maxAgeDays: 7, expiresAt: '2026-01-01T00:00:00.000Z' }] };
@@ -206,9 +242,37 @@ test('a newly broken login also goes to WhatsApp once, with where to fix it', as
   await L.refreshLogins(carol);
   await L.refreshLogins(carol);
   assert.deepEqual(lines, ['carol: 🔑 google-work: Sign-in ended (7 days). Sign in again in Settings › Connectors.']);
-  // A tailnet or Taskdesk network name is left out (a phone on the other network cannot open it); a public one stays.
-  assert.equal(L.chatText([{ kind: 'connector', id: 'x', name: 'x', reason: 'Not signed in' }], 'td.example.ts.net'), '🔑 x: Not signed in. Sign in again in Settings › Connectors.');
+  // A Dreamshift network name is left out (a phone on the other network cannot open it); a public one stays.
+  assert.equal(L.chatText([{ kind: 'connector', id: 'x', name: 'x', reason: 'Not signed in' }], 'taskdesk.mesh.internal'), '🔑 x: Not signed in. Sign in again in Settings › Connectors.');
   assert.equal(L.chatText([{ kind: 'connector', id: 'x', name: 'x', reason: 'Not signed in' }], 'taskdesk.mesh.internal'), '🔑 x: Not signed in. Sign in again in Settings › Connectors.');
   assert.equal(L.chatText([{ kind: 'connector', id: 'x', name: 'x', reason: 'Not signed in' }], 'td.example.com'), '🔑 x: Not signed in. Sign in again in Settings › Connectors: https://td.example.com/');
   L.resetLogins();
+});
+
+test('needsYou + onlyWorking: the catalog calls only working connectors "Connected" (not signed in, key missing, failed key)', () => {
+  const st = {
+    ...status,
+    connectors: [...status.connectors, { name: 'crm', kind: 'key', keys: ['CRM_KEY'] }, { name: 'cdn', kind: 'key', keys: ['CDN_KEY'] }, { name: 'mail', kind: 'key', keys: ['MAIL_KEY'] }],
+  };
+  const sec = [
+    ...secrets,
+    { service: 'taskdesk', name: 'CDN_KEY', check: { ok: false, at: '2026-01-03T00:00:00.000Z', detail: 'refused' } },
+    { service: 'taskdesk', name: 'MAIL_KEY', check: { ok: true, at: '2026-01-03T00:00:00.000Z' } },
+  ];
+  const needs = L.needsYou(L.summarize(st, sec, new Date('2026-01-04T00:00:00Z')));
+  // bank (sign-in broken), files (never signed in), crm (its key is not stored), cdn (its key was refused).
+  assert.deepEqual([...needs].sort(), ['bank', 'cdn', 'crm', 'files']);
+  const entries = [
+    { id: 'files', connected: ['files'] },
+    { id: 'notes', connected: ['notes'] },
+    { id: 'crm', connected: ['crm', 'crm-2'] },
+    { id: 'other', connected: [] },
+  ];
+  assert.deepEqual(L.onlyWorking(entries, needs), [
+    { id: 'files', connected: [], added: ['files'] },
+    { id: 'notes', connected: ['notes'] },
+    { id: 'crm', connected: ['crm-2'], added: ['crm', 'crm-2'] },
+    { id: 'other', connected: [] },
+  ]);
+  assert.equal(L.onlyWorking(entries, new Set()), entries);
 });

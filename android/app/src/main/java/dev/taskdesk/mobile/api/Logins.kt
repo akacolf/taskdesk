@@ -3,12 +3,13 @@ package dev.taskdesk.mobile.api
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.jsonObject
+import dev.taskdesk.mobile.firstChar
 import dev.taskdesk.mobile.tr
 
 /** Someone on a shared server (GET /api/people): names, colors and profile pictures (`avatar`, server/avatars.ts: its
  *  address, when the person has one; else the initial shows) for owners and authors. Single-user: nobody. */
 @Serializable data class PersonItem(val id: String = "", val name: String = "", val color: String? = null, val avatar: String? = null) {
-    val initial: String get() = name.take(1).uppercase()
+    val initial: String get() = firstChar(name).uppercase()
 }
 
 /**
@@ -21,20 +22,7 @@ import dev.taskdesk.mobile.tr
     val secrets: List<LoginSecret> = emptyList(),
     val broken: List<LoginBroken> = emptyList(),
     val at: String? = null,
-    /** Connect a service: the most used services of the catalog, each with the connector that has it (null: not connected). */
-    val catalog: List<LoginCatalogItem> = emptyList(),
 )
-
-/** A service of Connect a service: `how` it connects (login, none: added at once; key, app, account: a task does it) and
- *  what `add` gives the kit (web/connectorCatalog.ts). Older servers send neither: then a task does it. */
-@Serializable data class LoginCatalogItem(val id: String = "", val title: String = "", val about: String = "", val connected: String? = null, val how: String = "", val add: String = "")
-
-/** One of the person's connectors as the kit lists it (GET /api/connectors/list): what it still waits for (a key's
- *  name, a program) and whether a browser-login connector is signed in. */
-@Serializable data class KitConnector(val name: String = "", val kind: String = "", val state: String = "", val waitsFor: List<String> = emptyList(), val signedIn: Boolean? = null)
-
-/** A hit of the search over every catalog (GET /api/connectors/search): `id` is what Add gives the kit. */
-@Serializable data class KitSearchHit(val id: String = "", val trust: String = "", val how: String = "", val title: String = "", val description: String = "")
 
 @Serializable data class LoginConnector(
     val name: String = "",
@@ -50,11 +38,20 @@ import dev.taskdesk.mobile.tr
     /** The stored keys it uses, as secret ids (`service/name`). */
     val keys: List<String>? = null,
     val email: String? = null,
+    /** Its account name (linear-work → work), and whether Rename gives it another one (every connector but GitHub's
+     *  one sign-in and a sign-in still on the phone; server/logins.ts). */
+    val account: String? = null,
+    val canRename: Boolean = false,
     /** "Sign in again on the server" goes with a code the server gets (a Microsoft account; POST /api/logins/device). */
     val codeLogin: Boolean = false,
     /** Its level (free, approval, never) and the levels it can have today (server/logins.ts `levelOf`). */
     val level: String? = null,
     val levels: List<String>? = null,
+    /** At "Asks you" with its sign-in sealed to the person's devices; on its way back to "Fills at once"; why "Asks you"
+     *  is not open to it (no device yet). server/connseal.ts, web/Logins.tsx. */
+    val sealed: Boolean? = null,
+    val unsealing: Boolean? = null,
+    val levelWhy: String? = null,
 ) {
     val ok: Boolean get() = state == "ok"
     val levelNow: String get() = level ?: if (group == "protected") "approval" else "free"
@@ -64,7 +61,7 @@ import dev.taskdesk.mobile.tr
 /** `GET /api/logins/device/<id>` (server/msdevice.ts): a Microsoft sign-in's code and Microsoft's page, then done. */
 @Serializable data class CodeSignIn(val code: String? = null, val url: String = "", val done: Boolean = false, val ok: Boolean = false, val error: String? = null)
 
-@Serializable data class LoginSecret(val service: String = "", val name: String = "", val updatedAt: String? = null, val check: Check? = null, val checkable: Boolean? = null) {
+@Serializable data class LoginSecret(val service: String = "", val name: String = "", val updatedAt: String? = null, val check: Check? = null, val checkable: Boolean? = null, val level: String? = null) {
     @Serializable data class Check(val ok: Boolean? = null, val at: String = "", val detail: String? = null)
     val id: String get() = "$service/$name"
     val label: String get() = if (service == "taskdesk") name else "$service / $name"
@@ -79,10 +76,17 @@ import dev.taskdesk.mobile.tr
 
 suspend fun Api.people(): List<PersonItem> = json.decodeFromString(ListSerializer(PersonItem.serializer()), call("/api/people"))
 
-/** The brief of the task that connects one service of the catalog (server/routes/connectors.ts), the web's too. */
-suspend fun Api.connectPrompt(id: String): String =
-    (json.parseToJsonElement(call("/api/connectors/prompt?id=" + java.net.URLEncoder.encode(id, "UTF-8"))).jsonObject["prompt"]
-        as? kotlinx.serialization.json.JsonPrimitive)?.content ?: error("No brief for $id")
+/** The brief of the task that connects one entry of the catalog (GET /api/connectors/prompt, server/connectprompt.ts;
+ *  Do it for me), the same text on every app. `id`: any catalog id (built-in, team, registry, a pasted address);
+ *  `name`: an existing connector to finish; `failed`: why the sign-in did not start. An error answer is thrown. */
+suspend fun Api.connectPrompt(id: String, name: String? = null, failed: String? = null): String {
+    fun enc(s: String) = java.net.URLEncoder.encode(s, "UTF-8")
+    val path = "/api/connectors/prompt?id=" + enc(id) +
+        (name?.takeIf { it.isNotBlank() }?.let { "&name=" + enc(it) } ?: "") +
+        (failed?.takeIf { it.isNotBlank() }?.let { "&failed=" + enc(it.take(500)) } ?: "")
+    return (json.parseToJsonElement(call(path)).jsonObject["prompt"] as? kotlinx.serialization.json.JsonPrimitive)?.content
+        ?: error("No brief for $id")
+}
 
 /** Connectors per folder (GET /api/connectors): the rules (the longest matching folder wins), the connectors of every
  *  other folder (null: all) and the connectors there are (`local`: one process per session). */
@@ -107,29 +111,56 @@ suspend fun Api.githubLogin(): String =
 suspend fun Api.githubLoginState(id: String): GithubDevice =
     json.decodeFromString(GithubDevice.serializer(), call("/api/github/login/" + java.net.URLEncoder.encode(id, "UTF-8")))
 
+/** GET/POST /api/github/app (server/github.ts `GithubApp`): the GitHub App the person's GitHub sign-in goes through.
+ *  `signedOut` after a change: the sign-in belonged to the other app and is gone. */
+@Serializable data class GithubAppState(
+    val slug: String = "",
+    val clientId: String = "",
+    val own: Boolean = false,
+    val installUrl: String = "",
+    val signedIn: Boolean = false,
+    val signedOut: Boolean? = null,
+)
+
+/** The check of a GitHub App's slug and client ID before it goes out: the same rule and words as kit/lib/githubapp.mjs
+ *  `appProblem` (the web's Settings › GitHub and the server use that one; the server checks again). */
+object GithubAppRule {
+    private val SLUG = Regex("^[a-z0-9](?:[a-z0-9]|-(?=[a-z0-9])){0,33}$")
+    private val CLIENT_ID = Regex("^(?:Iv1\\.[0-9a-f]{16}|Iv23[A-Za-z0-9]{16})$")
+    private val CLIENT_START = Regex("^(?:Iv1\\.|Iv23)")
+
+    /** What is wrong with them, in the app's language, or null when both are fine. */
+    fun problem(slug: String, clientId: String): String? {
+        val s = slug.trim()
+        val id = clientId.trim()
+        if (s.isEmpty()) return tr("The app's slug is missing (the last part of github.com/apps/<slug>).")
+        if (!SLUG.matches(s)) return tr("The slug has only lowercase letters, digits and single dashes, like my-taskdesk-agents (the last part of github.com/apps/<slug>).")
+        if (id.isEmpty()) return tr("The client ID is missing (the app's settings page on GitHub shows it).")
+        if (!CLIENT_ID.matches(id)) {
+            if (CLIENT_START.containsMatchIn(id)) {
+                if (id.length < 20) return tr("That client ID is too short: a GitHub App's has 20 characters. Copy it again from the app's settings page on GitHub.")
+                if (id.length > 20) return tr("That client ID is too long: a GitHub App's has 20 characters. Copy it again from the app's settings page on GitHub.")
+                return tr("That client ID has a character a GitHub App's does not have. Copy it again from the app's settings page on GitHub.")
+            }
+            return tr("That is not a GitHub App client ID: it starts with Iv1. or Iv23 (the app's settings page on GitHub shows it; not the app ID number).")
+        }
+        return null
+    }
+}
+
 /** Whether GitHub is signed in on the server (GET /api/github/app). */
 suspend fun Api.githubSignedIn(): Boolean =
     (json.parseToJsonElement(call("/api/github/app")).jsonObject["signedIn"] as? kotlinx.serialization.json.JsonPrimitive)?.content == "true"
-
-/** The person's connectors as the kit lists them. */
-suspend fun Api.kitConnectors(): List<KitConnector> =
-    json.parseToJsonElement(call("/api/connectors/list", long = true)).jsonObject["connectors"]
-        ?.let { json.decodeFromJsonElement(ListSerializer(KitConnector.serializer()), it) } ?: emptyList()
-
-/** Search every catalog (ours, Anthropic's directory, the MCP Registry). */
-suspend fun Api.kitSearch(q: String): List<KitSearchHit> =
-    json.parseToJsonElement(call("/api/connectors/search?q=" + java.net.URLEncoder.encode(q, "UTF-8"), long = true)).jsonObject["results"]
-        ?.let { json.decodeFromJsonElement(ListSerializer(KitSearchHit.serializer()), it) } ?: emptyList()
-
-/** Add a connector (a catalog name, a registry name or a URL; `name`: the name it gets). The person's connectors after it. */
-suspend fun Api.kitAdd(input: String, name: String? = null): List<KitConnector> =
-    json.parseToJsonElement(call("/api/connectors/add", "POST", buildMap { put("input", input); name?.let { put("name", it) } }, long = true)).jsonObject["connectors"]
-        ?.let { json.decodeFromJsonElement(ListSerializer(KitConnector.serializer()), it) } ?: emptyList()
 
 /** Remove a connector from the server (its level and sealed sign-in go with it). */
 suspend fun Api.kitRemove(name: String) {
     call("/api/connectors/remove", "POST", mapOf("name" to name), long = true)
 }
+
+/** Its account name, the same for every connector: linear → linear-work, "" back to linear (POST /api/connectors/rename).
+ *  Its sign-in, keys and level stay. Returns the new name. */
+suspend fun Api.kitRename(name: String, account: String): String =
+    (json.parseToJsonElement(call("/api/connectors/rename", "POST", mapOf("name" to name, "account" to account), long = true)).jsonObject["name"] as? kotlinx.serialization.json.JsonPrimitive)?.content ?: name
 
 suspend fun Api.logins(): LoginsPage = json.decodeFromString(LoginsPage.serializer(), call("/api/logins", long = true))
 
@@ -174,9 +205,4 @@ suspend fun Api.replaceSecret(service: String, name: String, value: String): Pai
 /** The limit row: put this account first for new tasks (the tasks that wait on a limit go on). */
 suspend fun Api.switchAccount(a: AccountUsage) {
     call("/api/accounts/switch", "POST", buildMap { put("email", a.email); put("chrome", false); a.id?.let { put("account", it) } }, long = true)
-}
-
-/** Let Taskdesk sign a rejected login in again by itself (a "Claude account re-login" task; shared server only). */
-suspend fun Api.reloginAccount(id: String) {
-    call("/api/accounts/" + java.net.URLEncoder.encode(id, "UTF-8").replace("+", "%20") + "/relogin", "POST", emptyMap(), long = true)
 }

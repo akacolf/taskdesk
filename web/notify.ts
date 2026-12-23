@@ -1,4 +1,4 @@
-// Browser notifications (the web UI in a browser, for example a server over Tailscale): one system notification
+// Browser notifications (the web UI in a browser, for example a server over the Dreamshift network): one system notification
 // when a task newly lands in Needs you while the tab is in the background. Needs HTTPS or localhost.
 import type { Task } from './api.ts';
 import { t as tr } from './i18n.ts';
@@ -22,7 +22,7 @@ const WHY: Record<string, string> = {
 /** Tasks that are new in Needs you since the last call. The first call only remembers the list. */
 export function newInNeedsInput(input: Task[]): Task[] {
   const ids = new Set(input.map((t) => t.id));
-  const fresh = seen ? input.filter((t) => !seen!.has(t.id)) : [];
+  const fresh = seen ? input.filter((t) => !seen!.has(t.id) && t.pending !== 'stopped') : [];
   seen = ids;
   return fresh;
 }

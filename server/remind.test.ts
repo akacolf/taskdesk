@@ -1,10 +1,12 @@
 // "Remind me" on cards: the quick picks and the agent's own "remind" steps and options set the task's reminder; when
 // it is due the task comes back, or the agent goes on with the step's reply.
+import { createECDH, randomBytes } from 'node:crypto';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { until } from './testuntil.ts';
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'td-remind-'));
 fs.mkdirSync(path.join(dir, 'data', 'events'), { recursive: true });
@@ -14,7 +16,7 @@ process.env.TASKDESK_MOBILE = '0';
 process.env.TASKDESK_CLAUDE = path.join(dir, 'no-claude');
 
 const store = await import('./store.ts');
-const { taskdeskTools, callApi } = await import('./tools.ts');
+const { dreamshiftTools, callApi } = await import('./tools.ts');
 const { fireReminders } = await import('./runner.ts');
 const { resolveRemind, remindLabel } = await import('./routes/tasks.ts');
 const { LOCAL_CTX } = await import('./ctx.ts');
@@ -29,7 +31,7 @@ const newTask = () => {
 };
 const tools = (taskId: string) => {
   const outcome = { ask: null, done: null };
-  const all = taskdeskTools(taskId, () => outcome as never);
+  const all = dreamshiftTools(taskId, () => outcome as never);
   return (name: string) => all.find((t) => t.name === name)!;
 };
 
@@ -61,7 +63,11 @@ test('report_done: a remind step needs a valid at; it is stored with the card', 
   const ok = await tool('report_done').handler({ summary: 'Waiting on Telnyx', next_steps: [{ label: 'Check Monday', description: 'When the review window ends', kind: 'remind', at: '+2d', reply: 'Check the Telnyx ticket again' }] });
   assert.notEqual(ok.isError, true);
   const done = store.getEvents(t.id).find((e) => e.kind === 'done') as Extract<ReturnType<typeof store.getEvents>[number], { kind: 'done' }>;
-  assert.deepEqual(done.nextSteps?.[0], { label: 'Check Monday', description: 'When the review window ends', kind: 'remind', reply: 'Check the Telnyx ticket again', prompt: undefined, at: '+2d' });
+  const { atMs, ...step } = done.nextSteps![0];
+  assert.deepEqual(step, { label: 'Check Monday', description: 'When the review window ends', kind: 'remind', reply: 'Check the Telnyx ticket again', prompt: undefined, at: '+2d' });
+  // The time the server read when the card went up: the phone apps' label ("Remind me Thu 9:00").
+  assert.equal(new Date(atMs!).getHours(), 9);
+  assert.ok(atMs! > Date.now());
 });
 
 test('picking a remind step hides the task, keeps the card open; when due the agent goes on with the reply', async () => {
@@ -128,6 +134,10 @@ test('ask_user: a remind option; its reply answers the card when due; unremind d
   assert.equal((await tool('ask_user').handler({ question: 'Q', options: [{ label: 'Later', kind: 'remind' }] })).isError, true);
   await tool('ask_user').handler({ question: 'Telnyx replied?', options: [{ label: 'Yes' }, { label: 'Monday 9:00', kind: 'remind', at: 'mon 9:00', reply: 'Look at the ticket' }] });
   const ask = store.getEvents(t.id).find((e) => e.kind === 'ask')!;
+  // Words only web/when.ts reads ("mon 9:00") come with the time read here, for the phone apps' label; other options get none.
+  const opts = (ask as { options: { atMs?: number }[] }).options;
+  assert.equal(opts[0].atMs, undefined);
+  assert.equal(new Date(opts[1].atMs!).getDay(), 1);
   assert.equal((await callApi(LOCAL_CTX, 'POST', `/api/tasks/${t.id}/remind`, { askId: ask.id, option: 0 })).status, 400); // not a remind option
   assert.equal((await callApi(LOCAL_CTX, 'POST', `/api/tasks/${t.id}/remind`, { askId: ask.id, option: 1 })).status, 200);
   const task = store.getTask(t.id)!;
@@ -179,7 +189,7 @@ test("an option in words keeps the time the app read in the person's zone; relat
   assert.equal((await callApi(LOCAL_CTX, 'POST', `/api/tasks/${t.id}/remind`, { askId: ask.id, option: 0, until: at, tz: 'America/Los_Angeles' })).status, 200);
   assert.equal(store.getTask(t.id)!.remindAt, at);
   const row = store.getEvents(t.id).find((e) => e.kind === 'activity' && e.act === 'remind') as { text: string };
-  assert.match(row.text, /Mon 2 Mar, 09:00/);
+  assert.match(row.text, /Mon,? 2 Mar 2099, 09:00/);
 });
 
 test("agent reminders use the person's zone for both card validation and saving", async (ctx) => {
@@ -231,7 +241,7 @@ test('calendar card shorthand honors the clicked date and durations count from t
 });
 
 test('a reminder in words picked on the iPhone is set: its until 0 counts as a click without a time', async () => {
-  // ios/Taskdesk/TaskDetailView.swift remindFrom sends `until: RemindTime.of(at) ?? 0`, and RemindTime.of reads only
+  // ios/Dreamshift/TaskDetailView.swift remindFrom sends `until: RemindTime.of(at) ?? 0`, and RemindTime.of reads only
   // relative and ISO times, so a step or option in words comes with `until: 0`.
   const t = newTask();
   await tools(t.id)('report_done').handler({ summary: 'Waiting', next_steps: [{ label: 'Check tomorrow', description: 'd', kind: 'remind', at: 'tomorrow 9:00', reply: 'Check the ticket again' }] });
@@ -254,8 +264,8 @@ test('a reminder in words picked on the iPhone is set: its until 0 counts as a c
 
 test("remindLabel: the app's time zone, else the server's", () => {
   const at = Date.parse('2099-03-02T17:00:00Z');
-  assert.match(remindLabel(at, 'America/Los_Angeles'), /Mon 2 Mar, 09:00/);
-  assert.match(remindLabel(at, 'Europe/Berlin'), /Mon 2 Mar, 18:00/);
+  assert.match(remindLabel(at, 'America/Los_Angeles'), /Mon,? 2 Mar 2099, 09:00/);
+  assert.match(remindLabel(at, 'Europe/Berlin'), /Mon,? 2 Mar 2099, 18:00/);
   assert.equal(remindLabel(at, 'Not/AZone'), remindLabel(at));
   assert.equal(remindLabel(at, 42), remindLabel(at));
 });
@@ -338,7 +348,7 @@ test('task_action remind on a workflow task needs text; schedule refuses a one-d
   assert.equal(bare.isError, true);
   const ok = await tool('task_action').handler({ action: 'remind', until: Date.now() + H, text: 'Check the deploy window' });
   assert.notEqual(ok.isError, true);
-  assert.match(JSON.stringify(ok), /task of its own/);
+  assert.match(JSON.stringify(ok), /chat of its own/);
   const once = await tool('schedule').handler({ cron: '0 10 4 12 *', prompt: 'switch day' });
   assert.equal(once.isError, true);
   const monthly = await tool('schedule').handler({ cron: '0 10 3 * *', prompt: 'monthly check' });
@@ -384,4 +394,62 @@ test("an error after the same turn's done report still ends the agent's own remi
   assert.equal(store.getTask(t.id)!.remindAt, until);
   store.updateTask(t.id, { status: 'input', busy: false, pending: 'error' });
   assert.equal(store.getTask(t.id)!.remindAt, null);
+});
+
+test('rewinding past a reminder stops the agent from acting on the removed part of the chat', async () => {
+  const { addProvider } = await import('./providers.ts');
+  const provider = addProvider({ kind: 'antigravity' });
+  const t = store.createTask({ prompt: 'Check the build', cwd: dir, model: '', provider: provider.id });
+  const message = (text: string) => store.addEvent(t.id, { kind: 'user', text, by: 'person', mode: 'continue' });
+  const before = message('Check the build');
+  await tools(t.id)('ask_user').handler({
+    question: 'The build is still running. Check again?',
+    options: [{ label: 'In an hour', kind: 'remind', at: '+1h', reply: 'Check the build again' }, { label: 'No' }],
+  });
+  const ask = store.getEvents(t.id).find((e) => e.kind === 'ask')!;
+  const post = (action: string, body: Record<string, unknown>) => callApi(LOCAL_CTX, 'POST', `/api/tasks/${t.id}/${action}`, body);
+  assert.equal((await post('remind', { askId: ask.id, option: 0 })).status, 200);
+  const due = store.getTask(t.id)!.remindAt!;
+  const rewind = (eventId: string) => post('rewind', { eventId, code: false, conversation: true });
+  assert.equal((await rewind(message('Which branch?').id)).status, 200);
+  assert.equal(store.getTask(t.id)!.remindThen?.askId, ask.id, 'the reminder before the rewind point stays');
+  assert.equal(store.getTask(t.id)!.remindAt, due);
+
+  assert.equal((await rewind(before.id)).status, 200);
+  assert.ok(!store.getEvents(t.id).some((e) => e.id === ask.id));
+  assert.equal(store.getTask(t.id)!.remindAt, null);
+  assert.equal(store.getTask(t.id)!.remindThen, null);
+  const sent: string[] = [];
+  fireReminders(due, async (id, text) => { if (id === t.id) sent.push(text); });
+  assert.deepEqual(sent, []);
+});
+
+test('rewinding an older reminder leaves a newer follow-up and a plain snooze alone', async () => {
+  const t = newTask();
+  const remind = (reply?: string) => callApi(LOCAL_CTX, 'POST', `/api/tasks/${t.id}/remind`, { until: Date.now() + H, reply });
+  await remind('Check the build');
+  const older = store.getEvents(t.id).find((e) => e.kind === 'activity' && e.act === 'remind')!;
+  await remind('Check the release');
+  store.patchEvent(t.id, older.id, { hidden: 'rewound' });
+  assert.equal(store.getTask(t.id)!.remindThen?.reply, 'Check the release');
+  await remind();
+  const snooze = store.getEvents(t.id).findLast((e) => e.kind === 'activity' && e.act === 'remind')!;
+  const due = store.getTask(t.id)!.remindAt;
+  store.patchEvent(t.id, snooze.id, { hidden: 'rewound' });
+  assert.equal(store.getTask(t.id)!.remindAt, due);
+});
+
+test('a reminder that came due while Dreamshift was off still notifies', async (ctx) => {
+  const { startPush } = await import('./push.ts');
+  const { addWebSub } = await import('./webpush.ts');
+  const pushed: string[] = [];
+  ctx.mock.method(globalThis, 'fetch', async (url: string) => (pushed.push(url), new Response(null, { status: 201 })));
+  const key = createECDH('prime256v1').generateKeys();
+  const endpoint = 'https://fcm.googleapis.com/fcm/send/abc';
+  addWebSub({ endpoint, keys: { p256dh: key.toString('base64url'), auth: randomBytes(16).toString('base64url') } }, null);
+  store.updateTask(newTask().id, { remindAt: Date.now() - H });
+  startPush();
+  fireReminders();
+  await until('due reminder push', () => pushed.length > 0, 5000);
+  assert.deepEqual(pushed, [endpoint]);
 });

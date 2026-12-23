@@ -9,16 +9,19 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -28,6 +31,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -37,6 +41,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -65,7 +71,7 @@ import kotlinx.serialization.json.jsonPrimitive
 
 // ---- Environments › Where new tasks run ----
 
-/** The choices of "Use my computer for tasks" (the web's USE_MAC in web/Mac.tsx), English keys. */
+/** The choices of "Use my computer for chats" (the web's USE_MAC in web/Mac.tsx), English keys. */
 private val USE_MAC = listOf("off" to "Off", "busy" to "When the server is busy", "prefer" to "Prefer my computer") // i18n-ignore: translated where shown
 
 /** The person's own settings (GET /api/settings/personal), read once for a row; a change saves one key, as the web. */
@@ -171,8 +177,9 @@ internal fun ClipboardRow(call: SettingsCall, offline: Boolean) {
 /** Your Chrome (server/chromebridge.ts, the web's ChromeBridgeRow): its state and the tabs agents hold (In use); while it
  *  is not connected Connect (a one-time code to paste into the extension on the computer) and Developer install on the
  *  paired computer; while it is connected Update & reload extension (on the computer), Reload extension and Disconnect
- *  Chrome, which asks first. Add to Chrome and the .zip download stay on the computer's app: both are for the browser
- *  there. */
+ *  Chrome, which asks first. Open on my computer is the web's Add to Chrome: the extension's Chrome Web Store page opens
+ *  in Chrome on the paired computer, where its own Add to Chrome installs it. The .zip download stays on the computer's
+ *  app: it is a file to unpack there (Developer install on your computer writes the same files from here). */
 @Composable
 internal fun ChromeRow(call: SettingsCall, onNote: (Note) -> Unit) {
     val p = LocalPalette.current
@@ -193,6 +200,10 @@ internal fun ChromeRow(call: SettingsCall, onNote: (Note) -> Unit) {
     val tabs = o["tabCount"]?.jsonPrimitive?.intOrNull
     val claims = runCatching { o["claims"]?.jsonArray?.map { it.jsonObject } }.getOrNull().orEmpty()
     val storeUrl = o["storeUrl"]?.jsonPrimitive?.contentOrNull.orEmpty()
+    // The default paired computer, where Open on my computer opens the store page (null: none paired).
+    val pc = runCatching { o["computer"]?.jsonObject }.getOrNull()
+    val pcName = pc?.get("name")?.jsonPrimitive?.contentOrNull.orEmpty()
+    val pcOnline = pc?.get("online")?.jsonPrimitive?.booleanOrNull == true
     fun act(work: suspend () -> Unit) = scope.launch {
         busy = true
         runCatching { work() }.onFailure { onNote(Note(false, it.message ?: tr("Failed."))) }
@@ -210,6 +221,12 @@ internal fun ChromeRow(call: SettingsCall, onNote: (Note) -> Unit) {
     fun connectCode() = act {
         pasteCode = json.parseToJsonElement(call("/api/chromebridge/code", "POST", emptyMap())).jsonObject["pasteCode"]?.jsonPrimitive?.contentOrNull
         steps = null
+    }
+    fun openStore() = act {
+        val r = json.parseToJsonElement(call("/api/chromebridge/open-store", "POST", emptyMap())).jsonObject
+        val name = r["computer"]?.jsonPrimitive?.contentOrNull ?: pcName
+        val inChrome = r["openedChrome"]?.jsonPrimitive?.booleanOrNull != false
+        onNote(Note(true, if (inChrome) tr("Opened in Chrome on {name}.", "name" to name) else tr("Chrome was not found on {name}. Opened in its default browser.", "name" to name)))
     }
     fun install() = act {
         val r = json.parseToJsonElement(call("/api/chromebridge/install", "POST", emptyMap())).jsonObject
@@ -242,13 +259,24 @@ internal fun ChromeRow(call: SettingsCall, onNote: (Note) -> Unit) {
             TextButton(onClick = { confirmDisconnect = true }, enabled = !busy) { Text(tr("Disconnect Chrome"), color = p.danger) }
         } else {
             Text(tr("Lets agents see and drive your real Chrome tabs in the background through browser_mac (several agents at once, per-tab claims, never steals focus)."), style = MaterialTheme.typography.bodySmall, color = p.inkMuted)
+            if (storeUrl.isNotEmpty()) {
+                OutlinedButton(onClick = { openStore() }, enabled = !busy && pcOnline) { Text(tr("Open on my computer")) }
+                Text(
+                    when {
+                        pc == null -> tr("No computer paired.")
+                        !pcOnline -> tr("{name} is offline.", "name" to pcName)
+                        else -> tr("Opens the extension in the Chrome Web Store, in Chrome on {name}. Add to Chrome there installs it.", "name" to pcName)
+                    },
+                    style = MaterialTheme.typography.bodySmall, color = p.inkMuted,
+                )
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick = { connectCode() }, enabled = !busy) { Text(tr("Connect")) }
                 if (online) TextButton(onClick = { install() }, enabled = !busy) { Text(tr("Developer install on your computer")) }
             }
             pasteCode?.let { code ->
                 Text(
-                    tr(if (storeUrl.isEmpty()) "Install the Taskdesk extension, click its button in Chrome's toolbar and paste this code (valid 10 minutes, once):" else "Click the Taskdesk button in Chrome's toolbar and paste this code (valid 10 minutes, once):"),
+                    tr(if (storeUrl.isEmpty()) "Install the Dreamshift extension, click its button in Chrome's toolbar and paste this code (valid 10 minutes, once):" else "Click the Dreamshift button in Chrome's toolbar and paste this code (valid 10 minutes, once):"),
                     style = MaterialTheme.typography.bodySmall, color = p.ink,
                 )
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -282,7 +310,7 @@ internal fun ChromeRow(call: SettingsCall, onNote: (Note) -> Unit) {
     }
 }
 
-/** GET /api/macbrowser (server/macbrowser.ts macBrowserStatus): the Taskdesk Chrome on the person's computer. */
+/** GET /api/macbrowser (server/macbrowser.ts macBrowserStatus): the Dreamshift Chrome on the person's computer. */
 @Serializable private data class MacBrowserInfo(val running: Boolean = false, val server: String? = null, val ssh: String? = null, val appServer: Boolean? = null, val share: Share = Share()) {
     @Serializable data class Share(val on: Boolean = false, val until: Double? = null, val error: String? = null)
 }
@@ -296,12 +324,12 @@ internal fun ChromeRow(call: SettingsCall, onNote: (Note) -> Unit) {
     @Serializable data class Check(val signedOut: Boolean = false)
 }
 
-/** Taskdesk Chrome (the web's MacBrowserDialog): a Chrome profile of its own on the person's computer. Open it there,
+/** Dreamshift Chrome (the web's MacBrowserDialog): a Chrome profile of its own on the person's computer. Open it there,
  *  send one site's login to the server, share it with the server's agents. Every call runs on that computer (on a
  *  server over the computer channel, macchannel.ts macBrowserOnMac); signing in happens in that Chrome on the computer,
  *  and its server and SSH addresses are set there too, so this page says so instead of offering them. */
 @Composable
-internal fun TaskdeskChromeRows(call: SettingsCall, offline: Boolean) {
+internal fun DreamshiftChromeRows(call: SettingsCall, offline: Boolean) {
     val p = LocalPalette.current
     val scope = rememberCoroutineScope()
     var st by remember { mutableStateOf<MacBrowserInfo?>(null) }
@@ -332,7 +360,7 @@ internal fun TaskdeskChromeRows(call: SettingsCall, offline: Boolean) {
     }
     val s = st
     val blocked = sites.firstOrNull { it.site == site.trim() }?.blocked
-    Head(tr("Taskdesk Chrome"))
+    Head(tr("Dreamshift Chrome"))
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(tr("A Chrome profile of its own, never your personal one. Sign in there to sites the server browser cannot sign in to (passkeys, fingerprint), then send that one site’s login to the server."), style = MaterialTheme.typography.bodySmall, color = p.inkMuted)
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -346,7 +374,7 @@ internal fun TaskdeskChromeRows(call: SettingsCall, offline: Boolean) {
                     opened = true; note = null
                     if (st?.running == true) loadSites()
                 }
-            }, enabled = !busy && !offline && s != null) { Text(tr(if (s?.running == true) "Show the Taskdesk Chrome" else "Open the Taskdesk Chrome")) }
+            }, enabled = !busy && !offline && s != null) { Text(tr(if (s?.running == true) "Show the Dreamshift Chrome" else "Open the Dreamshift Chrome")) }
             Text(if (s == null) "" else tr(if (s.running) "Running" else "Not running"), style = MaterialTheme.typography.bodySmall, color = p.inkMuted, modifier = Modifier.weight(1f).padding(start = 12.dp))
         }
         if (opened) Text(tr("It opened on your computer. Sign in to the site there, then send its login from here."), style = MaterialTheme.typography.bodySmall, color = p.inkMuted)
@@ -355,19 +383,24 @@ internal fun TaskdeskChromeRows(call: SettingsCall, offline: Boolean) {
             if (site.isEmpty()) sites.take(8).forEach { x ->
                 Row(Modifier.fillMaxWidth().clickable { site = x.site }.padding(vertical = 6.dp)) {
                     Text(x.site, color = p.ink, modifier = Modifier.weight(1f))
-                    Text(tr("{n} cookies", "n" to x.cookies), style = MaterialTheme.typography.bodySmall, color = p.inkMuted)
+                    Text(cookiesText(x.cookies), style = MaterialTheme.typography.bodySmall, color = p.inkMuted)
                 }
             }
             if (blocked != null) Text(blocked, style = MaterialTheme.typography.bodySmall, color = p.danger)
             val n = names
             if (n != null && blocked == null && site.isNotBlank()) {
-                val head = if (n.isEmpty()) tr("No cookies for this site in the Taskdesk Chrome.") else tr("{n} cookies", "n" to n.size) + ": " + n.take(12).joinToString(", ") + (if (n.size > 12) ", …" else "") // i18n-ignore: parts go through tr()
+                val head = if (n.isEmpty()) tr("No cookies for this site in the Dreamshift Chrome.") else cookiesText(n.size) + ": " + n.take(12).joinToString(", ") + (if (n.size > 12) ", …" else "") // i18n-ignore: parts go through tr()
                 Text(head + " " + tr("Values are never shown or logged."), style = MaterialTheme.typography.bodySmall, color = p.inkMuted)
             }
             OutlinedButton(onClick = {
                 act {
                     val r = json.decodeFromString<MacBrowserSent>(call("/api/macbrowser/send", "POST", mapOf("site" to site.trim())))
-                    note = Note(true, tr(if (r.check?.signedOut == true) "Sent {n} cookies for {site} to the server, but the site still shows a sign-in page there." else "Sent {n} cookies for {site} to the server.", "n" to r.cookies, "site" to r.site))
+                    val out = if (r.check?.signedOut == true) {
+                        if (r.cookies == 1) tr("Sent 1 cookie for {site} to the server, but the site still shows a sign-in page there.", "site" to r.site)
+                        else tr("Sent {n} cookies for {site} to the server, but the site still shows a sign-in page there.", "n" to r.cookies, "site" to r.site)
+                    } else if (r.cookies == 1) tr("Sent 1 cookie for {site} to the server.", "site" to r.site)
+                    else tr("Sent {n} cookies for {site} to the server.", "n" to r.cookies, "site" to r.site)
+                    note = Note(true, out)
                 }
             }, enabled = !busy && !offline && site.isNotBlank() && blocked == null) { Text(tr("Send login to server")) }
         }
@@ -375,13 +408,13 @@ internal fun TaskdeskChromeRows(call: SettingsCall, offline: Boolean) {
     }
     Head(tr("Share with the server’s agents"))
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(tr("Off by default. While on, agents on the server can use this Taskdesk Chrome on your computer (the computer must stay awake). It ends by itself after 2 hours."), style = MaterialTheme.typography.bodySmall, color = p.inkMuted)
+        Text(tr("Off by default. While on, agents on the server can use this Dreamshift Chrome on your computer (the computer must stay awake). It ends by itself after 2 hours."), style = MaterialTheme.typography.bodySmall, color = p.inkMuted)
         val ssh = s?.ssh.orEmpty()
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(tr("SSH to the server as"), color = p.ink, modifier = Modifier.weight(1f))
             Text(ssh.ifEmpty { tr("Not set") }, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace, color = p.inkMuted)
         }
-        if (s != null && ssh.isEmpty()) Text(tr("Set the SSH address in Taskdesk on your computer first: Settings › Agent browser."), style = MaterialTheme.typography.bodySmall, color = p.inkMuted)
+        if (s != null && ssh.isEmpty()) Text(tr("Set the SSH address in Dreamshift on your computer first: Settings › Agent browser."), style = MaterialTheme.typography.bodySmall, color = p.inkMuted)
         val on = s?.share?.on == true
         Row(verticalAlignment = Alignment.CenterVertically) {
             OutlinedButton(onClick = {
@@ -395,7 +428,7 @@ internal fun TaskdeskChromeRows(call: SettingsCall, offline: Boolean) {
             val until = share?.until
             val text = when {
                 share == null -> ""
-                share.on && until != null -> tr("On until {time}", "time" to java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(java.util.Date(until.toLong())))
+                share.on && until != null -> tr("On until {time}", "time" to java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT, dev.taskdesk.mobile.I18n.locale).format(java.util.Date(until.toLong())))
                 else -> share.error ?: tr("Off")
             }
             Text(text, style = MaterialTheme.typography.bodySmall, color = if (share?.error != null && !on) p.danger else p.inkMuted, modifier = Modifier.weight(1f).padding(start = 12.dp))
@@ -430,7 +463,7 @@ internal fun ImportComputerPage(vm: VaultModel, onBack: () -> Unit) {
     fun scan() = scope.launch {
         busy = "scan"; error = null
         runCatching { json.decodeFromString(ImportState.Scan.serializer(), vm.raw("/api/import-computer/scan", "POST", emptyMap(), long = true)) }
-            .onSuccess { s -> take((st ?: ImportState()).copy(scan = s)) }.onFailure { error = it.message }
+            .onSuccess { s -> take((st ?: ImportState()).copy(scan = s)); results = null }.onFailure { error = it.message }
         busy = null
     }
     fun run() = scope.launch {
@@ -444,7 +477,7 @@ internal fun ImportComputerPage(vm: VaultModel, onBack: () -> Unit) {
         error?.let { e -> item { Text(e, color = p.danger, modifier = Modifier.padding(16.dp)) } }
         val s = st
         when {
-            s == null -> if (error == null) item { CircularProgressIndicator(Modifier.padding(16.dp).size(20.dp), strokeWidth = 2.dp) }
+            s == null -> if (error == null) item { SkeletonRows(3) }
             s.computer == null -> item { Foot(tr("No computer is connected yet")) }
             else -> {
                 item {
@@ -462,8 +495,9 @@ internal fun ImportComputerPage(vm: VaultModel, onBack: () -> Unit) {
                         Panel {
                             parts.forEachIndexed { i, part ->
                                 if (i > 0) HorizontalDivider(color = p.line)
-                                Row(Modifier.fillMaxWidth().clickable(enabled = part.importable) { ticks = if (part.id in ticks) ticks - part.id else ticks + part.id }, verticalAlignment = Alignment.CenterVertically) {
-                                    Checkbox(part.id in ticks, { on -> ticks = if (on) ticks + part.id else ticks - part.id }, enabled = part.importable)
+                                val tickable = part.importable && results == null && busy == null
+                                Row(Modifier.fillMaxWidth().clickable(enabled = tickable) { ticks = if (part.id in ticks) ticks - part.id else ticks + part.id }, verticalAlignment = Alignment.CenterVertically) {
+                                    Checkbox(part.id in ticks, { on -> ticks = if (on) ticks + part.id else ticks - part.id }, enabled = tickable)
                                     Column(Modifier.weight(1f)) {
                                         Text(part.title, color = if (part.importable) p.ink else p.inkFaint)
                                         Text(part.why ?: part.detail, style = MaterialTheme.typography.bodySmall, color = p.inkFaint, maxLines = 3, overflow = TextOverflow.Ellipsis)
@@ -475,13 +509,21 @@ internal fun ImportComputerPage(vm: VaultModel, onBack: () -> Unit) {
                             }
                         }
                     }
-                    item {
+                    val r = results
+                    if (r == null) item {
                         Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
                             androidx.compose.material3.Button(onClick = ::run, enabled = busy == null && ticks.isNotEmpty() && s.computer.online) { Text(if (busy == "run") tr("Importing…") else tr("Import")) }
                         }
-                    }
-                    results?.let { r ->
+                    } else {
+                        // The results end the list (Done), never the same ticks again: people imported again and again.
+                        // Back to the list only when a part failed, with only the failed parts ticked (web/importcomputer.ts retryTicks).
                         item { Foot(tr("{done} imported · {skipped} skipped · {failed} failed", "done" to r.count { it.state == "done" }, "skipped" to r.count { it.state == "skipped" }, "failed" to r.count { it.state == "failed" })) }
+                        item {
+                            Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                if (r.any { it.state == "failed" }) OutlinedButton(onClick = { ticks = r.filter { it.state == "failed" }.map { it.id }.toSet(); results = null }) { Text(tr("Back to the list")) }
+                                androidx.compose.material3.Button(onClick = onBack) { Text(tr("Done")) }
+                            }
+                        }
                     }
                 }
             }
@@ -504,8 +546,12 @@ internal fun ImportComputerPage(vm: VaultModel, onBack: () -> Unit) {
     @Serializable data class From(val vault: String = "", val sync: Boolean = false, val at: Double? = null, val error: String? = null)
     /** A connected computer not set up for the vaults yet (`mac`: its channel id). */
     @Serializable data class ToSetUp(val mac: String = "", val name: String = "", val platform: String? = null)
-    /** `mac`: its channel id (which computer Give phone {n} vaults goes to); `toShare`: vaults only it holds. */
-    @Serializable data class Computer(val publicKey: String = "", val host: String = "", val mac: String? = null, val online: Boolean = false, val linked: Boolean = false, val toShare: Int = 0)
+    /** `mac`: its channel id (which computer Give phone {n} vaults goes to); `toShare`: vaults only it holds;
+     *  `switchKey`: it still needs the one-time switch to the bound key (web/bindswitch.ts), done on that computer. */
+    @Serializable data class Computer(val publicKey: String = "", val host: String = "", val label: String? = null, val mac: String? = null, val online: Boolean = false, val linked: Boolean = false, val toShare: Int = 0, val switchKey: Boolean = false, val platform: String? = null) {
+        /** The name shown (ComputerName.kt). */
+        val shown: String get() = dev.taskdesk.mobile.ComputerName.label(label, host)
+    }
     @Serializable data class Connected(val slug: String = "", val name: String = "", val manager: String = "", val tier: String = "")
 }
 
@@ -563,6 +609,7 @@ internal fun VaultActions(vm: VaultModel, web: PwWeb?, reload: () -> Unit) {
                     LEVELS.forEach { (id, label) ->
                         Row(Modifier.fillMaxWidth().clickable { level = id }, verticalAlignment = Alignment.CenterVertically) {
                             RadioButton(level == id, { level = id })
+                            Icon(LineIcons.level(id), null, Modifier.padding(end = 6.dp).size(16.dp), tint = p.inkMuted)
                             Text(tr(label))
                         }
                     }
@@ -597,9 +644,9 @@ internal fun VaultActions(vm: VaultModel, web: PwWeb?, reload: () -> Unit) {
                     val format = pv["format"]?.jsonPrimitive?.contentOrNull
                     val a = app
                     if (a != null && format != null && a.id != "other" && format !in a.formats) {
-                        Text(tr("This file is a {format} export, not {app}. Taskdesk reads it as what it is.", "format" to (pv["label"]?.jsonPrimitive?.contentOrNull ?: format).replace(Regex(" \\(.*\\)$"), ""), "app" to tr(a.name)), style = MaterialTheme.typography.bodySmall, color = p.warn)
+                        Text(tr("This file is a {format} export, not {app}. Dreamshift reads it as what it is.", "format" to (pv["label"]?.jsonPrimitive?.contentOrNull ?: format).replace(Regex(" \\(.*\\)$"), ""), "app" to tr(a.name)), style = MaterialTheme.typography.bodySmall, color = p.warn)
                     }
-                    Text("${pv["label"]?.jsonPrimitive?.contentOrNull ?: f.first} · ${tr("{n} logins", "n" to n("logins"))}" + (if (n("cards") > 0) " · " + tr("{n} cards", "n" to n("cards")) else "") + (if (n("notes") > 0) " · " + tr("{n} notes", "n" to n("notes")) else "")) // i18n-ignore: its parts go through tr()
+                    Text("${pv["label"]?.jsonPrimitive?.contentOrNull ?: f.first} · ${loginCount(n("logins"))}" + (if (n("cards") > 0) " · " + cardCount(n("cards")) else "") + (if (n("notes") > 0) " · " + noteCount(n("notes")) else "")) // i18n-ignore: its parts go through tr()
                     Text(tr("Into vault"), style = MaterialTheme.typography.labelMedium, color = p.inkFaint)
                     web?.vaults.orEmpty().forEach { v ->
                         Row(Modifier.fillMaxWidth().clickable { into = v.slug }, verticalAlignment = Alignment.CenterVertically) {
@@ -644,22 +691,27 @@ internal fun LazyListScope.devicesBlock(web: PwWeb?, vm: VaultModel, reload: () 
     if (web != null) {
         item {
             val p = LocalPalette.current
+            // Devices as a table (web PasswordVaults.tsx DeviceRow): the platform's icon and the name, then the columns
+            // linked · online · its key (the words on a long press), Remove at the end; text under the name only when
+            // something is missing.
             Panel {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(tr(P.PHONE), color = p.ink, modifier = Modifier.weight(1f))
-                    Text(if (web.phone) tr("Ready") else tr("Not set up"), style = MaterialTheme.typography.bodySmall, color = if (web.phone) p.live else p.inkMuted)
+                CellRow(tr(P.PHONE), sub = if (web.phone) null else tr("Not set up yet"), lead = { Icon(LineIcons.Phone, tr("Phone"), Modifier.size(18.dp), tint = p.inkMuted) }) {
+                    IconCell(null, null); IconCell(null, null)
+                    if (web.phone) IconCell(tr("Set up: opens your vaults with Face ID and approves"), LineIcons.Fingerprint) else IconCell(null, null)
+                    Spacer(Modifier.width(40.dp))
                 }
-                HorizontalDivider(color = p.line)
-                Text(tr(P.COMPUTERS), color = p.ink)
-                if (web.computers.isEmpty() && web.toSetUp.isEmpty()) Text(tr("None yet"), style = MaterialTheme.typography.bodySmall, color = p.inkFaint)
-                web.computers.forEach { c ->
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(c.host, color = p.ink, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(if (c.online) tr("Online") else tr("Offline"), style = MaterialTheme.typography.bodySmall, color = if (c.online) p.live else p.inkFaint)
+                // Not set up yet: this phone is where it happens, so the row sets it up itself (the same as Website logins › Set up).
+                if (!web.phone) {
+                    val busy by vm.busy.collectAsState()
+                    Row(Modifier.padding(start = 32.dp)) {
+                        TextButton(enabled = busy == null, onClick = { vm.setUpLogins(false) }) {
+                            if (busy == "key") ShimmerText(tr("Setting up…")) else Text(tr("Set up"))
+                        }
                     }
-                    ComputerActions(vm, c, reload)
                 }
-                web.toSetUp.forEach { t -> SetUpComputer(vm, t, reload) }
+                if (web.computers.isEmpty() && web.toSetUp.isEmpty()) { HorizontalDivider(color = p.line); Text(tr("No computer yet"), style = MaterialTheme.typography.bodySmall, color = p.inkFaint) }
+                web.computers.forEach { c -> HorizontalDivider(color = p.line); ComputerActions(vm, c, reload) }
+                web.toSetUp.forEach { t -> HorizontalDivider(color = p.line); SetUpComputer(vm, t, reload) }
             }
         }
         item { Foot(tr("Each device keeps its own key for the vaults that ask you, and works on its own. Set up as many computers as you like; link your phone with each and they show the same vaults. A request goes to all of them, and any one decides.")) }
@@ -748,11 +800,13 @@ internal fun LazyListScope.sharedLinksBlock(api: Api) {
         val uri = androidx.compose.ui.platform.LocalUriHandler.current
         var shares by remember { mutableStateOf<List<SharesPage.Share>?>(null) }
         suspend fun load() { shares = runCatching { json.decodeFromString(SharesPage.serializer(), api.call("/api/mesh/shares")).shares }.getOrNull() ?: shares ?: emptyList() }
+        var error by remember { mutableStateOf<String?>(null) }
         LaunchedEffect(Unit) { load() }
         val list = shares
         Panel {
+            error?.let { Text(it, color = p.danger, style = MaterialTheme.typography.bodySmall) }
             when {
-                list == null -> CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                list == null -> SkeletonRows(2)
                 list.isEmpty() -> Text(tr("No shared links open."), color = p.inkFaint)
                 else -> list.forEachIndexed { i, s ->
                     if (i > 0) HorizontalDivider(color = p.line)
@@ -763,7 +817,7 @@ internal fun LazyListScope.sharedLinksBlock(api: Api) {
                             // Open, Copy link and Stop, as on the web (web/Network.tsx) and the iPhone.
                             TextButton(onClick = { runCatching { uri.openUri(s.link) } }) { Text(tr("Open")) }
                             TextButton(onClick = { clipboard.setText(AnnotatedString(s.link)) }) { Text(tr("Copy link")) }
-                            TextButton(onClick = { scope.launch { runCatching { api.call("/api/mesh/shares/${java.net.URLEncoder.encode(s.id, "UTF-8")}", "DELETE") }; load() } }) { Text(tr("Stop"), color = p.danger) }
+                            TextButton(onClick = { scope.launch { error = null; runCatching { api.call("/api/mesh/shares/${java.net.URLEncoder.encode(s.id, "UTF-8")}", "DELETE") }.onFailure { error = it.message ?: tr("Failed.") }; load() } }) { Text(tr("Stop"), color = p.danger) }
                         }
                     }
                 }
@@ -783,8 +837,27 @@ private fun ComputerActions(vm: VaultModel, c: PwWeb.Computer, reload: () -> Uni
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf<String?>(null) }
     var removing by remember { mutableStateOf(false) }
-    Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-        if (c.linked && c.toShare > 0) {
+    val kind = when (c.platform) { "windows" -> tr("Windows PC"); "linux" -> tr("Linux computer"); else -> tr("Mac") }
+    CellRow(c.shown, lead = { Tip(kind) { Icon(LineIcons.platform(c.platform), kind, Modifier.size(18.dp), tint = p.inkMuted) } }) {
+        if (c.linked) IconCell(tr("Linked with your phone"), LineIcons.Link)
+        else IconCell(tr("On its own: link it on the phone (Settings › Your computer)"), LineIcons.Unlink, CellTone.WARN)
+        Tip(if (c.online) tr("Online") else tr("Offline now")) {
+            Box(Modifier.size(Cell.SIZE).semantics { contentDescription = if (c.online) tr("Online") else tr("Offline now") }, contentAlignment = Alignment.Center) { Dot(if (c.online) DotTone.ok else DotTone.muted) }
+        }
+        if (c.switchKey) IconCell(tr("{host} needs a one-time security switch; open Dreamshift on it", "host" to c.shown), LineIcons.Fingerprint, CellTone.WARN)
+        else IconCell(when (c.platform) {
+            "windows" -> tr("Keeps the key with Windows' data protection; approves with Windows Hello, or a confirmation where Hello is not set up")
+            "linux" -> tr("Keeps the key in your keyring (or a file only you can read); approves with a confirmation, as Linux has no Touch ID")
+            else -> tr("Keeps the key in its Secure Enclave; approves with Touch ID")
+        }, if (c.platform == "windows" || c.platform == "linux") LineIcons.Shield else LineIcons.Fingerprint)
+        Tip(tr("Remove this computer: its copies of your vaults go, your other devices keep theirs")) {
+            IconButton(onClick = { removing = true }, enabled = busy == null, modifier = Modifier.size(40.dp)) {
+                Icon(LineIcons.Trash, tr("Remove {host}", "host" to c.shown), Modifier.size(Cell.ICON), tint = p.inkMuted)
+            }
+        }
+    }
+    if (c.linked && c.toShare > 0) Row(Modifier.padding(start = 32.dp), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+        run {
             TextButton(enabled = busy == null && c.online, onClick = {
                 busy = "share"
                 scope.launch {
@@ -794,8 +867,8 @@ private fun ComputerActions(vm: VaultModel, c: PwWeb.Computer, reload: () -> Uni
                             val shared = r["shared"]?.jsonPrimitive?.intOrNull ?: 0
                             vm.note.value = when {
                                 error != null -> Note(false, error)
-                                shared > 0 -> Note(true, tr("Your phone has the vaults of {host} now.", "host" to c.host))
-                                else -> Note(false, tr("{host} did not give any vault. Approve it there, then try again.", "host" to c.host))
+                                shared > 0 -> Note(true, tr("Your phone has the vaults of {host} now.", "host" to c.shown))
+                                else -> Note(false, tr("{host} did not give any vault. Approve it there, then try again.", "host" to c.shown))
                             }
                         }
                         .onFailure { vm.note.value = Note(false, it.message ?: tr("Failed.")) }
@@ -804,28 +877,27 @@ private fun ComputerActions(vm: VaultModel, c: PwWeb.Computer, reload: () -> Uni
                 }
             }) {
                 if (busy == "share") {
-                    CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
-                    Text("  " + tr("Waiting for {host}…", "host" to c.host)) // i18n-ignore: spacing; the text goes through tr()
-                } else Text(tr("Give phone {n} vaults", "n" to c.toShare))
+                    Text(tr("Waiting for {host}…", "host" to c.shown), Modifier.busy(true))
+                } else Text(if (c.toShare == 1) tr("Give phone 1 vault") else tr("Give phone {n} vaults", "n" to c.toShare))
             }
         }
-        TextButton(enabled = busy == null, onClick = { removing = true }) { Text(tr("Remove"), color = p.danger) }
     }
-    if (c.linked && c.toShare > 0 && !c.online) Text(tr("{host} is offline: open Taskdesk there to give your phone its vaults.", "host" to c.host), style = MaterialTheme.typography.bodySmall, color = p.warn)
+    if (c.linked && c.toShare > 0 && !c.online) Text(tr("{host} is offline: open Dreamshift there to give your phone its vaults.", "host" to c.shown), style = MaterialTheme.typography.bodySmall, color = p.warn)
+    // The one-time switch to the bound key runs on that computer (Touch ID there); the phone only says so.
     if (removing) AlertDialog(
         onDismissRequest = { removing = false },
-        title = { Text(tr("Remove {host}?", "host" to c.host)) },
+        title = { Text(tr("Remove {host}?", "host" to c.shown)) },
         text = { Text(tr("Remove this computer: its copies of your vaults go, your other devices keep theirs")) },
         confirmButton = {
             TextButton(onClick = {
                 removing = false
                 scope.launch {
                     // A destructive change of the vaults' keys: the phone's owner confirms it (fingerprint, face or screen lock).
-                    val ok = runCatching { dev.taskdesk.mobile.secure.Auth.confirm(tr("Remove {host} from your vaults", "host" to c.host), c.host) }
+                    val ok = runCatching { dev.taskdesk.mobile.secure.Auth.confirm(tr("Remove {host} from your vaults", "host" to c.shown), c.shown) }
                     if (ok.isFailure) { ok.exceptionOrNull()?.takeIf { it !is dev.taskdesk.mobile.secure.Cancelled }?.let { vm.note.value = Note(false, it.message ?: tr("Failed.")) }; return@launch }
                     busy = "remove"
                     runCatching { vm.raw("/api/site-logins/mac/remove", "POST", mapOf("publicKey" to c.publicKey)) }
-                        .onSuccess { vm.note.value = Note(true, tr("{host} removed: its copies are gone, your other devices keep approving.", "host" to c.host)) }
+                        .onSuccess { vm.note.value = Note(true, tr("{host} removed: its copies are gone, your other devices keep approving.", "host" to c.shown)) }
                         .onFailure { vm.note.value = Note(false, it.message ?: tr("Failed.")) }
                     busy = null
                     reload()
@@ -843,15 +915,13 @@ private fun SetUpComputer(vm: VaultModel, t: PwWeb.ToSetUp, reload: () -> Unit) 
     val p = LocalPalette.current
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) {
-            Text(t.name, color = p.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(when (t.platform) {
-                "windows" -> tr("Keeps the key with Windows' data protection; approves with Windows Hello, or a confirmation where Hello is not set up")
-                "linux" -> tr("Keeps the key in your keyring (or a file only you can read); approves with a confirmation, as Linux has no Touch ID")
-                else -> tr("Keeps the key in its Secure Enclave; approves with Touch ID")
-            }, style = MaterialTheme.typography.bodySmall, color = p.inkFaint)
-        }
+    val kind = when (t.platform) { "windows" -> tr("Windows PC"); "linux" -> tr("Linux computer"); else -> tr("Mac") }
+    CellRow(t.name, lead = { Tip(kind) { Icon(LineIcons.platform(t.platform), kind, Modifier.size(18.dp), tint = p.inkMuted) } }) {
+        IconCell(when (t.platform) {
+            "windows" -> tr("Keeps the key with Windows' data protection; approves with Windows Hello, or a confirmation where Hello is not set up")
+            "linux" -> tr("Keeps the key in your keyring (or a file only you can read); approves with a confirmation, as Linux has no Touch ID")
+            else -> tr("Keeps the key in its Secure Enclave; approves with Touch ID")
+        }, if (t.platform == "mac" || t.platform == null) LineIcons.Fingerprint else LineIcons.Shield)
         TextButton(enabled = !busy, onClick = {
             busy = true
             scope.launch {
@@ -862,8 +932,11 @@ private fun SetUpComputer(vm: VaultModel, t: PwWeb.ToSetUp, reload: () -> Unit) 
                 reload()
             }
         }) {
-            if (busy) { CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp); Text("  " + tr("Setting up…")) } // i18n-ignore: spacing; the text goes through tr()
+            if (busy) Text(tr("Setting up…"), Modifier.busy(true))
             else Text(tr("Set up"))
         }
     }
 }
+
+/** "1 cookie" or "{n} cookies" (Send login to server: a site in the list, its cookie names). */
+internal fun cookiesText(n: Int): String = if (n == 1) tr("1 cookie") else tr("{n} cookies", "n" to n)

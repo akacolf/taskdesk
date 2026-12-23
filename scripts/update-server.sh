@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Updates Taskdesk on a server set up by scripts/install-server.sh: brings this checkout to the newest trunk and runs
+# Updates Dreamshift on a server set up by scripts/install-server.sh: brings this checkout to the newest trunk and runs
 # the installer again (it copies the checkout to /srv/taskdesk/app and builds it; the open web UI reloads itself on the
 # new build). It restarts the service only when server code changed (working tasks then resume); a web-only change
 # keeps every task running. Run as root from the checkout:
@@ -24,7 +24,7 @@
 # minutes, and at once when an admin asks in the app (⇧U, Settings › Maintenance, POST /api/server-update; the service
 # leaves a request in /srv/taskdesk/data/update/, server/serverupdate.ts). It is quiet when nothing changed, and applies the
 # channel and on/off switch asked for in the app. An update that restarts the service (also one run by hand) is bundled:
-# while tasks work, at most one restart every 45 min (TASKDESK_UPDATE_GAP seconds), unless someone asked for it now
+# while tasks work, at most one restart every 15 min (TASKDESK_UPDATE_GAP seconds), unless someone asked for it now
 # (Update now, RESTART_NOW=1). The result goes
 # to /var/lib/taskdesk-update/status.json (what the app shows) and the output of the last run that did something to
 # /var/lib/taskdesk-update/last.log.
@@ -38,6 +38,8 @@ case "${1:-}" in
   *) echo "unknown option: $1" >&2; usage >&2; exit 2 ;;
 esac
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+# TASKDESK_* also as DREAMSHIFT_* (the product is being renamed; scripts/envalias.sh says which value wins).
+if [ -f "$ROOT/scripts/envalias.sh" ]; then . "$ROOT/scripts/envalias.sh"; dreamshift_env_mirror; fi
 [ "$(id -u)" = 0 ] || { echo "Run it as root: sudo $0" >&2; exit 2; }
 
 # The task that runs this (its unit td-task-<id>; sudo drops the environment): it does not count as working below.
@@ -46,7 +48,7 @@ if [ -z "${TASKDESK_TASK:-}" ]; then
   [ -n "$TASKDESK_TASK" ] && export TASKDESK_TASK
 fi
 
-# Started from inside Taskdesk (an agent's task unit td-task-*, or the service itself): the service's restart ends that
+# Started from inside Dreamshift (an agent's task unit td-task-*, or the service itself): the service's restart ends that
 # cgroup, and with it this update halfway (after the restart, before /etc/taskdesk/deployed-commit is written: the app
 # then shows "The install of … did not finish"). So it runs in a systemd unit of its own and this shell only follows
 # its output; it finishes also when the caller is ended by the restart. TD_UPDATE_DETACHED=1 skips it.
@@ -64,7 +66,7 @@ if [ -z "${TD_UPDATE_DETACHED:-}" ] && [ -d /run/systemd/system ] && command -v 
   done < <(env -0)
   systemd-run --quiet --collect --unit="$DUNIT" "${DENV[@]}" --setenv=TD_LOG="$DLOG" --setenv=TD_RC="$DRC" \
     /bin/bash -c '"$@" >"$TD_LOG" 2>&1; echo $? >"$TD_RC"' _ "$(realpath "$0")" "$@"
-  echo "Runs in its own unit $DUNIT (a restart of Taskdesk cannot end it). Output: $DLOG"
+  echo "Runs in its own unit $DUNIT (a restart of Dreamshift cannot end it). Output: $DLOG"
   tail -n +1 -f "$DLOG" &
   TAILPID=$!
   while [ ! -s "$DRC" ] && systemctl is-active --quiet "$DUNIT" 2>/dev/null; do sleep 1; done
@@ -132,6 +134,16 @@ on_exit() {
 }
 trap on_exit EXIT
 
+# A server from before its Dreamshift network (it used Tailscale, gone since TAS-298) switches over by itself after a
+# run that ended well: scripts/server/mesh-auto.sh decides whether it is due (once, then after a new version or a day,
+# at once with Update now) and notes the result for the app's admins. It never fails the update.
+mesh_auto() {
+  [ -x "$ROOT/scripts/server/mesh-auto.sh" ] || return 0
+  local args=()
+  [ "${NOW:-0}" = 1 ] && args+=(--now)
+  "$ROOT/scripts/server/mesh-auto.sh" "${args[@]+"${args[@]}"}" 8>&- || echo "The Dreamshift network step stopped with an error (exit $?); the update itself is done."
+}
+
 # Requests from the app: plain words in the service's folder, read as text only (never followed as links), checked
 # against the allowed words, then removed.
 take() {  # take <name>: prints the word and removes the request
@@ -160,8 +172,8 @@ fi
 # skips while another runs, a run by hand waits for it. Children get the lock's fd closed (8>&-).
 DEPLOY_LOCK="${TASKDESK_DEPLOY_LOCK:-/run/lock/taskdesk-deploy.lock}"
 if { exec 8>"$DEPLOY_LOCK"; } 2>/dev/null && ! flock -n 8; then
-  if [ "$AUTO" = 1 ]; then echo "Another Taskdesk install or update runs: skipping this check."; exit 0; fi
-  echo "Another Taskdesk install or update runs: waiting for it."
+  if [ "$AUTO" = 1 ]; then echo "Another Dreamshift install or update runs: skipping this check."; exit 0; fi
+  echo "Another Dreamshift install or update runs: waiting for it."
   flock 8
 fi
 
@@ -182,11 +194,12 @@ if [ "$AUTO" = 1 ] && [ "$AUTO_ON" = 0 ] && [ "$NOW" = 0 ]; then
   exit 0
 fi
 
-# The repository moved from github.com/linedesk/taskdesk (before that linedesk/taskdesk-oss) to github.com/taskdeskdev/taskdesk (07.12.2026). GitHub forwards
+# The repository moved from github.com/linedesk/taskdesk (before that linedesk/taskdesk-oss) to github.com/taskdeskdev/taskdesk (07.12.2026),
+# then to github.com/dreamshiftdev/dreamshift (18.12.2026, the rename to Dreamshift). GitHub forwards
 # the old address; this points the deploy checkout at the new one. Remove after 2027-06-30.
 case "$(git_root remote get-url origin 2>/dev/null)" in
-  https://github.com/linedesk/taskdesk | https://github.com/linedesk/taskdesk.git | https://github.com/linedesk/taskdesk-oss | https://github.com/linedesk/taskdesk-oss.git) git_root remote set-url origin https://github.com/taskdeskdev/taskdesk.git ;;
-  git@github.com:linedesk/taskdesk.git | git@github.com:linedesk/taskdesk-oss.git) git_root remote set-url origin git@github.com:taskdeskdev/taskdesk.git ;;
+  https://github.com/linedesk/taskdesk | https://github.com/linedesk/taskdesk.git | https://github.com/linedesk/taskdesk-oss | https://github.com/linedesk/taskdesk-oss.git | https://github.com/taskdeskdev/taskdesk | https://github.com/taskdeskdev/taskdesk.git) git_root remote set-url origin https://github.com/dreamshiftdev/dreamshift.git ;;
+  git@github.com:linedesk/taskdesk.git | git@github.com:linedesk/taskdesk-oss.git | git@github.com:taskdeskdev/taskdesk.git) git_root remote set-url origin git@github.com:dreamshiftdev/dreamshift.git ;;
 esac
 SRC="${UPDATE_FROM:-origin}"
 if [ -n "${UPDATE_FROM:-}" ] && [ -d "$UPDATE_FROM" ]; then SRC="$(cd "$UPDATE_FROM" && pwd)"; fi
@@ -267,14 +280,14 @@ if [ "$CHANNEL" = stable ] || [ "$CHANNEL" = beta ]; then
   esac
 fi
 
-# A failed install leaves the checkout on the new commit while the old one still runs: --auto installs it again, at
-# once when the admin asks, else at most once an hour (a broken release does not install every 5 minutes).
+# A failed install leaves the checkout on the new commit while the old one still runs: a run by hand and Update now
+# install it again at once, the timer at most once an hour (a broken release does not install every 5 minutes).
 RETRY=0
 LIVE="$(cat "$DEPLOYED_FILE" 2>/dev/null || true)"
-if [ "$AUTO" = 1 ] && [ -n "$LIVE" ] && [ "$LIVE" != "$(git_root rev-parse HEAD)" ]; then
+if [ -n "$LIVE" ] && [ "$LIVE" != "$(git_root rev-parse HEAD)" ]; then
   FAILED_AT="$(cat "$STATE_DIR/failed-at" 2>/dev/null || echo 0)"
   case "$FAILED_AT" in '' | *[!0-9]*) FAILED_AT=0 ;; esac
-  if [ "$NOW" = 1 ] || [ $(( $(date +%s) - FAILED_AT )) -ge 3600 ]; then RETRY=1; fi
+  if [ "$AUTO" = 0 ] || [ "$NOW" = 1 ] || [ $(( $(date +%s) - FAILED_AT )) -ge 3600 ]; then RETRY=1; fi
 fi
 if [ "$(git_root rev-parse "$NEW")" = "$(git_root rev-parse HEAD)" ] && [ "$RETRY" = 1 ]; then
   echo "$(date '+%F %T') Installing $BEFORE again (the last install did not finish)"
@@ -283,6 +296,7 @@ if [ "$(git_root rev-parse "$NEW")" = "$(git_root rev-parse HEAD)" ] && [ "$RETR
   "$ROOT/scripts/install-server.sh"
   rm -f "$STATE_DIR/failed-at"
   status updated "Installed $BEFORE." updated
+  mesh_auto
   exit 0
 fi
 if [ "$(git_root rev-parse "$NEW")" = "$(git_root rev-parse HEAD)" ] && [ "${FORCE:-0}" != 1 ]; then
@@ -291,6 +305,7 @@ if [ "$(git_root rev-parse "$NEW")" = "$(git_root rev-parse HEAD)" ] && [ "${FOR
     echo "Up to date ($BEFORE), but automatic updates are not set up yet: installing once to set them up."
     "$ROOT/scripts/install-server.sh"
     status current "Up to date. Automatic updates are set up."
+    mesh_auto
     exit 0
   fi
   if [ "$AUTO" = 1 ] && [ -n "$LIVE" ] && [ "$LIVE" != "$(git_root rev-parse HEAD)" ]; then
@@ -299,12 +314,13 @@ if [ "$(git_root rev-parse "$NEW")" = "$(git_root rev-parse HEAD)" ] && [ "${FOR
   fi
   status current "Up to date."
   [ "$AUTO" = 1 ] || echo "Already up to date ($BEFORE). FORCE=1 installs again anyway."
+  mesh_auto
   exit 0
 fi
 
 # An update that restarts the service pauses every working task (drain) and ends the current step of some: restarts are
 # bundled. With a working task (not counting the task that runs this), at most one restart every TASKDESK_UPDATE_GAP
-# seconds (default 2700 = 45 min, since the last one): a newer commit waits and the timer installs it when the gap is
+# seconds (default 900 = 15 min, since the last one): a newer commit waits and the timer installs it when the gap is
 # over (every merge in between goes live with it). Without a working task it goes at once. This holds for the timer
 # and for a deploy an agent runs after a merge alike; Update now in the app (NOW) or RESTART_NOW=1 (a hotfix the person
 # asked for) skips it. A change without server code (web only) never waits: it restarts nothing.
@@ -315,8 +331,8 @@ if git_root cat-file -e "$NEW^{commit}" 2>/dev/null \
   RESTARTS=1
 fi
 if [ "$RESTARTS" = 1 ] && [ "$NOW" = 0 ] && [ "${RESTART_NOW:-0}" != 1 ]; then
-  GAP="${TASKDESK_UPDATE_GAP:-2700}"
-  case "$GAP" in '' | *[!0-9]*) GAP=2700 ;; esac
+  GAP="${TASKDESK_UPDATE_GAP:-900}"
+  case "$GAP" in '' | *[!0-9]*) GAP=900 ;; esac
   SELF="${TASKDESK_TASK:-}"
   WORKING="$(jq --arg self "$SELF" '[.[] | select(.status == "working" and .id != $self)] | length' "$DATA_DIR/tasks.json" 2>/dev/null || echo 0)"
   LAST="$(cat "$STATE_DIR/restarted-at" 2>/dev/null || echo 0)"
@@ -346,3 +362,4 @@ status updating "Installing $AFTER."
 rm -f "$STATE_DIR/failed-at"
 if [ "$RESTARTS" = 1 ] && [ -d "$STATE_DIR" ]; then date +%s >"$STATE_DIR/restarted-at"; fi
 status updated "Updated $BEFORE → $AFTER." updated
+mesh_auto

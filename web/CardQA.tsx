@@ -1,9 +1,7 @@
 // Questions on a card (server/cardqa.ts; docs/cards.md "Questions on a card"): under an option (or a whole stack card)
-// the person's questions and the agent's answers, and the small field to ask one. "?" next to an option opens the
-// field; ↵ sends (empty: "Explain this option"), esc closes. Nothing is picked; the card keeps its buttons.
-import { useEffect, useRef, useState } from "react";
+// the person's questions and the agent's answers. "?" next to an option points the chat's reply box at it
+// (cardtarget.ts); nothing is picked and the card keeps its buttons.
 import type { CardQuestion } from "./api.ts";
-import { Textarea } from "./components/ui/textarea.tsx";
 import { Md } from "./md.tsx";
 import { MediaList } from "./Chat.tsx";
 import { useT } from "./i18n.ts";
@@ -39,41 +37,3 @@ export function QuestionThread({ qa, option }: { qa?: CardQuestion[]; option: nu
   );
 }
 
-/** The field to ask a question on an option or a card. ↵ sends (empty text: the default "Explain" question when
- *  `emptyOk`), ⇧↵ a new line, esc closes. */
-export function AskField({ onSend, onClose, placeholder, emptyOk = true }: { onSend: (text: string) => void; onClose: () => void; placeholder?: string; emptyOk?: boolean }) {
-  const tr = useT();
-  const [text, setText] = useState("");
-  const ref = useRef<HTMLTextAreaElement>(null);
-  useEffect(() => ref.current?.focus(), []);
-  const send = () => {
-    if (!text.trim() && !emptyOk) return;
-    onSend(text.trim());
-    setText("");
-    onClose();
-  };
-  return (
-    <div className="card-ask">
-      <Textarea
-        ref={ref}
-        rows={2}
-        className="card-ask-field"
-        value={text}
-        placeholder={placeholder ?? tr("Your question on this option. ↵ sends, empty ↵ asks for an explanation")}
-        onChange={(e) => setText(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
-            e.preventDefault();
-            e.stopPropagation();
-            send();
-          } else if (e.key === "Escape") {
-            e.preventDefault();
-            e.stopPropagation();
-            onClose();
-          }
-        }}
-        onBlur={() => !text.trim() && onClose()}
-      />
-    </div>
-  );
-}

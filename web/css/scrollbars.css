@@ -1,0 +1,13 @@
+/* Scrollbars: slim, rounded and drawn in our tokens instead of the system's grey track and stepper arrows.
+   Applies to every scroll container in the app (web and desktop); lists that hide their scrollbar keep doing so. */
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: var(--ink-disabled); border: 2px solid transparent; border-radius: 999px; background-clip: padding-box; }
+::-webkit-scrollbar-thumb:hover { background: var(--ink-faint); border: 2px solid transparent; background-clip: padding-box; }
+::-webkit-scrollbar-button { display: none; width: 0; height: 0; }
+::-webkit-scrollbar-corner { background: transparent; }
+
+/* Firefox has no ::-webkit-scrollbar: the standard properties give it the same thin, trackless bar. */
+@supports (-moz-appearance: none) {
+  * { scrollbar-width: thin; scrollbar-color: var(--ink-disabled) transparent; }
+}

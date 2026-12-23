@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.background
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
@@ -87,11 +86,32 @@ fun LoadScreen(api: Api, server: Boolean, onBack: () -> Unit) {
                 }
             }
         }
-        item { SetFoot(if (onComputer) tr("Is your computer big enough for the tasks that move there?") else if (server) tr("Is this server big enough for its agents?") else tr("Is this computer big enough for its agents?")) }
+        item { SetFoot(if (onComputer) tr("Is your computer big enough for the chats that move there?") else if (server) tr("Is this server big enough for its agents?") else tr("Is this computer big enough for its agents?")) }
         error?.let { e -> item { Text(e, color = p.danger, modifier = Modifier.padding(16.dp)) } }
         val r = h
         if (r == null) {
-            if (error == null) item { CircularProgressIndicator(Modifier.padding(16.dp).size(20.dp), strokeWidth = 2.dp) }
+            if (error == null) {
+                item {
+                    Panel {
+                        Skeleton(width = 124.dp, height = 14.dp)
+                        Skeleton(height = 12.dp)
+                        Skeleton(width = 210.dp, height = 12.dp)
+                    }
+                }
+                item { Spacer8() }
+                item { SkeletonRows(5, meta = false, trailing = SkeletonTrailing.VALUE, divided = true) }
+                item { Head(tr("CPU and memory")) }
+                item {
+                    Panel {
+                        Skeleton(height = 132.dp, radius = 8.dp)
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Skeleton(width = 36.dp, height = 10.dp)
+                            Skeleton(width = 36.dp, height = 10.dp)
+                            Skeleton(width = 36.dp, height = 10.dp)
+                        }
+                    }
+                }
+            }
             return@Page
         }
         val machine = if (onComputer) tr("your computer") else if (server) tr("this server") else tr("this computer")
@@ -102,7 +122,7 @@ fun LoadScreen(api: Api, server: Boolean, onBack: () -> Unit) {
         item { InfoRow(tr("memory nearly full · {n} GB", "n" to num(s.memGb)), pct(s.memTightShare)) }
         if (onComputer) item { InfoRow(tr("CPU at busy times"), "${s.cpuP95.roundToInt()} %") } // i18n-ignore: a number
         else item { InfoRow(tr("load at busy times"), num(s.loadP95)) }
-        item { InfoRow(if (onComputer) tr("tasks working there at once (most)") else tr("tasks working at once (most)"), "${s.tasksMax.roundToInt()}") } // i18n-ignore: a number
+        item { InfoRow(if (onComputer) tr("chats working there at once (most)") else tr("chats working at once (most)"), "${s.tasksMax.roundToInt()}") } // i18n-ignore: a number
         item { InfoRow(tr("disk used"), "${s.disk.roundToInt()} %") } // i18n-ignore: a number
         item { Head(tr("CPU and memory")) }
         item { Panel { LoadChart(r) } }
@@ -120,7 +140,7 @@ private fun Verdict(h: LoadHistory, machine: String) {
     val s = h.stats
     if (a.verdict == "collecting") {
         Text(tr("Collecting"), fontWeight = FontWeight.SemiBold, color = p.ink)
-        Text(tr("Taskdesk needs 6 hours of samples before it judges {machine} ({n} min so far).", "machine" to machine, "n" to s.minutes.roundToInt()), color = p.ink)
+        Text(tr("Dreamshift needs 6 hours of samples before it judges {machine} ({n} min so far).", "machine" to machine, "n" to s.minutes.roundToInt()), color = p.ink)
         return
     }
     val head = when (a.verdict) { "upgrade" -> tr("Upgrade recommended"); "watch" -> tr("Watch it"); else -> tr("Big enough") }
@@ -180,7 +200,7 @@ private fun LoadChart(h: LoadHistory) {
 @Composable
 private fun Legend(color: Color, text: String) {
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(8.dp).background(color, CircleShape))
+        Dot(color)
         Text(text, style = MaterialTheme.typography.labelSmall, color = LocalPalette.current.inkFaint, modifier = Modifier.padding(start = 4.dp))
     }
 }

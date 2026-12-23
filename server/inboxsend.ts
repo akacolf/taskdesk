@@ -1,3 +1,7 @@
+// EXPERIMENTAL BETA — NOT READY TO USE:
+// The Inbox is an experimental beta feature and is NOT ready for general use. It is hidden by default for new users
+// and gated behind an explicit opt-in setting in Settings › App › Advanced (web/features.ts).
+//
 // Send timing in the Inbox (docs/inbox.md "Send timing"): Undo send, Send later and "Remind me if no reply". Every send
 // that waits lives here, on the service, never in a browser tab: closing the tab still sends it, and a restart sends it
 // when it starts again (it is in the file). One file per person: <data>/inbox-out.json or <data>/people/<id>/inbox-out.json.
@@ -13,6 +17,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { DATA_DIR, broadcast } from './store.ts';
+import { clip } from '../web/imagerefs.ts';
 import { setAside } from './setaside.ts';
 import { findThread, markSent, readInbox, updateThread, type InboxThread } from './inbox.ts';
 import { isMultiplayer, listPeople } from './people.ts';
@@ -84,7 +89,8 @@ export function setUndoSeconds(person: string | null, v: unknown): UndoSeconds {
   return data.undoSeconds;
 }
 
-const str = (v: unknown, max: number) => (typeof v === 'string' ? v.slice(0, max) : undefined);
+// clip, not slice: a limit inside an emoji drops one character, never half a surrogate pair.
+const str = (v: unknown, max: number) => (typeof v === 'string' ? clip(v, max) : undefined);
 /** The person's send, only its known fields (exactly as typed: no trimming, Undo puts it back as it was). */
 function cleanBody(kind: 'reply' | 'compose', b: Record<string, unknown>): OutBody {
   const out: OutBody = {};
@@ -136,6 +142,8 @@ export async function createSend(person: string | null, input: Record<string, un
     if (body.mode === 'forward') {
       if (!body.to?.includes('@')) throw new Error('Name who to forward it to.');
     } else if (!body.text?.trim()) throw new Error('Nothing to send: write a reply first.');
+    // The person took everyone out of To: never back to the sender.
+    else if (body.to !== undefined && !body.to.trim()) throw new Error('Name who it goes to.');
   } else {
     const s = inbox.sources.find((x) => x.id === input.source);
     if (!s) throw new Error('No such channel');
@@ -208,6 +216,7 @@ async function giveBack(person: string | null, item: OutItem, error?: string) {
   const t = findThread(person, item.thread);
   if (!t) return;
   const fields: Record<string, unknown> = {};
+  const wasSending = item.body.mode !== 'forward' && t.draft?.state === 'sending';
   // A newer draft stays on failure or cancellation. Restore checks it before requeueing the old text.
   const newer = t.draft?.state === 'ready' && t.draft.text !== item.body.text;
   if (item.body.mode !== 'forward' && item.body.text?.trim() && t.draft?.state !== 'sending' && !newer) fields.draft = item.body.text;
@@ -222,7 +231,8 @@ async function giveBack(person: string | null, item: OutItem, error?: string) {
   try {
     let after = updateThread(person, t.id, fields, 'person');
     // A send that failed shows as the conversation's failed draft ("Not sent: …"), as after a Send that failed.
-    if (error && fields.draft !== undefined) after = markSent(person, t.id, { error });
+    // A send interrupted by a restart still has its draft in "sending": mark that failed with the outbox's error.
+    if (error && (fields.draft !== undefined || wasSending)) after = markSent(person, t.id, { error });
     if ((!item.undo || error) && before.state === 'done' && after.state !== 'done') void Promise.resolve(deps?.mirror?.(person, before, after)).catch(() => {});
   } catch (e) {
     console.error(`[inbox-out] give back ${item.id}: ${(e as Error).message}`);
@@ -294,7 +304,7 @@ export async function fire(person: string | null, id: string): Promise<OutItem |
   const now = clock();
   if (tooLate(item, now)) {
     item.state = 'failed';
-    item.error = 'Not sent: Taskdesk was off at that time. Send it again if it still fits.';
+    item.error = 'Not sent: Dreamshift was off at that time. Send it again if it still fits.';
     item.sentAt = now;
     save(person, data);
     await giveBack(person, item, item.error);
@@ -423,7 +433,7 @@ export function settleInterrupted(person: string | null): number {
     if (i.state === 'sending') {
       i.state = 'failed';
       i.unsure = true;
-      i.error = 'Not sure it went out (Taskdesk restarted while it was sending). Check the conversation before you send again.';
+      i.error = 'Not sure it went out (Dreamshift restarted while it was sending). Check the conversation before you send again.';
       i.sentAt = clock();
       n++;
     }

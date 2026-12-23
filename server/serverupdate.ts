@@ -1,9 +1,9 @@
-// Updates of Taskdesk on a server (server mode), driven from the app instead of a root shell.
+// Updates of Dreamshift on a server (server mode), driven from the app instead of a root shell.
 //
 // The service runs as the unprivileged user `taskdesk` and never gets root. The root side is a systemd timer that
 // install-server.sh sets up (deploy/taskdesk-update.{service,timer,path}): every 5 minutes it runs
 // scripts/update-server.sh --auto, which follows the update channel (stable, beta or edge) and restarts the service only
-// when server code changed (bundled: while tasks work, at most one restart every 45 min).
+// when server code changed (bundled: while tasks work, at most one restart every 15 min).
 //
 // The two sides talk through files only:
 // - requests, written here into <data>/update/ (the service's own folder): `now` (update at once; a path unit starts
@@ -13,7 +13,7 @@
 //   runs, the channel, whether auto-updates are on, the last check and its result.
 import fs from 'node:fs';
 import path from 'node:path';
-import { DATA_DIR } from './store.ts';
+import { DATA_DIR, listTasks } from './store.ts';
 
 export const STATUS_FILE = process.env.TASKDESK_UPDATE_STATUS ?? '/var/lib/taskdesk-update/status.json';
 export const REQUEST_DIR = path.join(DATA_DIR, 'update');
@@ -91,8 +91,43 @@ function readText(file: string): string | null {
 
 export function serverUpdate(): ServerUpdate {
   const s = parseStatus(readText(STATUS_FILE));
+  // The timer's file describes the last update attempt. The number of running chats changes in between attempts.
+  if (s.state === 'waiting') {
+    s.working = listTasks().filter((t) => t.status === 'working').length;
+    delete s.message; // includes the old count; clients already explain the wait and its deadline
+  }
   if (fs.existsSync(path.join(REQUEST_DIR, 'now'))) s.pending = true;
   return s;
+}
+
+/**
+ * What the service tells every open app right before it stops (server mode, SIGTERM in index.ts; the web and desktop
+ * app over the live socket, the phone apps over their push stream as `event: restart`, mobilestream.ts): while it is
+ * away the apps show "Updating your server…" (the updater runs: its state is `updating`, the install restarts the
+ * service) or "Dreamshift is restarting…" instead of an error, for a few minutes at most (web/restartnotice.ts, the
+ * phones' RestartNotice).
+ */
+export type RestartNotice = { type: 'server-restart'; update: boolean };
+export function restartNotice(s: ServerUpdate = serverUpdate()): RestartNotice {
+  return { type: 'server-restart', update: s.state === 'updating' };
+}
+
+/** Every answer of the phone listener says it too (mobile.ts): the Android app has no push stream, it polls, and an
+ *  update shows there as well. 'update' while an update installs or the service stops for one, 'restart' while it
+ *  stops for another reason, else nothing. */
+export const RESTART_HEADER = 'x-dreamshift-restart';
+let stopping: RestartNotice | null = null;
+/** index.ts: the service got its stop signal and told the open apps. */
+export function noteStopping(n: RestartNotice): void {
+  stopping = n;
+}
+let cached: { at: number; value: 'update' | null } | null = null;
+export function restartHeader(server: boolean, now = Date.now()): 'update' | 'restart' | null {
+  if (stopping) return stopping.update ? 'update' : 'restart';
+  if (!server) return null;
+  // The updater's state file, read at most every 2 s (each phone asks every few seconds).
+  if (!cached || now - cached.at > 2000) cached = { at: now, value: serverUpdate().state === 'updating' ? 'update' : null };
+  return cached.value;
 }
 
 export type UpdateRequest = { now?: boolean; channel?: Channel; auto?: boolean };

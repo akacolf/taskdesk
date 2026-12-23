@@ -1,9 +1,11 @@
-// Folder "auto": Taskdesk picks the folder of a new task from the prompt, or makes a new project folder.
+// Folder "auto": Dreamshift picks the folder of a new task from the prompt, or makes a new project folder.
 // The pure parts (the facts for the model, reading its answer, the name of a new folder) are tested in folderpick.test.ts.
 import fs from 'node:fs';
 import path from 'node:path';
 import { spellLetters } from '../kit/lib/letters.mjs';
 import { readTextSafe } from './safefile.ts';
+import { clip } from '../web/imagerefs.ts';
+import { firstJsonObject } from './modeljson.ts';
 import { execFile } from 'node:child_process';
 
 export const AUTO_FOLDER = 'auto';
@@ -42,7 +44,8 @@ export function aboutFolder(dir: string): string | undefined {
   const read = (f: string) => readTextSafe(path.join(real, f), { roots: [real], uid, maxBytes: ABOUT_MAX });
   try {
     const d = JSON.parse(read('package.json') ?? '').description;
-    if (typeof d === 'string' && d.trim()) return d.trim().slice(0, 160);
+    // clip, not slice: the project's one-line description never ends in half an emoji.
+    if (typeof d === 'string' && d.trim()) return clip(d.trim(), 160);
   } catch {
     // no package.json
   }
@@ -53,7 +56,7 @@ export function aboutFolder(dir: string): string | undefined {
       .split('\n')
       .map((l) => l.replace(/[#>*`_[\]]/g, '').trim())
       .find((l) => l.length > 20 && !/^(!|<|http|\$)/.test(l) && !NOISE.test(l));
-    if (line) return line.slice(0, 160);
+    if (line) return clip(line, 160);
   }
   return undefined;
 }
@@ -149,12 +152,12 @@ export function mergeFolderCandidates(discovered: { path: string; recent: boolea
 /** `fallback`: where a task that names no project goes (the person's default folder, else the projects root). */
 export function rules(name: string, root: string, fallback: string = root): string {
   const none = fallback === root ? `pick the root folder ${root}` : `pick ${name}'s default folder ${fallback}`;
-  return `You pick the working folder for a new task of a coding agent. ${name} wrote the task.
+  return `You pick the working folder for a new chat of a coding agent. ${name} wrote the request.
 Rules:
-- Pick one of the listed folders only when the task names its project, repo, product or company, a file in it, or explicitly specifies its folder path, in so many words. A topic alone (a platform, a store, a release, a bug) is no name: several projects may have it, and similar earlier tasks in a folder do not count.
-- When the task names no project, ${none}.
-- When the task names several projects, or is about no project at all (an email, research, a document, the machine itself), pick the root folder ${root}.
-- Only when the task clearly starts a new project that none of the folders holds, make a new folder: give a short name (1-3 words, English, kebab-case).
+- Pick one of the listed folders only when the request names its project, repo, product or company, a file in it, or explicitly specifies its folder path, in so many words. A topic alone (a platform, a store, a release, a bug) is no name: several projects may have it, and similar earlier chats in a folder do not count.
+- When the request names no project, ${none}.
+- When the request names several projects, or is about no project at all (an email, research, a document, the machine itself), pick the root folder ${root}.
+- Only when the request clearly starts a new project that none of the folders holds, make a new folder: give a short name (1-3 words, English, kebab-case).
 Reply with JSON only: {"folder": "<one of the listed paths>", "reason": "<max 10 words>"} or {"new": "<name>", "reason": "<max 10 words>"}.`;
 }
 
@@ -165,13 +168,9 @@ export function facts(candidates: Candidate[], root: string, fallback: string = 
 
 /** Reads the model's answer. Unknown paths and empty answers give null (the caller falls back). */
 export function readChoice(out: string, candidates: Candidate[], root: string, exists: (p: string) => boolean = fs.existsSync, fallback: string = root): FolderChoice | null {
-  let j: { folder?: unknown; new?: unknown; reason?: unknown };
-  try {
-    j = JSON.parse(/\{[\s\S]*\}/.exec(out)?.[0] ?? '');
-  } catch {
-    return null;
-  }
-  const reason = String(j.reason ?? '').trim().replace(/\.$/, '').slice(0, 120) || 'best fit';
+  const j = firstJsonObject(out, (o) => 'folder' in o || 'new' in o) as { folder?: unknown; new?: unknown; reason?: unknown } | null;
+  if (!j) return null;
+  const reason = clip((typeof j.reason === 'string' ? j.reason : '').trim().replace(/\.$/, ''), 120) || 'best fit';
   if (typeof j.folder === 'string') {
     const want = j.folder.trim().replace(/\/+$/, '');
     if (want === root.replace(/\/+$/, '')) return { cwd: root, reason };

@@ -23,6 +23,8 @@ export type SessionMenuProps = {
   onUnread: () => void;
   onPin: (() => void) | null;
   onLater?: (() => void) | null;
+  /** Priority (web/priority.ts, ⇧X): the ⚡ the row shows; on: one item to turn it off, off: the timed choices. */
+  priority?: { on: boolean; choices: { label: string; minutes: number }[]; onSet: (on: boolean, minutes?: number) => void } | null;
   onBotEdit?: (() => void) | null;
   botProjects?: {
     projects: string[];
@@ -89,7 +91,7 @@ export function SessionMenu(p: SessionMenuProps) {
             }}
           >
             <div className="menu-label">{tr('Rename')}</div>
-            <Input className="side-sort-input" autoFocus value={name} onChange={(e) => setName(e.target.value)} onFocus={(e) => e.currentTarget.select()} aria-label={tr('Task name')} />
+            <Input className="side-sort-input" autoFocus value={name} onChange={(e) => setName(e.target.value)} onFocus={(e) => e.currentTarget.select()} aria-label={tr('Chat name')} />
           </form>
         </PopoverContent>
       </Popover>
@@ -98,7 +100,7 @@ export function SessionMenu(p: SessionMenuProps) {
   // field has it, and a focus outside would close the popover at once).
   const toRename = (e: Event) => (e.preventDefault(), (renaming.current = true), setStep('rename'));
   return (
-    <PointMenu at={p.at} label={tr('Task actions')} onClose={onClose} onCloseAutoFocus={(e) => renaming.current && e.preventDefault()}>
+    <PointMenu at={p.at} label={tr('Chat actions')} onClose={onClose} onCloseAutoFocus={(e) => renaming.current && e.preventDefault()}>
       <DropdownMenuItem onSelect={p.onUnread}>
         {p.unread ? <I.check /> : <I.message />}
         <span>{p.unread ? tr('Mark as read') : tr('Mark as unread')}</span>
@@ -109,10 +111,33 @@ export function SessionMenu(p: SessionMenuProps) {
           <span>{p.pinned ? tr('Unpin') : tr('Pin')}</span>
         </DropdownMenuItem>
       )}
-      <DropdownMenuItem disabled={!p.can.rename} onSelect={toRename}>
-        <I.pencil />
-        <span>{tr('Rename')}</span>
-      </DropdownMenuItem>
+      {p.priority &&
+        (p.priority.on ? (
+          <DropdownMenuItem onSelect={() => p.priority!.onSet(false)}>
+            <I.zap />
+            <span>{tr('Priority off')}</span>
+          </DropdownMenuItem>
+        ) : (
+          <DropdownMenuSub>
+            <DropdownMenuSubTrigger>
+              <I.zap />
+              <span>{tr('Priority')}</span>
+            </DropdownMenuSubTrigger>
+            <DropdownMenuSubContent>
+              {p.priority.choices.map((c) => (
+                <DropdownMenuItem key={c.minutes} onSelect={() => p.priority!.onSet(true, c.minutes)}>
+                  <span>{tr(c.label)}</span>
+                </DropdownMenuItem>
+              ))}
+            </DropdownMenuSubContent>
+          </DropdownMenuSub>
+        ))}
+      {!p.bot && (
+        <DropdownMenuItem disabled={!p.can.rename} onSelect={toRename}>
+          <I.pencil />
+          <span>{tr('Rename')}</span>
+        </DropdownMenuItem>
+      )}
       {p.onLater && (
         <DropdownMenuItem onSelect={p.onLater}>
           <I.clock />
@@ -121,8 +146,8 @@ export function SessionMenu(p: SessionMenuProps) {
       )}
       {p.onBotEdit && (
         <DropdownMenuItem onSelect={p.onBotEdit}>
-          <I.gear />
-          <span>{tr('Edit settings')}</span>
+          <I.pencil />
+          <span>{tr('Edit')}</span>
         </DropdownMenuItem>
       )}
       {p.botProjects && (

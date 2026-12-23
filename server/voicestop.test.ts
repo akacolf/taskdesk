@@ -23,8 +23,8 @@ fs.writeFileSync(fake, `import fs from 'node:fs'; import readline from 'node:rea
 const out = (m) => process.stdout.write(JSON.stringify(m) + '\\n'); const sid = 's1';
 readline.createInterface({ input: process.stdin }).on('line', (line) => {
   const m = JSON.parse(line);
-  if (m.type === 'control_request' && m.request?.subtype === 'initialize') out({ type: 'control_response', response: { subtype: 'success', request_id: m.request_id, response: { commands: [], models: [], account: {}, output_style: 'default', available_output_styles: [], settings_applied: true } } });
-  else if (m.type === 'control_request') out({ type: 'control_response', response: { subtype: 'success', request_id: m.request_id, response: { settings_applied: true } } });
+  if (m.type === 'control_request' && m.request?.subtype === 'initialize') out({ type: 'control_response', response: { subtype: 'success', request_id: m.request_id, response: { commands: [], models: [], account: {}, output_style: 'default', available_output_styles: [] } } });
+  else if (m.type === 'control_request') out({ type: 'control_response', response: { subtype: 'success', request_id: m.request_id, response: {} } });
   else if (m.type === 'user') {
     fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify(m.message.content) + '\\n');
     out({ type: 'system', subtype: 'init', session_id: sid, mcp_servers: [], tools: [], model: 'x', cwd: process.cwd(), permissionMode: 'bypassPermissions', apiKeySource: 'none', slash_commands: [], output_style: 'default', uuid: 'i1' });
@@ -138,6 +138,16 @@ test('a voice message with no Stop reaches the agent once it is transcribed', as
   await until('the agent read the voice message', () => reads().length > 0);
   assert.match(reads()[0], /please list the build folder/);
   assert.equal(stoppedRows(id), 0);
+});
+
+test('a message typed behind a voice message, then Stop: it stays Queued for the next turn (#4213)', async () => {
+  const { id, sending } = voiceToIdle('please delete the build folder');
+  const typed = send(id, 'and use the staging database', 'continue', 'person');
+  await until('the typed message is in the chat', () => store.getEvents(id).some((e) => e.kind === 'user' && e.text === 'and use the staging database'));
+  stop(id);
+  await Promise.all([sending, typed]);
+  assert.deepEqual(store.getTask(id)!.unread?.map((u) => u.text), ['and use the staging database']);
+  assert.deepEqual(reads(), [], 'nothing reached the agent at the Stop');
 });
 
 test('exit', () => {

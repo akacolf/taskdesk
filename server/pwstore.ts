@@ -1,4 +1,4 @@
-// Taskdesk's own password manager (docs/passwords.md): vaults of logins, cards and notes that live on this server.
+// Dreamshift's own password manager (docs/passwords.md): vaults of logins, cards and notes that live on this server.
 // The default way to keep website logins; 1Password, Bitwarden and KeePassXC stay as connected managers
 // (pwmanagers.ts), and their vaults can be copied in once or kept in sync.
 //
@@ -28,17 +28,18 @@
 // needs them to match a site and to list them); everything else is sealed.
 import fs from 'node:fs';
 import path from 'node:path';
-import { createECDH, createHash, randomBytes, randomInt } from 'node:crypto';
+import { createECDH, createHash, createHmac, randomBytes, randomInt } from 'node:crypto';
 import { DATA_DIR } from './store.ts';
 import { type Sealed, aadFor, isSealed, keyCode as keyCodeOf, open, seal } from './sealed.ts';
 import { type Manager, decodeToken, encodeToken, managerFor } from './pwmanagers.ts';
 import { type CardMeta, type CardSecrets, type ItemMeta, type ItemSecrets, hostOf, parseTotp, slugOf, totpCode, totpLeft } from './onepass.ts';
-import { type MacKey, COMPUTERS_COMPAT_UNTIL, boxFor, byName, computersOf, macKeyOf, onComputerRemoved, phoneKeyOf, withBox, withoutBox, putVault, setPhoneRelease, removeVault as removeLoginVault, renameVault as renameLoginVault, setIndex, tokenHashOf, vaultsOf as loginVaultsOf } from './sitelogins.ts';
+import { type MacKey, COMPUTERS_COMPAT_UNTIL, boxFor, byName, computersOf, forgetHeldItem, macKeyOf, onComputerRemoved, phoneKeyOf, withBox, withoutBox, putVault, setPhoneRelease, removeVault as removeLoginVault, renameVault as renameLoginVault, setIndex, tokenHashOf, vaultsOf as loginVaultsOf } from './sitelogins.ts';
 import { readLoginToken as readVaultToken } from './tokenstore.ts';
 import { setAside } from './setaside.ts';
 import type { ImportedItem } from './pwimport.ts';
 import { suggestProtected, type SplitSuggestion } from './pwsplit.ts';
 import { OWN as KIT_OWN_SERVICES } from '../kit/lib/secrets.mjs';
+import { clip } from '../web/imagerefs.ts';
 
 export type Level = 'free' | 'approval' | 'never';
 export const LEVELS: Level[] = ['free', 'approval', 'never'];
@@ -61,17 +62,17 @@ export const KIT_OWN: ReadonlySet<string> = new Set(['TASKDESK_KIT_VAULT', 'TASK
 /** Services the kit and the app keep for themselves (kit/lib/secrets.mjs OWN: accounts, backups, Chrome cookies, the
  *  vaults' own keys, the Claude logins the app adds, server/accounts.ts LOCAL_TOKENS): never a secret in a vault. */
 export const OWN_SERVICES: ReadonlySet<string> = KIT_OWN_SERVICES;
-/** A sealed connector's sign-in (connseal.ts): an item in the person's vault that asks, but no key: only Taskdesk
+/** A sealed connector's sign-in (connseal.ts): an item in the person's vault that asks, but no key: only Dreamshift
  *  writes it, no program or agent reads, lists, sets or deletes it. */
 export const CRED_SERVICE = 'taskdesk-connector';
 
-/** Why a secret may not have this name and service, or null. `own`: Taskdesk itself writes a connector's sign-in.
+/** Why a secret may not have this name and service, or null. `own`: Dreamshift itself writes a connector's sign-in.
  *  Every way a secret gets its name runs it (secrets.ts checkName, and putItem for an item from the API), so an item
  *  saved as a password can never pose as one of these. */
 export function reservedSecret(name: string, service: string, own = false): string | null {
   if (service === DEFAULT_SERVICE && KIT_OWN.has(name)) return `${name} is the kit's own and stays on its computer.`;
-  if (OWN_SERVICES.has(service)) return `${service} is Taskdesk's own and stays on its computer.`;
-  if (service === CRED_SERVICE && !own) return `${service} holds connector sign-ins: Taskdesk keeps them (Settings › Connectors).`;
+  if (OWN_SERVICES.has(service)) return `${service} is Dreamshift's own and stays on its computer.`;
+  if (service === CRED_SERVICE && !own) return `${service} holds connector sign-ins: Dreamshift keeps them (Settings › Connectors).`;
   return null;
 }
 /** What the server keeps in the clear about a secret (never its value). */
@@ -106,6 +107,8 @@ export type StoredItem = {
   exp?: string;
   /** Where it came from (an import or a connected vault): updating the same item again instead of adding a copy. */
   source?: string;
+  /** Per field, keyed hash of what a connected vault last gave: a sync overwrites a field only when it changed there. */
+  synced?: Record<string, string>;
   createdAt: number;
   updatedAt: number;
   fields: Partial<Record<Field, Sealed>>;
@@ -306,7 +309,7 @@ const tokenOf = (person: string, slug: string, priv: Buffer) => encodeToken('tas
 /** The person, vault and private key in a vault token, checked against the vault's public key. */
 function keyOfToken(token: string): { person: string; vault: StoredVault; priv: Buffer } {
   const c = decodeToken(token.trim(), 'taskdesk');
-  if (!c || typeof c.p !== 'string' || typeof c.v !== 'string' || typeof c.k !== 'string') throw new Error('Not a Taskdesk vault token.');
+  if (!c || typeof c.p !== 'string' || typeof c.v !== 'string' || typeof c.k !== 'string') throw new Error('Not a Dreamshift vault token.');
   // Tokens made before the padding may hold 31 bytes.
   const priv = key32(Buffer.from(c.k, 'base64url'));
   const vault = c.p && !/^[a-z0-9][a-z0-9-]{0,62}$/.test(c.p) ? null : SLUG.test(c.v) ? read(c.p, c.v) : null;
@@ -381,12 +384,12 @@ export function cleanPasskey(v: unknown): Passkey {
   if (o.alg !== -7) throw new Error('Only ES256 passkeys (alg -7).');
   const key = b('key', 43, 43);
   if (Buffer.from(key, 'base64url').length !== 32) throw new Error('passkey.key must be a 32-byte P-256 key.');
-  const userName = typeof o.userName === 'string' ? o.userName.slice(0, 200) : '';
-  const display = typeof o.userDisplayName === 'string' && o.userDisplayName ? o.userDisplayName.slice(0, 200) : undefined;
+  const userName = typeof o.userName === 'string' ? clip(o.userName, 200) : '';
+  const display = typeof o.userDisplayName === 'string' && o.userDisplayName ? clip(o.userDisplayName, 200) : undefined;
   return { v: 1, rpId, credentialId: b('credentialId', 16, 1366), userHandle: b('userHandle', 1, 86), userName, ...(display ? { userDisplayName: display } : {}), key, alg: -7, createdAt: typeof o.createdAt === 'number' ? o.createdAt : Date.now() };
 }
 
-/** A secret's metadata as given (name, service; a check or a use only from Taskdesk itself), merged into what it had. */
+/** A secret's metadata as given (name, service; a check or a use only from Dreamshift itself), merged into what it had. */
 function cleanSecretMeta(v: unknown, had?: SecretMeta, own = false): SecretMeta {
   const o = (v && typeof v === 'object' ? v : {}) as Record<string, unknown>;
   const name = typeof o.name === 'string' ? o.name.trim() : had?.name;
@@ -412,9 +415,13 @@ export function putItem(person: string, slug: unknown, input: ItemInput & { id?:
 /** At most 10 versions, newest first. Values an agent set drop out first (oldest first), so any number of agent
  *  changes never push out a value the person set, nor the original. Pure, for tests. */
 export function trimHistory<T extends { agent?: true }>(all: T[], max = 10): T[] {
+  if (max <= 0) return [];
   const out = [...all];
-  for (let i = out.length - 1; out.length > max && i >= 0; i--) if (out[i].agent) out.splice(i, 1);
-  return out.slice(0, max);
+  // Agent-set values drop out first (oldest first), never the original (the oldest entry, at the end).
+  for (let i = out.length - 1; out.length > max && i >= 0; i--) if (i < out.length - 1 && out[i].agent) out.splice(i, 1);
+  if (out.length <= max) return out;
+  // Only the person's own values remain: keep the newest max-1 and the original.
+  return [...out.slice(0, max - 1), out[out.length - 1]];
 }
 
 function applyItem(person: string, v: StoredVault, input: ItemInput & { id?: unknown }, source: string | undefined, now: number, newIdGiven?: string, own = false): StoredItem {
@@ -425,8 +432,11 @@ function applyItem(person: string, v: StoredVault, input: ItemInput & { id?: unk
   const it: StoredItem = had ?? { id: newIdGiven ?? newId(), kind, title: '', urls: [], hosts: [], createdAt: now, updatedAt: now, fields: {} };
   it.kind = kind;
   if (input.urls !== undefined) {
+    const before = [...it.hosts].sort().join(' ');
     it.urls = cleanUrls(input.urls);
     it.hosts = [...new Set(it.urls.map((u) => hostOf(u)).filter((h): h is string => !!h))];
+    // Other websites: an approval's copy of the item was for the old ones, so it goes (the next fill asks again).
+    if (had && [...it.hosts].sort().join(' ') !== before) forgetHeldItem(person, v.slug, it.id);
   }
   if (input.folder !== undefined) {
     const f = str(input.folder, 100)?.trim();
@@ -444,6 +454,7 @@ function applyItem(person: string, v: StoredVault, input: ItemInput & { id?: unk
   if (secret) {
     if (input.agent === true) it.agentSet = true;
     else delete it.agentSet;
+    forgetHeldItem(person, v.slug, it.id);
   }
   for (const f of ['username', 'password', 'otp', 'notes'] as const) {
     const val = input[f];
@@ -510,7 +521,13 @@ export function putSealedItem(person: string, slug: unknown, input: { id?: unkno
   const known = typeof input.id === 'string' && v.items.some((i) => i.id === input.id);
   const it = applyItem(person, v, { kind: input.kind, title: input.title, urls: input.urls, folder: input.folder, ...(known ? { id: input.id } : {}) }, undefined, now, typeof input.id === 'string' && !known ? input.id : undefined);
   const changes = Object.keys(fields).length > 0;
-  if (known && changes && Object.keys(it.fields).length) it.history = [{ at: now, fields: { ...it.fields } }, ...(it.history ?? [])].slice(0, 10);
+  if (known && changes && Object.keys(it.fields).length) {
+    it.history = trimHistory([{ at: now, fields: { ...it.fields }, ...(it.agentSet ? { agent: true as const } : {}) }, ...(it.history ?? [])]);
+  }
+  if (changes) {
+    delete it.agentSet;
+    forgetHeldItem(person, v.slug, it.id);
+  }
   for (const [f, s] of Object.entries(fields)) {
     if (s === null) delete it.fields[f as Field];
     else it.fields[f as Field] = s as Sealed;
@@ -531,6 +548,33 @@ export function putSealedItem(person: string, slug: unknown, input: { id?: unkno
 
 /** Everything the phone needs to read and change the vaults itself: the sealed fields and its own "keep" copy of each
  *  vault's key (never the key itself). The history stays on the server. */
+/**
+ * A connector's sign-in sealed on a device (connseal.ts, docs/security-model.md "Connector sign-ins: the device mints
+ * the access token"): written as it came, in place of the item's value (or as a new item with the id the device sealed
+ * it with), without history: a rotated refresh token's predecessor is never kept. Bigger than a typed secret (a
+ * Microsoft token cache), so not through `putSealedItem`.
+ */
+export function putSealedSignin(person: string, slug: string, input: { id: string; title: string; name: string; service: string; box: Sealed }, now = Date.now()): StoredItem {
+  const v = mustRead(person, slug);
+  if (!ID.test(input.id)) throw new Error('Bad item id.');
+  const s = input.box;
+  if (!s || s.v !== 2 || typeof s.epk !== 'string' || typeof s.box !== 'string' || s.box.length > 400_000 || s.kid !== keyCodeOf(v.publicKey)) throw new Error('The sign-in is not sealed to this vault.');
+  let it = v.items.find((i) => i.id === input.id);
+  if (!it) {
+    it = { id: input.id, kind: 'secret', title: input.title.slice(0, 200), urls: [], hosts: [], createdAt: now, updatedAt: now, fields: {}, secret: { name: input.name, service: input.service } };
+    v.items.push(it);
+  }
+  it.fields = { value: { v: 2, epk: s.epk, box: s.box, kid: s.kid } };
+  delete it.history;
+  delete it.archivedAt;
+  it.updatedAt = now;
+  write(person, v);
+  return it;
+}
+
+/** A new item id (the device seals a sign-in that moves to another vault with it, `moveTo`). */
+export const newItemId = (): string => newId();
+
 export function phoneVaultsOf(person: string) {
   return storedVaults(person).map((v) => ({
     slug: v.slug,
@@ -553,6 +597,7 @@ export function deleteItem(person: string, slug: unknown, id: unknown, archive =
   if (archive) it.archivedAt = Date.now();
   else v.items = v.items.filter((i) => i !== it);
   write(person, v);
+  forgetHeldItem(person, v.slug, it.id);
   publishIndex(person, v);
   return true;
 }
@@ -662,14 +707,14 @@ export function moveItems(person: string, from: unknown, ids: unknown, to: unkno
       {
         kind: it.kind,
         title: it.title,
-        urls: it.urls,
-        folder: it.folder ?? '',
-        username: (s.username as string | undefined) ?? '',
-        password: (s.password as string | undefined) ?? '',
-        otp: (s.otp as string | undefined) ?? '',
-        notes: (s.notes as string | undefined) ?? '',
-        card: (s.card as Card | undefined) ?? null,
-        passkey: (s.passkey as Passkey | undefined) ?? null,
+        urls: it.urls.length ? it.urls : undefined,
+        folder: it.folder,
+        username: s.username,
+        password: s.password,
+        otp: s.otp,
+        notes: s.notes,
+        card: s.card,
+        passkey: s.passkey,
       },
       it.source,
       now,
@@ -765,8 +810,9 @@ function publish(person: string, v: StoredVault, token: string) {
   if (had && had.tier !== tier) removeLoginVault(person, v.slug);
   if (!tier) return;
   const index = indexOf(person, v, v.level === 'free' ? keyOfToken(token).priv : null);
+  const cards = cardsOf(v);
   // The slug stays the vault's id after a rename (renameVault): never the slug of its name now.
-  if (tier === 'free') putVault(person, { slug: v.slug, name: v.name, account: 'Taskdesk', tier, manager: 'taskdesk', token, index });
+  if (tier === 'free') putVault(person, { slug: v.slug, name: v.name, account: 'Taskdesk', tier, manager: 'taskdesk', token, index, cards });
   else {
     putVault(person, {
       slug: v.slug,
@@ -778,6 +824,7 @@ function publish(person: string, v: StoredVault, token: string) {
       ...(computers.length ? { sealedMac: computers.map((m) => seal(m.publicKey, token, aadFor('release', person, v.slug))) } : {}),
       tokenHash: tokenHashOf(token),
       index,
+      cards,
     });
   }
 }
@@ -906,31 +953,87 @@ export function itemsOf(person: string, slug: unknown) {
 // ---------- import ----------
 
 const sourceKey = (kind: string, parts: string[]) => `${kind}:${createHash('sha256').update(parts.join('\u0000')).digest('hex').slice(0, 24)}`;
+const syncHash = (key: string, source: string, field: string, value: string) =>
+  createHmac('sha256', key).update(`${source}\u0000${field}\u0000${value}`).digest('base64url');
+
+/** A card import whose number cleanCard refuses (a library/loyalty card, or only the last 4 digits) is kept as a note
+ *  with its fields instead of being dropped. */
+function keepableCard(it: ImportedItem): ImportedItem {
+  if (!it.card) return it;
+  try {
+    cleanCard(it.card);
+    return it;
+  } catch {
+    const c = it.card;
+    const lines = [
+      it.notes,
+      c.number ? `Card number: ${c.number}` : '',
+      c.name ? `Name on card: ${c.name}` : '',
+      c.expMonth && c.expYear ? `Expiry: ${c.expMonth}/${c.expYear}` : '',
+      c.cvc ? `Security code: ${c.cvc}` : '',
+      c.zip ? `Billing ZIP: ${c.zip}` : '',
+    ].filter(Boolean);
+    const { card: _, ...rest } = it;
+    return { ...rest, kind: 'note', notes: lines.join('\n') || undefined };
+  }
+}
 
 /** Imported items (pwimport.ts) into a vault. The same item imported again (same source id, or the same title,
  *  websites and username) is updated, not added twice. */
 /** `addOnly` (an agent's import): items already in the vault stay as they are (counted as skipped), only new ones go in. */
-export function importItems(person: string, slug: unknown, items: ImportedItem[], origin: string, addOnly = false): { added: number; updated: number; failed: number; kept?: number } {
+export function importItems(person: string, slug: unknown, items: ImportedItem[], origin: string, addOnly = false, syncKey?: string): { added: number; updated: number; failed: number; kept?: number } {
   const v = mustRead(person, slug);
   let added = 0;
   let updated = 0;
   let failed = 0;
   let kept = 0;
   const moved = new Set(v.movedSources ?? []);
-  for (const it of items) {
-    const key = it.sourceId ? sourceKey(origin, [it.sourceId]) : sourceKey('file', [it.kind, it.title, ...it.urls, it.username ?? '', it.card?.number.slice(-4) ?? '']);
+  const seen = new Map<string, number>();
+  for (const raw of items) {
+    const base = raw.sourceId ? sourceKey(origin, [raw.sourceId]) : sourceKey('file', [raw.kind, raw.title, ...raw.urls, raw.username ?? '', raw.card?.number.slice(-4) ?? '']);
+    const n = (seen.get(base) ?? 0) + 1;
+    seen.set(base, n);
+    const key = n === 1 ? base : `${base}#${n}`;
     if (moved.has(key)) {
       kept++;
       continue;
     }
-    const had = v.items.some((x) => x.source === key);
-    if (had && addOnly) {
+    const existing = v.items.find((x) => x.source === key);
+    if (existing && addOnly) {
       kept++;
       continue;
     }
+    const it = keepableCard(raw);
     try {
-      applyItem(person, v, { kind: it.kind, title: it.title, urls: it.urls, folder: it.folder ?? '', username: it.username ?? '', password: it.password ?? '', otp: it.totp ?? '', notes: it.notes ?? '', card: it.card ?? null }, key, Date.now());
-      if (had) updated++;
+      const input: ItemInput = { kind: it.kind, title: it.title, urls: it.urls.length ? it.urls : undefined, folder: it.folder };
+      let synced: Record<string, string> | undefined;
+      if (syncKey) {
+        synced = {};
+        const prev = existing?.synced;
+        const vals: Record<'username' | 'password' | 'otp' | 'notes', string | undefined> = {
+          username: it.username,
+          password: it.password,
+          otp: it.totp,
+          notes: it.notes,
+        };
+        for (const f of ['username', 'password', 'otp', 'notes'] as const) {
+          const h = syncHash(syncKey, key, f, vals[f] ?? '');
+          synced[f] = h;
+          if (prev?.[f] !== h) input[f] = vals[f];
+        }
+        const cardHash = syncHash(syncKey, key, 'card', it.card ? JSON.stringify(it.card) : '');
+        synced.card = cardHash;
+        if (prev?.card !== cardHash) input.card = it.card;
+      } else {
+        input.username = it.username;
+        input.password = it.password;
+        input.otp = it.totp;
+        input.notes = it.notes;
+        input.card = it.card;
+      }
+      const saved = applyItem(person, v, input, key, Date.now());
+      if (synced) saved.synced = synced;
+      if (existing) updated++;
       else added++;
     } catch {
       failed++;
@@ -943,7 +1046,7 @@ export function importItems(person: string, slug: unknown, items: ImportedItem[]
 
 // ---------- copying in a connected vault ----------
 
-/** Copies every login of a connected free vault (1Password, Bitwarden, KeePassXC on this server) into a Taskdesk
+/** Copies every login of a connected free vault (1Password, Bitwarden, KeePassXC on this server) into a Dreamshift
  *  vault; `sync` copies it again every few hours. Only free connected vaults: an on-request or item vault has no
  *  token here, so it is imported from a file instead. */
 export async function copyConnected(person: string, from: unknown, to: unknown, sync: boolean): Promise<{ added: number; updated: number; failed: number }> {
@@ -954,22 +1057,27 @@ export async function copyConnected(person: string, from: unknown, to: unknown, 
   const token = readVaultToken(person, src.slug);
   if (!token) throw new Error(`The token of ${src.name} is missing on the server.`);
   const m = await managerFor(src.manager);
-  // A vault renamed in its password manager: the read finds it by its new name (and keeps it).
-  const list = await byName(person, src, token, undefined, (name) => m.listItems(token, name));
-  const items: ImportedItem[] = [];
   let failed = 0;
-  for (const meta of list.slice(0, 5000)) {
-    try {
-      const { meta: full, secrets: s } = await m.getItem(token, src.name, meta.id);
-      if (!full) continue;
-      items.push({ kind: 'login', title: full.title, urls: full.hosts.map((h) => `https://${h}`), username: s.username, password: s.password, totp: s.otp, sourceId: `${src.slug}/${full.id}`, folder: src.name });
-    } catch {
-      failed++;
+  // A vault renamed in its password manager: the read finds it by its new name (and keeps it).
+  const getItems = m.getItems?.bind(m);
+  const logins = getItems ? await byName(person, src, token, undefined, (name) => getItems(token, name)) : [];
+  if (!getItems) {
+    const list = await byName(person, src, token, undefined, (name) => m.listItems(token, name));
+    for (const meta of list.slice(0, 5000)) {
+      try {
+        logins.push(await m.getItem(token, src.name, meta.id));
+      } catch {
+        failed++;
+      }
     }
   }
-  const r = importItems(person, v.slug, items, `connected:${src.manager}`);
+  const items: ImportedItem[] = [];
+  for (const { meta, secrets: s } of logins.slice(0, 5000)) {
+    if (meta) items.push({ kind: 'login', title: meta.title, urls: meta.hosts.map((h) => `https://${h}`), username: s.username, password: s.password, totp: s.otp, sourceId: `${src.slug}/${meta.id}`, folder: src.name });
+  }
+  const r = importItems(person, v.slug, items, `connected:${src.manager}`, false, token);
   const after = mustRead(person, v.slug);
-  after.from = { vault: src.slug, sync, at: Date.now(), count: items.length, ...(failed ? { error: `${failed} items could not be read` } : {}) };
+  after.from = { vault: src.slug, sync, at: Date.now(), count: items.length, ...(failed ? { error: failed === 1 ? '1 item could not be read' : `${failed} items could not be read` } : {}) };
   write(person, after);
   return { ...r, failed: r.failed + failed };
 }
@@ -1031,10 +1139,10 @@ function itemOf(token: string, id: string) {
   return { person, vault, priv, it };
 }
 
-/** Taskdesk's own vaults as a password manager: the token is the vault's key, the scope its name. */
-export const taskdeskManager: Manager = {
+/** Dreamshift's own vaults as a password manager: the token is the vault's key, the scope its name. */
+export const dreamshiftManager: Manager = {
   id: 'taskdesk',
-  label: 'Taskdesk',
+  label: 'Dreamshift',
   async listItems(token) {
     const { person, vault, priv } = keyOfToken(token);
     return indexOf(person, vault, priv);
@@ -1137,11 +1245,11 @@ export function noteSecret(person: string, slug: string, id: string, patch: { la
   write(person, v);
 }
 
-// ---------- agents (login_change on a Taskdesk vault) ----------
+// ---------- agents (login_change on a Dreamshift vault) ----------
 
 export const isOwnVault = (person: string, slug: unknown) => typeof slug === 'string' && SLUG.test(slug) && !!read(person, slug);
 
-/** An agent's change in a Taskdesk vault, made at once: nothing is lost (a change keeps the old values in the
+/** An agent's change in a Dreamshift vault, made at once: nothing is lost (a change keeps the old values in the
  *  history, a delete goes to the archive) and nothing is shown (the agent gets the item id, never a secret). So it
  *  needs no approval; the task's activity row tells the person. A move goes only out of a free vault (the server can
  *  read only those) and never into a less protected one. */

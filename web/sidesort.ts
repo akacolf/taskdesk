@@ -22,7 +22,7 @@ export function sidebarOf(value: unknown): Sidebar {
   for (const entry of entries) {
     if (!entry || typeof entry.name !== 'string') continue;
     const name: string = clip(entry.name.trim(), 40);
-    if (!name || projects.some((p) => p.name === name)) continue;
+    if (!name || projects.some((p) => p.name.toLowerCase() === name.toLowerCase())) continue;
     // A stable ID until the upgraded settings are saved, even if two windows read the old file.
     const id = legacy ? `legacy-${Array.from(name, (c) => c.codePointAt(0)!.toString(16)).join('-')}` : entry.id;
     if (typeof id !== 'string' || !/^[\w-]{1,300}$/.test(id) || projects.some((p) => p.id === id)) continue;
@@ -42,7 +42,8 @@ export function sidebarOf(value: unknown): Sidebar {
 
 function cleanProject({ id, name, cwd, instructions, icon, color }: SidebarProject): SidebarProject {
   const folder = typeof cwd === 'string' && !/[\x00-\x1f\x7f]/.test(cwd) ? cwd.trim().slice(0, 1024) : '';
-  const note = typeof instructions === 'string' ? instructions.trim().slice(0, 8000) : '';
+  // clip, not slice: a limit inside an emoji drops one character, never half a surrogate pair.
+  const note = typeof instructions === 'string' ? clip(instructions.trim(), 8000) : '';
   return { id, name, ...(folder ? { cwd: folder } : {}), ...(note ? { instructions: note } : {}),
     ...(icon === 'star' || icon === 'code' ? { icon } : {}),
     ...(color === 'green' || color === 'amber' ? { color } : {}) };
@@ -92,7 +93,7 @@ export function moveToFolder(sidebar: Sidebar, taskId: string, folder: string | 
 /** Adds a folder (trimmed, no duplicate); the list shows folders as soon as there is one. */
 export function addFolder(sidebar: Sidebar, name: string): Sidebar {
   const n = clip(name.trim(), 40);
-  if (!n || n === NO_FOLDER || sidebar.projects.length >= 50 || sidebar.projects.some((p) => p.name === n)) return sidebar;
+  if (!n || n.toLowerCase() === NO_FOLDER.toLowerCase() || sidebar.projects.length >= 50 || sidebar.projects.some((p) => p.name.toLowerCase() === n.toLowerCase())) return sidebar;
   const id = Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, '0')).join('');
   return { ...sidebar, projects: [...sidebar.projects, { id, name: n }] };
 }
@@ -140,22 +141,23 @@ export function sidebarEntries<T>(
  *  in the project of its group. The extra projects are not saved; moving a task into one saves it as a project. */
 export function withGroupProjects<T extends { id: string }>(sidebar: Sidebar, groupNames: string[], tasks: T[], groupOf: (t: T) => string): Sidebar {
   const projects = [...sidebar.projects];
-  const idOf = new Map(projects.map((p) => [p.name, p.id]));
-  const add = (name: string) => {
-    const n = name.trim().slice(0, 40);
-    if (!n || n === NO_FOLDER || idOf.has(n)) return;
+  const idOf = new Map(projects.map((p) => [p.name.toLowerCase(), p.id]));
+  const projectForGroup = (name: string): string | undefined => {
+    const n = clip(name.trim(), 40);
+    const k = n.toLowerCase();
+    if (!n) return undefined;
+    const existing = idOf.get(k);
+    if (existing !== undefined || k === NO_FOLDER.toLowerCase()) return existing;
     const id = `group-${Array.from(n, (c) => c.codePointAt(0)!.toString(16)).join('-')}`;
     projects.push({ id, name: n });
-    idOf.set(n, id);
+    idOf.set(k, id);
+    return id;
   };
-  for (const g of groupNames) add(g);
+  for (const g of groupNames) projectForGroup(g);
   const taskProjects = { ...sidebar.taskProjects };
   for (const t of tasks) {
     if (taskProjects[t.id]) continue;
-    const g = groupOf(t).trim();
-    if (!g) continue;
-    add(g);
-    const id = idOf.get(g.slice(0, 40));
+    const id = projectForGroup(groupOf(t));
     if (id) taskProjects[t.id] = id;
   }
   return { ...sidebar, sort: sidebar.sort === 'groups' ? 'folders' : sidebar.sort, projects, taskProjects };

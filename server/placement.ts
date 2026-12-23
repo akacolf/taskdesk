@@ -1,7 +1,7 @@
 // Server first, then the person's computer (server mode). When a task starts or an idle task gets a message, and the
 // server is busy (CPU over 80 % of its cores for 5 minutes, less than 20 % of its memory free (at least 1 GB), or high
 // memory pressure), the turn goes to the owner's paired computer ("my-mac", macplace.ts) when it is online and has
-// room: its CPU under 80 % over the last minute, under 80 % of its memory in use, and fewer Taskdesk tasks there than
+// room: its CPU under 80 % over the last minute, under 80 % of its memory in use, and fewer Dreamshift tasks there than
 // the person's limit (`macTasks`, 3 by default, 1 to 999, or null for no task-count limit), so the person can still use it. Each person picks how (`useMac`, ⇧D): Off, When the server is busy, or Prefer my
 // computer. Tasks that need the server stay: Bots, workflows, the WhatsApp chat, incognito, browser work (the server
 // browser and its logins), another engine than Claude Code, an agent not installed on the computer (agentready.ts), a folder without an origin, and a session whose folder has
@@ -40,7 +40,7 @@ export const LIMITS = {
   macMemPct: 80,
   /** Room on the computer when it does not say its total memory: at least this much free (MB). */
   macMemMb: 8 * 1024,
-  /** Room on the computer: fewer Taskdesk tasks working there than this, unless the person set their own (`macTasks`). */
+  /** Room on the computer: fewer Dreamshift tasks working there than this, unless the person set their own (`macTasks`). */
   macTasks: 3,
 };
 
@@ -53,6 +53,13 @@ export type ServerLoad = { cpus: number; cpuPct5: number | null; memAvailableMb:
 export const serverMemLimit = (memTotalMb: number, lim = LIMITS) => Math.max(lim.serverMemMb, (memTotalMb * lim.serverMemPct) / 100);
 
 const gb = (mb: number) => (mb / 1024).toFixed(1);
+
+export const MEMORY_WAIT = 'the server is under high memory pressure';
+
+/** Linux PSI full measures time when every active task is stalled on memory. */
+export function highMemoryPressure(load: ServerLoad): boolean {
+  return load.psiFull60 !== null && load.psiFull60 >= LIMITS.psiFull;
+}
 
 /** Why the server counts as busy now, in words; null when it has room. */
 export function busyReason(l: ServerLoad, lim = LIMITS): string | null {
@@ -74,9 +81,9 @@ export function macCpu(m: Pick<MacState, 'cpuPct' | 'load' | 'cpus'>): number | 
 
 /** Why the person's computer has no room now, in words; null when it has. */
 export function macRoom(m: MacState, lim = LIMITS): string | null {
-  if (!m.paired) return 'no computer that runs tasks is paired';
+  if (!m.paired) return 'no computer that runs chats is paired';
   if (!m.online) return 'your computer is offline';
-  if (!m.canSpawn) return 'your computer cannot run tasks';
+  if (!m.canSpawn) return 'your computer cannot run chats';
   if (m.memAvailableMb !== undefined && m.memTotalMb) {
     const used = 100 * (1 - m.memAvailableMb / m.memTotalMb);
     if (used >= lim.macMemPct) return `your computer uses ${Math.round(used)} % of its memory`;
@@ -84,7 +91,7 @@ export function macRoom(m: MacState, lim = LIMITS): string | null {
   const cpu = macCpu(m);
   if (cpu !== null && cpu >= lim.macCpuPct) return `your computer's CPU is ${Math.round(cpu)} % busy`;
   const max = m.maxTasks === undefined ? lim.macTasks : m.maxTasks;
-  if (max !== null && m.tasks >= max) return `${m.tasks} of ${max} tasks already work on your computer`;
+  if (max !== null && m.tasks >= max) return `${m.tasks} of ${max} ${max === 1 ? 'chat' : 'chats'} already ${m.tasks === 1 ? 'works' : 'work'} on your computer`;
   return null;
 }
 
@@ -101,16 +108,16 @@ export const NO_WORK: Work = { checkouts: [], browser: false, holdsRepos: false 
 // Browser work: the server browser has the person's sign-ins, logins from the password manager, the live view. The
 // first prompt and the new message count, in English and German. `\b` does not know umlauts, so the word edges are
 // letters and digits of any script (`u` flag). A session that already used the server browser stays (`Work.browser`).
-const BROWSER = /(?<![\p{L}\p{N}_])(server browser|live ?view|browser|log ?into|logging in|logged in(?:to)?|log ?in|sign ?into|signing in|signed in(?:to)?|sign ?in|website|web ?site|webseite|dashboard|passkey|2fa|captcha|login_fill|login_otp|sms code|checkout|order|book a|anmelden|anmeldung|einloggen|bestellen|bestellung|buchen|buchung|kaufen|passwort)(?![\p{L}\p{N}_])/iu;
+const BROWSER = /(?<![\p{L}\p{N}_])(server browser|live ?view|browser|log ?into|logging in(?:to)?|logged in(?:to)?|log ?in|sign ?into|signing in(?:to)?|signed in(?:to)?|sign ?in|website|web ?site|webseite|dashboard|passkey|2fa|captcha|login_fill|login_otp|sms code|checkout|order|book a|anmelden|anmeldung|einloggen|bestellen|bestellung|buchen|buchung|kaufen|passwort)(?![\p{L}\p{N}_])/iu;
 const pending = (f: Folder) => f.changed > 0 || f.ahead > 0 || !f.upstream;
 
 /** Why this task must run on the server, in words; null when it may go to the computer. `notReady`: why its agent
  *  cannot run on the computer (not installed or signed in there, agentready.ts), null when it can or nobody knows. */
 export function serverNeed(t: Pick<Task, 'workflow' | 'bot' | 'channel' | 'incognito' | 'systemFix' | 'sessionId' | 'prompt' | 'freshRun'>, folder: Folder, engineOk: boolean, text = '', work: Work = NO_WORK, notReady: string | null = null): string | null {
-  if (t.incognito) return 'an incognito task stays on the server';
+  if (t.incognito) return 'an incognito chat stays on the server';
   if (t.bot) return 'a Bot stays on the server';
   if (t.channel) return 'the chat stays on the server';
-  if (t.workflow?.jobs?.length || t.freshRun) return 'a workflow stays on the server';
+  if (t.workflow?.jobs?.length || t.freshRun) return 'a scheduled chat stays on the server';
   if (t.systemFix) return 'it works on the server itself';
   if (!engineOk) return 'its model runs only on the server';
   if (notReady) return notReady.replace(/\.$/, '');
@@ -295,4 +302,6 @@ export const placementDeps = {
 
 /** The line in the chat while a task waits. */
 export const waitText = (reason: string, cap = placeWaitMs()) =>
-  `Waiting for room: ${reason}. This task starts by itself as soon as the server or your computer has room (on the server after ${Math.round(cap / 60_000)} min at the latest), or start it now on the server (Start now in the chat).`;
+  reason === MEMORY_WAIT
+    ? `Waiting for room: ${reason}. This chat starts automatically when memory pressure drops. You can also choose Start now in the chat.`
+    : `Waiting for room: ${reason}. This chat starts by itself as soon as the server or your computer has room (on the server after ${Math.round(cap / 60_000)} min at the latest), or start it now on the server (Start now in the chat).`;

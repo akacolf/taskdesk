@@ -20,8 +20,19 @@ if (args[0] === 'release' && args[1] === 'create' && process.env.FAKE_GH_PUBLISH
 }
 const f = JSON.parse(fs.readFileSync(process.env.FAKE_GH_FIXTURE, 'utf8'))
 const path = process.argv[process.argv.length - 1]
-if (!(path in f)) { process.stderr.write('gh: Not Found (HTTP 404) ' + path); process.exit(1) }
-const v = f[path]
+let v = f[path]
+// A branch's commits with since/until: the fixture's plain list (per_page=100), filtered by date as GitHub does.
+const parts = path.split('&')
+const when = parts.length === 3 && parts[0].includes('/commits?sha=') && /^(since|until)=/.test(parts[1]) && parts[1].split('=')
+const plain = when && parts[0] + '&per_page=100'
+if (!(path in f) && plain && plain in f) {
+  const t = Date.parse(decodeURIComponent(when[1]))
+  const list = f[plain].filter((c) => (when[0] === 'since' ? Date.parse(c.date) >= t : Date.parse(c.date) <= t))
+  v = when[0] === 'until' ? list.slice(0, Number(parts[2].split('=')[1])) : list
+} else if (!(path in f)) { process.stderr.write('gh: Not Found (HTTP 404) ' + path); process.exit(1) }
+// One page of a branch's commits unless --paginate, as GitHub gives it.
+const per = path.includes('/commits?sha=') && Number(new URLSearchParams(path.split('?')[1]).get('per_page'))
+if (per && Array.isArray(v) && !args.includes('--paginate')) v = v.slice(0, per)
 process.stdout.write(Array.isArray(v) ? v.map((x) => JSON.stringify(x)).join('\\n') + '\\n' : JSON.stringify(v))
 `)
 chmodSync(join(dir, 'gh'), 0o755)
@@ -29,7 +40,8 @@ process.env.PATH = `${dir}:${process.env.PATH}`
 process.env.FAKE_GH_FIXTURE = fixture
 process.env.GITHUB_REPOSITORY = 'acme/app'
 process.env.RELEASE_BRANCH = 'master'
-const { planBeta, planStable } = await import('./release-gh.mjs')
+process.env.CHAT_CANARY_REPORT = join(dir, 'no-canary.json')
+const { canaryStatus, planBeta, planStable } = await import('./release-gh.mjs')
 test.after(() => rmSync(dir, { recursive: true, force: true }))
 
 const R = 'repos/acme/app'
@@ -44,6 +56,7 @@ const green = [
   { name: 'Server mode (Linux)', status: 'completed', conclusion: 'success', started_at: hoursAgo(2) },
   { name: 'Private data scan', status: 'completed', conclusion: 'success', started_at: hoursAgo(2) },
 ]
+const canaryGreen = [{ state: 'success', description: 'Green: 22 passed, 0 skipped', created_at: hoursAgo(3), updated_at: hoursAgo(3) }]
 
 /** The stable v0.3.2 on A (with its beta), master at B whose package.json says `version`. */
 function afterStable({ version = '0.3.2', pr = [{ number: 1012, url: 'https://github.com/acme/app/pull/1012' }] } = {}) {
@@ -83,6 +96,8 @@ function betaToStable({ pkgAtB = '0.3.3', iosAtB = '0.3.3', platforms = 'server,
     [`${R}/releases/tags/v0.3.2`]: { body: 'iPhone build: 2100. Android: 0.3.2 (180).' },
     [`${R}/contents/package.json?ref=${sha('b')}`]: pkg(pkgAtB),
     [`${R}/contents/ios/project.yml?ref=${sha('b')}`]: yml(iosAtB),
+    [`${R}/commits/${sha('b')}/statuses?per_page=30`]: canaryGreen,
+    [`${R}/issues?labels=chat-canary&state=open&per_page=100`]: [],
   }))
 }
 
@@ -188,7 +203,9 @@ test('hotfix from release/X.Y: beta ignores newer-minor master betas and pre-sta
     [`${R}/contents/package.json?ref=${sha('h')}`]: pkg('0.4.1'),
     [`${R}/contents/ios/project.yml?ref=${sha('h')}`]: yml('0.4.1'),
     [`${R}/contents/CHANGELOG.md?ref=${sha('h')}`]: file('# Changelog\n\n## Unreleased\n\n## 0.4.1 (2026-12-10)\n\n- Fix stable crash.\n'),
+    [`${R}/commits/${sha('h')}/statuses?per_page=30`]: canaryGreen,
     [`${R}/issues?labels=regression&state=open&per_page=100`]: [],
+    [`${R}/issues?labels=chat-canary&state=open&per_page=100`]: [],
   }
   writeFileSync(fixture, JSON.stringify(baseFixture))
 
@@ -231,7 +248,7 @@ test('hotfix from release/X.Y: beta ignores newer-minor master betas and pre-sta
   assert.ok(notes.includes('https://github.com/acme/app/compare/v0.4.0...v0.4.1-beta.1'))
   assert.ok(notes.includes('Beta of 0.4.1. iPhone build: 2201. Android: 0.4.1 (301). Desktop app: desktop-v0.4.211.'))
   assert.ok(notes.includes('Platforms: server,desktop,ios,android'))
-  assert.ok(notes.includes('https://taskdesk.dev/download.html?channel=beta'))
+  assert.ok(notes.includes('https://dreamshift.dev/download.html?channel=beta'))
 
   // Now v0.4.1-beta.1 (platforms: all) has been on beta for 3 hours (>= 2 h hotfix rule, < 24 h regular rule).
   writeFileSync(fixture, JSON.stringify({
@@ -278,12 +295,98 @@ test('a master beta after a hotfix beta: the hotfix beta (release/0.4, not on ma
     [`${R}/releases/tags/v0.4.0`]: { body: 'iPhone build: 2150. Android: 0.4.0 (250).' },
     // A build tag of desktop-release.yml (no release): its message says the macOS files are there.
     [`${R}/git/ref/tags/desktop-v0.5.300`]: { object: { type: 'tag', sha: 'tagobj300' } },
-    [`${R}/git/tags/tagobj300`]: { message: 'Taskdesk desktop 0.5.0 (build 300)\n\nCommit: x\nRun: 300\nFingerprint: f\nmacOS: yes\n', object: { sha: 'x' } },
+    [`${R}/git/tags/tagobj300`]: { message: 'Dreamshift desktop 0.5.0 (build 300)\n\nCommit: x\nRun: 300\nFingerprint: f\nmacOS: yes\n', object: { sha: 'x' } },
     [`${R}/contents/package.json?ref=${sha('m')}`]: pkg('0.5.0'),
+    [`${R}/commits/${sha('m')}/statuses?per_page=30`]: canaryGreen,
+    [`${R}/issues?labels=chat-canary&state=open&per_page=100`]: [],
   }
   writeFileSync(fixture, JSON.stringify(fx))
   const p = await planBeta({ commit: sha('m') })
   assert.equal(p.tag, 'v0.5.0-beta.1')
   assert.equal(p.since, 'v0.4.0')
   assert.equal(p.desktop.tag, 'desktop-v0.5.300')
+})
+
+test('chat canary gate blocks beta and stable unless green within 24 h or explicitly overridden (--skip-canary)', async () => {
+  betaToStable()
+  const f = JSON.parse(readFileSync(fixture, 'utf8'))
+  // Remove GitHub canary status: stable promotion must fail
+  delete f[`${R}/commits/${sha('b')}/statuses?per_page=30`]
+  f[`${R}/commits?sha=master&per_page=100`] = [{ sha: sha('b'), date: hoursAgo(1), subject: 'B' }]
+  writeFileSync(fixture, JSON.stringify(f))
+  await assert.rejects(planStable({ commit: sha('b') }), /Chat canary gate failed: No chat canary run found/)
+
+  // Red GitHub canary status also blocks
+  f[`${R}/commits/${sha('b')}/statuses?per_page=30`] = [{ state: 'failure', description: 'Red: 1 failed', created_at: hoursAgo(2), updated_at: hoursAgo(2) }]
+  writeFileSync(fixture, JSON.stringify(f))
+  await assert.rejects(planStable({ commit: sha('b') }), /Chat canary gate failed: Latest chat canary.*failed/)
+
+  // Explicit override allows planning with a warning (and works through promote.mjs --skip-canary)
+  const overridden = await planStable({ commit: sha('b'), skipCanary: true })
+  assert.equal(overridden.tag, 'v0.3.3')
+  assert.ok(overridden.warnings.some((w) => w.startsWith('skip_canary:')))
+
+  const script = fileURLToPath(new URL('./promote.mjs', import.meta.url))
+  const outPlan = join(dir, 'skip-canary-plan.json')
+  const env = { ...process.env, RUNNER_TEMP: dir }
+  const blocked = spawnSync(process.execPath, [script, 'plan', '--to', 'stable', '--commit', sha('b'), '--dry-run', '--out', outPlan], { env, encoding: 'utf8' })
+  assert.equal(blocked.status, 1)
+  assert.match(blocked.stderr + blocked.stdout, /Chat canary gate failed/)
+  const allowed = spawnSync(process.execPath, [script, 'plan', '--to', 'stable', '--commit', sha('b'), '--dry-run', '--skip-canary', '--out', outPlan], { env, encoding: 'utf8' })
+  assert.equal(allowed.status, 0, allowed.stderr)
+  assert.match(allowed.stdout, /Warning: skip_canary:/)
+
+  // Local fresh green report satisfies the gate when newer than a stale GitHub status
+  const localReport = join(dir, 'local-canary.json')
+  writeFileSync(localReport, JSON.stringify({
+    fullCommit: sha('b'),
+    ended: Date.now() - 3600_000,
+    verdict: { pass: 22, fail: 0, skip: 0, ok: true },
+  }))
+  const prevReport = process.env.CHAT_CANARY_REPORT
+  process.env.CHAT_CANARY_REPORT = localReport
+  try {
+    const p = await planStable({ commit: sha('b') })
+    assert.equal(p.canary.ok, true)
+    assert.equal(p.canary.source, 'local')
+  } finally {
+    process.env.CHAT_CANARY_REPORT = prevReport
+  }
+})
+
+test('the canary gate reads every commit of a busy day: a green run 120 merges back but inside 24 h counts', () => {
+  const commits = Array.from({ length: 150 }, (_, i) => ({ sha: `d${String(i).padStart(39, '0')}`, date: hoursAgo(i * 0.15), subject: `D${i}` }))
+  const fx = {
+    [`${R}/commits?sha=master&per_page=100`]: [...commits, { sha: sha('q'), date: hoursAgo(30), subject: 'Old head' }],
+    [`${R}/commits/${commits[120].sha}/statuses?per_page=30`]: canaryGreen,
+    [`${R}/issues?labels=chat-canary&state=open&per_page=100`]: [],
+  }
+  writeFileSync(fixture, JSON.stringify(fx))
+  const found = canaryStatus({ commitSha: commits[0].sha })
+  assert.equal(found.ok, true, found.reason)
+})
+
+test('the canary gate looks back by time: a green run more than 15 commits back but inside 24 h counts, one before the window\'s first commit not', () => {
+  // 30 commits merged in the last 20 h; the canary ran on the 25th newest. Then an older head from 30 h ago.
+  const commits = Array.from({ length: 30 }, (_, i) => ({ sha: `c${String(i).padStart(39, '0')}`, date: hoursAgo(i * 0.6), subject: `C${i}` }))
+  const fx = {
+    [`${R}/commits?sha=master&per_page=100`]: [...commits, { sha: sha('o'), date: hoursAgo(30), subject: 'Old head' }, { sha: sha('p'), date: hoursAgo(40), subject: 'Older' }],
+    [`${R}/commits/${commits[24].sha}/statuses?per_page=30`]: canaryGreen,
+    [`${R}/issues?labels=chat-canary&state=open&per_page=100`]: [],
+  }
+  writeFileSync(fixture, JSON.stringify(fx))
+  const found = canaryStatus({ commitSha: commits[0].sha })
+  assert.equal(found.ok, true, found.reason)
+
+  // Nothing merged for a day: the run on the head from before the window still counts.
+  delete fx[`${R}/commits/${commits[24].sha}/statuses?per_page=30`]
+  fx[`${R}/commits/${sha('o')}/statuses?per_page=30`] = canaryGreen
+  writeFileSync(fixture, JSON.stringify(fx))
+  assert.equal(canaryStatus({ commitSha: commits[0].sha }).ok, true)
+
+  // A status further back than that head is not looked at (its run tested an older head than the window's first).
+  delete fx[`${R}/commits/${sha('o')}/statuses?per_page=30`]
+  fx[`${R}/commits/${sha('p')}/statuses?per_page=30`] = canaryGreen
+  writeFileSync(fixture, JSON.stringify(fx))
+  assert.equal(canaryStatus({ commitSha: commits[0].sha }).ok, false)
 })

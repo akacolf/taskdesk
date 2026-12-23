@@ -2,7 +2,7 @@
 // spread evenly over the days shown (a month = 365/12 days). Three vendors: Claude (the Claude accounts), OpenAI (a
 // ChatGPT plan behind Codex) and Google (a Google AI plan behind Antigravity).
 //
-// Taskdesk keeps no price list of its own. Each vendor's prices come from the vendor's own public source, fetched
+// Dreamshift keeps no price list of its own. Each vendor's prices come from the vendor's own public source, fetched
 // every 12 h (US prices in USD): Claude from claude.com/pricing (its `data-plan="<plan>_monthly"` marks,
 // `parsePricingPage`), OpenAI from the JSON ChatGPT's pricing page loads (`checkout_pricing_config/configs/US`,
 // `parseOpenAIPricing`), Google from the feed Google One's plans page loads (`about/feeds/pricing_<date>.json`, its
@@ -45,6 +45,7 @@ export type Picks = Record<string, PlanPick>;
  *  hand); `monthly`: its list price (null: plan unknown or prices unavailable). */
 export type FeeRow = {
   id: string;
+  ids?: string[];
   vendor: Vendor;
   label: string;
   owner?: string;
@@ -147,7 +148,7 @@ export const googleFeedName = (script: string): string | null => /\bpricing_\d{4
 
 /** One subscription on the Usage page: a Claude account, or a person's ChatGPT or Google AI plan. `plan` set means
  *  the vendor said it (`planName`: its own name for it); else a pick by hand counts (Claude only). */
-export type Sub = { id: string; vendor?: Vendor; label: string; owner?: string; plan?: string | null; planName?: string | null };
+export type Sub = { id: string; ids?: string[]; vendor?: Vendor; label: string; owner?: string; plan?: string | null; planName?: string | null };
 
 /** The rows of the Usage page: per subscription its plan (automatic, else picked), its price and the part in `days`
  *  days. A vendor whose prices are unavailable (null) counts nothing. */
@@ -161,6 +162,7 @@ export function feeRows(subs: Sub[], detected: Record<string, string | null>, pi
     const monthly = p ? p.monthly : null;
     return {
       id: a.id,
+      ...(a.ids ? { ids: a.ids } : {}),
       vendor,
       label: a.label,
       ...(a.owner ? { owner: a.owner } : {}),
@@ -207,7 +209,7 @@ export function savePick(dataDir: string, id: string, plan: string | null, by: s
 
 // ---- The price lists: fetched, kept, broken ----
 
-const UA = { 'user-agent': 'Mozilla/5.0 (compatible; Taskdesk)', 'accept-language': 'en-US' };
+const UA = { 'user-agent': 'Mozilla/5.0 (compatible; Dreamshift)', 'accept-language': 'en-US' };
 let dataDir: string | null = null;
 let lists: Partial<Record<Vendor, PlanList>> | undefined;
 const lastError: Partial<Record<Vendor, string>> = {};
@@ -271,7 +273,7 @@ const FETCHERS: Record<Vendor, (fetcher: typeof fetch) => Promise<Plan[]>> = {
       name = googleFeedName(await getText(f, new URL(src, GOOGLE_PLANS_URL).toString()).catch(() => ''));
       if (name) break;
     }
-    if (!name) throw new Error("Google One's plans page no longer names its price feed the way Taskdesk reads it.");
+    if (!name) throw new Error("Google One's plans page no longer names its price feed the way Dreamshift reads it.");
     return parseGoogleFeed(JSON.parse(await getText(f, `https://one.google.com/intl/ALL_us/about/feeds/${name}`)));
   },
 };
@@ -280,7 +282,7 @@ const FETCHERS: Record<Vendor, (fetcher: typeof fetch) => Promise<Plan[]>> = {
 export async function refreshPlanPrices(fetcher: typeof fetch = fetch, now = Date.now(), vendor: Vendor = 'claude'): Promise<boolean> {
   try {
     const plans = await FETCHERS[vendor](fetcher);
-    if (!plans.length) throw new Error(`${SOURCES[vendor]} no longer lists its plans the way Taskdesk reads them.`);
+    if (!plans.length) throw new Error(`${SOURCES[vendor]} no longer lists its plans the way Dreamshift reads them.`);
     loadLists()[vendor] = { plans, fetched: now };
     delete lastError[vendor];
     if (dataDir) writeJson(pricesFile(dataDir), loadLists());

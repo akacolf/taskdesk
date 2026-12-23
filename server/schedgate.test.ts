@@ -42,6 +42,11 @@ test('exit 1 or a TASKDESK_SKIP line skips; exit 0 runs with the output; other e
   assert.equal(gateDecision(r(0, 'no TASKDESK_SKIP here')).run, true);
 });
 
+test('a timed-out gate whose shell exited 1 counts as a timeout, as it starts the run', () => {
+  assert.equal(gateDecision(r(1, '', '', true)).run, true);
+  assert.equal(gateFailure(r(1, '', '', true)), 'gate-timeout');
+});
+
 test('runGate runs the command in a shell with its exit code and output', async () => {
   assert.deepEqual(await runGate('echo hi; exit 0', dir, null, 't1'), { code: 0, out: 'hi\n', err: '', timedOut: false });
   assert.equal((await runGate('test -n "$TASKDESK_TASK" && exit 1', dir, null, 't1')).code, 1);
@@ -69,6 +74,22 @@ test('a due run whose gate says skip starts no turn and shows nothing', async ()
   assert.equal(store.getEvents(t.id).length, before);
   assert.equal(store.getTask(t.id)?.busy, false);
   assert.equal(store.getTask(t.id)?.freshRun ?? null, null);
+});
+
+test('a due job that has waited longer takes the free slot before a newer one', async () => {
+  // The hourly run that just came due must not jump ahead of the daily report waiting since 09:00 (#5979).
+  const t = store.createTask({ prompt: 'x', cwd: dir, model: 'opus', title: 'Reports' });
+  const now = Date.now();
+  const job = (id: string, cron: string, nextRunAt: number) => ({ id, cron, prompt: id, nextRunAt, gate: 'exit 1', fresh: true });
+  store.updateTask(t.id, { status: 'input', pending: null, workflow: { jobs: [job('hourly', '0 * * * *', now), job('daily', '0 9 * * *', now - 3_600_000)] } });
+  tick();
+  const jobs = () => store.getTask(t.id)?.workflow?.jobs ?? [];
+  await until('a gate was checked', () => jobs().some((j) => j.lastCheckAt));
+  const daily = jobs().find((j) => j.id === 'daily');
+  const hourly = jobs().find((j) => j.id === 'hourly');
+  assert.ok(daily?.lastCheckAt, 'the daily report, due longer, was the one checked');
+  assert.equal(hourly?.lastCheckAt, undefined, 'the hourly run waits for the next free tick');
+  assert.equal(hourly?.nextRunAt, now, 'the hourly run stays due');
 });
 
 // Where a workflow task goes after a scheduled run that ended in plain text: Needs you unless the quiet end.

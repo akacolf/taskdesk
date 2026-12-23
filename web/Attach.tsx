@@ -1,14 +1,17 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { startFiles } from './newdraft.ts';
 import { api, type Upload } from './api.ts';
 import { I } from './icons.tsx';
 import { useT } from './i18n.ts';
 import { Lightbox, mediaSrc } from './Lightbox.tsx';
 import { dropSpot, fileLine, moveRef, plainRefs, refNextTo, refParts, snapSelection } from './imagerefs.ts';
 import { pickBlock, pickName, type Picked } from './picker.ts';
-import { CloseX, IconButton } from "./ui.tsx";
+import { Button, Count, CloseX, IconButton } from "./ui.tsx";
+import { canRetry, sendFile, uploadErrorText } from './uploadfile.ts';
+import { reportError } from './errors.ts';
 
-/** `pick`: an element picked in the preview (picker.ts); the image is its screenshot. */
-type Item = { key: string; name: string; size: number; preview?: string; upload?: Upload; error?: string; pick?: Picked; pickOnly?: boolean };
+/** `pick`: an element picked in the local browser (picker.ts); the image is its screenshot. */
+type Item = { key: string; name: string; size: number; preview?: string; upload?: Upload; error?: string; retry?: boolean; pick?: Picked; pickOnly?: boolean };
 
 const kb = (n: number) => (n < 1024 * 1024 ? `${Math.max(1, Math.round(n / 1024))} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`);
 
@@ -69,19 +72,45 @@ export function useAttachments(hooks: RefHooks = {}, keep?: string) {
   // Each upload's promise: a message can be sent before its uploads end (see `settled`).
   const uploads = useRef(new Map<string, Promise<Upload | null>>());
 
+  // Each file as given, or its bytes once read (uploadfile.ts): a Try again sends them without the file added again.
+  const sources = useRef(new Map<string, File>());
+
+  /** Starts (or starts again) one file's upload; a failure says why below the tiles, with Try again when it can help. */
+  const start = (key: string, file: File) => {
+    sources.current.set(key, file);
+    // Read at once and tried again after a passing network failure (uploadfile.ts).
+    const p = sendFile(file, api.upload, tr, { onHeld: (held) => sources.current.has(key) && sources.current.set(key, held) }).then(
+      (u) => (sources.current.delete(key), setItems((list) => list.map((it) => (it.key === key ? { ...it, upload: u } : it))), u),
+      (e: unknown) => {
+        const error = uploadErrorText(e, tr);
+        // To the service's client errors (bug reports), so the real causes show; English for the team. i18n-ignore
+        reportError('error', new Error(`Upload failed (${file.type || 'no type'}, ${file.size} bytes): ${(e as Error)?.message ?? e}`));
+        const retry = canRetry(e);
+        if (!retry) sources.current.delete(key);
+        setItems((list) => list.map((it) => (it.key === key ? { ...it, error, retry } : it)));
+        return null;
+      },
+    );
+    uploads.current.set(key, p);
+  };
+
   const add = useCallback((files: FileList | File[] | null, opts: { pick?: Picked } = {}) => {
     for (const file of Array.from(files ?? [])) {
       const key = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
       const preview = file.type.startsWith('image/') ? URL.createObjectURL(file) : undefined;
       setItems((list) => [...list, { key, name: file.name || tr('Pasted image'), size: file.size, preview, ...(opts.pick ? { pick: opts.pick } : {}) }]);
       if (preview) hooksRef.current.onImage?.(++imageCount.current);
-      const p = api.upload(file).then(
-        (u) => (setItems((list) => list.map((it) => (it.key === key ? { ...it, upload: u } : it))), u),
-        (e: Error) => (setItems((list) => list.map((it) => (it.key === key ? { ...it, error: e.message } : it))), null),
-      );
-      uploads.current.set(key, p);
+      start(key, file);
     }
   }, []);
+
+  /** Try again for a failed file: the same tile and image number, the bytes already read. */
+  const retry = (key: string) => {
+    const file = sources.current.get(key);
+    if (!file) return;
+    setItems((list) => list.map((it) => (it.key === key ? { ...it, error: undefined, retry: undefined } : it)));
+    start(key, file);
+  };
 
   /** Files already uploaded come back into the box (a queued message taken back to edit). The text already names its
    *  images, so no "[image #n]" goes in; returns how many images were there before, to number the new ones after. */
@@ -97,7 +126,7 @@ export function useAttachments(hooks: RefHooks = {}, keep?: string) {
     return before;
   }, []);
 
-  /** An element picked without a screenshot (out of view, or a page Taskdesk cannot take a picture of): a chip only. */
+  /** An element picked without a screenshot (out of view, or a page Dreamshift cannot take a picture of): a chip only. */
   const addPick = useCallback((pick: Picked) => {
     const key = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
     setItems((list) => [...list, { key, name: pick.selector, size: 0, pick, pickOnly: true }]);
@@ -120,6 +149,7 @@ export function useAttachments(hooks: RefHooks = {}, keep?: string) {
       const it = list.find((x) => x.key === key);
       revoke(it?.preview);
       uploads.current.delete(key);
+      sources.current.delete(key);
       return list.filter((x) => x.key !== key);
     });
   };
@@ -137,6 +167,7 @@ export function useAttachments(hooks: RefHooks = {}, keep?: string) {
         if (!keys.has(it.key)) return true;
         revoke(it.preview);
         uploads.current.delete(it.key);
+        sources.current.delete(it.key);
         return false;
       }),
     );
@@ -148,6 +179,7 @@ export function useAttachments(hooks: RefHooks = {}, keep?: string) {
     imageCount.current = 0;
     if (!hold) items.forEach((it) => revoke(it.preview));
     uploads.current.clear();
+    if (!hold) sources.current.clear();
     setItems([]);
   };
   /** Files of a send whose upload failed come back into the box (in front of any added since), the failed ones
@@ -192,7 +224,7 @@ export function useAttachments(hooks: RefHooks = {}, keep?: string) {
       const failed = live.filter((_, i) => !got[i]);
       if (failed.length) {
         const byKey = new Map(live.map((it, i) => [it.key, got[i]] as const));
-        putBack(snapshot.map((it) => (byKey.has(it.key) ? (byKey.get(it.key) ? { ...it, upload: byKey.get(it.key)! } : { ...it, error: it.error ?? tr('Upload failed') }) : it)));
+        putBack(snapshot.map((it) => (byKey.has(it.key) ? (byKey.get(it.key) ? { ...it, upload: byKey.get(it.key)! } : { ...it, error: it.error ?? tr('Upload failed'), retry: sources.current.has(it.key) }) : it)));
         throw new Error(tr('Upload failed: {name}', { name: failed.map((it) => it.name).join(', ') }));
       }
       snapshot.forEach((it) => revoke(it.preview));
@@ -208,8 +240,10 @@ export function useAttachments(hooks: RefHooks = {}, keep?: string) {
    *  back with its text (`restore`). Call it before `clear`. */
   const settledFiles = () => {
     const live = items.filter((it) => !it.error && !it.pickOnly);
-    const pending = live.map((it) => Promise.resolve(it.upload ?? uploads.current.get(it.key) ?? null));
-    return Promise.all(pending).then((got) => live.flatMap((it, i) => (got[i] ? [{ path: got[i]!.path, image: !!it.preview }] : [])));
+    return startFiles(live.map(async (it) => {
+      const file = await (it.upload ?? uploads.current.get(it.key));
+      return file ? { path: file.path, image: !!it.preview } : null;
+    }));
   };
 
   const hasFiles = (e: React.DragEvent) => Array.from(e.dataTransfer.types).includes('Files');
@@ -247,17 +281,33 @@ export function useAttachments(hooks: RefHooks = {}, keep?: string) {
 
   const picker = <input ref={input} type="file" multiple hidden onChange={(e) => (add(e.target.files), (e.target.value = ''))} />;
 
-  // Images show as tiles like in the chat (a click opens them full size, numbered in order); other files as chips.
+  // Images show as tiles like in the chat (a click opens them full size); other files as chips.
   const images = items.filter((it) => it.preview);
+  // A red tile alone does not say what went wrong: the reason is written out, one line per failed file.
+  const failed = items.filter((it) => it.error);
+  const failedNote = failed.length ? (
+    <div className="attach-failed" role="alert">
+      {failed.map((it) => (
+        <span key={it.key} className="attach-failed-line">
+          <span>{it.preview ? tr('Image {n} did not upload: {why}', { n: images.indexOf(it) + 1, why: it.error! }) : tr('{name} did not upload: {why}', { name: it.name, why: it.error! })}</span>
+          {it.retry && sources.current.has(it.key) && (
+            <Button variant="ghost" size="sm" className="attach-retry" onClick={() => retry(it.key)}>
+              {tr('Try again')}
+            </Button>
+          )}
+        </span>
+      ))}
+    </div>
+  ) : null;
   const chips = items.length ? (
     <div className="attach-row">
       {items.map((it) => {
         const status = it.error ?? (it.upload ? (it.size ? kb(it.size) : '') : tr('Uploading…'));
         if (it.preview && it.pick) {
-          // An element picked in the preview reads as an element (its name), with its screenshot as the thumbnail.
+          // An element picked in the local browser reads as an element (its name), with its screenshot as the thumbnail.
           const n = images.indexOf(it);
           return (
-            <span key={it.key} className={`attach picked${it.error ? ' bad' : ''}`} data-tip={`${tr('Element from the preview: {selector}', { selector: it.pick.selector })}${it.error ? ` · ${it.error}` : it.upload ? '' : ` · ${tr('Uploading…')}`}`}>
+            <span key={it.key} className={`attach picked${it.error ? ' bad' : ''}`} data-tip={`${tr('Element from the local browser: {selector}', { selector: it.pick.selector })}${it.error ? ` · ${it.error}` : it.upload ? '' : ` · ${tr('Uploading…')}`}`}>
               <button type="button" className="attach-thumb" onClick={(e) => setOpen({ i: n, from: e.currentTarget.getBoundingClientRect() })} aria-label={tr('Open the screenshot of {selector}', { selector: it.pick.selector })}>
                 <img src={it.preview} alt="" draggable={false} />
               </button>
@@ -277,14 +327,13 @@ export function useAttachments(hooks: RefHooks = {}, keep?: string) {
                 type="button"
                 className="attach-tile-open"
                 onClick={(e) => setOpen({ i: n, from: e.currentTarget.getBoundingClientRect() })}
-                data-tip={it.pick ? `${tr('Element from the preview: {selector}', { selector: it.pick.selector })}${it.upload || it.error ? '' : ` · ${tr('Uploading…')}`}` : `${it.name} · ${status}`}
+                data-tip={it.pick ? `${tr('Element from the local browser: {selector}', { selector: it.pick.selector })}${it.upload || it.error ? '' : ` · ${tr('Uploading…')}`}` : `${it.name} · ${status}`}
                 aria-label={tr('Open {name} full size', { name: it.name })}
               >
                 <img src={it.preview} alt="" draggable={false} />
               </button>
-              <span className="attach-tile-n" aria-hidden="true">{n + 1}</span>
               {it.pick && <span className="attach-tile-pick" aria-hidden="true"><I.pick /></span>}
-              <IconButton size="xs" className="attach-tile-x" onClick={() => remove(it.key)} tip={tr('Remove')} label={tr('Remove {name}', { name: it.name })}>
+              <IconButton size="sm" className="close-x attach-tile-x" onClick={() => remove(it.key)} tip={tr('Remove')} label={tr('Remove {name}', { name: it.name })}>
                 <I.close />
               </IconButton>
             </span>
@@ -292,7 +341,7 @@ export function useAttachments(hooks: RefHooks = {}, keep?: string) {
         }
         if (it.pickOnly && it.pick) {
           return (
-            <span key={it.key} className="attach picked" data-tip={tr('Element from the preview: {selector}', { selector: it.pick.selector })}>
+            <span key={it.key} className="attach picked" data-tip={tr('Element from the local browser: {selector}', { selector: it.pick.selector })}>
               <span className="attach-icon"><I.pick /></span>
               <span className="attach-text">
                 <span className="attach-name">{it.pick.area ? tr('Area {w}×{h}', { w: it.pick.area.width, h: it.pick.area.height }) : <>{/* i18n-ignore */}&lt;{it.pick.tag}&gt;{it.pick.text ? ` ${it.pick.text.slice(0, 40)}` : ''}</>}</span>
@@ -313,6 +362,7 @@ export function useAttachments(hooks: RefHooks = {}, keep?: string) {
           </span>
         );
       })}
+      {failedNote}
       {open && images[open.i] && (
         <Lightbox paths={images.map((it) => (it.preview!.startsWith('blob:') ? it.preview! : it.upload!.path))} names={images.map((it) => it.name)} start={open.i} from={open.from} onClose={() => setOpen(null)} />
       )}
@@ -355,7 +405,7 @@ const MIRROR = ['fontFamily', 'fontSize', 'fontWeight', 'lineHeight', 'letterSpa
  * own text turns transparent and a copy of it lies on top (same place, same wrapping, clicks go through) that draws the
  * text and puts a chip over each label, exactly as wide as the label. A label split over two lines shows as tinted text.
  * `images`: the attached images' previews, in their numbers' order. `picks`: per number, the name of the element it
- * shows when it is an element picked in the preview; its chip then reads as that element (pick icon + name).
+ * shows when it is an element picked in the local browser; its chip then reads as that element (pick icon + name).
  * A chip can be dragged with the mouse (or a pen) to another place in the text: the textarea's cursor shows where it
  * lands, Esc cancels, and `onMove` gets the new text (moveRef: it lands on a word edge). A click puts the cursor after it.
  */

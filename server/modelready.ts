@@ -1,19 +1,19 @@
-// Which models a person can run: the setup check (/api/setup `models`) and the provider of a new task. Taskdesk works
+// Which models a person can run: the setup check (/api/setup `models`) and the provider of a new task. Dreamshift works
 // without a Claude account too: Codex, OpenRouter, local models (Ollama, LM Studio) or any Anthropic-compatible
 // endpoint each count, and Google Antigravity. Claude runs on the Claude Code binary, which must be installed (no Claude login
-// needed); OpenRouter, local models and custom endpoints run on it too, or on Taskdesk's own agent loop without it (ownLoop).
+// needed); OpenRouter, local models and custom endpoints run on it too, or on Dreamshift's own agent loop without it (ownLoop).
 import fs from 'node:fs';
 import { execFile, execFileSync } from 'node:child_process';
 import { claudeConfigured } from './accounts.ts';
 import { cleanEnv } from './env.ts';
 import { agyBin } from './antigravity.ts';
 import { agentSpec } from './acpagents.ts';
-import { acpBin } from './acpprobe.ts';
-import { needsKey, codexBin, engineOf, listProviders, providerStatus, readSharedKeyFor, type Provider } from './providers.ts';
+import { acpBin, lastProbeOk, learnedAll } from './acpprobe.ts';
+import { accountsOf, baseIdOf, headIdOf, loginCredentials, orderedAccountsOf, shownProviders, needsKey, codexBin, engineOf, listProviders, providerStatus, readSharedKeyFor, type Provider } from './providers.ts';
 import { getSettings } from './settings.ts';
 import { isServer } from './mode.ts';
 import { isMultiplayer } from './people.ts';
-import { isSubscription, orderSubscriptions } from './fallback.ts';
+import { isSubscription, orderSubscriptions, switchModeOf, type SwitchMode } from './fallback.ts';
 
 /** Is the Claude Code binary there (`bin`: an absolute path, or a name on the PATH)? */
 export function binInstalled(bin: string): boolean {
@@ -75,7 +75,11 @@ export function looksReady(p: Provider, person: string | null): boolean {
   if (p.kind === 'antigravity') return !!agyBin();
   if (p.kind === 'acp') {
     const spec = agentSpec(p.agent);
-    return !!spec && !!acpBin(spec);
+    if (!spec || !acpBin(spec)) return false;
+    // Signed in, as far as known without starting it (#5787): its newest status probe, else a probe or turn of the
+    // person's worked before (what it learned). Never checked and never worked: not ready.
+    const sources = loginCredentials(p, person).map((c) => c.source);
+    return (sources.length ? sources : [person]).some((who) => lastProbeOk(spec.id, who) ?? !!learnedAll(who)[spec.id]);
   }
   return !needsKey(p) || !!readSharedKeyFor(p, person).key;
 }
@@ -87,17 +91,101 @@ export const hasApiKey = (p: Provider, person: string | null) => !!readSharedKey
 /** Is this provider one of the person's subscriptions (Claude, ChatGPT plan, Google plan; fallback.ts)? */
 export const subscriptionOf = (p: Provider, person: string | null) => isSubscription(p, hasApiKey(p, person));
 
+/** May Dreamshift move a task to this provider by itself (the person's switch per account; default: subscriptions auto, the rest ask first)? */
+export const switchModeFor = (p: Provider, person: string | null, providers: Provider[] = listProviders()): SwitchMode => {
+  const fb = getSettings(person).fallback;
+  const head = headIdOf(p.id, providers);
+  const id = fb.modes?.[p.id] ? p.id : fb.modes?.[head] ? head : baseIdOf(p.id);
+  return switchModeOf(id, subscriptionOf(p, person), fb);
+};
+
+/** The same, for accounts: an account follows its agent's switch unless it has its own. */
+export const autoSwitchOf = (p: Provider, person: string | null, providers: Provider[] = listProviders()): boolean => {
+  const own = getSettings(person).fallback.modes?.[p.id];
+  return (own ?? switchModeFor(p, person, providers)) === 'auto';
+};
+
+/** Every provider's effective switch mode (the person's setting, else the default: subscription auto, the rest ask first),
+ *  including individual accounts (`codex-2`, `antigravity-2`, and any `claude:<id>` overrides), for the lists. */
+export const switchModes = (person: string | null, providers: Provider[] = listProviders()): Record<string, SwitchMode> => {
+  const out: Record<string, SwitchMode> = {};
+  for (const p of providers) out[p.id] = autoSwitchOf(p, person, providers) ? 'auto' : 'ask';
+  const saved = getSettings(person).fallback.modes ?? {};
+  for (const [k, v] of Object.entries(saved)) if (k.startsWith('claude:') && (v === 'auto' || v === 'ask')) out[k] = v;
+  return out;
+};
+
+/** Normalize a saved order entry to its agent head id (`claude:<id>` -> `claude`, `codex` -> `headIdOf`). */
+const orderEntryToHead = (id: string, providers: Provider[]): string =>
+  id.startsWith('claude:') ? 'claude' : headIdOf(id, providers);
+
 /**
- * The person's subscriptions in their order (Settings › AI providers: their own order, else their default provider first,
- * then by name). Not checked for readiness.
+ * All the person's providers in their one order (Settings › AI providers: their own flat order across all accounts and
+ * providers, then Claude, OpenAI, Google, Grok, the rest by name). Legacy orders that name a base agent (`codex`,
+ * `antigravity`, `claude`) expand to that agent's accounts in account order; explicit account ids (`codex-3`,
+ * `antigravity-2`) keep their exact flat position so accounts can be interleaved across providers.
  */
+export function providersInOrder(person: string | null, providers: Provider[] = listProviders()): Provider[] {
+  const saved = getSettings(person).fallback.order;
+  const byId = new Map(providers.map((p) => [p.id, p]));
+  // Track bases whose individual accounts appear explicitly in `saved`.
+  const explicitBases = new Set(saved.filter((id) => baseIdOf(id) !== id && byId.has(id)).map(baseIdOf));
+  const expanded: string[] = [];
+  const seen = new Set<string>();
+  const push = (id: string) => {
+    if (!seen.has(id) && byId.has(id)) {
+      seen.add(id);
+      expanded.push(id);
+    }
+  };
+  for (const raw of saved) {
+    if (raw === 'claude' || raw.startsWith('claude:')) {
+      push('claude');
+      continue;
+    }
+    if (byId.has(raw)) {
+      push(raw);
+      // Legacy base entry (e.g. `codex` or `antigravity`) with no explicit sibling accounts: expand its accounts here.
+      if (baseIdOf(raw) === raw && !explicitBases.has(raw)) {
+        for (const a of orderedAccountsOf(raw, person, providers)) push(a.id);
+      }
+      continue;
+    }
+    // Legacy base entry whose first provider (`codex` / `antigravity`) was removed: expand remaining accounts here.
+    if (/^(codex|antigravity)$/.test(raw) && !explicitBases.has(raw)) {
+      for (const a of orderedAccountsOf(raw, person, providers)) push(a.id);
+    }
+  }
+  const rest = subscriptionsShown(person, providers).flatMap((p) => orderedAccountsOf(p.id, person, providers));
+  for (const p of rest) push(p.id);
+  return expanded.map((id) => byId.get(id)!);
+}
+
+/** The providers Dreamshift may move a task to by itself (switch `auto`), in the person's order. Not checked for readiness. */
 export function subscriptionsFor(person: string | null, providers: Provider[] = listProviders()): Provider[] {
+  return providersInOrder(person, providers).filter((a) => autoSwitchOf(a, person, providers));
+}
+
+/** The person's providers as the lists show them: one per agent (an agent's further accounts follow it in
+ *  providersInOrder, in the person's account order), every kind, in the one order. Old orders that name an account count for its agent. */
+export function subscriptionsShown(person: string | null, providers: Provider[] = listProviders()): Provider[] {
   const s = getSettings(person);
-  return orderSubscriptions(providers.filter((p) => subscriptionOf(p, person)), s.fallback.order, s.use?.provider ?? null);
+  return orderSubscriptions(shownProviders(providers), s.fallback.order.map((id) => orderEntryToHead(id, providers)));
+}
+
+/** The account the person picked by hand ("Use for new chats") while it still exists and has what it needs to start. */
+export function preferredProvider(person: string | null, providers: Provider[] = listProviders()): Provider | null {
+  const pref = getSettings(person).preferredAccount;
+  if (!pref) return null;
+  const id = pref.agent === 'claude' ? 'claude' : pref.account;
+  const p = providers.find((x) => x.id === id);
+  return p && looksReady(p, person) ? p : null;
 }
 
 /** The first subscription that looks ready (no network call), for Automatic's start; null when the person has none. */
 export function firstSubscription(person: string | null, providers: Provider[] = listProviders()): Provider | null {
+  const pref = preferredProvider(person, providers);
+  if (pref && (subscriptionOf(pref, person) || autoSwitchOf(pref, person))) return pref;
   return subscriptionsFor(person, providers).find((p) => looksReady(p, person)) ?? null;
 }
 
@@ -112,13 +200,15 @@ export function autoStart(person: string | null, providers: Provider[] = listPro
 }
 
 /**
- * The provider a new task starts on when none was picked: the one the person made default (⇧A), else their first ready
- * subscription (their order), else the first other provider that has what it needs. No vendor comes first by itself.
- * The first provider when nothing fits (the task then says what is missing).
+ * The provider a new task starts on when none was picked: the one the person made default (⇧A), else their manual
+ * account pick ("Use for new chats"), else their first ready subscription (their order), else the first other provider
+ * that has what it needs. No vendor comes first by itself. The first provider when nothing fits (the task then says what is missing).
  */
 export function defaultProvider(person: string | null, providers: Provider[] = listProviders()): { provider: string; model?: string } {
   const use = getSettings(person).use;
   if (use && providers.some((p) => p.id === use.provider)) return use;
+  const pref = preferredProvider(person, providers);
+  if (pref) return { provider: pref.id };
   const sub = firstSubscription(person, providers);
   if (sub) return { provider: sub.id };
   const other = providers.find((p) => looksReady(p, person));

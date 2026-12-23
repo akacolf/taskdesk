@@ -3,3 +3,5 @@
 .todo-prio .is-prio { width: 12px; height: 12px; }
 .todo-prio.urgent { color: var(--danger); font-weight: 500; }
 .todos-by { align-self: flex-start; margin: 2px 0 4px; }
+/* The status marks' colours (web/Issues.tsx StatusIcon: in progress amber, in review blue, done green) are the tokens
+   --st-progress, --st-review and --st-done (design/tokens.json), the phones' Palette stProgress, stReview and stDone. */

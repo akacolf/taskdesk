@@ -29,6 +29,23 @@ test('needing: the badge rule (quiet care task, the person in a shared server)',
   assert.deepEqual(W.needing('nope', null), []);
 });
 
+test('needing: a teammate’s chat offered to the person counts, like the server’s badge (web/view.ts viewFor)', () => {
+  const offer = (o) => ({ to: 'td-alice', from: 'td-bob', at: 1, ...o });
+  const tasks = [
+    // Bob hands Alice a chat that works on, or one he has nothing to do in: it waits for Alice's Take it over.
+    { id: 'a', status: 'working', busy: true, pending: null, owner: 'td-bob', ownerOffer: offer() },
+    { id: 'b', status: 'input', busy: false, pending: 'reply', owner: 'td-bob', ownerOffer: offer() },
+    // Taken already (it moves at the end of its turn), offered to someone else, or Alice's own: nothing new for her.
+    { id: 'c', status: 'working', busy: true, pending: null, owner: 'td-bob', ownerOffer: offer({ taken: true }) },
+    { id: 'd', status: 'working', busy: true, pending: null, owner: 'td-bob', ownerOffer: offer({ to: 'td-carol' }) },
+    { id: 'e', status: 'working', busy: true, pending: null, owner: 'td-alice', ownerOffer: offer() },
+  ];
+  assert.deepEqual(W.needing(tasks, 'td-alice', NOW).map((t) => t.id), ['a', 'b']);
+  assert.deepEqual(W.needing(tasks, 'td-bob', NOW).map((t) => t.id), ['b']);
+  // A single-person server has no offers.
+  assert.deepEqual(W.needing(tasks, null, NOW).map((t) => t.id), ['b']);
+});
+
 test('freshOf: the first read only remembers', () => {
   const one = W.freshOf(null, [{ id: 'a' }]);
   assert.deepEqual(one.fresh, []);
@@ -52,7 +69,6 @@ test('watchPlan: every saved server but the current; this computer only beside a
   const list = [{ id: 'local' }, { id: 'https://a.example.com' }, { id: 'net:192.0.2.10' }];
   assert.deepEqual(W.watchPlan(list, 'https://a.example.com').map((e) => e.id), ['net:192.0.2.10']);
   assert.deepEqual(W.watchPlan(list, 'https://a.example.com', { localRuns: true }).map((e) => e.id), ['local', 'net:192.0.2.10']);
-  assert.deepEqual(W.watchPlan(list, 'https://a.example.com', { localRuns: true, privateOpen: true }).map((e) => e.id), ['net:192.0.2.10']);
 });
 
 test('pendingOpen and withTask: only for that server, fresh, and a plain id', () => {
@@ -234,6 +250,23 @@ for (const stage of ['identity fetch', 'identity body', 'tasks fetch', 'tasks bo
     assert.equal(f.timers.size, 0);
     assert.equal(lateBodyReads, 0, 'a response arriving after stop must not have its body consumed');
     assert.equal(taskFetches, firstRead ? 0 : 2);
-    assert.deepEqual(f.reads, firstRead ? [] : [{ count: stage === 'tasks 304' ? 1 : 0, fresh: [] }]);
+    assert.deepEqual(f.reads, firstRead ? [] : [{ count: stage === 'tasks 304' ? 1 : 0, fresh: [], seen: new Set(stage === 'tasks 304' ? ['a'] : []) }]);
   });
 }
+
+test('createWatcher: a watcher made again for the same server notifies what changed in between', async () => {
+  let list = [{ id: 'chat1', title: 'Fix the login page', status: 'working', busy: true, pending: null }];
+  const fetchImpl = async (u) => (u.endsWith('/api/me') ? { ok: true, status: 200, json: async () => ({ multiplayer: false }) } : { ok: true, status: 200, json: async () => list, headers: new Headers() });
+  const reads = [];
+  const read = async (seen) => {
+    const timers = [];
+    const w = W.createWatcher({ base: 'https://b.example.com', seen, fetchImpl, onRead: (r) => reads.push(r), setTimer: (fn) => (timers.push(fn), timers.length), clearTimer: () => {} });
+    w.start();
+    await timers.shift()();
+    w.stop();
+  };
+  await read();
+  list = [{ ...list[0], status: 'input', busy: false, pending: 'done' }];
+  await read(reads.at(-1).seen);
+  assert.deepEqual(reads.map((r) => [r.count, r.fresh.map((t) => t.id)]), [[0, []], [1, ['chat1']]]);
+});

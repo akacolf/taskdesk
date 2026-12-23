@@ -31,24 +31,15 @@
 .md blockquote.card-quote > p:last-child { margin-bottom: 0; }
 .md blockquote.card-quote > .code-copy { top: 6px; right: 6px; border: 0; box-shadow: none; background: transparent; }
 .md blockquote.card-quote > .code-copy:hover { background: var(--surface-strong); }
-/* Facts: hairline rows in a rounded box. */
-.md table.card-facts { width: 100%; font-size: var(--fs-sm); border-collapse: separate; border-spacing: 0; border: 0.5px solid var(--line-soft); border-radius: var(--radius-lg); overflow: hidden; }
+/* Facts: hairline rows in a rounded box that scrolls sideways when wider than the card. */
+.md .card-facts-wrap { max-width: 100%; overflow-x: auto; margin: 8px 0; border: 0.5px solid var(--line-soft); border-radius: var(--radius-lg); }
+.md table.card-facts { display: table; width: 100%; max-width: none; margin: 0; font-size: var(--fs-sm); border-collapse: separate; border-spacing: 0; border: 0; border-radius: 0; overflow: visible; }
 .md table.card-facts th, .md table.card-facts td { border: 0; padding: 7px 12px; text-align: left; vertical-align: top; color: var(--ink); }
 .md table.card-facts tr:not(:first-child) > td, .md table.card-facts tbody tr:first-child > td { border-top: 0.5px solid var(--line-soft); }
 .md table.card-facts th { background: var(--surface-hover); color: var(--ink-muted); font-weight: 500; }
-.md table.card-facts td:first-child { width: 1%; color: var(--ink-muted); white-space: nowrap; }
+.md table.card-facts td:first-child { color: var(--ink-muted); }
 .dock-text .md ol.card-steps > li { color: var(--ink); }
 /* A card's small form (ask_user `fields`, CardFields in Dock.tsx). */
-.card-fields { display: flex; flex-direction: column; gap: 12px; margin: 2px 0; }
-.card-field { display: flex; flex-direction: column; gap: 6px; }
-.card-field-label { font-size: var(--fs-xs); font-weight: 500; color: var(--ink); }
-.card-field input, .card-field textarea { width: 100%; min-height: 36px; padding: 7px 11px; border: 0.5px solid var(--line-soft); border-radius: var(--radius-sm); background: var(--surface); color: var(--ink); font: inherit; font-size: var(--fs-sm); resize: vertical; transition: border-color 0.12s, box-shadow 0.12s; }
-.card-field input::placeholder, .card-field textarea::placeholder { color: var(--ink-faint); }
-.card-field input:hover, .card-field textarea:hover { border-color: var(--ink-faint); }
-.card-field input:focus, .card-field textarea:focus { outline: none; border-color: var(--ink-faint); box-shadow: 0 0 0 3px rgb(var(--ink-rgb) / 0.07); }
-.card-field.code input { max-width: 200px; font-family: var(--font-mono); font-size: var(--fs-md); letter-spacing: 0.08em; }
-.card-fields-foot { display: flex; justify-content: flex-end; align-items: center; gap: 8px; }
-.card-fields-hint { font-size: var(--fs-xs); color: var(--ink-faint); margin-right: auto; }
 /* Cards: hairline border, 12px corners, soft shadow. */
 .dock-card { border: 0.5px solid var(--line-soft); border-radius: var(--radius-bubble); box-shadow: 0 4px 20px rgb(var(--ink-rgb) / 0.035); } /* design-lint: allow card border override */
 /* Options: one grouped list, rows split by a hairline, the number quiet on the left. */
@@ -90,12 +81,11 @@
 .card-qa-dots { width: 6px; height: 6px; border-radius: 50%; background: currentColor; animation: card-qa-pulse 1.2s ease-in-out infinite; }
 @keyframes card-qa-pulse { 0%, 100% { opacity: .25; } 50% { opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { .card-qa-dots { animation: none; } }
-.card-ask { margin: 2px 0 6px 12px; }
-.card-ask-field { min-height: 0; }
 
 /* A card's media with captions (a decision stack's "Before" / "After"): side by side where there is room. */
 .media.compare { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; }
 .media-item figcaption.media-caption { font-size: var(--fs-xs); font-weight: 600; opacity: .8; }
 /* Inside the options' box: a row of its own under the option, indented to the option's text. */
-.dock-card .dock-opts > .card-qa, .dock-card .dock-opts > .card-ask, .dock-card .dock-steps > .card-qa, .dock-card .dock-steps > .card-ask { margin: 0; border-left: 0; padding: 8px 12px 10px 38px; }
-.dock-card .dock-opts > :is(.card-qa, .card-ask) + .dock-opt-wrap { border-top: 0.5px solid var(--line-soft); }
+.dock-card .dock-opts > .card-qa, .dock-card .dock-opts > .card-ask, .dock-card .dock-steps > .card-qa, .dock-card .dock-steps > .dock-card .dock-opts > :is(.card-qa, .card-ask) + .dock-opt-wrap { border-top: 0.5px solid var(--line-soft); }
+/* The "Recommended" tag stays one word in a narrow chat; the option's label wraps instead of breaking word by word beside it. */
+.dock-opt .dock-rec { flex: none; white-space: nowrap; align-self: center; }

@@ -35,6 +35,16 @@ test('hours and minutes together, and half hours', () => {
   for (const s of ['2 hours 9am', '1h 30', 'half', 'half a']) assert.equal(parseWhen(s, NOW), null, s);
 });
 
+test('a full stop after a short form or at the end is no part of the time ("2 Std.", "tomorrow.")', () => {
+  for (const s of ['in 2 Std.', 'in 2 hours.', 'in 2 hrs.']) assert.equal(parseWhen(s, NOW), NOW + 2 * H, s);
+  assert.equal(parseWhen('in 10 Min.', NOW), NOW + 10 * 60_000);
+  assert.equal(parseWhen('1 Std. 30 Min.', NOW), NOW + 1.5 * H);
+  for (const s of ['tomorrow 9am.', 'morgen 9 Uhr.', 'tomorrow at 9 a.m.']) assert.equal(parseWhen(s, NOW), d(2026, 11, 21, 9), s);
+  // A dot after a digit is still the time's or the date's own ("9.30", "24.12.").
+  assert.equal(parseWhen('tomorrow 9.30', NOW), d(2026, 11, 21, 9, 30));
+  assert.equal(parseWhen('24.12. 9:00', NOW), d(2026, 12, 24, 9));
+});
+
 test('a month later: a day the month lacks becomes its last day', () => {
   assert.equal(parseWhen('1 month', d(2027, 1, 31, 10)), d(2027, 2, 28, 10));
   assert.equal(parseWhen('1 month', d(2028, 1, 31, 10)), d(2028, 2, 29, 10));
@@ -144,7 +154,12 @@ test('a named day, part of day and clock have the same meaning in either order',
     [d(2026, 11, 21, 8), ['tomorrow evening at 8am', '08:00 tomorrow evening']],
     [d(2026, 11, 27, 15), ['fri 3pm', 'at 3pm on friday', '15 uhr am freitag']],
     [d(2026, 11, 27, 9), ['9am fri', 'fri 9am']],
+    // "weds" is Wednesday, as "tues" and "thurs" are Tuesday and Thursday.
+    [d(2026, 11, 25, 15), ['weds 3pm', 'wed 3pm', 'wednesday 3pm']],
     [d(2026, 11, 20, 15), ['afternoon 3pm', 'this afternoon at 3']],
+    [d(2026, 11, 20, 13), ['lunch at 1', 'at lunch 1', 'mittag um 1']],
+    [d(2026, 11, 21, 13, 30), ['tomorrow lunch at 1:30', 'tomorrow noon 1:30']],
+    [d(2026, 11, 20, 11, 30), ['lunch at 11:30']],
     [d(2026, 12, 24, 15), ['dec 24 3pm', '3pm dec 24', '15:00 24.12.']],
   ];
   for (const [expected, phrases] of cases) for (const phrase of phrases) {
@@ -254,6 +269,15 @@ test('a yearless February 29 reminder uses the next leap day', () => {
 test('"next weekend" on a Saturday or Sunday skips the weekend under way', () => {
   assert.equal(parseWhen('next weekend', new Date(2026, 10, 21, 8).getTime()), d(2026, 11, 28));
   assert.equal(parseWhen('next weekend', new Date(2026, 10, 22, 8).getTime()), d(2026, 11, 28));
+  // German: "next" and "this" change with the noun (nächstes Wochenende, dieses Wochenende, nächster Freitag).
+  assert.equal(parseWhen('nächstes wochenende', new Date(2026, 10, 21, 8).getTime()), d(2026, 11, 28));
+  assert.equal(parseWhen('dieses wochenende', new Date(2026, 10, 21, 8).getTime()), parseWhen('this weekend', new Date(2026, 10, 21, 8).getTime()));
+  assert.equal(parseWhen('nächster freitag', NOW), parseWhen('next friday', NOW));
+  assert.equal(parseWhen('nächster monat', NOW), parseWhen('next month', NOW));
+  assert.equal(parseWhen('diesen freitag', NOW), parseWhen('this friday', NOW));
+  assert.equal(parseWhen('diese woche', NOW), parseWhen('this week', NOW));
+  assert.notEqual(parseWhen('nächstes wochenende', NOW), null);
+  assert.notEqual(suggestWhen('nächstes wochenende', NOW).length, 0);
 });
 
 test('times and dates', () => {
@@ -330,9 +354,31 @@ test('every suggestion label names the time it sets', () => {
   assert.deepEqual(rows.map((s) => s.label), ['This weekend', 'This week']);
   assert.deepEqual(rows.map((s) => s.at), [d(2026, 11, 21), d(2026, 11, 23)]);
   // A label that parseWhen cannot read back as the same time is a label that lies about the row.
-  for (const q of ['this week', 'this we', 'next week', 'tomorrow', 'tom eve', 'fri 3', 'dec 24', '2', 'tonight', 'tonight 9', 'next fr', 'in 2 hours', '3pm']) {
+  for (const q of ['this week', 'this we', 'next week', 'tomorrow', 'tom eve', 'fri 3', 'dec 24', '2', 'tonight', 'tonight 9', 'tonight 1', 'this evening 1', 'tomorrow evening 1', 'friday evening 1', 'next fr', 'in 2 hours', '3pm']) {
     for (const s of suggestWhen(q, NOW)) assert.equal(parseWhen(s.label, NOW), s.at, `${q} → ${s.label}`);
   }
+});
+
+test('midnight written as 0 after a part of the day is 12 AM and reads back', () => {
+  for (const q of ['tonight 0', 'tonight 00', 'tomorrow evening 0', 'friday evening 0']) {
+    const row = suggestWhen(q, NOW)[0];
+    assert.ok(row, q);
+    assert.match(row.label, /12 AM$/, q);
+    assert.equal(parseWhen(row.label, NOW), row.at, row.label);
+  }
+});
+
+test("an am hour from 1 to 5 after an evening is that night's small hours, as its row says", () => {
+  // NOW is Friday 12:08. "tonight 1am" was the 1:00 already behind, so nothing; the row "Friday evening 1 AM" set
+  // Saturday 1:00 but typed in it gave Friday 1:00.
+  assert.equal(parseWhen('tonight 1am', NOW), d(2026, 11, 21, 1));
+  assert.equal(parseWhen('tonight at 2 a.m.', NOW), d(2026, 11, 21, 2));
+  assert.equal(parseWhen('this evening 5am', NOW), d(2026, 11, 21, 5));
+  assert.equal(parseWhen('tomorrow night 1am', NOW), d(2026, 11, 22, 1));
+  // 6 am and later, a pm and the morning keep their meaning.
+  assert.equal(parseWhen('tomorrow evening at 8am', NOW), d(2026, 11, 21, 8));
+  assert.equal(parseWhen('tonight 1pm', NOW), d(2026, 11, 20, 13));
+  assert.equal(parseWhen('tomorrow morning 1am', NOW), d(2026, 11, 21, 1));
 });
 
 test('whenText: a past day names its date, not just the weekday', () => {
@@ -343,4 +389,30 @@ test('whenText: a past day names its date, not just the weekday', () => {
   assert.equal(whenText(d(2026, 6, 14, 9), now, undefined, 'en-US'), 'Sun, Jun 14, 9:00 AM');
   assert.equal(whenText(d(2026, 6, 18, 9), now, undefined, 'en-US'), 'Thu 9:00 AM');
   assert.equal(whenText(d(2026, 6, 15, 9), now, undefined, 'en-US'), 'today 9:00 AM');
+});
+
+test('whenText: a day in another year names its year', () => {
+  const now = d(2026, 12, 18, 12);
+  assert.equal(whenText(d(2027, 12, 17, 9), now, undefined, 'en-US'), 'Fri, Dec 17, 2027, 9:00 AM');
+  assert.equal(whenText(d(2025, 12, 17, 9), now, undefined, 'en-US'), 'Wed, Dec 17, 2025, 9:00 AM');
+  assert.equal(whenText(d(2026, 12, 28, 9), now, undefined, 'en-US'), 'Mon, Dec 28, 9:00 AM');
+});
+
+test('explicit 24-hour times 13:00-17:59 after an evening word keep their hour', async () => {
+  const { readReminder, resolveReminder } = await import('./reminder-phrase.ts');
+  const now = Date.parse('2026-12-20T10:00:00Z');
+  const cases: [string, string][] = [
+    ['tonight 13:00', '2026-12-20T13:00:00.000Z'],
+    ['tonight 17:30', '2026-12-20T17:30:00.000Z'],
+    ['tomorrow evening 15:00', '2026-12-21T15:00:00.000Z'],
+    ['friday evening 16:00', '2026-12-25T16:00:00.000Z'],
+    ['heute abend 17:00', '2026-12-20T17:00:00.000Z'],
+    // Bare 12-hour evening inputs still roll to the small hours after midnight.
+    ['tonight 1', '2026-12-21T01:00:00.000Z'],
+    ['tomorrow night 5', '2026-12-22T05:00:00.000Z'],
+  ];
+  for (const [phrase, expected] of cases) {
+    const at = resolveReminder(readReminder(phrase), now, { timeZone: 'UTC' });
+    assert.equal(at === null ? null : new Date(at).toISOString(), expected, phrase);
+  }
 });

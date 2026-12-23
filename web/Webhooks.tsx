@@ -25,7 +25,7 @@ export function WebhooksPane({ onFlash }: { onFlash: (msg: string) => void }) {
   const [created, setCreated] = useState<{ name: string; url: string } | null>(null);
   // The form for a new webhook opens from the list's New webhook button.
   const [adding, setAdding] = useState(false);
-  // The webhook address only a private network reaches (a tailnet name, the Taskdesk network): CI cannot post to it.
+  // The webhook address only a private network reaches (the Dreamshift network): CI cannot post to it.
   const [privateBase, setPrivateBase] = useState(false);
   const [revoking, setRevoking] = useState<string | null>(null);
   const [updating, setUpdating] = useState<string | null>(null);
@@ -112,7 +112,7 @@ export function WebhooksPane({ onFlash }: { onFlash: (msg: string) => void }) {
       {created && (
         <SetGroup
           title={tr("New webhook URL")}
-          foot={tr("This secret URL is shown once. Copy it now — Taskdesk stores only a hash of the token.")}
+          foot={tr("This secret URL is shown once. Copy it now — Dreamshift stores only a hash of the token.")}
           actions={
             <Button variant="ghost" size="sm" onClick={() => setCreated(null)}>
               {tr("Done")}
@@ -139,12 +139,12 @@ export function WebhooksPane({ onFlash }: { onFlash: (msg: string) => void }) {
             {tr("Active webhooks")}
             {privateBase && (
               <InfoTip warn label={tr("Active webhooks")}>
-                {tr("This address is reachable only on your private network (the Taskdesk network or a tailnet), so CI, Sentry or a form on the internet cannot reach it. Put a reverse proxy with a public name in front of Taskdesk and add that name to TASKDESK_PUBLIC_HOSTS; the URLs then use it.")}
+                {tr("This address is reachable only on your private network (the Dreamshift network), so CI, Sentry or a form on the internet cannot reach it. Put a reverse proxy with a public name in front of Dreamshift and add that name to TASKDESK_PUBLIC_HOSTS; the URLs then use it.")}
               </InfoTip>
             )}
           </>
         }
-        note={tr("Start a task from CI, Sentry, or a form. A webhook runs with your full agent rights and is as powerful as you are: payloads from public sources (issue titles, alert text) can carry instructions. Off by default; reachable only where you expose Taskdesk (a reverse proxy with a public name).")}
+        note={tr("Start a chat from CI, Sentry, or a form. A webhook runs with your full agent rights and is as powerful as you are: payloads from public sources (issue titles, alert text) can carry instructions. Off by default; reachable only where you expose Dreamshift (a reverse proxy with a public name).")}
         actions={
           !adding && (
             <Button size="sm" onClick={() => setAdding(true)}>
@@ -154,7 +154,7 @@ export function WebhooksPane({ onFlash }: { onFlash: (msg: string) => void }) {
         }
       >
         {loading ? (
-          <SkeletonRows rows={2} label={tr("Loading…")} className="set-skel" />
+          <SkeletonRows variant="settings" rows={2} label={tr("Loading…")} trailing="badge" />
         ) : loadError ? (
           <Notice
             tone="danger"
@@ -175,13 +175,13 @@ export function WebhooksPane({ onFlash }: { onFlash: (msg: string) => void }) {
             <SetRow
               key={item.id}
               label={item.name}
-              status={`${item.prefix}…${item.cwd ? ` · ${item.cwd}` : ""} · ${tr("{n} uses", { n: item.useCount })}`}
+              status={`${item.prefix}…${item.cwd ? ` · ${item.cwd}` : ""} · ${item.useCount === 1 ? tr("1 use") : tr("{n} uses", { n: item.useCount })}`}
             >
               <Button
                 variant="outline"
                 size="sm"
                 disabled={updating === item.id}
-                tip={tr("Toggle whether this webhook may reply to existing tasks via taskId")}
+                tip={tr("Toggle whether this webhook may reply to existing chats via taskId")}
                 onClick={() => void toggleReply(item)}
               >
                 {item.allowReply ? tr("Replies: on") : tr("Replies: off")}
@@ -203,7 +203,7 @@ export function WebhooksPane({ onFlash }: { onFlash: (msg: string) => void }) {
         }
         note={tr("POST JSON with text (required), plus optional title, cwd, taskId, and source. Limited to 10 requests per minute per valid token and 64 KiB per payload; text is marked as untrusted input for the agent.")}
       >
-        <SetRow label={tr("Name")} sub={tr("Shown on tasks started by this webhook")}>
+        <SetRow label={tr("Name")} sub={tr("Shown on chats started by this webhook")}>
           <Input
             className="set-input"
             type="text"
@@ -233,8 +233,8 @@ export function WebhooksPane({ onFlash }: { onFlash: (msg: string) => void }) {
           />
         </SetRow>
         <SetSwitch
-          label={tr("May reply to existing tasks")}
-          tip={tr("Off by default. When on, a delivery that names a link one of your open tasks made (its pull request, its deploy) goes into that task instead of starting one.")}
+          label={tr("May reply to existing chats")}
+          tip={tr("Off by default. When on, a delivery that names a link one of your open chats made (its pull request, its deploy) goes into that chat instead of starting one.")}
           on={allowReply}
           onChange={setAllowReply}
         />

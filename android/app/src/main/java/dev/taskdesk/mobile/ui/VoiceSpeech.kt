@@ -41,8 +41,8 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import dev.taskdesk.mobile.I18n
 import dev.taskdesk.mobile.LanguageAdd
-import dev.taskdesk.mobile.Lang
 import dev.taskdesk.mobile.SettingsTree
+import dev.taskdesk.mobile.SearchMatch
 import dev.taskdesk.mobile.SpeechRules
 import dev.taskdesk.mobile.api.SpeechCleanup
 import dev.taskdesk.mobile.api.SpeechModelRef
@@ -61,8 +61,8 @@ import kotlinx.coroutines.launch
 internal fun SpeechServiceRow(s: SpeechSettings, isServer: Boolean, offline: Boolean, open: () -> Unit, useGemini: () -> Unit) {
     val st = s.status
     if (st == null) {
-        // Android has one engine: Taskdesk makes the final text (on the server or your computer).
-        InfoRow(tr(SettingsTree.Voice.TRANSCRIBE_WITH), if (isServer) tr("Taskdesk (server)") else tr("Taskdesk (your computer)"))
+        // Android has one engine: Dreamshift makes the final text (on the server or your computer).
+        InfoRow(tr(SettingsTree.Voice.TRANSCRIBE_WITH), if (isServer) tr("Dreamshift (server)") else tr("Dreamshift (your computer)"))
         return
     }
     SettingsRow(tr(SettingsTree.Voice.TRANSCRIBE_WITH), value = SpeechRules.summary(st, s.prefs), enabled = !offline, onClick = open)
@@ -113,7 +113,7 @@ internal fun SpeechServicePage(s: SpeechSettings, isServer: Boolean, offline: Bo
         LazyColumn(Modifier.padding(pad).fillMaxSize()) {
             if (st == null) return@LazyColumn
             val value = SpeechRules.value(prefs)
-            item { Head(if (isServer) tr("Taskdesk (server)") else tr("Taskdesk (your computer)")) }
+            item { Head(if (isServer) tr("Dreamshift (server)") else tr("Dreamshift (your computer)")) }
             if ((prefs.engine ?: "auto") == "auto") item { OptionRow(tr("Automatic"), SpeechRules.autoName(st), value == "auto", !offline) { pick("auto") } }
             item { OptionRow(tr("Off"), null, value == "off", !offline) { pick("off") } }
             if (st.apple?.available == true) item { OptionRow(SpeechRules.APPLE, tr("On this Mac"), value == "apple", !offline) { pick("apple") } }
@@ -183,7 +183,7 @@ private fun OptionRow(title: String, sub: String?, selected: Boolean, enabled: B
             Text(title, color = if (enabled) p.ink else p.inkFaint, fontWeight = if (selected) FontWeight.SemiBold else null)
             if (!sub.isNullOrEmpty()) Text(sub, style = MaterialTheme.typography.bodySmall, color = p.inkFaint)
         }
-        if (selected) Icon(Icons.Filled.Check, null, tint = p.live, modifier = Modifier.size(20.dp))
+        if (selected) Icon(Icons.Filled.Check, null, tint = p.live, modifier = Modifier.size(IconSize.row))
     }
 }
 
@@ -225,8 +225,8 @@ internal fun SpeechKeyDialog(s: SpeechSettings, cloud: SpeechStatus.Cloud, url: 
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    if (picking) tr("{name} needs your API key. Taskdesk tries it with one second of quiet audio and switches to {name} only when {name} takes it.", "name" to cloud.label)
-                    else tr("Taskdesk tries the key with one second of quiet audio and saves it only when {name} takes it.", "name" to cloud.label),
+                    if (picking) tr("{name} needs your API key. Dreamshift tries it with one second of quiet audio and switches to {name} only when {name} takes it.", "name" to cloud.label)
+                    else tr("Dreamshift tries the key with one second of quiet audio and saves it only when {name} takes it.", "name" to cloud.label),
                     style = MaterialTheme.typography.bodySmall, color = p.inkFaint,
                 )
                 SpeechRules.KEY_PAGES[cloud.id]?.let { page ->
@@ -278,40 +278,42 @@ internal fun VoiceAdvancedBlock(s: SpeechSettings, offline: Boolean) {
     if (cleanup.on && st != null && st.cleanupChoices.isNotEmpty()) CleanupModelRow(s, st, cleanup, on)
 }
 
-/** The clean-up's model: every quick model of the person's providers, the recommended one (a cheap model of the main
- *  provider) preselected; picking it again goes back to automatic. */
+/** The clean-up's model: Automatic (null: a cheap model of the main provider, then the next subscription when that one is
+ *  out; the server's `autoCleanupModels`) or one fixed model of the person's providers, as on the web. */
 @Composable
 private fun CleanupModelRow(s: SpeechSettings, st: SpeechStatus, cleanup: SpeechCleanup, enabled: Boolean) {
     val scope = rememberCoroutineScope()
     var open by remember { mutableStateOf(false) }
     val rec = st.cleanupDefault
-    val current = cleanup.model ?: rec
+    val current = cleanup.model
+    val nameOf = { r: SpeechModelRef -> SpeechRules.modelName(r.model, st.cleanupChoices.firstOrNull { it.provider == r.provider }?.labels.orEmpty()) }
+    val autoLabel = rec?.let { tr("Automatic · {model}", "model" to nameOf(it)) } ?: tr("Automatic")
+    fun pick(ref: SpeechModelRef?) {
+        open = false
+        scope.launch {
+            s.put(
+                mapOf("cleanup" to mapOf("model" to ref?.let { mapOf("provider" to it.provider, "model" to it.model) })),
+                s.prefs.copy(cleanup = cleanup.copy(model = ref)),
+            )
+        }
+    }
     Box {
-        SettingsRow(tr(SettingsTree.Voice.CLEANUP_MODEL), value = current?.let { SpeechRules.modelName(it.model) } ?: tr("Not set"), enabled = enabled, chevron = false) { open = true }
+        SettingsRow(tr(SettingsTree.Voice.CLEANUP_MODEL), value = current?.let(nameOf) ?: autoLabel, enabled = enabled, chevron = false) { open = true }
         DropdownMenu(open, onDismissRequest = { open = false }, modifier = Modifier.align(Alignment.TopEnd)) {
+            DropdownMenuItem(text = { Text(autoLabel, fontWeight = if (current == null) FontWeight.SemiBold else null) }, onClick = { pick(null) })
             st.cleanupChoices.forEach { c ->
                 DropdownMenuItem(text = { Text(c.name, style = MaterialTheme.typography.labelMedium, color = LocalPalette.current.inkFaint) }, onClick = {}, enabled = false)
                 c.models.forEach { m ->
                     val ref = SpeechModelRef(c.provider, m)
-                    val name = SpeechRules.modelName(m)
                     DropdownMenuItem(
-                        text = { Text(if (ref == rec) tr("{model} (Recommended)", "model" to name) else name, fontWeight = if (ref == current) FontWeight.SemiBold else null) },
-                        onClick = {
-                            open = false
-                            val auto = ref == rec
-                            scope.launch {
-                                s.put(
-                                    mapOf("cleanup" to mapOf("model" to if (auto) null else mapOf("provider" to ref.provider, "model" to ref.model))),
-                                    s.prefs.copy(cleanup = cleanup.copy(model = if (auto) null else ref)),
-                                )
-                            }
-                        },
+                        text = { Text(SpeechRules.modelName(m, c.labels), fontWeight = if (ref == current) FontWeight.SemiBold else null) },
+                        onClick = { pick(ref) },
                     )
                 }
             }
         }
     }
-    SetFoot(tr("Recommended: a cheap, fast model of your main AI provider."))
+    SetFoot(tr("Automatic: a cheap, fast model of your main AI provider, and the next of your subscriptions when it runs out."))
 }
 
 /** Settings › Voice › Languages: the languages you speak (remove one), and "Add a language", which searches every language
@@ -321,11 +323,11 @@ internal fun LanguagesPage(s: SpeechSettings, offline: Boolean, onBack: () -> Un
     val p = LocalPalette.current
     val scope = rememberCoroutineScope()
     var query by remember { mutableStateOf("") }
-    val app = s.state?.appLanguage ?: if (I18n.lang == Lang.DE) "de" else "en"
+    val app = s.state?.appLanguage ?: I18n.lang.code
     val mine = s.prefs.languages.ifEmpty { listOf(app) }
     val offered = SpeechRules.offered(s.status, mine)
     val rows = (offered + mine.filter { it !in offered }).map { LanguageAdd.Row(it, LanguageAdd.nameOf(it), LanguageAdd.native(it)) }
-    val searching = query.isNotBlank()
+    val searching = SearchMatch.terms(query).isNotEmpty()
     val device = android.os.LocaleList.getDefault().let { l -> (0 until l.size()).map { l.get(it).toLanguageTag() } }
     val (suggested, rest) = LanguageAdd.list(if (searching) rows else rows.filter { it.code !in mine }, query, LanguageAdd.suggest(offered, device))
     fun set(next: List<String>) {
@@ -333,55 +335,51 @@ internal fun LanguagesPage(s: SpeechSettings, offline: Boolean, onBack: () -> Un
         scope.launch { s.put(mapOf("languages" to stored, "language" to "auto"), s.prefs.copy(languages = stored)) }
     }
     SettingsPage(tr(SettingsTree.Voice.LANGUAGES), onBack) { pad ->
-        LazyColumn(Modifier.padding(pad).fillMaxSize()) {
-            item {
-                OutlinedTextField(
-                    value = query, onValueChange = { query = it }, singleLine = true, placeholder = { Text(tr("Search languages")) },
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search, autoCorrectEnabled = false),
-                )
-            }
-            if (!searching) {
-                items(mine, key = { "mine:$it" }) { code ->
-                    Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 2.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(LanguageAdd.nameOf(code), color = p.ink, modifier = Modifier.weight(1f))
-                        // The last language stays: dictation needs one.
-                        if (mine.size > 1) IconButton(onClick = { set(mine - code) }, enabled = s.ready && !offline) {
-                            Icon(Icons.Filled.Close, tr("Remove {name}", "name" to LanguageAdd.nameOf(code)), tint = p.inkFaint, modifier = Modifier.size(20.dp))
+        Column(Modifier.padding(pad).fillMaxSize()) {
+            SearchField(query, { query = it }, tr("Search languages"), Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+            LazyColumn(Modifier.weight(1f)) {
+                if (!searching) {
+                    items(mine, key = { "mine:$it" }) { code ->
+                        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 2.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(LanguageAdd.nameOf(code), color = p.ink, modifier = Modifier.weight(1f))
+                            // The last language stays: dictation needs one.
+                            if (mine.size > 1) IconButton(onClick = { set(mine - code) }, enabled = s.ready && !offline) {
+                                Icon(Icons.Filled.Close, tr("Remove {name}", "name" to LanguageAdd.nameOf(code)), tint = p.inkFaint, modifier = Modifier.size(IconSize.row))
+                            }
                         }
                     }
+                    item {
+                        SetFoot(
+                            if (mine.size == 1) tr("Always transcribed as {lang}. Add a language if you also speak another one.", "lang" to LanguageAdd.nameOf(mine[0]))
+                            else tr("Dreamshift detects which of these languages you speak."),
+                        )
+                    }
                 }
-                item {
-                    SetFoot(
-                        if (mine.size == 1) tr("Always transcribed as {lang}. Add a language if you also speak another one.", "lang" to LanguageAdd.nameOf(mine[0]))
-                        else tr("Taskdesk detects which of these languages you speak."),
-                    )
+                if (suggested.isNotEmpty()) {
+                    item { Head(tr("Suggested")) }
+                    items(suggested, key = { "s:" + it.code }) { r -> LanguageRow(r, r.code in mine, s.ready && !offline, query) { query = ""; set(mine + r.code) } }
                 }
+                item { Head(if (searching) tr("Add a language") else tr("All languages")) }
+                items(rest, key = { "a:" + it.code }) { r -> LanguageRow(r, r.code in mine, s.ready && !offline, query) { query = ""; set(mine + r.code) } }
+                if (searching && rest.isEmpty()) item { SearchEmpty(query, tr("languages"), { query = "" }) }
+                item { NoteRow(s.note) }
+                item { Spacer8() }
             }
-            if (suggested.isNotEmpty()) {
-                item { Head(tr("Suggested")) }
-                items(suggested, key = { "s:" + it.code }) { r -> LanguageRow(r, r.code in mine, s.ready && !offline) { query = ""; set(mine + r.code) } }
-            }
-            item { Head(if (searching) tr("Add a language") else tr("All languages")) }
-            items(rest, key = { "a:" + it.code }) { r -> LanguageRow(r, r.code in mine, s.ready && !offline) { query = ""; set(mine + r.code) } }
-            if (rest.isEmpty() && suggested.isEmpty()) item { SetFoot(tr("No language matches “{q}”.", "q" to query.trim())) }
-            item { NoteRow(s.note) }
-            item { Spacer8() }
         }
     }
 }
 
 /** A language to add, or one that is already yours (found by the search too, shown as Added). */
 @Composable
-private fun LanguageRow(r: LanguageAdd.Row, added: Boolean, enabled: Boolean, add: () -> Unit) {
+private fun LanguageRow(r: LanguageAdd.Row, added: Boolean, enabled: Boolean, query: String, add: () -> Unit) {
     val p = LocalPalette.current
     Row(Modifier.fillMaxWidth().clickable(enabled = enabled && !added, onClick = add).padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(r.name, color = p.ink, modifier = Modifier.weight(1f))
+        Text(highlighted(r.name, query, searchHitColor()), color = p.ink, modifier = Modifier.weight(1f))
         if (added) {
-            Icon(Icons.Filled.Check, null, tint = p.inkFaint, modifier = Modifier.size(16.dp))
+            Icon(Icons.Filled.Check, null, tint = p.inkFaint, modifier = Modifier.size(IconSize.inline))
             Text(tr("Added"), style = MaterialTheme.typography.bodySmall, color = p.inkFaint, modifier = Modifier.padding(start = 4.dp))
         } else if (r.native.isNotEmpty() && !r.native.equals(r.name, ignoreCase = true)) {
-            Text(r.native, style = MaterialTheme.typography.bodySmall, color = p.inkFaint)
+            Text(highlighted(r.native, query, searchHitColor()), style = MaterialTheme.typography.bodySmall, color = p.inkFaint)
         }
     }
 }

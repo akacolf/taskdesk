@@ -21,19 +21,20 @@ const base: CapsInput = {
 test('a plain Mac without anything set up: only what needs nothing', () => {
   assert.deepEqual(uiCaps(base), {
     multiplayer: false, admin: true, serverLinked: false, mobile: false, push: false, dictation: false, voice: true,
-    logins: false, vault: false, awakeReady: false, incognito: false, bots: false, mesh: false,
+    logins: false, vault: false, awakeReady: false, awakeLid: true, incognito: false, bots: false, mesh: false, team: false,
   });
 });
 
 test('a Mac linked to a server: pairing and push go through the server', () => {
-  const c = uiCaps({ ...base, linkedServer: 'https://myserver.tailXXXX.ts.net' });
+  const c = uiCaps({ ...base, linkedServer: 'https://td.example.com' });
   assert.equal(c.serverLinked, true);
   assert.equal(c.mobile, true);
   assert.equal(c.push, true);
 });
 
-test('keep awake: ready only on a Mac with the sudoers rule; a server never asks sudo', () => {
+test('keep awake: ready on a local computer when allowed; lid follows OS; a server never checks', () => {
   assert.equal(uiCaps({ ...base, sudoersReady: () => true }).awakeReady, true);
+  assert.equal(uiCaps({ ...base, sudoersReady: () => true, awakeLid: false }).awakeLid, false);
   let asked = false;
   const c = uiCaps({ ...base, mode: 'server', sudoersReady: () => ((asked = true), true) });
   assert.equal(c.awakeReady, false);
@@ -47,7 +48,7 @@ test('a shared server with everything set up (our own setup)', () => {
   });
   assert.deepEqual(c, {
     multiplayer: true, admin: true, serverLinked: false, mobile: true, push: true, dictation: true, voice: true,
-    logins: true, vault: true, awakeReady: false, incognito: true, bots: false, mesh: false,
+    logins: true, vault: true, awakeReady: false, awakeLid: true, incognito: true, bots: false, mesh: false, team: true,
   });
 });
 
@@ -62,4 +63,12 @@ test('voice input off: the person\'s own switch, next to whether transcription i
   const c = uiCaps({ ...base, dictationInstalled: true, voice: false });
   assert.equal(c.dictation, true);
   assert.equal(c.voice, false);
+});
+
+test('Settings › Team: the admins of a shared server and the one person of a server for one person, never a computer', () => {
+  assert.equal(uiCaps(base).team, false);
+  assert.equal(uiCaps({ ...base, mode: 'server' }).team, true);
+  assert.equal(uiCaps({ ...base, mode: 'server', multiplayer: true, person: { admin: true } }).team, true);
+  assert.equal(uiCaps({ ...base, mode: 'server', multiplayer: true, person: { admin: false } }).team, false);
+  assert.equal(uiCaps({ ...base, mode: 'server', multiplayer: true, person: null }).team, false);
 });

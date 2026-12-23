@@ -4,14 +4,17 @@
 // tags stay readable). Used by
 // scripts/release-status.mjs and scripts/promote.mjs; the rules themselves are in release-lib.mjs.
 import { execFileSync } from 'node:child_process'
+import { existsSync, readFileSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
 import {
-  betaVersion, buildTags, changelogSection, ciState, compareVersions, hoursSince, isGreen, newestBeta, newestStable, nextBetaNumber,
+  betaVersion, buildTags, canaryGate, canarySummary, changelogSection, ciState, compareVersions, hoursSince, isGreen, newestBeta, newestStable, nextBetaNumber,
   mobilePlatforms, releasePlatformChoice, phoneBuildsFromNotes, chromeItems,
   desktopProblem, marketingVersionOf, notesFromCommits, parseReleaseBranch, thanksLines, versionGap, versionLabel, parseVersion, pickBuild, pickStableBeta, releaseTags, retagAfterStable, trunkTags, unreleasedEntries,
 } from './release-lib.mjs'
 import { parseInfo } from './desktop-files.mjs'
 
-export const REPO = process.env.GITHUB_REPOSITORY || 'taskdeskdev/taskdesk'
+export const REPO = process.env.GITHUB_REPOSITORY || 'dreamshiftdev/dreamshift'
 export const BRANCH = process.env.RELEASE_BRANCH || 'master'
 
 /** Validates a branch passed to planBeta/planStable: default BRANCH (master) or a hotfix release/X.Y branch. */
@@ -69,6 +72,18 @@ export function commitOf(ref) {
 /** The newest commits of the branch, newest first. */
 export const branchCommits = (n = 60, branch = BRANCH) =>
   gh(`repos/${REPO}/commits?sha=${encodeURIComponent(branch)}&per_page=${n}`, { jq: '.[] | {sha, date: .commit.committer.date, subject: (.commit.message | split("\n")[0])}' }) ?? []
+
+/**
+ * The commits of the branch since `since` (ms), newest first, and after them the newest one from before it: every head
+ * a run inside the window can have tested. Paged, so a busy day with more than 100 merges is still read whole.
+ */
+export function branchCommitsSince(since, branch = BRANCH) {
+  const jq = '.[] | {sha, date: .commit.committer.date, subject: (.commit.message | split("\n")[0])}'
+  const iso = new Date(since).toISOString()
+  const inside = gh(`repos/${REPO}/commits?sha=${encodeURIComponent(branch)}&since=${iso}&per_page=100`, { paginate: true, jq }) ?? []
+  const before = gh(`repos/${REPO}/commits?sha=${encodeURIComponent(branch)}&until=${iso}&per_page=1`, { jq }) ?? []
+  return [...inside, ...before.slice(0, 1)]
+}
 
 /** The commits in `head` that are not in `base`, oldest first ({ sha, subject }). Without base: none. */
 export function commitsBetween(base, head) {
@@ -203,23 +218,60 @@ export function versionBumpState(tags) {
 /** Open issues with a label (pull requests left out): { number, title, url, createdAt }. */
 export const openIssues = (label) => gh(`repos/${REPO}/issues?labels=${label}&state=open&per_page=100`, { paginate: true, jq: '.[] | select(.pull_request == null) | {number, title, url: .html_url, createdAt: .created_at}' }) ?? []
 
+/** The newest `chat-canary` commit status on `sha`, or null. */
+function canaryCommitStatus(sha) {
+  const list = gh(`repos/${REPO}/commits/${sha}/statuses?per_page=30`, { jq: '.[] | select(.context == "chat-canary") | {state, description, created_at, updated_at}' }) ?? []
+  return list[0] ? { ...list[0], sha } : null
+}
+
+/**
+ * Evaluates the 24 h chat-canary release gate (docs/RELEASING.md, "Release test strategy") using both the local
+ * nightly report (`~/.taskdesk/chat-canary/latest/result.json`, when present) and GitHub's `chat-canary` commit
+ * status on `commitSha` or the newest commits of `branch`, plus open `chat-canary` issues.
+ */
+export function canaryStatus({ branch = BRANCH, commitSha = null, reportPath, maxAgeHours = 24 } = {}) {
+  const realHome = process.env.TASKDESK_REAL_HOME || homedir()
+  const file = reportPath ?? process.env.CHAT_CANARY_REPORT ?? join(realHome, '.taskdesk', 'chat-canary', 'latest', 'result.json')
+  let report = null
+  if (file && existsSync(file)) {
+    try { report = JSON.parse(readFileSync(file, 'utf8')) } catch {}
+  }
+  let commitStatus = commitSha ? canaryCommitStatus(commitSha) : null
+  if (!commitStatus) {
+    // Look back by time, not by count: the merge queue can land dozens of commits a day.
+    // A run inside the window tested the branch head of its moment: a commit from inside the window,
+    // or the newest one from before it (nothing merged since), so the walk stops after that one.
+    const since = Date.now() - maxAgeHours * 3600_000
+    for (const c of branchCommitsSince(since, branch)) {
+      const older = c.date && Date.parse(c.date) < since
+      if (c.sha !== commitSha) {
+        commitStatus = canaryCommitStatus(c.sha)
+        if (commitStatus) break
+      }
+      if (older) break
+    }
+  }
+  const issues = openIssues('chat-canary')
+  return canaryGate({ report, commitStatus, openIssues: issues, maxAgeHours })
+}
+
 /** The extension's files that count (build-chrome-extension.mjs packs chrome-extension/extension). */
 export const CHROME_DIR = 'chrome-extension/extension/'
 
 /** The beta store item's id (CHROME_BETA_ID in server/chromestore.ts at the commit): '' while it does not exist. */
-const chromeBetaId = (sha) => /CHROME_BETA_ID = '([a-p]{32})'/.exec(fileAt('server/chromestore.ts', sha) ?? '')?.[1] ?? ''
+const chromeBetaId = (sha) => /CHROME_BETA_ID(?:\s*:\s*string)?\s*=\s*'([a-p]{32})'/.exec(fileAt('server/chromestore.ts', sha) ?? '')?.[1] ?? ''
 
 /**
  * The Chrome extension of a promotion (release-lib chromeItems): { items: [{ item, version, since }], zip }, items
  * empty when no store item gets a new package (the release still carries the file).
  */
-export function chromeOn(sha, tags, to, taskdeskVersion) {
+export function chromeOn(sha, tags, to, dreamshiftVersion) {
   if (!fileAt(`${CHROME_DIR}manifest.json`, sha)) return null
   const items = chromeItems({
-    to, taskdeskVersion, tags, betaItem: !!chromeBetaId(sha),
+    to, dreamshiftVersion, tags, betaItem: !!chromeBetaId(sha),
     changedSince: (from) => filesBetween(from, sha).some((f) => f.startsWith(CHROME_DIR)),
   })
-  return { items, zip: `chrome-extension-${taskdeskVersion.replace(/^v/, '')}.zip` }
+  return { items, zip: `chrome-extension-${dreamshiftVersion.replace(/^v/, '')}.zip` }
 }
 
 /** The changed file names between two commits (GitHub lists up to 300; enough to tell whether a folder changed). */
@@ -244,7 +296,7 @@ function checkPhoneSelection(builds, phones, version) {
 }
 
 /** The plan of a beta promotion (promote.yml): commit, tag, notes and the builds that go to the beta. */
-export async function planBeta({ commit, branch, olderDesktop = false, platforms = 'server,desktop' } = {}) {
+export async function planBeta({ commit, branch, olderDesktop = false, platforms = 'server,desktop', skipCanary = false } = {}) {
   const { branch: ref, releaseBranch: rb } = resolveBranch(branch)
   const tags = allTags()
   const names = tags.map((t) => t.name)
@@ -296,10 +348,15 @@ export async function planBeta({ commit, branch, olderDesktop = false, platforms
   const builds = await buildsOn(target.sha, tags, phones)
   checkPhoneSelection(builds, phones, version)
   checkDesktop(builds, target.sha, olderDesktop)
+  const canary = canaryStatus({ branch: ref, commitSha: target.sha })
+  if (!canary.ok) {
+    if (!skipCanary) throw new Error(`Chat canary gate failed: ${canary.reason} Run scripts/chat-canary-nightly.sh or pass skip_canary=true (--skip-canary) after maintainer approval.`)
+    warnings.push(`skip_canary: ${canary.reason}`)
+  }
   if (builds.desktop && builds.desktop.sha !== target.sha) warnings.push(`older_desktop: the desktop build ${builds.desktop.tag} is from ${builds.desktop.sha.slice(0, 8)}, before this commit.`)
   const chrome = chromeOn(target.sha, tags, 'beta', tag)
   return {
-    to: 'beta', chrome, platforms, channelPhones: channelPhones(builds, previousNotes), sha: target.sha, subject: target.subject, date: target.date, ci: target.ci, version, tag, prerelease: true,
+    to: 'beta', canary, chrome, platforms, channelPhones: channelPhones(builds, previousNotes), sha: target.sha, subject: target.subject, date: target.date, ci: target.ci, version, tag, prerelease: true,
     ...(rb ? { branch: ref, hotfix: true } : {}),
     since: last?.tag ?? newestStable(scopeNames)?.tag ?? newestStable(names)?.tag ?? null,
     commits, notes: `${notesFromCommits(commits.map((c) => c.subject))}\n\n${thanksLines(commits.map((c) => c.login))}`, ...builds, warnings,
@@ -312,7 +369,7 @@ function newestStableSha(tags, names) {
 }
 
 /** The plan of a stable promotion: the newest beta (or the beta on `commit`) becomes vX.Y.Z. */
-export async function planStable({ commit, branch, olderDesktop = false } = {}) {
+export async function planStable({ commit, branch, olderDesktop = false, skipCanary = false } = {}) {
   const { branch: ref, releaseBranch: rb } = resolveBranch(branch)
   const tags = allTags()
   const names = tags.map((t) => t.name)
@@ -381,6 +438,11 @@ export async function planStable({ commit, branch, olderDesktop = false } = {}) 
   const builds = await buildsOn(sha, tags, phones, phoneBuildsFromNotes(betaNotes))
   checkDesktop(builds, sha, olderDesktop, true)
   checkPhoneSelection(builds, phones, beta.version)
+  const canary = canaryStatus({ branch: ref, commitSha: sha })
+  if (!canary.ok) {
+    if (!skipCanary) throw new Error(`Chat canary gate failed: ${canary.reason} Run scripts/chat-canary-nightly.sh or pass skip_canary=true (--skip-canary) after maintainer approval.`)
+    warnings.push(`skip_canary: ${canary.reason}`)
+  }
   // Newer betas of the same version would sort below the stable: tag the newest beta again as the next version's first
   // beta, only when its commit carries that version (retagAfterStable).
   const betasWithSha = releaseTags(names).filter((t) => t.beta !== null).map((t) => ({ ...t, sha: tags.find((x) => x.name === t.tag).sha }))
@@ -391,7 +453,7 @@ export async function planStable({ commit, branch, olderDesktop = false } = {}) 
   if (builds.desktop && builds.desktop.sha !== sha) warnings.push(`older_desktop: the desktop build ${builds.desktop.tag} is from ${builds.desktop.sha.slice(0, 8)}, before this commit.`)
   const chrome = chromeOn(sha, tags, 'stable', beta.version)
   return {
-    to: 'stable', chrome, platforms, channelPhones: channelPhones(builds, releaseNotes(stable?.tag)), sha, subject: c?.subject, date: c?.date, version: beta.version, tag, prerelease: false, beta: beta.tag, retag,
+    to: 'stable', canary, chrome, platforms, channelPhones: channelPhones(builds, releaseNotes(stable?.tag)), sha, subject: c?.subject, date: c?.date, version: beta.version, tag, prerelease: false, beta: beta.tag, retag,
     ...(rb ? { branch: ref, hotfix: true } : {}),
     since: stable?.tag ?? null, commits, changelog: entries,
     notes: `${entries.length ? entries.join('\n') : notesFromCommits(commits.map((x) => x.subject))}\n\n${thanksLines(commits.map((x) => x.login))}`, ...builds, warnings,
@@ -403,6 +465,7 @@ export function planText(p, dryRun) {
   const out = [`${dryRun ? 'Dry run: nothing changes.' : 'Promotion'}${p.hotfix ? ` (hotfix from ${p.branch})` : ''} to ${p.to}: ${p.tag} on ${p.sha.slice(0, 8)} "${p.subject ?? ''}"${p.ci ? ` (checks: ${p.ci})` : ''}`]
   out.push(`Commit: ${p.sha}`)
   if (p.beta) out.push(`From the beta ${p.beta}.`)
+  if (p.canary) out.push(`Chat canary: ${canarySummary(p.canary)}`)
   out.push(`Service installs on the ${p.to} channel: tag ${p.tag}${p.prerelease ? ' (GitHub pre-release)' : ' (GitHub release, Latest)'}.`)
   out.push(`Platforms: ${p.platforms}`)
   out.push(p.ios ? `iPhone: build ${p.ios.build} (${p.ios.tag}) → ${p.to === 'beta' ? 'TestFlight group "Public Beta" + beta review' : 'the App Store (skipped while the app is not on the App Store yet)'}`
@@ -411,7 +474,7 @@ export function planText(p, dryRun) {
     : 'Android: channel stays on its current build.')
   out.push(p.desktop ? `Desktop app: ${p.desktop.tag} → its files on ${p.tag ?? 'the release'} (the ${p.to} channel)${p.to === 'stable' ? ', the download links and the apt/dnf repositories' : ''}`
     : 'Desktop app: no build on this commit, skipped.')
-  const chromeItemsText = (p.chrome?.items ?? []).map((i) => `${i.item === 'beta' ? 'Taskdesk Beta' : 'Taskdesk'} ${i.version}`).join(' and ')
+  const chromeItemsText = (p.chrome?.items ?? []).map((i) => `${i.item === 'beta' ? 'Dreamshift Beta' : 'Dreamshift'} ${i.version}`).join(' and ')
   out.push(chromeItemsText ? `Chrome extension: ${chromeItemsText} → the Chrome Web Store (live once approved); the file ${p.chrome.zip} on the release`
     : 'Chrome extension: unchanged, the store items keep their versions; its package goes on the release too.')
   if (p.to === 'stable' && p.ios) out.push('Check first: the selected iPhone build passed Public Beta review.')

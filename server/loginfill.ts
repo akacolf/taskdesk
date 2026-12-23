@@ -1,4 +1,4 @@
-// Types a login into a tab over CDP (website logins, sitelogins.ts): of the server browser through Taskdesk's own mux client,
+// Types a login into a tab over CDP (website logins, sitelogins.ts): of the server browser through Dreamshift's own mux client,
 // or of the person's own Chrome through the extension bridge (chromebridge.ts bridgeFill). It
 // attaches to the tab, makes an isolated world in its main frame (the page's scripts cannot see it or its source)
 // and calls one function there with the values as an argument. That function checks the page's own address again
@@ -55,7 +55,9 @@ export const FILL_FN = `function (req) {
     try { const u = new URL(a); const h = u.hostname.toLowerCase().replace(/\\.$/, ''); return u.protocol === 'https:' && (h === site || h.endsWith('.' + site)); } catch (e) { return false; }
   });
   const frameOk = child && !!tabRaw && !!req.frameHost && String(req.frameHost).toLowerCase() === raw && topOk && allOnSite;
-  const okHost = !local && (frameOk || (tabRaw ? raw === tabRaw : itemHost(raw)));
+  // The checked host itself counts only for the tab's page: a child frame on tabHost passes the frame checks above like
+  // any other frame of the site (never under a third-party frame, never under another top page).
+  const okHost = !local && (frameOk || (!child && (tabRaw ? raw === tabRaw : itemHost(raw))));
   const okProto = location.protocol === 'https:';
   const out = { ok: false, host, filled: [], fields: { username: false, password: false, otp: false }, submitted: false };
   const vis = (e) => { const r = e.getBoundingClientRect(); const s = getComputedStyle(e); return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none' && !e.disabled && !e.readOnly; };

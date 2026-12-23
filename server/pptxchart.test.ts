@@ -20,6 +20,19 @@ test('readChart: series names, categories, values, kinds, colours and the legend
   assert.equal(readChart(parseXml(`<c:chartSpace ${C}><c:chart><c:plotArea/></c:chart></c:chartSpace>`), noColor), undefined);
 });
 
+test('a chart title linked to a cell uses its cached text', () => {
+  const tree = parseXml(`<c:chartSpace ${C}><c:chart><c:title><c:tx><c:strRef><c:f>Sheet1!$A$1</c:f><c:strCache><c:ptCount val="1"/><c:pt idx="0"><c:v>Revenue &amp; costs</c:v></c:pt></c:strCache></c:strRef></c:tx></c:title><c:plotArea><c:barChart>${ser('Revenue', [10])}${ser('Costs', [6])}</c:barChart></c:plotArea></c:chart></c:chartSpace>`);
+  const chart = readChart(tree, noColor)!;
+  assert.equal(chart.title, 'Revenue & costs');
+  assert.match(chartSvg(chart, 16, 9, []), />Revenue &amp; costs<\/text>/);
+});
+
+test('chartSvg: a long title cut at an emoji keeps it whole', () => {
+  const svg = chartSvg({ title: `${'T'.repeat(88)}📈 more`, groups: [{ kind: 'bar', horizontal: false, grouping: 'clustered', series: [{ name: 'S', cats: ['Q1'], vals: [1], points: new Map() }] }] }, 16, 9, []);
+  assert.ok(svg.includes(`>${'T'.repeat(88)}…</text>`));
+  assert.ok(!/[\ud800-\udbff](?![\udc00-\udfff])/.test(svg));
+});
+
 test('chartSvg: columns, a pie, and the file’s text only escaped', () => {
   const tree = parseXml(`<c:chartSpace ${C}><c:chart><c:title><c:tx><c:rich><a:p><a:r><a:t>&lt;script&gt;x</a:t></a:r></a:p></c:rich></c:tx></c:title><c:plotArea><c:barChart><c:barDir val="col"/>${ser('A', [1, 2, 3])}</c:barChart></c:plotArea></c:chart></c:chartSpace>`);
   const svg = chartSvg(readChart(tree, noColor)!, 16, 9, ['#112233']);
@@ -33,6 +46,17 @@ test('chartSvg: columns, a pie, and the file’s text only escaped', () => {
   assert.ok(p.includes('>Q1<') && p.includes('fill="#333333"'), 'legend of the points, a colour each');
 });
 
+test('chartSvg: a doughnut with one value is a ring, not a filled disc', () => {
+  for (const vals of [[5], [5, 0]]) {
+    const svg = chartSvg({ groups: [{ kind: 'doughnut', horizontal: false, grouping: 'standard', hole: 50, series: [{ name: 'D', cats: vals.map((_, i) => `Q${i + 1}`), vals, points: new Map() }] }] }, 4, 3, ['#111111']);
+    const ring = svg.match(/<circle [^>]*stroke="#111111"[^>]*>/)?.[0];
+    assert.ok(ring && /fill="none"/.test(ring) && /stroke-width="[\d.]+"/.test(ring), vals.join());
+    assert.ok(!/<circle [^>]*fill="#111111"/.test(svg), 'no filled disc');
+  }
+  const pie = chartSvg({ groups: [{ kind: 'pie', horizontal: false, grouping: 'standard', series: [{ name: 'P', cats: ['Q1'], vals: [5], points: new Map() }] }] }, 4, 3, ['#111111']);
+  assert.ok(/<circle [^>]*fill="#111111"/.test(pie), 'a pie with one value stays a disc');
+});
+
 test('niceTicks and shortNum', () => {
   assert.deepEqual(niceTicks(0, 182), [0, 50, 100, 150, 200]);
   assert.deepEqual(niceTicks(0, 1), [0, 0.2, 0.4, 0.6, 0.8, 1]);
@@ -40,4 +64,54 @@ test('niceTicks and shortNum', () => {
   assert.equal(shortNum(25000), '25k');
   assert.equal(shortNum(3.2e6), '3.2M');
   assert.equal(shortNum(40, true), '40%');
+});
+
+test('shortNum: a rounded 1000 reads in the next unit, and the sign does not change the decimals', () => {
+  assert.equal(shortNum(999500), '1M');
+  assert.equal(shortNum(999999999), '1B');
+  assert.equal(shortNum(12345), '12.3k');
+  assert.equal(shortNum(-12345), '-12.3k');
+});
+
+test('chartSvg: a line chart’s axis labels keep the tick step, so each label is its gridline', () => {
+  const labels = (vals: number[]) => {
+    const svg = chartSvg({ groups: [{ kind: 'line', horizontal: false, grouping: 'standard', series: [{ name: 'S', cats: vals.map((_, i) => `Q${i + 1}`), vals, points: new Map() }] }] }, 16, 9, []);
+    return [...svg.matchAll(/text-anchor="end"[^>]*>([^<]+)</g)].map((m) => m[1]);
+  };
+  assert.deepEqual(labels([120500, 124000, 128000, 132000]), ['120k', '122.5k', '125k', '127.5k', '130k', '132.5k']);
+  assert.deepEqual(labels([12100, 12600, 12900, 13200]), ['12k', '12.25k', '12.5k', '12.75k', '13k', '13.25k']);
+  assert.deepEqual(labels([998100, 998600, 999000, 999200]), ['998k', '998.25k', '998.5k', '998.75k', '999k', '999.25k']);
+  // 1,000 to 9,999 too: air pressure in hPa or a price near 2,000 must not repeat a label.
+  assert.deepEqual(labels([1012.4, 1013.1, 1013.8]), ['1,012', '1,012.5', '1,013', '1,013.5', '1,014']);
+  assert.deepEqual(labels([2000.1, 2000.4, 2000.9]), ['2,000', '2,000.2', '2,000.4', '2,000.6', '2,000.8', '2,001']);
+  assert.deepEqual(labels([1201, 1224, 1238, 1262]), ['1,200', '1,220', '1,240', '1,260', '1,280']);
+});
+
+test('scatter charts do not invent an x coordinate for an uncached point', () => {
+  const tree = parseXml('<c:chartSpace><c:chart><c:plotArea><c:scatterChart><c:ser>'
+    + '<c:xVal><c:numLit><c:ptCount val="3"/><c:pt idx="0"><c:v>10</c:v></c:pt><c:pt idx="2"><c:v>30</c:v></c:pt></c:numLit></c:xVal>'
+    + '<c:yVal><c:numLit><c:ptCount val="3"/><c:pt idx="0"><c:v>1</c:v></c:pt><c:pt idx="1"><c:v>2</c:v></c:pt><c:pt idx="2"><c:v>3</c:v></c:pt></c:numLit></c:yVal>'
+    + '</c:ser></c:scatterChart></c:plotArea></c:chart></c:chartSpace>');
+  const chart = readChart(tree, noColor)!;
+  assert.deepEqual(chart.groups[0]?.series[0]?.xs, [10, null, 30]);
+  assert.equal([...chartSvg(chart, 16, 9, []).matchAll(/<circle /g)].length, 2);
+});
+
+test('scatter axes use only complete pairs, even when all x values are missing', () => {
+  const draw = (xs: (number | null)[], vals: (number | null)[]) =>
+    chartSvg({ groups: [{ kind: 'scatter', horizontal: false, grouping: 'standard', series: [
+      { name: 'S', cats: ['A', 'B', 'C', 'D'], xs, vals, points: new Map() },
+    ] }] }, 16, 9, []);
+  assert.equal(draw([10, null, 20, 1000], [2, 1000, 4, null]), draw([10, null, 20, null], [2, null, 4, null]));
+  const empty = draw([null, null, null, null], [2, 3, 4, 5]);
+  assert.doesNotMatch(empty, /<circle |NaN|Infinity/);
+});
+
+test('a literal series name reaches the legend and the automatic chart title', () => {
+  const literal = ser('unused', [10]).replace(/<c:tx>.*?<\/c:tx>/, '<c:tx><c:v>Sales &amp; returns</c:v></c:tx>');
+  const tree = parseXml('<c:chartSpace><c:chart><c:plotArea><c:barChart>' + literal + '</c:barChart></c:plotArea><c:legend/></c:chart></c:chartSpace>');
+  const chart = readChart(tree, noColor)!;
+  assert.equal(chart.title, 'Sales & returns');
+  assert.equal(chart.groups[0]!.series[0]!.name, 'Sales & returns');
+  assert.equal([...chartSvg(chart, 16, 9, []).matchAll(/>Sales &amp; returns<\/text>/g)].length, 2);
 });

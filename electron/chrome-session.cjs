@@ -25,7 +25,7 @@ function run(cmd, args) {
 // Chrome holds a lock on the live database; read a private copy and delete it afterwards.
 async function query(profileDir, sql) {
   const src = path.join(CHROME_DIR, profileDir, 'Cookies');
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'taskdesk-ck-'));
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'dreamshift-ck-'));
   fs.chmodSync(tmp, 0o700);
   try {
     const db = path.join(tmp, 'Cookies');
@@ -173,7 +173,7 @@ async function importInto(ses, dir) {
   }
   await ses.cookies.flushStore();
   const ok = await ses.cookies.get({ name: 'sessionKey' });
-  if (!ok.some((c) => /(^|\.)claude\.ai$/.test(c.domain || ''))) throw new Error('The claude.ai sign-in could not be set in the preview.');
+  if (!ok.some((c) => /(^|\.)claude\.ai$/.test(c.domain || ''))) throw new Error('The claude.ai sign-in could not be set in the local browser.');
   return n;
 }
 

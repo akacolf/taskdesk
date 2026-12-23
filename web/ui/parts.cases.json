@@ -1,5 +1,5 @@
 {
-  "about": "The shared parts the web and the phone apps draw alike (docs/design-system.md, \"Phones\"): names, variants, sizes in points and the web token each colour comes from. web/ui/parts.test.ts checks it against web/ui/classes.ts and the CSS; ios/TaskdeskTests/PartsTests.swift and android PartsTest check Theme.swift and Theme.kt against it. scripts/tokens.mjs checks that the phones' palette colours are the tokens' values. Change them together.",
+  "about": "The shared parts the web and the phone apps draw alike (docs/design-system.md, \"Phones\"): names, variants, sizes in points and the web token each colour comes from. web/ui/parts.test.ts checks it against web/ui/classes.ts and the CSS; ios/DreamshiftTests/PartsTests.swift and android PartsTest check Theme.swift and Theme.kt against it. scripts/tokens.mjs checks that the phones' palette colours are the tokens' values. Change them together.",
   "dot": {
     "sizes": { "md": 8, "sm": 6 },
     "tones": {
@@ -52,5 +52,24 @@
       { "tone": "info", "role": "status" },
       { "tone": "neutral", "role": "status" }
     ]
-  }
+  },
+  "count": {
+    "height": 16, "compactHeight": 14, "stepHeight": 20, "minWidth": 16, "radius": 8, "font": "fs-2xs", "weight": 600,
+    "tones": {
+      "neutral": { "fill": "surface-strong", "text": "ink-muted" },
+      "strong": { "fill": "action", "text": "on-action" }
+    },
+    "why": "Counts are neutral or strong. Overdue to-dos and navigation notifications keep their alert colour."
+  },
+  "statusMark": {
+    "sizes": { "md": 16, "lg": 20 },
+    "tones": {
+      "question": "info", "error": "danger", "passkey": "ink", "working": "live", "ok": "live",
+      "later": "ink-muted", "workflow": "ink-muted", "archived": "ink-muted", "limit": "ink-muted", "todo": "ink-muted",
+      "progress": "ink-muted", "review": "info", "paused": "ink-muted",
+      "done": "ink-faint", "idle": "ink-faint", "backlog": "ink-faint", "canceled": "ink-faint", "skipped": "ink-faint"
+    }
+  },
+  "iconSizes": { "web": [12, 16, 20], "phoneChat": 32 },
+  "iconButton": { "sizes": { "md": 30, "sm": 24 } }
 }

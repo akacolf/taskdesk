@@ -6,9 +6,9 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { api, type SetupAction, type SetupChecklist as Checklist, type SetupItemView } from "./api.ts";
 import { StarTick } from "./StarPrompt.tsx";
 import { I } from "./icons.tsx";
-import { Button, Progress, Skeleton, SkeletonRows } from "./ui.tsx";
+import { Button, Dialog, IconButton, Progress, Skeleton, SkeletonRows, StatusMark } from "./ui.tsx";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "./components/ui/collapsible.tsx";
-import { SETUP_ITEMS_EVENT, forDevice, progress, progressLine, railGroups, stateLine, withBrowser } from "./setupItems.ts";
+import { SETUP_ITEMS_EVENT, cuaFailedLine, forDevice, progress, progressLine, railGroups, stateLine, withBrowser } from "./setupItems.ts";
 import { clientOs } from "./device.ts";
 import { useT } from "./i18n.ts";
 
@@ -63,17 +63,9 @@ export function useSetupChecklist(pollMs: number): [Checklist | null, (c: Checkl
 
 function Mark({ i }: { i: SetupItemView }) {
   const tr = useT();
-  if (i.state === "done")
-    return (
-      // One look for every done item, whoever ticked it: the line under the item says who did it.
-      <span className="sc-mark ok">
-        <I.check />
-      </span>
-    );
-  if (i.state === "running") return <Skeleton shape="circle" role="status" aria-hidden={false} aria-label={tr("Running in background")} />;
-  if (i.state === "skipped") return <span className="sc-mark skip">–</span>;
-  if (i.state === "declined") return <span className="sc-mark no">×</span>;
-  return <span className="mark ring" />;
+  // One look for every done item, whoever ticked it: the line under the item says who did it.
+  if (i.state === "running") return <StatusMark state="working" label={tr("Running in background")} />;
+  return <StatusMark state={i.state === "done" ? "done" : i.state === "skipped" ? "skipped" : i.state === "declined" ? "canceled" : "todo"} />;
 }
 
 /**
@@ -82,12 +74,29 @@ function Mark({ i }: { i: SetupItemView }) {
  * (`railGroups`). Later and No leave an item out (the agent reads the list again before each item); an open item
  * shows its manual path.
  */
-export function SetupRail({ onOpenSection, onTerminal, flash }: {
+/** How far the setup is, as a small ring (the setup chat's top bar button, SetupButton in Chat.tsx). */
+export function SetupRing({ done, total, size = 16 }: { done: number; total: number; size?: number }) {
+  const r = size / 2 - 2;
+  const c = 2 * Math.PI * r;
+  const part = total ? Math.min(1, done / total) : 0;
+  return (
+    <svg /* design-lint: allow a drawn progress ring (its arc is data), not an icon */ className="setup-ring" width={size} height={size} viewBox={`0 0 ${size} ${size}`} aria-hidden="true">
+      <circle cx={size / 2} cy={size / 2} r={r} className="setup-ring-track" />
+      <circle cx={size / 2} cy={size / 2} r={r} className="setup-ring-done" strokeDasharray={`${c * part} ${c}`} transform={`rotate(-90 ${size / 2} ${size / 2})`} />
+    </svg>
+  );
+}
+
+export function SetupRail({ onOpenSection, onTerminal, flash, onHide, sheet = false }: {
   /** Opens a Settings section; false when this app has no such section (then the steps stay the manual path). */
   onOpenSection: (id: string) => boolean;
   /** Starts an item's sign-in in a terminal of the app (`manual.terminal`). */
   onTerminal: (what: "github", star: boolean) => void;
   flash: (text: string) => void;
+  /** Hides the checklist (its X, ⇧S): the setup chat's top bar then shows SetupButton to bring it back. */
+  onHide: () => void;
+  /** The narrow layout (phone width): the checklist as a sheet over the chat instead of a column. */
+  sheet?: boolean;
 }) {
   const tr = useT();
   const [data, setData] = useSetupChecklist(4000);
@@ -113,7 +122,7 @@ export function SetupRail({ onOpenSection, onTerminal, flash }: {
               </span>
               <b>{tr(i.title)}</b>
               {i.optional && i.state === "todo" && <span className={`sr-opt ${i.recommended ? "rec" : ""}`}>{i.recommended ? tr("recommended") : tr("optional")}</span>}
-              {i.state === "running" && <span className="sr-opt td-shimmer-text">{tr("running")}</span>}
+              {i.state === "running" && <span className="sr-opt">{tr("running")}</span>}
               {i.state === "skipped" && <span className="sr-opt">{tr("later")}</span>}
               {i.state === "declined" && <span className="sr-opt">{tr("not wanted")}</span>}
             </CollapsibleTrigger>
@@ -138,23 +147,39 @@ export function SetupRail({ onOpenSection, onTerminal, flash }: {
           </div>
           <CollapsibleContent className="sr-more">
             <p>{tr(i.about)}</p>
-            {i.state !== "todo" && <p className={i.state === "running" ? "td-shimmer-text" : i.by === "agent" ? "agent" : ""}>{stateLine(i)}</p>}
+            {i.state !== "todo" && <p className={i.by === "agent" ? "agent" : ""}>{stateLine(i)}</p>}
             {i.state === "todo" && (
               <>
-                <ol className="sc-steps">
-                  {i.manual.steps.map((st) => (
-                    <li key={st}>{tr(st)}</li>
-                  ))}
-                </ol>
+                {i.retryAt && i.detail && <p role="status">{cuaFailedLine(i.detail, i.retryAt)}</p>}
+                {i.manual.steps.length > 0 && (
+                  <ol className="sc-steps">
+                    {i.manual.steps.map((st) => (
+                      <li key={st}>{tr(st)}</li>
+                    ))}
+                  </ol>
+                )}
                 <div className="sc-actions">
                   {i.manual.terminal && (
-                    <Button variant="primary" size="sm" onClick={() => onTerminal(i.manual.terminal as "github", star)}>
+                    <Button variant="primary" size="sm" onClick={() => {
+                        // The sheet gives way to the terminal (and to a Settings page below) on a phone-width window.
+                        if (sheet) onHide();
+                        onTerminal(i.manual.terminal as "github", star);
+                      }}>
                       {tr(i.manual.label)}
                     </Button>
                   )}
                   {i.manual.terminal === "github" && <StarTick on={star} onChange={setStar} />}
                   {i.manual.open && !i.manual.terminal && (
-                    <Button size="sm" onClick={() => !onOpenSection(i.manual.open!) && flash(tr("{title}: follow the steps above.", { title: tr(i.title) }))}>
+                    // An item without steps (the phone app) is walked through on the page its button opens: the main action.
+                    <Button
+                      size="sm"
+                      variant={i.manual.steps.length ? undefined : "primary"}
+                      tip={i.manual.open === "add-phone" ? tr("Opens Settings › Environments › Add phone: get the app, then scan the code") : undefined}
+                      onClick={() => {
+                        if (onOpenSection(i.manual.open!)) return sheet && onHide();
+                        flash(i.manual.steps.length ? tr("{title}: follow the steps above.", { title: tr(i.title) }) : tr("{title}: ask the agent in this chat.", { title: tr(i.title) }));
+                      }}
+                    >
                       {tr(i.manual.label)}
                     </Button>
                   )}
@@ -176,22 +201,26 @@ export function SetupRail({ onOpenSection, onTerminal, flash }: {
       </Collapsible>
     );
   };
-  return (
-    <aside className="panel setup-rail" aria-label={tr("Setup checklist")}>
+  const rail = (
+    <aside className={`panel setup-rail${sheet ? " setup-rail-sheet" : ""}`} aria-label={tr("Setup checklist")}>
       <div>
         <h3>
           {tr("Setup")}
           <span className="sr-info" data-tip={tr("The agent goes through these with you, one by one. Click an item for more.")}>
             <I.info />
           </span>
+          <IconButton size="sm" className="sr-hide" label={tr("Hide setup checklist")} tip={tr("Hide setup checklist · ⇧S")} onClick={onHide}>
+            <I.close />
+          </IconButton>
         </h3>
         <div className="sc-count">
-          {progressLine(p)}
+          {/* No "0 of 0 done" before the checklist is known: the count shimmers with the list below. */}
+          {data === null ? <Skeleton className="sk-meta sk-w-3" /> : progressLine(p)}
         </div>
         <Progress className="sc-bar" tone="ok" size="sm" value={p.total ? (100 * p.done) / p.total : 0} label={tr("Setup progress")} />
       </div>
       {data === null ? (
-        <SkeletonRows rows={5} meta={false} label={tr("Loading…")} className="set-skel" />
+        <SkeletonRows variant="settings" rows={5} meta={false} leading="check" trailing="button" label={tr("Loading…")} />
       ) : (
         <>
           <ul className="sr-list td-enter">{groups.open.map(row)}</ul>
@@ -207,4 +236,9 @@ export function SetupRail({ onOpenSection, onTerminal, flash }: {
       )}
     </aside>
   );
+  return sheet ? (
+    <Dialog className="setup-sheet bento-sheet" aria-label={tr("Setup checklist")} onClose={onHide}>
+      {rail}
+    </Dialog>
+  ) : rail;
 }

@@ -3,8 +3,8 @@
 // fields of the person's own ({company}, {time}, …) filled in at insert time: the cursor lands on the first, Tab moves
 // to the next. The rules here are pure and shared with the server (server/snippets.ts checks with `cleanSnippet`);
 // tested in snippets.test.ts. The picker and the page are web/Snippets.tsx.
-import { norm } from "./inboxsearch.ts";
-import { parseAddrs, formatAddr } from "./mailview.ts";
+import { fold, score, terms } from "./search.ts";
+import { parseAddrs, formatAddr, splitAddressList } from "./mailview.ts";
 
 export type Snippet = {
   id: string;
@@ -21,7 +21,7 @@ export type Snippet = {
 export const MAX_SNIPPETS = 500;
 export const LIMITS = { name: 80, body: 20_000, subject: 300, rcpt: 2_000 } as const;
 
-/** The variables Taskdesk fills itself; every other {word} is a field the person fills in. */
+/** The variables Dreamshift fills itself; every other {word} is a field the person fills in. */
 export const KNOWN_VARS = ["first_name", "name", "my_name", "date"] as const;
 export type Vars = Partial<Record<(typeof KNOWN_VARS)[number], string>>;
 
@@ -53,11 +53,58 @@ export function cleanSnippet(raw: unknown, id: string, now = Date.now()): { snip
     if (v == null || v === "") continue;
     if (typeof v !== "string") return { error: `${f} must be text` };
     if (v.length > LIMITS.rcpt) return { error: `${f} is too long (at most ${LIMITS.rcpt} characters)` };
-    const clean = v.replace(/[\r\n]+/g, " ").trim().replace(/,\s*$/, "");
+    const clean = v.replace(/[\r\n]+/g, " ").trim().replace(/[,;]\s*$/, "");
     if (clean) out[f] = clean;
   }
   if (!out.body && !out.subject) return { error: "The snippet has no text." };
   return { snippet: out };
+}
+
+/** Titles before a name, with or without the dot: English and German, and the unambiguous Portuguese, Spanish,
+ *  French and Italian ones ("Sr.", "Dra.", "Prof.ª", "Mme", "Dott.ssa"). "Eng.", "Ing.", "Sig." and the Austrian
+ *  "Mag." (also "Mag.a") count only with the dot ("Eng Lee", "Ing Berg", "Sig Hansen" are names). */
+const TITLES =
+  /^(?:(?:dra?|profa?|mrs?|ms|herr|frau|sra?|srta|dott|mme|mlle|doña|dña)(?:(?:\.(?:ª|º|ra|ssa)|ª|º)(?:\.\s*|\s+|$)|\.\s*|\s+)|(?:eng|ing|sig|mag)\.(?:(?:ª|º|ra|ssa|a)(?:\.\s*|\s+|$)|\s*))+/iu;
+/** A German diploma title, always with its dots: "Dipl.-Ing.", "Dipl.-Kfm.", "Dipl.-Wirt.-Ing.", "Dipl. Ing.", with the
+ *  school after it ("Dipl.-Ing. (FH)"). A subject has at least two letters, so an initial after it stays ("Dipl. J. Smith"). */
+const DIPLOMA = /^dipl\.(?:\s*-?\s*\p{L}{2,}\.)*(?:\s*\((?:fh|ba|th|tu|univ\.?)\))?(?:\s+|$)/iu;
+/** A faculty or subject after Dr./Prof. ("Dr. med.", "Dr. med. vet.", "Dr. techn.", "Dr. rer. nat.", "Dr. sc. techn.", "Dr. h.c."),
+ *  and the "-Ing." of "Dr.-Ing." (also "Dr.-Ing. E. h."), always with its dot so names like "Dr. Phil" stay intact. */
+const ACADEMIC =
+  /^(?:(?:med|dent|vet|jur|iur|phil|habil|ing|techn|theol|oec|pharm|agr|paed)\.(?:\s*|$)|-\s*ing\.(?:\s*e\.\s*h\.)?(?:\s*|$)|rer\.\s*(?:nat|soc|pol|hum)\.(?:\s*|$)|sc\.\s*(?:nat|techn|hum|math)\.(?:\s*|$)|h\.\s*c\.(?:\s*|$))/i;
+
+/** A degree or suffix, which may follow a name after a comma. */
+const SUFFIX = /^(?:ph\.?d|mba|md|m\.?sc|b\.?sc|m\.d|d\.d\.s|d\.v\.m|j\.d|m\.b\.a|m\.eng|b\.eng|ll\.m|m\.a|m\.s|b\.a|b\.s|jr|sr)\.?$/i;
+
+/** A name without the comma parts that are only degrees, so "Doe, Jane" stays and "Jane Doe, PhD" loses ", PhD". */
+function dropSuffixes(name: string): string {
+  return name
+    .split(",")
+    .filter((part, i) => i === 0 || !part.trim().split(/\s+/).every((w) => SUFFIX.test(w)))
+    .join(",");
+}
+
+/** "Dr. med. Hans Weber" → "Hans Weber", "Prof. Dr.-Ing. Max Bauer" → "Max Bauer": strip titles, diplomas and the
+ *  faculty after Dr./Prof. */
+function stripTitles(part: string): string {
+  let s = part.trim();
+  let titled = false;
+  for (;;) {
+    const m = TITLES.exec(s) ?? DIPLOMA.exec(s);
+    if (m) {
+      s = s.slice(m[0].length);
+      titled = true;
+      continue;
+    }
+    if (titled) {
+      const a = ACADEMIC.exec(s);
+      if (a) {
+        s = s.slice(a[0].length);
+        continue;
+      }
+    }
+    return s;
+  }
 }
 
 /** The first name of a person from how a mail names them: "Jane Doe <jane@example.com>", "Doe, Jane", "jane.doe@…". */
@@ -67,6 +114,10 @@ export function firstNameOf(who: string): string {
   const bare = a && !a.name && !a.email.includes("@") ? a.email : "";
   let name = (bare || a?.name || "").replace(/^["']|["']$/g, "").trim();
   if (name.includes("@")) name = "";
+  name = dropSuffixes(name)
+    .split(",")
+    .map(stripTitles)
+    .join(",");
   if (name.includes(",")) name = name.split(",").slice(1).join(",").trim() || name.split(",")[0];
   let first = name.split(/\s+/).find((w) => /\p{L}/u.test(w)) ?? "";
   if (!first) {
@@ -85,14 +136,14 @@ export function firstNameOf(who: string): string {
 export function fullNameOf(who: string): string {
   const a = parseAddrs(who)[0];
   const bare = a && !a.name && !a.email.includes("@") ? a.email : "";
-  const name = (bare || a?.name || "").replace(/^["']|["']$/g, "").trim();
+  const name = dropSuffixes((bare || a?.name || "").replace(/^["']|["']$/g, "").trim());
   if (!name || name.includes("@")) return firstNameOf(who);
   return name.includes(",") ? `${name.split(",").slice(1).join(",").trim()} ${name.split(",")[0].trim()}`.trim() : name;
 }
 
 /** The variables of a compose: the first person it goes to, the person's own name and today's date. */
 export function varsFor(to: string, myName: string, now = new Date(), locale?: string): Vars {
-  const first = to.split(/,(?=(?:[^"]*"[^"]*")*[^"]*$)/).map((x) => x.trim()).find(Boolean) ?? "";
+  const first = splitAddressList(to).find((entry) => entry.trim()) ?? "";
   const v: Vars = { date: now.toLocaleDateString(locale, { day: "numeric", month: "long", year: "numeric" }) };
   if (myName.trim()) v.my_name = myName.trim();
   if (first) {
@@ -114,7 +165,8 @@ export function varsIn(text: string): string[] {
 /** A text with the known variables filled in; a variable without a value and every field stay as {word}. */
 export function fillText(text: string, vars: Vars): string {
   return text.replace(VAR, (all, k: string) => {
-    const v = vars[k.toLowerCase() as keyof Vars];
+    const key = k.toLowerCase() as keyof Vars;
+    const v = Object.hasOwn(vars, key) ? vars[key] : undefined;
     return v ? v : all;
   });
 }
@@ -145,31 +197,30 @@ export function triggerAt(text: string, caret: number): { start: number; query: 
   return { start: caret - m[2].length - 1, query: m[2] };
 }
 
-/** How well a snippet fits what is typed (0: not at all): the name's start, a word's start, the name's letters in
- *  order (fuzzy, like "fu" for "follow-up"), then the text. Case and accents do not count. */
+/** How well a snippet fits (0: no match). Shared search ranks name matches first. A single-term
+ *  abbreviation in the name, like "fup" for "follow-up", still outranks a match only in the text. */
 export function scoreSnippet(s: Pick<Snippet, "name" | "body" | "subject">, q: string): number {
-  const query = norm(q).trim();
-  if (!query) return 1;
-  const name = norm(s.name);
-  if (name === query) return 100;
-  if (name.startsWith(query)) return 80;
-  if (name.split(/[\s_.,:;/-]+/).some((w) => w.startsWith(query))) return 60;
-  if (name.includes(query)) return 50;
-  // The letters in order, closer together counts more.
-  let at = -1;
-  let gaps = 0;
-  for (const ch of query) {
-    const i = name.indexOf(ch, at + 1);
-    if (i < 0) {
-      at = -2;
-      break;
+  const queryTerms = terms(q);
+  if (!queryTerms.length) return 1;
+  const nameScore = score(s.name, q);
+  if (nameScore !== null) return 100 - nameScore * 10;
+  const [query] = queryTerms;
+  if (queryTerms.length === 1 && query && !query.includes(" ")) {
+    const name = fold(s.name);
+    let at = -1;
+    let gaps = 0;
+    for (const ch of query) {
+      const i = name.indexOf(ch, at + 1);
+      if (i < 0) {
+        at = -1;
+        break;
+      }
+      if (at >= 0) gaps += i - at - 1;
+      at = i;
     }
-    if (at >= 0) gaps += i - at - 1;
-    at = i;
+    if (at >= 0) return Math.max(21, 40 - gaps);
   }
-  if (at >= 0) return Math.max(21, 40 - gaps);
-  if (norm(`${s.subject ?? ""}\n${s.body}`).includes(query)) return 10;
-  return 0;
+  return score([s.name, s.subject, s.body], q) === null ? 0 : 10;
 }
 
 /** The snippets that fit, best first (a tie: the name A-Z). */
@@ -189,7 +240,7 @@ export function addRecipients(field: string, more: string | undefined): string {
   const seen = new Set(have.map((a) => a.email.toLowerCase()));
   const add = parseAddrs(more).filter((a) => a.email && !seen.has(a.email.toLowerCase()) && (seen.add(a.email.toLowerCase()), true));
   if (!add.length) return field;
-  const base = field.trim().replace(/,\s*$/, "");
+  const base = field.trim().replace(/[,;]\s*$/, "");
   return [base, ...add.map((a) => formatAddr(a))].filter(Boolean).join(", ");
 }
 

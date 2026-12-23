@@ -4,6 +4,7 @@
 // card keeps its buttons. A stack card with an open question moves to the end of the person's queue and comes back with
 // the answer (web/stack.ts queueOf). Pure functions here; the effects are in cardqaflow.ts. Tested in cardqa.test.ts.
 import crypto from 'node:crypto';
+import { clip } from '../web/imagerefs.ts';
 
 export type CardQuestion = {
   id: string;
@@ -32,11 +33,25 @@ export const newQuestionId = () => `q-${crypto.randomBytes(4).toString('hex')}`;
 export const openQuestion = (q: CardQuestion) => !q.a;
 export const hasOpenQuestion = (list: CardQuestion[] | undefined) => !!list?.some(openQuestion);
 
-/** The list with a new question. */
-export function addQuestion(list: CardQuestion[] | undefined, q: Omit<CardQuestion, 'id' | 'at'> & { id?: string; at?: number }, now = Date.now()): { list: CardQuestion[]; question: CardQuestion } {
+/** An already-open question on the same card with the same text and option. */
+export function findOpenDuplicate(list: CardQuestion[] | undefined, q: string, option?: number): CardQuestion | undefined {
+  // clip, not slice (also below, the stored text): the key and the question must be cut the same way to match.
+  const normQ = clip(q.trim(), 2000);
+  const normOpt = Number.isInteger(option) && (option as number) >= 0 ? option : undefined;
+  return list?.find((item) => openQuestion(item) && item.q === normQ && item.option === normOpt);
+}
+
+/** The list with a new question, or the existing open duplicate unchanged when the same question is already pending. */
+export function addQuestion(
+  list: CardQuestion[] | undefined,
+  q: Omit<CardQuestion, 'id' | 'at'> & { id?: string; at?: number },
+  now = Date.now(),
+): { list: CardQuestion[]; question: CardQuestion; existing?: true } {
+  const dup = findOpenDuplicate(list, q.q, q.option);
+  if (dup) return { list: list ?? [], question: dup, existing: true };
   const question: CardQuestion = {
     id: q.id ?? newQuestionId(),
-    q: q.q.trim().slice(0, 2000),
+    q: clip(q.q.trim(), 2000),
     ...(Number.isInteger(q.option) && (q.option as number) >= 0 ? { option: q.option } : {}),
     ...(q.by ? { by: q.by } : {}),
     at: q.at ?? now,
@@ -47,16 +62,18 @@ export function addQuestion(list: CardQuestion[] | undefined, q: Omit<CardQuesti
 /** The list with an answer to question `id`; null when no such question. A second answer replaces the first. */
 export function answerQuestion(list: CardQuestion[] | undefined, id: string, a: { text: string; media?: string[]; fromChat?: boolean }, now = Date.now()): CardQuestion[] | null {
   if (!list?.some((q) => q.id === id)) return null;
-  return list.map((q) =>
+  // A second answer replaces the first: the old answer's media and fromChat go too.
+  return list.map(({ media: _m, fromChat: _f, ...q }, k) =>
     q.id === id
       ? {
           ...q,
-          a: a.text.trim().slice(0, 6000),
+          // clip, not slice: a limit inside an emoji drops one character, never half a surrogate pair.
+          a: clip(a.text.trim(), 6000),
           aAt: now,
           ...(a.media?.length ? { media: a.media } : {}),
           ...(a.fromChat ? { fromChat: true } : {}),
         }
-      : q,
+      : list[k],
   );
 }
 

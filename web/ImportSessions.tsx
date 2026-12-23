@@ -1,4 +1,4 @@
-// "Bring in chats": the person's Claude Code, Codex and Antigravity sessions from outside Taskdesk, taken over as
+// "Bring in chats": the person's Claude Code, Codex and Antigravity sessions from outside Dreamshift, taken over as
 // tasks (server/sessionimport.ts). In the welcome tour (after the agent connection) and in Settings › Updates and system
 // (⌘K "Bring in chats").
 //
@@ -9,7 +9,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, type SessionSource } from './api.ts';
 import { I } from './icons.tsx';
-import { Button } from './ui/parts.tsx';
+import { Button, IconRow } from './ui/parts.tsx';
 import { Shimmer } from './ui.tsx';
 import { Checkbox } from './components/ui/checkbox.tsx';
 import { TourChoice } from './TourChoice.tsx';
@@ -20,9 +20,9 @@ import { ENGINE_LABEL, ago, batches, enginesFound, folderName, grouped, picksOf,
 type Choice = 'all' | 'pick' | 'none';
 
 /** `onFoot`: in the setup wizard its footer (web/SetupShell.tsx) shows this part's Back and main button instead of its own. */
-export function ImportSessions({ tour = false, onDone, onSkip, onBack, bindKeys, onFoot }: { tour?: boolean; onDone?: (count: number) => void; onSkip?: () => void; onBack?: () => void; bindKeys?: (fn: ((e: KeyboardEvent) => boolean) | null) => void; onFoot?: (f: Foot) => void }) {
+export function ImportSessions({ tour = false, initialSources, onDone, onSkip, onBack, bindKeys, onFoot }: { tour?: boolean; initialSources?: SessionSource[]; onDone?: (count: number) => void; onSkip?: () => void; onBack?: () => void; bindKeys?: (fn: ((e: KeyboardEvent) => boolean) | null) => void; onFoot?: (f: Foot) => void }) {
   const tr = useT();
-  const [sources, setSources] = useState<SessionSource[] | null>(null);
+  const [sources, setSources] = useState<SessionSource[] | null>(initialSources ?? null);
   const [error, setError] = useState('');
   const [choice, setChoice] = useState<Choice>('all');
   const [picking, setPicking] = useState(false);
@@ -40,7 +40,9 @@ export function ImportSessions({ tour = false, onDone, onSkip, onBack, bindKeys,
       (e: Error) => setError(e.message),
     );
   }, []);
-  useEffect(load, [load]);
+  useEffect(() => {
+    if (!initialSources) load();
+  }, [initialSources, load]);
 
   const rows = useMemo(() => rowsOf(sources ?? []), [sources]);
   const now = Date.now();
@@ -172,14 +174,13 @@ export function ImportSessions({ tour = false, onDone, onSkip, onBack, bindKeys,
   if (result)
     return (
       <div className="imp" ref={box}>
-        <p className="imp-done">
-          <I.check />{' '}
+        <IconRow as="p" wrap className="imp-done" icon={<I.check />}>
           {result.imported === 0
             ? tr('Nothing was brought in.')
             : result.imported === 1
-              ? tr('Brought in 1 chat. It waits in your task list: write to it and it goes on where it stopped.')
-              : tr('Brought in {n} chats. They wait in your task list: write to one and it goes on where it stopped.', { n: result.imported })}
-        </p>
+              ? tr('Brought in 1 chat. It waits in your chat list: write to it and it goes on where it stopped.')
+              : tr('Brought in {n} chats. They wait in your chat list: write to one and it goes on where it stopped.', { n: result.imported })}
+        </IconRow>
         {!!result.failed.length && <p className="imp-err">{tr('{n} could not be read: {why}', { n: result.failed.length, why: [...new Set(result.failed.map((f) => f.error))].join('; ') })}</p>}
         {onFoot ? null : tour ? (
           <div className="tour-foot">

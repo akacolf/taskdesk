@@ -43,13 +43,21 @@ export function foldersTo(path: string): string[] {
   return parts.slice(0, -1).map((_, i) => parts.slice(0, i + 1).join("/"));
 }
 
-/** One task's open files: their paths in tab order, the one on screen, and a line to scroll to once. */
-export type OpenFiles = { open: string[]; active: string | null; line?: number };
+/** Each click creates a new request, including repeated clicks on the same line. */
+export type FileLineTarget = { number: number };
+
+/** One task's open files: their paths in tab order, the one on screen, and a pending line jump. */
+export type OpenFiles = { open: string[]; active: string | null; line?: FileLineTarget };
 export const NO_FILES: OpenFiles = { open: [], active: null };
 
 export function openFile(s: OpenFiles, path: string, line?: number): OpenFiles {
   const open = s.open.includes(path) ? s.open : [...s.open, path];
-  return line ? { open, active: path, line } : { open, active: path };
+  return line ? { open, active: path, line: { number: line } } : { open, active: path };
+}
+
+/** Clear a jump once the viewer takes it. An older jump can never clear a newer click. */
+export function takeFileLine(s: OpenFiles, target: FileLineTarget): OpenFiles {
+  return s.line === target ? { open: s.open, active: s.active } : s;
 }
 
 /** Close one; when it showed, its right neighbour shows, else its left one. */
@@ -57,8 +65,8 @@ export function closeFile(s: OpenFiles, path: string): OpenFiles {
   const at = s.open.indexOf(path);
   if (at < 0) return s;
   const open = s.open.filter((p) => p !== path);
-  const active = s.active === path ? open[Math.min(at, open.length - 1)] ?? null : s.active;
-  return { open, active };
+  if (s.active !== path) return { ...s, open };
+  return { open, active: open[Math.min(at, open.length - 1)] ?? null };
 }
 
 /** A kept value from local storage; anything broken is no files, never thrown. */
@@ -106,17 +114,8 @@ export function chatPath(text: string, cwd: string): { path: string; line?: numb
   return line ? { path: p, line } : { path: p };
 }
 
-/** The chat asks the app to open a file of the open task in Files (md.tsx → App.tsx). Cancelled when the app checks it:
- *  the app opens it when the folder really has that file, else it calls `copied` (the click copied the text). */
+/** The chat asks the app to open a file path of the open task in the local browser (md.tsx → App.tsx, web/chatpath.ts).
+ *  Cancelled when the app takes it: the server opens the file (server/openpath.ts), else the app says it was not found
+ *  and calls `copied` (the click copied the text). */
 export const OPEN_FILE_EVENT = "taskdesk:open-file";
 export type OpenFileDetail = { text: string; copied: () => void };
-
-/** A page's address for the list: without http(s)://, and a file of the task's folder relative to it. */
-export function shortUrl(url: string, cwd: string): string {
-  const root = cwd.replace(/\/+$/, "");
-  if (root && url.startsWith(root + "/")) return url.slice(root.length + 1);
-  // A task's file in the preview (server/preview.ts): /preview/<token>/<file>.
-  const file = /^\/preview\/[\w-]+\/(.*)$/.exec(url);
-  if (file) return decodeURIComponent(file[1]) || url;
-  return url.replace(/^https?:\/\//, "");
-}

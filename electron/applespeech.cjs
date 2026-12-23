@@ -1,5 +1,5 @@
-// Apple's built-in speech to text on the Mac the desktop app runs on, also when Taskdesk itself runs on a server
-// (Settings › Voice › "On this Mac: Apple Speech"). The audio stays on this Mac; only the text goes to Taskdesk (its
+// Apple's built-in speech to text on the Mac the desktop app runs on, also when Dreamshift itself runs on a server
+// (Settings › Voice › "On this Mac: Apple Speech"). The audio stays on this Mac; only the text goes to Dreamshift (its
 // dictionary, filler words and clean-up, POST /api/dictate/cleanup with `finish`). The same Swift helper as the Mac's
 // own service uses (native/applespeech.swift, server/speech/apple.ts): in the app's bundle
 // (Resources/service/bin/taskdesk-applespeech) or built by install.sh (~/.taskdesk/bin/taskdesk-applespeech). macOS 26.
@@ -14,7 +14,7 @@ const TRANSCRIBE_TIMEOUT = 2 * 60_000;
 
 /** Where the helper may be, the app's own first. */
 function candidates({ resourcesPath = process.resourcesPath, home = os.homedir(), env = process.env } = {}) {
-  return [env.TASKDESK_APPLE_SPEECH_BIN, resourcesPath && path.join(resourcesPath, 'service', 'bin', 'taskdesk-applespeech'), path.join(home, '.taskdesk', 'bin', 'taskdesk-applespeech')].filter(Boolean);
+  return [env.TASKDESK_APPLE_SPEECH_BIN, resourcesPath && path.join(resourcesPath, 'service', 'bin', 'taskdesk-applespeech'), path.join(require('./dreamshift-paths.cjs').homeDataDir(home), 'bin', 'taskdesk-applespeech')].filter(Boolean);
 }
 
 /** Why Apple's speech to text cannot run on this computer, or null when it can. */
@@ -218,7 +218,6 @@ function create(o = {}) {
     let pcmBytes = 0;
     let lastFallbackBytes = 0;
     let fallbackBusy = false;
-    let fallbackLang = null;
     let fallbackTimer = null;
     let fallbackInFlight = null;
     let stopPromise = null;
@@ -237,10 +236,9 @@ function create(o = {}) {
       fallbackBusy = true;
       lastFallbackBytes = pcmBytes;
       const wav = pcmToWav(Buffer.concat(pcmChunks));
-      const p = transcribe(wav, fallbackLang ? [fallbackLang] : wanted, fallbackLang ? [] : detect)
+      const p = transcribe(wav, wanted, detect)
         .then((r) => {
           if (stopped) return;
-          if (r?.locale) fallbackLang = r.locale;
           if (r?.text) onText(r.text);
         })
         .catch(() => {})
@@ -251,8 +249,9 @@ function create(o = {}) {
       fallbackInFlight = p;
     };
 
+    child.stdout.setEncoding('utf8');
     child.stdout.on('data', (chunk) => {
-      outBuf += String(chunk);
+      outBuf += chunk;
       let nl;
       while ((nl = outBuf.indexOf('\n')) >= 0) {
         const line = outBuf.slice(0, nl).trim();

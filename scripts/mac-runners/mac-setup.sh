@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # Run on a team Mac (as the signed-in user) to register it as a CI runner for iOS (README.md); then, once with the
 # person's password, mac-root-setup.sh moves it to its own user. Usage:
-#   scripts/mac-runners/mac-setup.sh <name> <tailnet-ip>   with the registration token on stdin
+#   scripts/mac-runners/mac-setup.sh <name>   with the registration token on stdin
 # Needs Xcode (with the iOS simulator) and Homebrew. Installs into ~/ci-runner: the runner (pinned, hash checked),
 # a job guard and a gate (launchd, every 2 min: runs only on AC power with >= 15% free memory, never stops mid-job).
 set -euo pipefail
-name="${1:?name}"; ip="${2:?tailnet ip}"
+name="${1:?name}"
 ver=2.338.2; sha=25a065af409ffa317ab4d5a3b614dd15fc9c40f2172bc1b35a1b1258e919a388
 read -r token
 dir="$HOME/ci-runner"; mkdir -p "$dir"; cd "$dir"
@@ -15,11 +15,15 @@ if [ ! -f config.sh ]; then
 fi
 cat > job-guard.sh <<'EOF'
 #!/bin/bash
-# Runs before every job. Only ios.yml from master of taskdeskdev/taskdesk may run here: never code from a PR
-# or an unreviewed branch (push to master, a manual or scheduled run of master).
+# Runs before every job. Only ios.yml from master of taskdeskdev/taskdesk (dreamshiftdev/dreamshift after the move
+# to the organization dreamshiftdev) may run here: never code from a PR or an unreviewed branch (push to master, a
+# manual or scheduled run of master).
 case "$GITHUB_EVENT_NAME" in push|workflow_dispatch|schedule) ;; *) echo "job-guard: event $GITHUB_EVENT_NAME not allowed on this Mac"; exit 1;; esac
 [ "$GITHUB_REF" = refs/heads/master ] || { echo "job-guard: ref $GITHUB_REF not allowed"; exit 1; }
-[ "$GITHUB_WORKFLOW_REF" = "taskdeskdev/taskdesk/.github/workflows/ios.yml@refs/heads/master" ] || { echo "job-guard: workflow $GITHUB_WORKFLOW_REF not allowed"; exit 1; }
+case "$GITHUB_WORKFLOW_REF" in
+  taskdeskdev/taskdesk/.github/workflows/ios.yml@refs/heads/master|dreamshiftdev/dreamshift/.github/workflows/ios.yml@refs/heads/master) ;;
+  *) echo "job-guard: workflow $GITHUB_WORKFLOW_REF not allowed"; exit 1;;
+esac
 echo "job-guard: ok ($GITHUB_EVENT_NAME $GITHUB_WORKFLOW_REF)"
 EOF
 cat > gate.sh <<'EOF'
@@ -42,11 +46,10 @@ EOF
 chmod 755 job-guard.sh gate.sh
 cat > .env <<EOF
 ACTIONS_RUNNER_HOOK_JOB_STARTED=$dir/job-guard.sh
-SHOTS_IP=$ip
 SHOTS_PORT=5282
 LANG=en_US.UTF-8
 EOF
-./config.sh --unattended --url https://github.com/taskdeskdev/taskdesk --token "$token" --name "$name" \
+./config.sh --unattended --url https://github.com/dreamshiftdev/dreamshift --token "$token" --name "$name" \
   --labels "td-mac,td-mac-$name" --work _work --replace
 ./svc.sh install && ./svc.sh start
 P="$HOME/Library/LaunchAgents/dev.taskdesk.ci-runner-gate.plist"

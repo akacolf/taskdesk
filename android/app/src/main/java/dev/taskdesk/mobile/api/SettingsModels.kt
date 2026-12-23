@@ -2,13 +2,15 @@ package dev.taskdesk.mobile.api
 
 import kotlinx.serialization.Serializable
 
-// The answers of the Settings pages Memory, Chat apps (and the module switches on top of their pages), Keys, Webhooks, Agent browser and Team, the same
+// The answers of the Settings pages Memory, Messenger apps (and the module switches on top of their pages), Keys, Webhooks, Agent browser and Team, the same
 // calls as the web (web/api.ts). Secrets never come back to the phone: Keys lists names, levels and checks only.
 
 /** GET/POST /api/settings/personal: the part the module switches and Memory read (`features`: the person's own switches;
  *  `gitSeen`: Developer on by itself; `inboxUsed`: the Inbox on by itself; `memory`: how agents remember). */
 @Serializable data class FeatureSettingsView(
-    val features: Map<String, Boolean> = emptyMap(), val gitSeen: Boolean? = null, val inboxUsed: Boolean? = null, val memory: String? = null,
+    val features: Map<String, Boolean> = emptyMap(), val gitSeen: Boolean? = null, val inboxUsed: Boolean? = null,
+    /** Cua Driver is already there for agents (server `cuaUsed`): Computer use shows on by itself. */
+    val cuaUsed: Boolean? = null, val memory: String? = null,
 )
 
 /** Settings › Memory (GET /api/memory, server/memory.ts). */
@@ -35,7 +37,7 @@ import kotlinx.serialization.Serializable
 @Serializable data class MemoryImport(val imported: List<String> = emptyList(), val updated: List<String> = emptyList())
 @Serializable data class NameAnswer(val name: String = "")
 
-/** Settings › Chat apps: the assistant chat's messengers (GET /api/chat) and WhatsApp's short state (GET /api/whatsapp). */
+/** Settings › Messenger apps: the assistant chat's messengers (GET /api/chat) and WhatsApp's short state (GET /api/whatsapp). */
 @Serializable data class ChatChannel(val id: String = "", val label: String = "", val linked: Boolean = false, val live: Boolean = false)
 @Serializable data class ChatSummary(val taskId: String? = null, val channels: List<ChatChannel> = emptyList())
 @Serializable data class WhatsAppSummary(val available: Boolean = false, val linked: Boolean = false, val state: String = "off", val number: String? = null)
@@ -84,15 +86,27 @@ import kotlinx.serialization.Serializable
 @Serializable data class WebhookCreated(val webhook: WebhookItem = WebhookItem(), val url: String = "", val public: Boolean? = null)
 @Serializable data class WebhookUpdated(val webhook: WebhookItem = WebhookItem())
 
-/** Settings › Agent browser (GET /api/browser/routes, GET /api/browser/sensitive). */
+/** Settings › Agent browser (GET /api/browser/routes, GET /api/browser/sensitive, GET /api/browser/home-ip). */
 @Serializable data class BrowserRoutes(val defaultExit: String = "", val exits: List<String> = emptyList(), val sites: Map<String, String> = emptyMap())
 @Serializable data class SensitiveSites(val sites: List<String> = emptyList(), val canEditSites: Boolean = false)
+@Serializable data class HomeIpProvider(val name: String = "", val product: String = "", val url: String = "")
+@Serializable data class HomeIpSite(val site: String = "", val who: String = "", val why: String = "", val on: Boolean = false)
+@Serializable data class HomeIpStatus(
+    val set: Boolean = false,
+    val source: String? = null,
+    val host: String? = null,
+    val always: Boolean = false,
+    val canEdit: Boolean = false,
+    val provider: HomeIpProvider = HomeIpProvider(),
+    val sites: List<HomeIpSite> = emptyList(),
+    val ip: String? = null,
+)
 
 /** Settings › Team (GET /api/people-admin): who is on this server and how far adding the last person got. */
 /** `invited`: added here and not joined yet (no sign-in, no device); `setup`: root is still at it ("account", "gateway",
- *  "invite"); `invite`: their invite link while it is valid (Taskdesk network servers). */
+ *  "invite"); `invite`: their invite link while it is valid. */
 @Serializable data class AdminPerson(
-    val id: String = "", val name: String = "", val admin: Boolean = false, val login: String = "",
+    val id: String = "", val name: String = "", val admin: Boolean = false,
     val invited: Boolean = false, val setup: String? = null, val invite: AdminInvite? = null,
 )
 /** An invite link and when it ends (ms). */
@@ -103,7 +117,10 @@ import kotlinx.serialization.Serializable
     val name: String? = null, val code: String? = null, val message: String? = null,
 )
 /** `me`: the admin who looks (no role change or Remove on their own row). */
-@Serializable data class PeopleAdmin(val people: List<AdminPerson> = emptyList(), val mesh: Boolean = false, val status: AddStatus = AddStatus(), val me: String? = null)
+/** `solo`: a server for one person (no people.json): its person is the only row, and `commands` make it a team server
+ *  (run once over SSH by an admin; server/addperson.ts soloToTeamCommands). */
+@Serializable data class PeopleAdmin(val people: List<AdminPerson> = emptyList(), val mesh: Boolean = false, val status: AddStatus = AddStatus(), val me: String? = null, val solo: SoloTeam? = null)
+@Serializable data class SoloTeam(val commands: List<String> = emptyList())
 /** POST /api/people-admin/:id {admin} and DELETE /api/people-admin/:id (the fields the page uses). */
 @Serializable data class PersonRole(val id: String = "", val admin: Boolean = false)
 @Serializable data class PersonRemoved(val id: String = "", val name: String = "", val rid: String? = null, val note: String? = null)

@@ -2,7 +2,7 @@
 // channels' own search gets.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { gmailQuery, highlight, marksOf, matchThread, parseSearch, searchThreads, slackQuery, snippetOf } from "./inboxsearch.ts";
+import { gmailQuery, highlight, marksOf, matchThread, parseSearch, searchParticipants, searchThreads, slackQuery, snippetOf } from "./inboxsearch.ts";
 import type { InboxThread } from "./inbox-rules.ts";
 
 const now = 1_800_000_000_000;
@@ -76,6 +76,15 @@ test("matchThread: from:, to:, subject:, is:unread, has:attachment, in:", () => 
   assert.ok(matchThread({ ...th("s"), starred: true }, parseSearch("is:starred"), now));
 });
 
+test("matchThread: cc: and to: find the people in Cc, in a mail to me and in my own", () => {
+  const t = th("c", { messages: [{ id: "1", from: "Ann", addr: "ann@example.com", at: now, text: "hi", to: "tim@example.com", cc: "Bob Marsh <bob@example.com>" }, { id: "2", from: "Tim", fromMe: true, at: now + 1, text: "ok", to: "ann@example.com", cc: "cleo@example.com" }] });
+  for (const q of ["cc:bob", "cc:bob@example.com", "to:bob", "cc:cleo", "cc:ann", "bob marsh"]) assert.ok(matchThread(t, parseSearch(q), now), q);
+  assert.ok(!matchThread(t, parseSearch("cc:dora"), now));
+  assert.ok(!matchThread(t, parseSearch("-cc:bob"), now), "the negation too");
+  // The list the server keeps for a long conversation (searchParticipants) has them as well.
+  assert.ok(matchThread({ ...t, messages: [], searchParticipants: searchParticipants(t.messages) }, parseSearch("cc:cleo"), now));
+});
+
 test("matchThread: -from:, -to:, -subject:, -in:later keep their negation", () => {
   const mine = th("m", { messages: [{ id: "1", from: "Jane Weber", at: now, text: "hi", to: "tim@example.com" }, { id: "2", from: "Tim", fromMe: true, at: now + 1, text: "ok", to: "jane@example.com" }], unread: true });
   assert.ok(!matchThread(mine, parseSearch("-from:jane"), now), "Jane's thread excluded");
@@ -101,12 +110,38 @@ test("matchThread: a domain in from:/to: matches the address's own domain, not l
   }
 });
 
+test("matchThread: from:/to: with a first.last local part finds that person, a lookalike sender does not", () => {
+  const jane = th("j", { people: ["Jane Doe"], messages: [{ id: "1", from: "Jane Doe", addr: "jane.doe@example.com", at: now, text: "hi", to: "Tim Berg <tim.berg@example.com>" }] });
+  assert.ok(matchThread(jane, parseSearch("from:jane.doe"), now));
+  assert.ok(matchThread(jane, parseSearch("from:Jane.Doe"), now));
+  assert.ok(!matchThread(jane, parseSearch("-from:jane.doe"), now), "-from: excludes her thread");
+  assert.ok(matchThread(jane, parseSearch("to:tim.berg"), now));
+  assert.ok(!matchThread(jane, parseSearch("from:tim.berg"), now), "from: is the sender only");
+  assert.ok(!matchThread(jane, parseSearch("from:doe.jane"), now), "not the whole local part");
+  const doeFirst = th("d", { people: ["Doe, Jane"], messages: [{ id: "1", from: "Doe, Jane", addr: "jane.doe@example.com", at: now, text: "hi" }] });
+  assert.ok(matchThread(doeFirst, parseSearch("from:jane.doe"), now));
+  // A local part that only looks like a domain still needs the name: github.com@evil.example is not from:github.com.
+  const spoof = th("s", { people: ["Security Team"], messages: [{ id: "1", from: "Security Team", addr: "github.com@evil.example", at: now, text: "hi" }] }); // private-scan: allow made-up lookalike address
+  assert.ok(!matchThread(spoof, parseSearch("from:github.com"), now));
+});
+
 test("searchThreads: -in:later preserves the selected view in either order", () => {
   const rows = [th("active"), th("done", { state: "done" }), th("later", { snoozeUntil: now + 60_000 })];
   for (const [scope, expected] of [["in:done", ["done"]], ["in:inbox", ["active"]], ["in:later", []]] as const) {
     for (const q of [`${scope} -in:later`, `-in:later ${scope}`]) {
       assert.deepEqual(searchThreads(rows, q, now).map((t) => t.id), expected, q);
     }
+  }
+});
+
+test("searchThreads: -in:inbox and -in:done leave out only that view, Later stays", () => {
+  const rows = [th("active"), th("done", { state: "done" }), th("later", { snoozeUntil: now + 60_000 })];
+  for (const [q, expected] of [
+    ["-in:inbox", ["done", "later"]],
+    ["-in:done", ["active", "later"]],
+    ["-in:inbox -in:done", ["later"]],
+  ] as const) {
+    assert.deepEqual(searchThreads(rows, q, now).map((t) => t.id).sort(), expected, q);
   }
 });
 
@@ -131,6 +166,14 @@ test("highlight and snippetOf: the found words marked, accents too", () => {
   assert.equal(snippetOf(t, ["nothing"]), null);
 });
 
+test("snippetOf: the found word shows in the snippet after a long URL", () => {
+  const t = th("a", { messages: [{ id: "1", from: "J", at: 1, text: `Hi, see https://links.example.com/track?u=${"8f3a".repeat(50)} and the invoice is attached` }] });
+  assert.match(snippetOf(t, ["invoice"])!, /invoice/);
+  // When the match is attached to a long unbroken token after an earlier space, start at the match itself.
+  const t2 = th("b", { messages: [{ id: "2", from: "J", at: 2, text: `see https://example.com/${"a".repeat(20)} ${"b".repeat(160)}invoice` }] });
+  assert.match(snippetOf(t2, ["invoice"], 160)!, /invoice/);
+});
+
 test("gmailQuery and slackQuery: what the channels' own search gets", () => {
   assert.equal(gmailQuery('from:jane "next week" is:unread after:2026/01/01'), 'from:jane "next week" is:unread after:2026/01/01');
   assert.equal(gmailQuery("price in:done"), "price -in:inbox");
@@ -146,4 +189,10 @@ test("matchThread: a plain search finds the sender's address, also when the send
   assert.ok(matchThread(dec, parseSearch("from:billing@example.com"), now), "from: checks the address");
   assert.ok(matchThread(dec, parseSearch("billing@example.com"), now), "a plain search checks the address too");
   assert.deepEqual(searchThreads([nov, dec], "billing@example.com", now).map((t) => t.id).sort(), ["dec", "nov"]);
+});
+
+test("quoted Inbox phrases use the shared accent and whitespace rules", () => {
+  const thread = th("1", { subject: "Café   price" });
+  assert.ok(matchThread(thread, parseSearch('subject:"cafe price"'), now));
+  assert.ok(matchThread(thread, parseSearch('"cafe  price"'), now));
 });

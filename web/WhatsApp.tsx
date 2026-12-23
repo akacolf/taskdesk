@@ -1,12 +1,12 @@
-// ⇧H · Settings › Chat apps › WhatsApp: talk to your Taskdesk agent from WhatsApp (server/whatsapp.ts). A number of your own is
-// linked to Taskdesk as a WhatsApp linked device (QR code, or a pairing code for the number); only numbers you allow
+// ⇧H · Settings › Messenger apps › WhatsApp: talk to your Dreamshift agent from WhatsApp (server/whatsapp.ts). A number of your own is
+// linked to Dreamshift as a WhatsApp linked device (QR code, or a pairing code for the number); only numbers you allow
 // reach your agent. Shows what it is, the link step, who may write, the state, and Unlink. docs/whatsapp.md.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, type WhatsAppStatus } from "./api.ts";
 import { SetGroup, SetRow, SetTitle } from "./Settings.tsx";
 import { AssistantNote } from "./Messenger.tsx";
 import { getMe } from "./team.ts";
-import { Badge, Button, Notice, Segmented, Select, SkeletonRows } from "./ui.tsx";
+import { Badge, Button, Notice, Segmented, Select, SkeletonRows, Shimmer } from "./ui.tsx";
 import { Input } from "./components/ui/input.tsx";
 import { Checkbox } from "./components/ui/checkbox.tsx";
 import { serverText, uiLocale, t, useT, useTN } from "./i18n.ts";
@@ -32,7 +32,7 @@ export function waStateText(s: { linked?: boolean; state: WhatsAppStatus["state"
   return { text: t("Not linked"), tone: "" };
 }
 
-export function WhatsAppPage({ onChanged, flash }: { onChanged: () => void; flash: (m: string) => void }) {
+export function WhatsAppPage({ onChanged, flash, inboxOn }: { onChanged: () => void; flash: (m: string) => void; inboxOn?: boolean }) {
   const tr = useT();
   const [confirmUi, ask] = useConfirm();
   const tn = useTN();
@@ -113,7 +113,7 @@ export function WhatsAppPage({ onChanged, flash }: { onChanged: () => void; flas
     void saveAllow([n]).then((ok) => ok && setMine(""));
   };
   const unlink = async () => {
-    if (!(await ask({ title: tr("Unlink WhatsApp?"), body: tr("Taskdesk logs out as a linked device of that number. Link it again any time."), action: tr("Unlink") }))) return;
+    if (!(await ask({ title: tr("Unlink WhatsApp?"), body: tr("Dreamshift logs out as a linked device of that number. Link it again any time."), action: tr("Unlink") }))) return;
     void run(api.whatsappUnlink(), tr("WhatsApp unlinked."));
   };
   const saveAllow = (list: string[]) => run(api.whatsappAllow(list), tr("Saved who may write to the assistant."));
@@ -126,7 +126,7 @@ export function WhatsAppPage({ onChanged, flash }: { onChanged: () => void; flas
           <Notice tone="danger" inline as="p" className="mrow">{error}</Notice>
         ) : (
           <SetGroup>
-            <SkeletonRows rows={3} label={tr("Loading…")} className="set-skel" />
+            <SkeletonRows variant="settings" rows={3} label={tr("Loading…")} trailing="switch" />
           </SetGroup>
         )}
       </>
@@ -142,10 +142,10 @@ export function WhatsAppPage({ onChanged, flash }: { onChanged: () => void; flas
         sub={tr("Talk to your personal assistant from WhatsApp.")}
         info={
           <>
-            {tr("Give Taskdesk a WhatsApp number of its own (a second SIM, an eSIM or a WhatsApp Business number) and link it here. Then you write to that number from your own WhatsApp: the assistant answers there, with the same access as your tasks.")}
+            {tr("Give Dreamshift a WhatsApp number of its own (a second SIM, an eSIM or a WhatsApp Business number) and link it here. Then you write to that number from your own WhatsApp: the assistant answers there, with the same access as your chats.")}
             <ul className="wa-points">
               <li>{tr("Only the numbers you allow below reach the assistant. Every other chat, group or status is ignored.")}</li>
-              <li>{tr("Voice notes work (Taskdesk writes them down), and so do photos and files.")}</li>
+              <li>{tr("Voice notes work (Dreamshift writes them down), and so do photos and files.")}</li>
               <li>
                 {tn("Commands: {list}.", { list: tn("{new} starts a fresh chat, {stop} stops the agent, {help} lists them", { new: <b>/new</b>, stop: <b>/stop</b>, help: <b>/help</b> }) })}
               </li>
@@ -154,10 +154,10 @@ export function WhatsAppPage({ onChanged, flash }: { onChanged: () => void; flas
         }
       >
         <span data-testid="wa-state">
-          <Badge tone={state.tone || "neutral"}>{state.text}</Badge>
+          <Badge tone={state.tone || "neutral"}>{state.text.endsWith("…") ? <Shimmer>{state.text}</Shimmer> : state.text}</Badge>
         </span>
       </SetTitle>
-      <AssistantNote />
+      <AssistantNote inboxOn={inboxOn} />
 
       {st.line ? (
         <SetGroup title={tr("Your chat")}>
@@ -167,9 +167,9 @@ export function WhatsAppPage({ onChanged, flash }: { onChanged: () => void; flas
         </SetGroup>
       ) : linked ? (
         <SetGroup title={tr("Linked number")}>
-          <SetRow label={<span className="mono">{st.number ? `+${st.number}` : "—"}</span>} tip={tr("The number Taskdesk is linked to as a WhatsApp linked device")}>
-            <Badge tone={state.tone || "neutral"}>{state.text}</Badge>
-            <Button size="sm" onClick={() => void unlink()} disabled={busy} tip={tr("Log Taskdesk out of this number")}>
+          <SetRow label={<span className="mono">{st.number ? `+${st.number}` : "—"}</span>} tip={tr("The number Dreamshift is linked to as a WhatsApp linked device")}>
+            <Badge tone={state.tone || "neutral"}>{state.text.endsWith("…") ? <Shimmer>{state.text}</Shimmer> : state.text}</Badge>
+            <Button size="sm" onClick={() => void unlink()} disabled={busy} tip={tr("Log Dreamshift out of this number")}>
               {tr("Unlink")}
             </Button>
             {confirmUi}
@@ -178,7 +178,7 @@ export function WhatsAppPage({ onChanged, flash }: { onChanged: () => void; flas
       ) : !st.allow.length ? (
         <SetGroup
           title={tr("Step 1: Your own WhatsApp number")}
-          foot={tr("The number you use WhatsApp with every day. You write to the assistant from it, so it stays as it is and is never linked to Taskdesk.")}
+          foot={tr("The number you use WhatsApp with every day. You write to the assistant from it, so it stays as it is and is never linked to Dreamshift.")}
         >
           <SetRow label={tr("Your WhatsApp number")} tip={tr("With the country code")}>
             <Input
@@ -199,10 +199,10 @@ export function WhatsAppPage({ onChanged, flash }: { onChanged: () => void; flas
         </SetGroup>
       ) : (
         <>
-          <SetGroup title={tr("Step 2: A second WhatsApp for Taskdesk")}>
+          <SetGroup title={tr("Step 2: A second WhatsApp for Dreamshift")}>
             <div className="mrow wa-second" data-testid="wa-second">
               <p className="wa-warn">
-                {tn("Do not link your own WhatsApp ({number}). A WhatsApp account cannot chat with itself: Taskdesk needs a WhatsApp account of its own, with a second number.", { number: <span className="mono">{st.allow.map((n) => `+${n}`).join(", ")}</span> })}
+                {tn("Do not link your own WhatsApp ({number}). A WhatsApp account cannot chat with itself: Dreamshift needs a WhatsApp account of its own, with a second number.", { number: <span className="mono">{st.allow.map((n) => `+${n}`).join(", ")}</span> })}
               </p>
               <ol className="wa-steps">
                 <li>{tr("Get a second number: a second SIM, an eSIM or a prepaid number.")}</li>
@@ -220,7 +220,7 @@ export function WhatsAppPage({ onChanged, flash }: { onChanged: () => void; flas
           {(second || linking) && (
           <SetGroup
             title={tr("Step 3: Link the second WhatsApp")}
-            note={tr("Taskdesk shows up on the phone as a linked device (like WhatsApp Web), named “Taskdesk”. You can remove it there any time: Settings › Linked devices.")}
+            note={tr("Dreamshift shows up on the phone as a linked device (like WhatsApp Web), named “Dreamshift”. You can remove it there any time: Settings › Linked devices.")}
           >
             {!linking && (
               <>
@@ -292,7 +292,7 @@ export function WhatsAppPage({ onChanged, flash }: { onChanged: () => void; flas
 
       {!st.line && linked && <ShareLine number={st.number} />}
 
-      {!st.line && (linked || st.allow.length > 0) && (
+      {(st.line || linked || st.allow.length > 0) && (
         <AllowList
           allow={st.allow}
           busy={busy}
@@ -307,7 +307,7 @@ export function WhatsAppPage({ onChanged, flash }: { onChanged: () => void; flas
 
       <SetGroup
         title={tr("Privacy")}
-        foot={tn("Linking uses the WhatsApp Web protocol through an unofficial library (Baileys), not a WhatsApp business API. WhatsApp may limit or block numbers that act like bots, so use a number of its own, not your main one. The link keys and the chat log stay on this server, in Taskdesk's data folder. An admin turns WhatsApp off for the whole server with {env}.", { env: <span className="mono">TASKDESK_WHATSAPP=off</span> })}
+        foot={tn("Linking uses the WhatsApp Web protocol through an unofficial library (Baileys), not a WhatsApp business API. WhatsApp may limit or block numbers that act like bots, so use a number of its own, not your main one. The link keys and the chat log stay on this server, in Dreamshift's data folder. An admin turns WhatsApp off for the whole server with {env}.", { env: <span className="mono">TASKDESK_WHATSAPP=off</span> })}
       >
         <SetRow label={tr("Agent's folder for this chat")} tip={tr("Where the chat agent keeps its notes (threads.md, reminders); change it with `notes` in the WhatsApp config.json")}>
           <span className="mono">{st.notes}</span>

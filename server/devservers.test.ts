@@ -23,6 +23,12 @@ test('parseLaunch reads the configurations', () => {
   assert.equal(r.configs[1].autoPort, true);
 });
 
+test('parseLaunch reads a launch.json saved with a byte order mark', () => {
+  const r = parseLaunch('\uFEFF' + JSON.stringify({ configurations: [{ name: 'web', runtimeExecutable: 'npm', runtimeArgs: ['run', 'dev'], port: 5774 }] }));
+  assert.deepEqual(r.errors, []);
+  assert.equal(r.configs[0]?.name, 'web');
+});
+
 test('parseLaunch skips bad entries with a reason', () => {
   const r = parseLaunch(JSON.stringify({
     configurations: [
@@ -78,12 +84,11 @@ test('devUnit is a valid, stable unit name per task and server', () => {
   assert.notEqual(u, devUnit('task-2', 'web'));
 });
 
-test('devUrl: the config url, else the tailnet name, else localhost', () => {
+test('devUrl: the config url, else localhost', () => {
   const [c] = parseLaunch(JSON.stringify({ configurations: [{ name: 'w', runtimeExecutable: 'x', port: 5774 }] })).configs;
-  assert.equal(devUrl(c, 5774, 'host.tailXXXX.ts.net'), 'https://host.tailXXXX.ts.net:5774');
-  assert.equal(devUrl(c, 5774, null), 'http://localhost:5774');
-  assert.equal(devUrl({ ...c, url: 'http://app.example.com:5774/x' }, 5775, null), 'http://app.example.com:5775/x');
-  assert.equal(devUrl({ ...c, port: undefined }, undefined, null), null);
+  assert.equal(devUrl(c, 5774), 'http://localhost:5774');
+  assert.equal(devUrl({ ...c, url: 'http://app.example.com:5774/x' }, 5775), 'http://app.example.com:5775/x');
+  assert.equal(devUrl({ ...c, port: undefined }, undefined), null);
 });
 
 test('readLaunch prefers .taskdesk/launch.json and falls back to .claude/launch.json', async () => {
@@ -162,31 +167,37 @@ test('a detached dev-server spawn failure is reported without crashing the calle
   }
 });
 
-test('devShare: on the Taskdesk network a dev server gets one share link (the same across restarts) with its tailnet address', async () => {
+test('devShare: on the Dreamshift network a dev server gets one share link (the same across restarts)', async () => {
   const { devShare } = await import('./devservers.ts');
   const { getShare, deleteShare, listShares } = await import('./meshshare.ts');
   const mesh = { TASKDESK_MESH_CONTROL: 'https://mesh.example.com', TASKDESK_MESH_NAME: 'taskdesk.mesh.internal' } as NodeJS.ProcessEnv;
   const task = { id: 'devshare-test', owner: undefined };
-  assert.equal(devShare(task, 'web', 5199, null, { create: true, env: {} }), null, 'no Taskdesk network: no share');
-  assert.equal(devShare(task, 'web', undefined, null, { create: true, env: mesh }), null, 'no port: no share');
-  const a = devShare(task, 'web', 5199, 'box.tailxxxx.ts.net', { create: true, env: mesh });
+  assert.equal(devShare(task, 'web', 5199, { create: true, env: {} }), null, 'no Dreamshift network: no share');
+  assert.equal(devShare(task, 'web', undefined, { create: true, env: mesh }), null, 'no port: no share');
+  const a = devShare(task, 'web', 5199, { create: true, env: mesh });
   assert.match(a ?? '', /^taskdesk:\/\/netshare\/[a-f0-9]{16}$/);
-  const b = devShare(task, 'web', 5199, 'box.tailxxxx.ts.net', { create: true, env: mesh });
+  const b = devShare(task, 'web', 5199, { create: true, env: mesh });
   assert.equal(b, a, 'a restart keeps the link');
-  assert.equal(devShare(task, 'web', 5199, null, { env: mesh }), a, 'the list finds it without making one');
+  const c = devShare(task, 'web', 5201, { create: true, env: mesh });
+  assert.equal(c, a, 'an autoPort port change keeps the same deterministic link');
+  assert.equal(devShare(task, 'web', 5201, { env: mesh }), a, 'the list finds it without making one');
   const id = a!.split('/').pop()!;
-  assert.equal(getShare(id)?.tailnet, 'https://box.tailxxxx.ts.net:5199');
+  assert.equal(getShare(id)?.port, 5201);
   for (const s of listShares(null, false)) if (s.task === task.id) deleteShare(s.id, null, false, true);
 });
 
-test('agent texts: the Taskdesk network gets share links, a tailnet server the tailnet', async () => {
-  const { pagesByUrl, serverPagesNote } = await import('./prompts.ts');
+test('agent texts: share links on the Dreamshift network, never a tailnet address or tailscale serve', async () => {
+  const { pagesByUrl, serverPagesNote, previewCommand, previewStopCommand } = await import('./prompts.ts');
   const mesh = { TASKDESK_MESH_CONTROL: 'https://mesh.example.com', TASKDESK_MESH_NAME: 'taskdesk.mesh.internal' } as NodeJS.ProcessEnv;
-  assert.match(serverPagesNote(mesh), /share_port/);
-  assert.doesNotMatch(serverPagesNote(mesh), /tailscale serve/);
+  assert.match(serverPagesNote(), /share_port/);
+  assert.match(serverPagesNote(), /dev server API.*quota handoffs/);
+  assert.match(serverPagesNote(), /independently of the agent/);
+  assert.doesNotMatch(serverPagesNote(), /tailscale serve/);
   assert.match(pagesByUrl('Alex', mesh), /taskdesk:\/\/netshare/);
-  assert.match(serverPagesNote({}), /tailscale serve/);
-  assert.match(pagesByUrl('Alex', {}), /ts\.net/);
+  assert.doesNotMatch(pagesByUrl('Alex', {}), /ts\.net|tailnet/);
+  assert.equal(previewCommand({}), null);
+  assert.equal(previewStopCommand({}), null);
+  assert.equal(previewCommand({ TASKDESK_PREVIEW_COMMAND: ' sudo my-preview <port> ' }), 'sudo my-preview <port>');
 });
 
 test('portAnswers finds a server that listens on ::1 only', async () => {

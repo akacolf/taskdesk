@@ -1,18 +1,21 @@
-// Sessions a person ran outside Taskdesk on this computer, so Taskdesk can take them over (onboarding's "Bring your
-// sessions", server/sessionimport.ts). Only the stores of the coding agents Taskdesk runs itself; each session resumes
+// Sessions a person ran outside Dreamshift on this computer, so Dreamshift can take them over (onboarding's "Bring your
+// sessions", server/sessionimport.ts). Only the stores of the coding agents Dreamshift runs itself; each session resumes
 // by one id there (Claude Code `--resume`, Codex `resumeThread`, Antigravity `session/resume`).
 //
 //   Claude Code: ~/.claude/projects/<folder>/<session id>.jsonl, one JSON line per entry (`cwd`, `entrypoint`, the
 //                messages, `custom-title`/`summary` lines). Sessions of the Agent SDK (`entrypoint: sdk-*`) are
-//                Taskdesk's own (or another app's) and are left out.
+//                Dreamshift's own (or another app's) and are left out.
 //   Codex:       ~/.codex/sessions/YYYY/MM/DD/rollout-…-<thread id>.jsonl, `session_meta` first (`id`, `cwd`,
-//                `originator`), then `response_item` messages. `codex exec` and the SDK (Taskdesk) are left out.
+//                `originator`), then `response_item` messages. `codex exec` and the SDK (Dreamshift) are left out.
 //                Codex compresses older rollouts to `.jsonl.zst` (zstd) and keeps their mtime at
 //                the last entry: read with node:zlib (Node 22.15+); the list decompresses only the head.
+//                A thread can span several rollouts (`rollout-…-<thread id>_<rollout id>.jsonl`, all with the
+//                thread's id): a resume past a page, a revert or a fork starts one that continues an older one
+//                (`history_base`). One session per thread, read from its current rollout back (`codexLineage`).
 //   Antigravity: the agy CLI's ~/.gemini/antigravity-cli/conversation_summaries.db (SQLite: titles, folders, times,
 //                and the text of every user and agent step in `conversations_fts` with byte offsets per step).
 //                Read with node:sqlite (Node 22.13+); without it Antigravity is skipped. agy marks no source, so
-//                Taskdesk's own calls are left out by their first words (`ownAgy`) and by the server (known ids).
+//                Dreamshift's own calls are left out by their first words (`ownAgy`) and by the server (known ids).
 //
 // `taskdesk sessions list --json [--days N]` and `taskdesk sessions show <engine> <id> --json`. Reads only, writes
 // nothing. Plain Node, no dependencies.
@@ -24,37 +27,68 @@ import zlib from 'node:zlib'
 
 export const ENGINES = ['claude', 'codex', 'antigravity']
 const MAX_LIST = 300
-const MAX_MESSAGES = 80
+const MAX_MESSAGES = 200
 const MAX_TEXT = 6000
 
-/** Text Taskdesk itself writes as the first message of its own agy calls and sessions. */
-// Also Taskdesk's Antigravity sign-in check (`agyLoginArgs` in server/antigravity.ts), an older one-sentence summary call and the folder pick (server/folderpick.ts).
-const OWN_PREFIX = /^\s*(You are the Taskdesk|\[Taskdesk|You name and summari[sz]e|You summari[sz]e task requests|You pick the working folder for a new task|\{"action"|Reply with exactly: Signed in to Antigravity)/
+/** Text Dreamshift itself writes as the first message of its own agy calls and sessions. */
+// Also Dreamshift's Antigravity sign-in check (`agyLoginArgs` in server/antigravity.ts), an older one-sentence summary call and the folder pick (server/folderpick.ts).
+// Sessions from before the rename (#4736) open with Taskdesk.
+const OWN_PREFIX = /^\s*(You are the (?:Dreamshift|Taskdesk)|\[(?:Dreamshift|Taskdesk)|You name and summari[sz]e|You summari[sz]e task requests|You pick the working folder for a new (?:task|chat)|\{"action"|Reply with exactly: Signed in to Antigravity)/
 
 /** A Codex user message that is context the CLI adds, not what the person typed. */
 const CODEX_CONTEXT = /^\s*(<environment_context>|<user_instructions>|<permissions|<user_shell_command>|<turn_aborted>|# AGENTS\.md|<INSTRUCTIONS>)/
 
+// Codex Apps can send a page event with no page selected. Keep the whole message
+// if it contains a request, a populated field or an unrecognised payload.
+function codexContext(text) {
+  if (CODEX_CONTEXT.test(text)) return true
+  const wrapper = /^<(external_codex_apps_(?:open_page|selected_page_part_1_of_1))>([\s\S]*)<\/\1>$/.exec(text)
+  if (!wrapper) return false
+  const [, tag, body] = wrapper
+  const payload = parse(tag === 'external_codex_apps_open_page' ? body : body.replace(/^\s*Companion Page snapshot part 1 of 1:/, ''))
+  return payload?.page_id === null && Object.values(payload).every(value => value === null)
+}
+
 /** A Claude Code user line that is not the person's own words (command output, reminders, interrupt notes). */
 const CLAUDE_NOISE = /^\s*(<command-name>|<command-message>|<local-command-stdout>|<local-command-caveat>|<system-reminder>|\[Request interrupted)/
 
-const clip = (s, n = MAX_TEXT) => (s.length > n ? `${s.slice(0, n)}…` : s)
+/** `s` cut to `n` UTF-16 units with …, never between the two halves of an emoji: the half shows as a broken character
+ *  in the list and the imported chat (inboxsync.mjs `cutText` and web/imagerefs.ts `clip` are the same rule). */
+const clip = (s, n = MAX_TEXT) => {
+  if (s.length <= n) return s
+  const c = s.charCodeAt(n - 1)
+  return `${s.slice(0, c >= 0xd800 && c <= 0xdbff ? n - 1 : n)}…`
+}
 const oneLine = (s, n = 120) => clip(s.replace(/\s+/g, ' ').trim(), n)
 
+/** How far the list reads into a session for the person's first words. */
+const MAX_HEAD = 32 * 1024 * 1024
+
+/** Whether an entry holds words the person wrote. */
+const hasWords = (e) => {
+  const m = e?.type === 'user' && !e.isSidechain && !e.isMeta && !e.isCompactSummary ? e.message : e?.payload?.role === 'user' ? e.payload : null
+  const text = textOf(m?.content).trim()
+  return !!text && !CLAUDE_NOISE.test(text) && !codexContext(text)
+}
+
 /** The first and last `n` bytes of a file as lines (a transcript can be hundreds of MB; the list needs only its
- *  start: entrypoint, folder, first message, and its end: the newest title). Whole lines only. */
+ *  start: entrypoint, folder, first message, and its end: the newest title). Whole lines only. The start goes on to
+ *  the person's first words: a picture in that message, or what hooks printed before it, can be longer than `n`. */
 function headTail(file, n = 128 * 1024) {
   let fd
   try {
     fd = fs.openSync(file, 'r')
     const size = fs.fstatSync(fd).size
-    if (size <= 2 * n) return fs.readFileSync(fd, 'utf8').split('\n')
-    const head = Buffer.alloc(n)
-    const tail = Buffer.alloc(n)
-    fs.readSync(fd, head, 0, n, 0)
-    fs.readSync(fd, tail, 0, n, size - n)
-    const h = head.toString('utf8').split('\n').slice(0, -1)
-    const t = tail.toString('utf8').split('\n').slice(1)
-    return [...h, ...t]
+    const part = (from, to) => {
+      const b = Buffer.alloc(to - from)
+      fs.readSync(fd, b, 0, b.length, from)
+      return b.toString('utf8').split('\n')
+    }
+    for (let to = n; to + n < size; to *= 4) {
+      const head = part(0, to).slice(0, -1).map(parse)
+      if (to >= MAX_HEAD || head.some(hasWords)) return [...head, ...part(size - n, size).slice(1)]
+    }
+    return part(0, size)
   } catch {
     return []
   } finally {
@@ -81,12 +115,15 @@ function parse(line) {
   }
 }
 
+/** What Codex's terminal writes around a picture or a sound in a message: `<image name=[Image #1] path="…">`, `</image>`. */
+const CODEX_MEDIA = /^<\/?(?:image|audio)\b.*>$/
+
 /** The text of a message's content (a string, or blocks of which only text counts). */
 export function textOf(content) {
   if (typeof content === 'string') return content
   if (!Array.isArray(content)) return ''
   return content
-    .filter((b) => b && (b.type === 'text' || b.type === 'input_text' || b.type === 'output_text') && typeof b.text === 'string')
+    .filter((b) => b && (b.type === 'text' || b.type === 'input_text' || b.type === 'output_text') && typeof b.text === 'string' && !CODEX_MEDIA.test(b.text))
     .map((b) => b.text)
     .join('\n')
 }
@@ -133,31 +170,52 @@ export function readClaude(lines, id) {
 }
 
 function claudeFiles(home) {
-  const root = path.join(home, '.claude', 'projects')
   const out = []
-  let dirs = []
+  // ~/.claude/projects/<project>/*.jsonl only (depth 1): never descend into <session>/subagents/*.jsonl.
+  const projRoot = path.join(home, '.claude', 'projects')
+  let projDirs = []
   try {
-    dirs = fs.readdirSync(root, { withFileTypes: true })
+    projDirs = fs.readdirSync(projRoot, { withFileTypes: true })
   } catch {
-    return out
+    projDirs = []
   }
-  for (const d of dirs) {
+  for (const d of projDirs) {
     if (!d.isDirectory()) continue
     let files = []
     try {
-      files = fs.readdirSync(path.join(root, d.name))
+      files = fs.readdirSync(path.join(projRoot, d.name), { withFileTypes: true })
     } catch {
       continue
     }
-    for (const f of files) if (f.endsWith('.jsonl')) out.push(path.join(root, d.name, f))
+    for (const f of files) if (f.isFile() && f.name.endsWith('.jsonl')) out.push(path.join(projRoot, d.name, f.name))
   }
+  // Claude Desktop's local Claude Code sessions (macOS & Linux), skipping subagent/tool-result subdirs.
+  const desktopRoots = [
+    path.join(home, 'Library', 'Application Support', 'Claude', 'claude-code-sessions'),
+    path.join(home, '.config', 'Claude', 'claude-code-sessions'),
+  ]
+  const walk = (dir, depth) => {
+    let entries = []
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true })
+    } catch {
+      return
+    }
+    for (const e of entries) {
+      if (e.name === 'subagents' || e.name === 'tool-results') continue
+      const p = path.join(dir, e.name)
+      if (e.isDirectory() && depth < 4) walk(p, depth + 1)
+      else if (e.isFile() && e.name.endsWith('.jsonl')) out.push(p)
+    }
+  }
+  for (const r of desktopRoots) walk(r, 0)
   return out
 }
 
 // ---- Codex ----
 
 /** One Codex rollout (its lines, or entries parsed already) → { meta, messages }; null for `codex exec`/SDK runs
- *  (Taskdesk's own) or no message. Pure. */
+ *  (Dreamshift's own) or no message. Pure. */
 export function readCodex(lines) {
   let meta = null
   const messages = []
@@ -175,7 +233,7 @@ export function readCodex(lines) {
     if (e.type !== 'response_item' || p?.type !== 'message') continue
     if (p.role !== 'user' && p.role !== 'assistant') continue
     const text = textOf(p.content).trim()
-    if (!text || (p.role === 'user' && CODEX_CONTEXT.test(text))) continue
+    if (!text || (p.role === 'user' && codexContext(text))) continue
     const prev = messages[messages.length - 1]
     if (p.role === 'assistant' && prev?.role === 'assistant') prev.text += `\n\n${text}`
     else messages.push({ role: p.role, text, at })
@@ -196,10 +254,65 @@ const ZST = '.zst'
 /** A rollout's path without `.jsonl` or `.jsonl.zst`: `…/rollout-<time>-<thread id>`. */
 const rolloutStem = (file) => file.replace(/\.jsonl(\.zst)?$/, '')
 
+/** A rollout's thread and its own rollout id, from its name `rollout-<time>-<thread id>[_<rollout id>]` (Codex's
+ *  RolloutFileName: a thread's first rollout has no second id, every later one, after a resume past a page or a revert,
+ *  has). Null for a name of another shape. Pure. */
+export function rolloutIds(file) {
+  const m = /^rollout-.{19}-([^_]+)(?:_(.+))?$/.exec(path.basename(rolloutStem(file)))
+  return m ? { thread: m[1], rollout: m[2] ?? m[1] } : null
+}
+
+const MAX_LINEAGE = 256
+
+/** A thread's conversation as Codex shows it, oldest first. A rollout with a `history_base` (a later page of a thread,
+ *  a revert, a fork) holds only what came after it, so the entries of each rollout it continues, those before its
+ *  `end_ordinal_exclusive`, come first (Codex's rollout lineage). The current rollout's `session_meta` leads: id,
+ *  folder and origin are its own. `read(file)` gives a rollout's entries. */
+async function codexLineage(current, byRollout, read) {
+  let meta = null
+  const parts = []
+  const seen = new Set()
+  let file = current
+  let end = Infinity
+  while (file && !seen.has(file) && seen.size < MAX_LINEAGE) {
+    seen.add(file)
+    const entries = await read(file)
+    const own = entries.find((e) => e.type === 'session_meta')
+    // The current rollout keeps everything; an older one only its entries before the point the newer one continues.
+    parts.unshift(meta ? entries.filter((e) => e.type && e.type !== 'session_meta' && !(e.ordinal >= end)) : entries.filter((e) => e.type !== 'session_meta'))
+    meta ??= own ?? null
+    const base = own?.payload?.history_base
+    if (!base?.thread_id || !(base.end_ordinal_exclusive > 0)) break
+    file = byRollout.get(String(base.thread_id))
+    end = base.end_ordinal_exclusive
+  }
+  return meta ? [meta, ...parts.flat()] : []
+}
+
+/** Every Codex thread with its current rollout, and every rollout by its id. The current one is the newest: a revert
+ *  or a later page is a new file Codex writes on from then on (Codex's state database points to the same one). */
+function codexThreads(home) {
+  const groups = new Map()
+  const byRollout = new Map()
+  for (const f of codexFiles(home)) {
+    const ids = rolloutIds(f)
+    if (ids) byRollout.set(ids.rollout, f)
+    const key = ids?.thread ?? f
+    if (!groups.has(key)) groups.set(key, [])
+    groups.get(key).push(f)
+  }
+  const byThread = new Map()
+  for (const [thread, files] of groups) byThread.set(thread, files.reduce((a, b) => (mtime(b) > mtime(a) ? b : a)))
+  return { byThread, byRollout }
+}
+
 /** Every rollout file (plain and zstd-compressed), at most one per rollout: while Codex compresses one, both can be
  *  there for a moment, and the plain one is the one to read. */
-function codexFiles(home, since) {
-  const root = path.join(home, '.codex', 'sessions')
+function codexFiles(home) {
+  const roots = [
+    path.join(home, '.codex', 'sessions'),
+    path.join(home, '.codex', 'archived_sessions'),
+  ]
   const found = new Map()
   const walk = (dir, depth) => {
     let entries = []
@@ -212,17 +325,19 @@ function codexFiles(home, since) {
       const p = path.join(dir, e.name)
       if (e.isDirectory() && depth < 3) walk(p, depth + 1)
       else if (e.isFile() && (e.name.endsWith('.jsonl') || e.name.endsWith(`.jsonl${ZST}`))) {
-        const stem = rolloutStem(p)
-        if (!found.has(stem) || !p.endsWith(ZST)) found.set(stem, p)
+        const stem = path.basename(rolloutStem(p))
+        const prev = found.get(stem)
+        // Prefer active `sessions` over `archived_sessions` on ties, and plain `.jsonl` over `.jsonl.zst` across both.
+        if (!prev || (prev.endsWith(ZST) && !p.endsWith(ZST))) found.set(stem, p)
       }
     }
   }
-  walk(root, 0)
-  return [...found.values()].filter((f) => mtime(f) >= since)
+  for (const r of roots) walk(r, 0)
+  return [...found.values()]
 }
 
 /** The first `n` decompressed bytes of a zstd file as whole lines, without decompressing the rest (a compressed
- *  rollout can hold hundreds of MB). */
+ *  rollout can hold hundreds of MB); on to the person's first words, as in headTail. */
 async function zstHead(file, n = 128 * 1024) {
   const chunks = []
   let got = 0
@@ -233,7 +348,10 @@ async function zstHead(file, n = 128 * 1024) {
     for await (const c of src.pipe(unzip)) {
       chunks.push(c)
       got += c.length
-      if (got >= n) break
+      if (got < n) continue
+      const head = Buffer.concat(chunks).toString('utf8').split('\n').slice(0, -1).map(parse)
+      if (n >= MAX_HEAD || head.some(hasWords)) return head
+      n *= 4
     }
   } catch {
     return []
@@ -241,13 +359,12 @@ async function zstHead(file, n = 128 * 1024) {
     src.destroy()
     unzip.destroy()
   }
-  const lines = Buffer.concat(chunks).toString('utf8').split('\n')
-  return got >= n ? lines.slice(0, -1) : lines
+  return Buffer.concat(chunks).toString('utf8').split('\n')
 }
 
 /** What the list reads of a rollout: head and tail of a plain one, the head of a compressed one (its mtime is the
- *  time of its last entry). */
-const codexHead = (file) => (file.endsWith(ZST) ? zstHead(file) : headTail(file))
+ *  time of its last entry). As entries. */
+const codexHead = async (file) => (file.endsWith(ZST) ? await zstHead(file) : headTail(file)).map(parse).filter(Boolean)
 
 /** The entries of a rollout that make up its conversation (`session_meta` and messages, then its last timestamp),
  *  plain or compressed. Streamed line by line: tool output can make a rollout larger than one string can hold. */
@@ -312,7 +429,7 @@ export function splitSteps(body, offsets) {
   return out
 }
 
-/** A conversation Taskdesk started itself (orchestrator, small calls, its sessions' handovers). */
+/** A conversation Dreamshift started itself (orchestrator, small calls, its sessions' handovers). */
 export const ownAgy = (firstUserText) => OWN_PREFIX.test(firstUserText ?? '')
 
 const fileUri = (u) => {
@@ -397,27 +514,52 @@ export async function listSessions({ home = os.homedir(), days = 90, now = Date.
     const r = readClaude(headTail(f), path.basename(f, '.jsonl'))
     if (r) out.push({ ...r.meta, at: Math.max(r.meta.at, at), messages: undefined })
   }
-  for (const f of codexFiles(home, since)) {
-    const r = readCodex(await codexHead(f))
-    if (r) out.push({ ...r.meta, at: Math.max(r.meta.at, mtime(f)), messages: undefined })
+  // One row per Codex thread, however many rollouts it spans; its title from where the thread began.
+  const { byThread, byRollout } = codexThreads(home)
+  for (const f of byThread.values()) {
+    const at = mtime(f)
+    if (at < since) continue
+    const r = readCodex(await codexLineage(f, byRollout, codexHead))
+    if (r) out.push({ ...r.meta, at: Math.max(r.meta.at, at), messages: undefined })
   }
   out.push(...(await agyList(home, since)))
   return newestOnce(out).slice(0, MAX_LIST)
 }
 
-/** One session with its messages (the last 80, each cut at 6000 characters); null when it is not there. */
+/** Keeps at most `max` messages: when trimming a long session, preserves the first user message (original goal)
+ *  plus the latest `max - 1` messages. Pure. */
+export function selectMessages(messages, max = MAX_MESSAGES) {
+  if (max <= 0) return { messages: [], cut: messages.length, keptFirst: false }
+  if (messages.length <= max) return { messages, cut: 0, keptFirst: false }
+  const tailStart = messages.length - max
+  const firstUser = messages.findIndex((m) => m.role === 'user')
+  if (max > 1 && firstUser >= 0 && firstUser < tailStart) {
+    return {
+      messages: [messages[firstUser], ...messages.slice(-(max - 1))],
+      cut: messages.length - max,
+      keptFirst: true,
+    }
+  }
+  return { messages: messages.slice(-max), cut: messages.length - max, keptFirst: false }
+}
+
+/** One session with its messages (first user message + latest up to 200, each cut at 6000 characters); null when missing. */
 export async function showSession(engine, id, { home = os.homedir() } = {}) {
   if (!/^[\w-]{8,80}$/.test(id ?? '')) return null
   let r = null
   if (engine === 'claude') {
-    // The newest copy, when the desktop app copied the session into several folders.
-    const f = claudeFiles(home)
+    // A newer copy may be incomplete while an older copy still has a readable transcript.
+    const copies = claudeFiles(home)
       .filter((x) => path.basename(x, '.jsonl') === id)
-      .sort((a, b) => mtime(b) - mtime(a))[0]
-    r = f ? readClaude(readLines(f), id) : null
+      .sort((a, b) => mtime(b) - mtime(a))
+    for (const file of copies) {
+      r = readClaude(readLines(file), id)
+      if (r) break
+    }
   } else if (engine === 'codex') {
-    const f = codexFiles(home, 0).find((x) => rolloutStem(x).endsWith(id))
-    r = f ? readCodex(await codexEntries(f)) : null
+    const { byThread, byRollout } = codexThreads(home)
+    const f = byThread.get(id) ?? [...byThread.values()].find((x) => rolloutStem(x).endsWith(id))
+    r = f ? readCodex(await codexLineage(f, byRollout, codexEntries)) : null
   } else if (engine === 'antigravity') {
     const db = await openAgy(home)
     if (db) {
@@ -430,8 +572,9 @@ export async function showSession(engine, id, { home = os.homedir() } = {}) {
     }
   }
   if (!r) return null
-  const messages = r.messages.slice(-MAX_MESSAGES).map((m) => ({ ...m, text: clip(m.text) }))
-  return { ...r.meta, home, messages, cut: Math.max(0, r.messages.length - messages.length) }
+  const picked = selectMessages(r.messages, MAX_MESSAGES)
+  const messages = picked.messages.map((m) => ({ ...m, text: clip(m.text) }))
+  return { ...r.meta, home, messages, cut: picked.cut, ...(picked.keptFirst ? { keptFirst: true } : {}) }
 }
 
 /** `taskdesk sessions list|show …` (JSON always). */

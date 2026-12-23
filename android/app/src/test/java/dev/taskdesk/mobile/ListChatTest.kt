@@ -27,6 +27,7 @@ class ListChatTest {
             id, status = m["status"] as? String ?: "input", busy = m["busy"] == true, remindAt = m["remindAt"] as? Double,
             provider = m["provider"] as? String, incognito = m["incognito"] as? Boolean, place = m["place"] as? String,
             workflow = if (m["workflow"] == true) TaskItem.Workflow(listOf(TaskItem.Workflow.Job("0 3 * * *"))) else null,
+            bot = if (m["bot"] == true) TaskItem.BotRef(name = "Bot") else null, channel = m["channel"] as? String,
         )
     }
 
@@ -48,7 +49,11 @@ class ListChatTest {
         val now = 1_000_000.0
         assertEquals("archive" to "Archive", rowActionsOf(task("a"), now).trailing)
         assertEquals("remind" to "Remind 1h", rowActionsOf(task("a"), now).leading)
-        assertEquals("archive" to "To Workflows", rowActionsOf(task("a", "workflow" to true), now).trailing)
+        assertEquals("archive" to "To Scheduled", rowActionsOf(task("a", "workflow" to true), now).trailing)
+        // A Bot's Archive is Back to Bots, with or without routines (web/view.ts archiveKey); a messenger chat is archived.
+        assertEquals("archive" to "Back to Bots", rowActionsOf(task("a", "bot" to true), now).trailing)
+        assertEquals("archive" to "Back to Bots", rowActionsOf(task("a", "bot" to true, "workflow" to true), now).trailing)
+        assertEquals("archive" to "Archive", rowActionsOf(task("a", "bot" to true, "channel" to "whatsapp"), now).trailing)
         assertEquals("unremind" to "Unremind", rowActionsOf(task("a", "remindAt" to now + 1), now).leading)
         val archived = rowActionsOf(task("a", "status" to "archived"), now)
         assertEquals("unarchive" to "Unarchive", archived.trailing)

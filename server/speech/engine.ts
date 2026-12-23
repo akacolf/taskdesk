@@ -47,7 +47,8 @@ export function engineSupported(platform = process.platform, arch = process.arch
 const WORKER = fileURLToPath(new URL('./worker.ts', import.meta.url));
 let child: ChildProcess | null = null;
 let seq = 0;
-const waiting = new Map<number, { ok: (v: unknown) => void; fail: (e: Error) => void }>();
+/** What was sent and has no answer yet, each with the worker it went to. */
+const waiting = new Map<number, { to: ChildProcess; ok: (v: unknown) => void; fail: (e: Error) => void }>();
 let idle: ReturnType<typeof setTimeout> | null = null;
 let busy = 0;
 
@@ -68,6 +69,7 @@ function worker(): ChildProcess {
   const failAll = (err: Error) => {
     if (child === c) child = null;
     for (const [id, w] of waiting) {
+      if (w.to !== c) continue; // A worker ended by a cancel leaves after the next one started.
       waiting.delete(id);
       w.fail(err);
     }
@@ -99,7 +101,9 @@ function ask<V>(msg: Record<string, unknown>, ms: number, signal?: AbortSignal):
       stopEngine();
     }, ms);
     signal?.addEventListener('abort', onAbort, { once: true });
+    const c = worker();
     waiting.set(id, {
+      to: c,
       ok: (v) => {
         clearTimeout(timer);
         signal?.removeEventListener('abort', onAbort);
@@ -111,11 +115,29 @@ function ask<V>(msg: Record<string, unknown>, ms: number, signal?: AbortSignal):
         fail(e);
       },
     });
-    const c = worker();
     c.send({ id, ...msg }, (err) => {
       if (err) c.emit('error', err);
     });
   });
+}
+
+let last: Promise<void> = Promise.resolve();
+/** One transcription at a time, in order: only the running one is with the worker, so a cancel that ends the worker
+ *  hits no other. One cancelled before its turn ends at once and never starts. */
+function inTurn<V>(run: () => Promise<V>, signal?: AbortSignal): Promise<V> {
+  const before = last;
+  const turn = new Promise<V>((ok, fail) => {
+    const leave = () => fail(abortError(signal!));
+    if (signal?.aborted) return leave();
+    signal?.addEventListener('abort', leave, { once: true });
+    void before.then(() => {
+      signal?.removeEventListener('abort', leave);
+      if (!signal?.aborted) run().then(ok, fail);
+    });
+  });
+  const over = turn.then(() => {}, () => {});
+  last = before.then(() => over);
+  return turn;
 }
 
 /** The error an aborted request ends with: the signal's own reason when it gave one, else "Cancelled". */
@@ -208,7 +230,7 @@ export function wavToPcm(wav: Buffer): Float32Array {
 
 export type LocalRequest = { model: string; vad: string | null; filterSilence: boolean; language: string; translate: boolean; vocabulary: string[] };
 
-/** Transcribes a WAV with a model file on this machine. One at a time (the worker runs them in order). */
+/** Transcribes a WAV with a model file on this machine. One at a time, in order (inTurn). */
 export async function localTranscribe(wav: Buffer, r: LocalRequest, signal?: AbortSignal): Promise<{ text: string; ms: number; backend: string }> {
   if (!engineSupported()) throw new Error(`Local speech to text does not run on ${process.platform}-${process.arch}.`);
   const pcm = wavToPcm(wav);
@@ -217,7 +239,7 @@ export async function localTranscribe(wav: Buffer, r: LocalRequest, signal?: Abo
   busy++;
   if (idle) clearTimeout(idle);
   try {
-    return await ask({ op: 'transcribe', model: r.model, backend: acceleration === 'cpu' ? 'cpu' : 'auto', threads: Math.max(1, Math.min(8, os.availableParallelism())), vad: r.vad, filterSilence: r.filterSilence, pcm, language: r.language, translate: r.translate, vocabulary: r.vocabulary }, 5 * 60_000, signal);
+    return await inTurn(() => ask<{ text: string; ms: number; backend: string }>({ op: 'transcribe', model: r.model, backend: acceleration === 'cpu' ? 'cpu' : 'auto', threads: Math.max(1, Math.min(8, os.availableParallelism())), vad: r.vad, filterSilence: r.filterSilence, pcm, language: r.language, translate: r.translate, vocabulary: r.vocabulary }, 5 * 60_000, signal), signal);
   } finally {
     busy--;
     if (machineConfig().unload === 0 && !busy) stopEngine();

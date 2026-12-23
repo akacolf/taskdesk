@@ -1,11 +1,10 @@
 /* Snippets in the Inbox (web/Snippets.tsx, docs/inbox.md "Snippets"), like Superhuman's: the picker fades and scales
    in from 0.98 in about 120 ms (ease-out); with reduced motion it is simply there. */
-.snip-picker { position: fixed; z-index: var(--z-popover); display: flex; flex-direction: column; width: min(380px, calc(100vw - 16px)); max-height: 320px; background: var(--surface); border-radius: var(--radius-lg); box-shadow: var(--shadow-pop), 0 0 0 1px var(--line); overflow: hidden; transform-origin: top left; animation: snip-in var(--dur-fast) ease-out; }
+.snip-picker { position: fixed; z-index: var(--z-float); display: flex; flex-direction: column; width: min(380px, calc(100vw - 16px)); max-height: 320px; background: var(--surface); border-radius: var(--radius-lg); box-shadow: var(--shadow-pop), 0 0 0 1px var(--line); overflow: hidden; transform-origin: top left; animation: snip-in var(--dur-fast) ease-out; }
 .snip-picker.up { transform-origin: bottom left; }
 @keyframes snip-in { from { opacity: 0; transform: scale(0.98); } to { opacity: 1; transform: none; } }
 @media (prefers-reduced-motion: reduce) { .snip-picker { animation: none; } }
-.snip-search { flex: none; display: flex; align-items: center; gap: 8px; padding: 0 12px; height: 38px; border-bottom: 1px solid var(--line); color: var(--ink-faint); }
-.snip-search input { flex: 1; min-width: 0; height: 36px; border: 0; outline: 0; background: none; font: inherit; font-size: var(--fs-sm); color: var(--ink); }
+.snip-search { flex: none; margin: 8px; }
 .snip-typed { flex: none; padding: 8px 12px 4px; font-size: var(--fs-2xs); text-transform: uppercase; letter-spacing: 0.04em; }
 .snip-typed b { color: var(--ink); text-transform: none; letter-spacing: 0; }
 .snip-list { flex: 1; min-height: 0; overflow-y: auto; padding: 4px; }

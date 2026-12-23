@@ -8,7 +8,7 @@ import { CloseButton } from "./surface.tsx";
 import { Input } from "./components/ui/input.tsx";
 import { useT } from "./i18n.ts";
 import { useConfirm } from "./ConfirmDialog.tsx";
-import { STORE_KEY, browserView, forget, mergeStores, normalizeAddress, readStore, switchHref, takeHandover, handoverTrust, withHere, type ServerItem, type ServerList, type StoredServer } from "./serverswitch.ts";
+import { STORE_KEY, browserView, forget, mergeStores, normalizeAddress, readStore, serverSwitchIndex, switchHref, takeHandover, handoverTrust, withHere, type ServerItem, type ServerList, type StoredServer } from "./serverswitch.ts";
 import { serverKey } from "./servers.ts";
 
 type DesktopServers = {
@@ -20,7 +20,7 @@ type DesktopServers = {
   onServersChanged?: (cb: () => void) => () => void;
 };
 const desktopApp = (): DesktopServers | null => {
-  const app = (window as Window & { taskdeskApp?: DesktopServers }).taskdeskApp;
+  const app = (window as Window & { dreamshiftApp?: DesktopServers }).dreamshiftApp;
   return app?.servers ? app : null;
 };
 
@@ -194,8 +194,9 @@ export function useServers(name: string): Servers {
   useEffect(() => {
     if (app) return;
     const on = (e: KeyboardEvent) => {
-      if (!(e.metaKey || e.ctrlKey) || !e.altKey || e.shiftKey || !/^Digit[1-9]$/.test(e.code)) return;
-      const s = listRef.current[Number(e.code.slice(5)) - 1];
+      const n = serverSwitchIndex(e);
+      if (!n) return;
+      const s = listRef.current[n - 1];
       if (!s) return;
       e.preventDefault();
       if (!s.current) switchTo(s.id);
@@ -208,7 +209,7 @@ export function useServers(name: string): Servers {
   return useMemo(() => ({ ...view, desktop: !!app, available: !inert, switchTo, remove, canRemove, add, adding, closeAdd, addAddress, confirmUi }), [view, app, inert, switchTo, remove, canRemove, add, adding, closeAdd, addAddress, confirmUi]);
 }
 
-/** The browser's "Add server…": the address of another Taskdesk server; the page then goes there. */
+/** The browser's "Add server…": the address of another Dreamshift server; the page then goes there. */
 export function AddServerDialog({ servers }: { servers: Servers }) {
   const t = useT();
   const [value, setValue] = useState("");
@@ -221,7 +222,7 @@ export function AddServerDialog({ servers }: { servers: Servers }) {
     <Dialog className="srv-add" onClose={servers.closeAdd}>
       <form onSubmit={submit}>
         <h2>{t("Add server")}</h2>
-        <p className="dialog-lede">{t("The address of another Taskdesk server, as you open it in this browser. This browser keeps it in its list of servers.")}</p>
+        <p className="dialog-lede">{t("The address of another Dreamshift server, as you open it in this browser. This browser keeps it in its list of servers.")}</p>
         <Input autoFocus value={value} onChange={(e) => (setValue(e.target.value), setError(null))} placeholder="https://taskdesk.example.com" aria-label={t("Server address")} spellCheck={false} aria-invalid={!!error || undefined} />
         {error && <p className="srv-add-error" role="alert">{error}</p>}
         <div className="dialog-bar">
@@ -244,13 +245,13 @@ export function serverCommands(servers: Servers, t: (k: string, v?: Record<strin
       .filter(({ s }) => !s.current)
       .map(({ s, i }) => ({
         id: `server:${s.id}`,
-        label: s.needs ? t("Switch to {server} ({n} need you)", { server: s.name, n: s.needs }) : t("Switch to {server}", { server: s.name }),
+        label: s.needs ? t(s.needs === 1 ? "Switch to {server} ({n} needs you)" : "Switch to {server} ({n} need you)", { server: s.name, n: s.needs }) : t("Switch to {server}", { server: s.name }),
         group: "Servers",
         keys: serverKeyLabel(i + 1) || undefined,
         hint: s.host && s.host !== s.name ? s.host : undefined,
         run: () => servers.switchTo(s.id),
       })),
-    ...(servers.available ? [{ id: "add-server", label: t("Add server…"), group: "Servers", hint: t("Another Taskdesk server; it joins your list"), run: servers.add }] : []),
+    ...(servers.available ? [{ id: "add-server", label: t("Add server…"), group: "Servers", hint: t("Another Dreamshift server; it joins your list"), run: servers.add }] : []),
   ];
 }
 

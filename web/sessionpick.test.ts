@@ -38,6 +38,14 @@ test('words', () => {
   assert.equal(enginesFound(rowsOf(sources)), 'Claude Code, Codex and Antigravity');
 });
 
+test('a session from another year shows its year, one from this year does not', () => {
+  const today = new Date(2026, 11, 18, 12).getTime();
+  const lastYear = new Date(2025, 11, 20, 12).getTime();
+  const thisYear = new Date(2026, 10, 1, 12).getTime();
+  assert.equal(ago(lastYear, today), new Date(lastYear).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }));
+  assert.equal(ago(thisYear, today), new Date(thisYear).toLocaleDateString(undefined, { day: 'numeric', month: 'short' }));
+});
+
 test('day groups', () => {
   const noon = new Date(2026, 11, 12, 12).getTime();
   assert.equal(dayGroup(noon - 3600_000, noon), 'Today');

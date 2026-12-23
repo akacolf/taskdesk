@@ -30,6 +30,10 @@ on:
         description: 'Allow a desktop build older than the commit (only when nothing after it changed the app)'
         type: boolean
         default: false
+      skip_canary:
+        description: 'Override the 24 h chat-canary gate (only with explicit maintainer approval)'
+        type: boolean
+        default: false
       reviewed_tag:
         description: 'Release tag from the dry run required to publish, along with its full commit SHA'
         required: false
@@ -54,7 +58,7 @@ concurrency:
 
 jobs:
   plan:
-    if: github.repository == 'taskdeskdev/taskdesk'
+    if: contains(fromJSON('["taskdeskdev/taskdesk","dreamshiftdev/dreamshift"]'), github.repository)
     name: Plan
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -63,6 +67,7 @@ jobs:
       checks: read
       pull-requests: read
       issues: read
+      statuses: read
     outputs:
       to: ${{ steps.plan.outputs.to }}
       sha: ${{ steps.plan.outputs.sha }}
@@ -103,7 +108,7 @@ jobs:
           REVIEWED_TAG: ${{ inputs.reviewed_tag }}
           REVIEWED_NOTES: ${{ inputs.reviewed_notes }}
           PLAY_PROMOTE: ${{ vars.PLAY_PROMOTE }}
-        run: node scripts/promote.mjs plan --to "$TO" ${BRANCH:+--branch "$BRANCH"} --commit "$COMMIT" --reviewed-tag "$REVIEWED_TAG" --platforms "$PLATFORMS" --out "$RUNNER_TEMP/plan.json" ${{ inputs.older_desktop && '--older-desktop' || '' }} ${{ inputs.dry_run && '--dry-run' || '' }}
+        run: node scripts/promote.mjs plan --to "$TO" ${BRANCH:+--branch "$BRANCH"} --commit "$COMMIT" --reviewed-tag "$REVIEWED_TAG" --platforms "$PLATFORMS" --out "$RUNNER_TEMP/plan.json" ${{ inputs.older_desktop && '--older-desktop' || '' }} ${{ inputs.skip_canary && '--skip-canary' || '' }} ${{ inputs.dry_run && '--dry-run' || '' }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: steps.plan.outcome == 'success'
         with:
@@ -111,9 +116,12 @@ jobs:
           path: ${{ runner.temp }}/plan.json
           retention-days: 30
 
+  # The tag waits for Android: Google Play is the one step that can refuse (a running review, scripts/play-promote.mjs),
+  # and a tag whose release notes name an Android build Play did not take would put phones on the wrong channel. When
+  # Android is refused, nothing is tagged; promote again without Android or after the review.
   release:
-    needs: plan
-    if: ${{ !inputs.dry_run && needs.plan.outputs.tag != '' }}
+    needs: [plan, android]
+    if: ${{ always() && needs.plan.result == 'success' && !inputs.dry_run && needs.plan.outputs.tag != '' && contains(fromJSON('["success","skipped"]'), needs.android.result) }}
     name: Service (tag and GitHub release)
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -198,9 +206,11 @@ jobs:
         if: always()
         run: rm -f "$RUNNER_TEMP/key.p8"
 
+  # Runs before the tag (the release job waits for it). Never cancels a running Google review: Play refuses the
+  # promotion instead (exit 3, "Android held"), and the whole promotion stops before anything is tagged.
   android:
-    needs: [plan, release]
-    if: ${{ always() && needs.plan.result == 'success' && !inputs.dry_run && needs.plan.outputs.android_code != '' && needs.release.result == 'success' }}
+    needs: [plan]
+    if: ${{ needs.plan.result == 'success' && !inputs.dry_run && needs.plan.outputs.android_code != '' }}
     name: Android
     environment: play
     runs-on: ubuntu-24.04
@@ -241,9 +251,11 @@ jobs:
 
   # The desktop app: the build of the commit (Plan refuses an older or incomplete one) goes on the channel (desktop-channel.yml; on
   # stable also the download links and the apt/dnf repositories).
+  # The jobs after the release check `always()` and the release's result themselves: the release needs android, which
+  # is skipped when the promotion has no Android, and without always() GitHub skips every job after a skipped one.
   desktop:
     needs: [plan, release]
-    if: ${{ !inputs.dry_run && needs.plan.outputs.desktop_tag != '' }}
+    if: ${{ always() && needs.plan.result == 'success' && needs.release.result == 'success' && !inputs.dry_run && needs.plan.outputs.desktop_tag != '' }}
     name: Desktop app
     permissions:
       contents: write
@@ -259,7 +271,7 @@ jobs:
   # docs/RELEASING.md, "The Chrome extension").
   chrome:
     needs: [plan, release]
-    if: ${{ !inputs.dry_run && needs.plan.outputs.chrome_items != '' }}
+    if: ${{ always() && needs.plan.result == 'success' && needs.release.result == 'success' && !inputs.dry_run && needs.plan.outputs.chrome_items != '' }}
     name: Chrome extension
     permissions:
       contents: write
@@ -272,11 +284,11 @@ jobs:
       release: ${{ needs.plan.outputs.tag }}
     secrets: inherit
 
-  # Without a new store package the release still carries the extension, built with its Taskdesk version
+  # Without a new store package the release still carries the extension, built with its Dreamshift version
   # (scripts/chrome-store.mjs attach), so every beta and stable release has the desktop files and it.
   chrome-file:
     needs: [plan, release]
-    if: ${{ !inputs.dry_run && needs.plan.outputs.chrome_items == '' && needs.plan.outputs.tag != '' }}
+    if: ${{ always() && needs.plan.result == 'success' && needs.release.result == 'success' && !inputs.dry_run && needs.plan.outputs.chrome_items == '' && needs.plan.outputs.tag != '' }}
     name: Chrome extension file
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -297,7 +309,7 @@ jobs:
 
   changelog:
     needs: [plan, release]
-    if: ${{ !inputs.dry_run && needs.plan.outputs.to == 'stable' }}
+    if: ${{ always() && needs.plan.result == 'success' && needs.release.result == 'success' && !inputs.dry_run && needs.plan.outputs.to == 'stable' }}
     name: CHANGELOG and next version
     runs-on: ubuntu-24.04
     timeout-minutes: 5

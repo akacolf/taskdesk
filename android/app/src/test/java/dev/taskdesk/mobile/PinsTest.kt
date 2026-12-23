@@ -58,11 +58,22 @@ class PinsTest {
         val w = TaskItem("w", status = "working", busy = true, pins = mapOf("" to 9.0))
         val rows = listOf(View.INPUT to a, View.INPUT to b)
         val s = sectionsWithPins(rows, listOf(a, b, w), Segment.ACTIVE, "")
-        assertEquals(listOf("Pinned · 2", "Tasks · 1"), s.map { it.head })
+        assertEquals(listOf("Pinned · 2", "Chats · 1"), s.map { it.head })
         assertEquals(listOf("b", "w"), s[0].rows.map { it.second.id })
         assertEquals(listOf("a"), s[1].rows.map { it.second.id })
         // Archive shows as it is; another person sees no pins.
         assertEquals(listOf<String?>(null), sectionsWithPins(rows, listOf(a, b, w), Segment.ARCHIVE, "").map { it.head })
         assertEquals(listOf<String?>(null), sectionsWithPins(rows, listOf(a, b, w), Segment.ACTIVE, "bob").map { it.head })
+    }
+
+    @Test fun pinnedTeammateTaskStaysVisibleWhenRowsAreFilteredToMine() {
+        val mine = TaskItem("mine", status = "input", owner = "alice")
+        val timPinned = TaskItem("tim", status = "input", owner = "tim", pins = mapOf("alice" to 10.0))
+        val timOther = TaskItem("tim2", status = "input", owner = "tim")
+        val rows = listOf(View.INPUT to mine)
+        val s = sectionsWithPins(rows, listOf(mine, timPinned, timOther), Segment.ACTIVE, "alice")
+        assertEquals(listOf("Pinned · 1", "Chats · 1"), s.map { it.head })
+        assertEquals(listOf("tim"), s[0].rows.map { it.second.id })
+        assertEquals(listOf("mine"), s[1].rows.map { it.second.id })
     }
 }

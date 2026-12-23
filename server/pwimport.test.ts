@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import zlib from 'node:zlib';
-import { FORMATS, detectFormat, parseCsv, parseImport, readZip, type ImportFormat } from './pwimport.ts';
+import { FORMATS, detectFormat, parseCsv, parseImport, parseXml, readZip, type ImportFormat } from './pwimport.ts';
 
 // ---------- a tiny ZIP writer (deflate, or stored with `store`) ----------
 
@@ -18,7 +18,7 @@ function crc32(b: Buffer): number {
   return (c ^ 0xffffffff) >>> 0;
 }
 
-function zip(files: Record<string, string | Buffer>, store = false): Buffer {
+function zip(files: Record<string, string | Buffer>, store = false, comment: Buffer = Buffer.alloc(0)): Buffer {
   const locals: Buffer[] = [];
   const centrals: Buffer[] = [];
   let offset = 0;
@@ -55,7 +55,8 @@ function zip(files: Record<string, string | Buffer>, store = false): Buffer {
   end.writeUInt16LE(Object.keys(files).length, 10);
   end.writeUInt32LE(cd.length, 12);
   end.writeUInt32LE(offset, 16);
-  return Buffer.concat([...locals, cd, end]);
+  end.writeUInt16LE(comment.length, 20);
+  return Buffer.concat([...locals, cd, end, comment]);
 }
 
 const buf = (s: string) => Buffer.from(s, 'utf8');
@@ -96,6 +97,11 @@ test('Chrome CSV: title, url, notes; a row without anything useful is skipped; b
   assert.deepEqual(r.items[0], { kind: 'login', title: 'example.com', urls: ['https://example.com/login'], username: 'alice@example.com', password: 'hunter2-fake' });
   assert.equal(r.items[1].password, 'pa,ss"word');
   assert.equal(r.items[1].notes, 'my note');
+});
+
+test('Chrome CSV: a login saved in an Android app keeps its app (android://<hash>@<package>/ is androidapp://<package>) (#4726)', () => {
+  const r = read('Chrome Passwords.csv', lines('name,url,username,password,note', 'Instagram,android://Q2VydA+/hash==@com.instagram.android/,alice_ig,fake-pw,'), 'chrome-csv');
+  assert.deepEqual(r.items[0].urls, ['androidapp://com.instagram.android']);
 });
 
 test('Firefox CSV: title from the host, guid as the source id', () => {
@@ -155,6 +161,7 @@ test('Bitwarden CSV: several URIs, notes, other types skipped', () => {
   assert.equal(r.items[0].folder, 'Work');
   assert.equal(r.items[1].kind, 'note');
   assert.equal(r.skipped, 1);
+  assert.deepEqual(r.warnings, ['1 item left out: the Bitwarden type "identity" is not imported.']);
 });
 
 test('Dashlane CSV: otpSecret, and older exports with otpUrl', () => {
@@ -406,6 +413,31 @@ test('1Password 1PUX: logins, passwords, notes, cards, TOTP; archived items skip
   assert.match(r.warnings[0], /archived/);
 });
 
+test('1Password 1PUX: an API Credential keeps its key', () => {
+  const item = (uuid: string, fields: object[]) => ({ uuid, state: 'active', categoryUuid: '112', overview: { title: uuid }, details: { loginFields: [], notesPlain: '', sections: [{ title: '', fields }] } });
+  const credential = { title: 'credential', id: 'credential', value: { concealed: 'fake-api-key' } };
+  const items = [item('With user', [{ title: 'username', id: 'username', value: { string: 'apiuser' } }, credential]), item('Key only', [credential])];
+  const r = read('x.1pux', zip({ 'export.data': JSON.stringify({ accounts: [{ vaults: [{ attrs: { name: 'Private' }, items }] }] }) }), 'onepassword-1pux');
+  assert.deepEqual(r.items.map((i) => [i.kind, i.title, i.username, i.password]), [['login', 'With user', 'apiuser', 'fake-api-key'], ['login', 'Key only', undefined, 'fake-api-key']]);
+  assert.equal(r.skipped, 0);
+});
+
+test('1Password 1PUX: the secrets of Wireless Router, Email Account and SSH Key items are not dropped', () => {
+  // Field ids and value shapes as in 1Password's own 1PUX export (Bitwarden's sample files wireless-router.ts, email-account.ts, ssh-key.ts).
+  const item = (uuid: string, categoryUuid: string, fields: object[]) => ({ uuid, state: 'active', categoryUuid, overview: { title: uuid }, details: { loginFields: [], notesPlain: '', sections: [{ title: '', fields }] } });
+  const f = (id: string, value: object) => ({ title: id, id, value });
+  const items = [
+    item('Router', '109', [f('password', { concealed: 'base-pw' }), f('wireless_password', { concealed: 'wifi-pw' }), f('disk_password', { concealed: 'disk-pw' })]),
+    item('Mail', '111', [f('pop_username', { string: 'me@example.com' }), f('pop_password', { concealed: 'pop-pw' }), f('smtp_password', { concealed: 'smtp-pw' })]),
+    item('Key', '114', [f('private_key', { sshKey: { privateKey: 'fake-ssh-key-line-1\nline-2\n', metadata: {} } })]),
+  ];
+  const r = read('x.1pux', zip({ 'export.data': JSON.stringify({ accounts: [{ vaults: [{ attrs: { name: 'Private' }, items }] }] }) }), 'onepassword-1pux');
+  const kept = (title: string) => JSON.stringify(r.items.find((i) => i.title === title));
+  for (const [title, secret] of [['Router', 'base-pw'], ['Router', 'wifi-pw'], ['Router', 'disk-pw'], ['Mail', 'pop-pw'], ['Mail', 'smtp-pw'], ['Key', 'fake-ssh-key-line-1']]) {
+    assert.ok(kept(title)?.includes(secret), `${title} lost ${secret}: ${kept(title)}`);
+  }
+});
+
 // ---------- KeePass XML ----------
 
 test('KeePass XML: nested groups as folders, entities, TOTP, the recycle bin and history skipped', () => {
@@ -456,7 +488,60 @@ line2 <raw>]]></Value></String>
   assert.equal(r.skipped, 1, 'the recycle bin entry (found by its UUID, any name)');
 });
 
+test('KeePass XML: unknown and Object.prototype entity names stay literal', () => {
+  const xml = `<KeePassFile><Root><Group><Name>DB</Name><Entry>
+    <String><Key>Title</Key><Value>Safe &amp; &constructor;</Value></String>
+    <String><Key>Password</Key><Value>pw&Constructor;1</Value></String>
+  </Entry></Group></Root></KeePassFile>`;
+  const r = parseImport('Database.xml', buf(xml), 'keepass-xml');
+  assert.equal(r.items[0].title, 'Safe & &constructor;');
+  assert.equal(r.items[0].password, 'pw&Constructor;1');
+});
+
 // ---------- detection, zips, limits, errors ----------
+
+test('Bitwarden JSON, KeePass XML, Proton Pass JSON, NordPass CSV, Enpass JSON: fields marked hidden are kept in the notes', () => {
+  // Shapes as each app exports them (Bitwarden's importer sample files for KeePass, Proton Pass, NordPass and Enpass).
+  const notes = (r: ReturnType<typeof read>) => r.items.map((i) => i.notes ?? '');
+  const bitwarden = { encrypted: false, folders: [], items: [{ id: 'b1', type: 1, name: 'Bank', notes: null,
+    fields: [{ name: 'Telephone PIN', value: 'pin-4711', type: 1, linkedId: null }, { name: 'Branch', value: 'Main St', type: 0, linkedId: null }],
+    login: { uris: [], username: 'me', password: 'pw' } }] };
+  assert.deepEqual(notes(read('bitwarden_export.json', buf(JSON.stringify(bitwarden)), 'bitwarden-json')), ['Telephone PIN: pin-4711']);
+  const keepass = `<?xml version="1.0"?><KeePassFile><Root><Group><UUID>a</UUID><Name>Root</Name><Entry><UUID>k1</UUID>
+<String><Key>Title</Key><Value>Safe</Value></String><String><Key>Notes</Key><Value>Regular notes</Value></String>
+<String><Key>Password</Key><Value ProtectInMemory="True">pw</Value></String>
+<String><Key>SAFE UN-LOCKING instructions</Key><Value ProtectInMemory="True">Secret instructions here</Value></String>
+</Entry></Group></Root></KeePassFile>`;
+  assert.deepEqual(notes(read('db.xml', buf(keepass), 'keepass-xml')), ['Regular notes\nSAFE UN-LOCKING instructions: Secret instructions here']);
+  const proton = { encrypted: false, vaults: { v: { name: 'Personal', items: [
+    { itemId: 'p1', state: 1, data: { type: 'login', metadata: { name: 'Site', note: '' }, extraFields: [{ fieldName: 'hidden field', type: 'hidden', data: { content: 'hidden field content' } }], content: { itemUsername: 'u', password: 'p', urls: [] } } },
+    { itemId: 'p2', state: 1, data: { type: 'creditCard', metadata: { name: 'Card', note: '' }, extraFields: [], content: { number: '1234222233334444', pin: '1234' } } }] } } };
+  assert.deepEqual(notes(read('data.json', buf(JSON.stringify(proton)), 'protonpass-json')), ['hidden field: hidden field content', 'PIN: 1234']);
+  const nordpass = 'name,url,additional_urls,username,password,note,cardholdername,cardnumber,cvc,expirydate,zipcode,folder,full_name,phone_number,email,address1,address2,city,country,state,type,custom_fields\n' +
+    'Site,https://example.com,,me,pw,,,,,,,,,,,,,,,,password,"[{""label"":""textLabel"",""type"":""text"",""value"":""text value""},{""label"":""hiddenLabel"",""type"":""hidden"",""value"":""hidden value""}]"\n';
+  assert.deepEqual(notes(read('nordpass.csv', buf(nordpass), 'nordpass-csv')), ['hiddenLabel: hidden value']);
+  const f = (label: string, type: string, value: string, sensitive = 0) => ({ deleted: 0, label, type, value, sensitive });
+  const enpass = { folders: [], items: [
+    { category: 'login', title: 'Amazon', note: 'n', uuid: 'e1', fields: [f('E-mail', 'email', 'e@example.com'), f('Password', 'password', 'pw', 1), f('Security answer', 'text', 'SECURITY_ANSWER', 1)] },
+    { category: 'creditcard', title: 'Card', note: '', uuid: 'e2', fields: [f('Number', 'ccNumber', '4111111111111111'), f('CVC', 'ccCvc', '123', 1), f('PIN', 'ccPin', '9874', 1)] }] };
+  assert.deepEqual(notes(read('enpass.json', buf(JSON.stringify(enpass)), 'enpass-json')), ['n\nSecurity answer: SECURITY_ANSWER', 'PIN: 9874']);
+});
+
+test('Proton Pass JSON: a 2FA code stored as an extra field is kept', () => {
+  const code = (fieldName: string, secret: string) => ({ fieldName, type: 'totp', data: { totpUri: `otpauth://totp/x?secret=${secret}` } });
+  const item = (type: string, content: object, extraFields: object[]) => ({ state: 1, data: { type, metadata: { name: 'x', note: '' }, extraFields, content } });
+  const login = (totpUri: string) => ({ itemUsername: 'u', password: 'p', urls: [], totpUri });
+  const r = read('data.json', buf(JSON.stringify({ encrypted: false, vaults: { v: { name: 'Personal', items: [
+    item('login', login(''), [code('2FA', 'AAAA'), code('Backup', 'BBBB')]),
+    item('login', login('otpauth://totp/x?secret=MAIN'), [code('2FA', 'AAAA')]),
+    item('note', {}, [code('2FA', 'AAAA')]),
+  ] } } })), 'protonpass-json');
+  assert.deepEqual(r.items.map((i) => [i.kind, i.totp, i.notes]), [
+    ['login', 'otpauth://totp/x?secret=AAAA', 'Backup: otpauth://totp/x?secret=BBBB'],
+    ['login', 'otpauth://totp/x?secret=MAIN', '2FA: otpauth://totp/x?secret=AAAA'],
+    ['note', undefined, '2FA: otpauth://totp/x?secret=AAAA'],
+  ]);
+});
 
 test('detectFormat: by content, whatever the file is called; unknown files give null', () => {
   assert.equal(detectFormat('whatever.txt', lines('name,url,username,password', 'a,https://a.example,b,c')), 'chrome-csv');
@@ -480,6 +565,8 @@ test('readZip: stored and deflated entries, folders left out, a damaged archive 
   const bad = zip({ 'a.txt': 'hello' });
   bad.writeUInt32LE(0, bad.length - 22 - 46 - 5); // break the central directory's signature
   assert.throws(() => readZip(bad), /damaged/);
+  const commentWithFakeEocd = Buffer.concat([Buffer.from('note: '), Buffer.from([0x50, 0x4b, 0x05, 0x06]), Buffer.alloc(22)]);
+  assert.equal(readZip(zip({ 'export.data': '{}' }, false, commentWithFakeEocd)).get('export.data')!.toString(), '{}');
 });
 
 test('readZip refuses archives over 50 MB in total', () => {
@@ -514,6 +601,17 @@ test('big files stop at 20,000 items with a warning', () => {
 test('warnings and errors never carry a value of the file', () => {
   const r = parseImport('x.csv', lines('Title,Url,Username,Password,OTPAuth,Favorite,Archived,Tags,Notes', 'T,https://e.example,alice,SECRET-PW,,false,true,,'));
   assert.ok(!r.warnings.join(' ').includes('SECRET-PW'));
+  const bw = parseImport('x.csv', lines(
+    'folder,favorite,type,name,notes,fields,reprompt,login_uri,login_username,login_password,login_totp',
+    ',,SECRET-PW,Example,,,0,,,,',
+    ',,ANOTHER-SECRET,Second,,,0,,,,',
+  ));
+  assert.equal(bw.skipped, 2);
+  assert.ok(!bw.warnings.join(' ').includes('SECRET'));
+  assert.deepEqual(bw.warnings, ['2 items left out: other Bitwarden types are not imported.']);
+  const bwExplicit = parseImport('other.csv', lines('type,value', 'SECRET-CELL,1'), 'bitwarden-csv');
+  assert.ok(!bwExplicit.warnings.join(' ').includes('SECRET'));
+  assert.deepEqual(bwExplicit.warnings, ['1 item left out: other Bitwarden types are not imported.']);
   for (const f of ['bitwarden-json', 'enpass-json', 'protonpass-json'] as const) {
     assert.throws(() => parseImport('x.json', buf('{"password": "SECRET-PW"'), f), (e: Error) => !e.message.includes('SECRET') && /not valid JSON/.test(e.message));
   }
@@ -531,4 +629,35 @@ test('CSV: a comma inside an address stays, a comma before a new address splits'
   const urls = (cell: string) => parseImport('1p.csv', Buffer.from(`Title,Url,Username,Password,Archived\nW,"${cell}",jane@example.com,fake-pw,\n`)).items[0].urls;
   assert.deepEqual(urls('https://example.com/a?scope=openid,profile&ids=1,2'), ['https://example.com/a?scope=openid,profile&ids=1,2']);
   assert.deepEqual(urls('https://example.com,example.org/login'), ['https://example.com', 'example.org/login']);
+});
+
+test('KeePass XML: the additional websites of an entry come in too', () => {
+  // KeePassXC (browser integration) and KeePass2Android keep them as KP2A_URL, KP2A_URL_1, …
+  const entry = (fields: Record<string, string>) => `<Entry>${Object.entries(fields).map(([k, v]) => `<String><Key>${k}</Key><Value>${v}</Value></String>`).join('')}</Entry>`;
+  const xml = `<KeePassFile><Root><Group><Name>DB</Name>${entry({
+    KP2A_URL_1: 'https://login.example.org', KP2A_URL: 'https://example.net', Title: 'Work', Password: 'pw', URL: 'https://example.com', URL_NOTE: 'https://no.example.com',
+  })}${entry({ Title: 'App', Password: 'pw', KP2A_URL: 'androidapp://com.example.app' })}</Group></Root></KeePassFile>`;
+  const r = read('Database.xml', buf(xml), 'keepass-xml');
+  assert.deepEqual(r.items.map((i) => i.urls), [['https://example.com', 'https://login.example.org', 'https://example.net'], ['androidapp://com.example.app']]);
+});
+
+test('KeePass XML: NUL and lone surrogate numeric entities stay intact', () => {
+  const xml = Buffer.from('<KeePassFile><Root><Group><Name>G</Name><Entry><String><Key>Title</Key><Value>A&#0;&#xD800;&#55296;B</Value></String><String><Key>Password</Key><Value>pw</Value></String></Entry></Group></Root></KeePassFile>');
+  assert.equal(parseImport('k.xml', xml, 'keepass-xml').items[0].title, 'A&#0;&#xD800;&#55296;B');
+});
+
+test('parseXml: close tags with no open element of that name stay linear', () => {
+  // Each `</b>` used to walk every open `<a>` (quadratic: 80 000 of each took over 10 s). The bound is wide: the
+  // linear walk takes well under 100 ms here.
+  const n = 80000;
+  const started = performance.now();
+  const root = parseXml('<a>'.repeat(n) + '</b>'.repeat(n));
+  assert.ok(performance.now() - started < 2500, `took ${Math.round(performance.now() - started)} ms`);
+  assert.equal(root.kids[0]?.name, 'a');
+  const nested = parseXml('<r><x><y><z>t</x><w/></r>');
+  const r = nested.kids[0]!;
+  assert.deepEqual(r.kids.map((c) => c.name), ['x', 'w']);
+  assert.equal(r.kids[0]!.kids[0]!.kids[0]!.text, 't');
+  const stray = parseXml('<r><x></q>a</x><x>b</x></r>');
+  assert.deepEqual(stray.kids[0]!.kids.map((c) => c.text), ['a', 'b']);
 });

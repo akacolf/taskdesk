@@ -31,6 +31,12 @@ class WideTest {
         assertFalse(Wide.listHidden(false, "a", "a", true))
     }
 
+    @Test fun toastClearsTheFabAboveTheBottomBar() {
+        // #5672: with the 80 dp bottom bar the FAB reaches 80 + 16 + 56 = 152 dp; the toast must start above it.
+        assertTrue(Wide.toastBottomDp(bottomBar = true) > Wide.NAV_BAR_HEIGHT + 16 + 56)
+        assertEquals(84, Wide.toastBottomDp(bottomBar = false))
+    }
+
     @Test fun shortcuts() {
         assertEquals(Shortcuts.Key.NewTask, Shortcuts.of(KeyEvent.KEYCODE_N, ctrl = true, shift = false))
         assertEquals(Shortcuts.Key.Refresh, Shortcuts.of(KeyEvent.KEYCODE_R, ctrl = true, shift = false))
@@ -39,7 +45,7 @@ class WideTest {
         assertEquals(Shortcuts.Key.Archive, Shortcuts.of(KeyEvent.KEYCODE_A, ctrl = true, shift = true))
         assertEquals(Shortcuts.Key.Tab(0), Shortcuts.of(KeyEvent.KEYCODE_1, ctrl = true, shift = false))
         assertEquals(Shortcuts.Key.Tab(3), Shortcuts.of(KeyEvent.KEYCODE_4, ctrl = true, shift = false))
-        assertNull(Shortcuts.of(KeyEvent.KEYCODE_5, ctrl = true, shift = false))
+        assertEquals(Shortcuts.Key.Tab(4), Shortcuts.of(KeyEvent.KEYCODE_5, ctrl = true, shift = false))
         assertNull(Shortcuts.of(KeyEvent.KEYCODE_N, ctrl = false, shift = false))
         assertNull(Shortcuts.of(KeyEvent.KEYCODE_N, ctrl = true, shift = false, alt = true))
         assertNull(Shortcuts.of(KeyEvent.KEYCODE_S, ctrl = true, shift = false))

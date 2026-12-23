@@ -62,6 +62,8 @@ class BotSettingsTest {
         assertTrue(offer.offers)
         assertTrue(offer.changed(info))
         assertEquals("td-bob", offer.body()["owner"])
+        assertEquals("owner", offer.body()["routeQuestions"])
+        assertEquals("keep", offer.copy(routeQuestions = "keep").body()["routeQuestions"])
         assertEquals("Save offers it to Bob. Once Bob takes it over, it runs as Bob with their accounts and logins, its cards, approvals and to-dos go to them, and you leave it. Files in your home stay there.", BotRules.ownerHint(offer, "Bob"))
         assertEquals("🔭 Scout is offered to Bob: theirs once they take it over.", BotRules.savedText(offer, "Bob"))
         assertEquals("To hand it over, pick someone on its team.", BotRules.ownerHint(e, "Alice"))
@@ -77,6 +79,14 @@ class BotSettingsTest {
         assertEquals("🔭 Scout saved.", BotRules.savedText(back, "Alice"))
         // Single user: never an owner.
         assertFalse(BotRules.Edit.of(info, shared = false, taskOwner = null, offerTo = null).copy(owner = "x").offers)
+    }
+
+    @Test fun removingHandoverPickResetsOwner() {
+        val e = BotRules.Edit.of(info, shared = true, taskOwner = "td-alice", offerTo = null)
+        val picked = e.copy(owner = "td-bob").flip("td-bob")
+        assertEquals("td-alice", picked.owner)
+        assertFalse(picked.offers)
+        assertFalse("owner" in picked.body())
     }
 
     @Test fun budgetAsked() {

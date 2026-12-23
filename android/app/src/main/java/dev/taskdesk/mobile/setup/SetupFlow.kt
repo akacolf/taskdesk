@@ -23,7 +23,6 @@ object SetupFlow {
     data class Ctx(
         val app: Boolean,
         val onServer: Boolean,
-        val canLocal: Boolean,
         val computer: Boolean,
         val mac: Boolean,
         val bring: Boolean,
@@ -31,11 +30,12 @@ object SetupFlow {
     )
 
     /** The phone apps before they have a server: the server phase as in the desktop app, nothing of this computer. */
-    val PHONE = Ctx(app = true, onServer = false, canLocal = false, computer = false, mac = false, bring = false, keys = false)
+    val PHONE = Ctx(app = true, onServer = false, computer = false, mac = false, bring = false, keys = false)
 
     /** The person's answers (web `Answers`); null: not answered. */
     data class Answers(
         val where: String? = null,
+        val ownServer: String? = null,
         val host: String? = null,
         val byHand: Boolean? = null,
         val other: String? = null,
@@ -45,7 +45,7 @@ object SetupFlow {
     ) {
         /** These answers with the patch's given ones on top (web `{ ...a, ...patch }`). */
         fun with(p: Answers) = Answers(
-            where = p.where ?: where, host = p.host ?: host, byHand = p.byHand ?: byHand, other = p.other ?: other,
+            where = p.where ?: where, ownServer = p.ownServer ?: ownServer, host = p.host ?: host, byHand = p.byHand ?: byHand, other = p.other ?: other,
             useKey = p.useKey ?: useKey, dev = p.dev ?: dev, computerUse = p.computerUse ?: computerUse,
         )
     }
@@ -63,9 +63,9 @@ object SetupFlow {
         val next: List<Edge>,
     )
 
-    /** The hosting companies Taskdesk rents a server at with the person's API key, S2's list. */
+    /** The hosting companies Dreamshift rents a server at with the person's API key, S2's list. */
     val RENT = listOf("hetzner", "digitalocean", "vultr", "linode")
-    /** Hostinger: Taskdesk sets up a VPS bought there with its API key (a link on its S7). */
+    /** Hostinger: Dreamshift sets up a VPS bought there with its API key (a link on its S7). */
     val KEY_SETUP = listOf("hostinger")
 
     /** A time zone in Europe (any Europe zone, and the Atlantic islands that belong to European countries). */
@@ -80,9 +80,11 @@ object SetupFlow {
     val SCREENS: List<Screen> = listOf(
         Screen("where", "S1", "server", "Your agents need a computer that never sleeps", "Continue", shown = noServer, next = listOf(
             Edge("host", { _, a -> (a.where ?: "rent") == "rent" }),
-            Edge("command", { _, a -> a.where == "own" }),
-            Edge("invite", { _, a -> a.where == "invite" }),
-            Edge("practice", { c, a -> a.where == "local" && c.canLocal }),
+            Edge("own-server", { _, a -> a.where == "existing" }),
+        )),
+        Screen("own-server", "S2b", "server", "Is Dreamshift already on your server?", "Continue", shown = noServer, next = listOf(
+            Edge("command", { _, a -> (a.ownServer ?: "install") == "install" }),
+            Edge("invite", { _, a -> a.ownServer == "invite" }),
         )),
         Screen("host", "S2", "server", "Which hosting company should run your server?", "Continue", shown = noServer, next = listOf(
             Edge("host-key", { _, a -> a.host != "other" }),
@@ -104,22 +106,22 @@ object SetupFlow {
             Edge("host-key"),
         )),
         Screen("command", "S8", "server", "Run one command on your server", "I ran the command", shown = noServer, next = listOf(Edge("progress"))),
-        Screen("agent", "S9", "server", "Let your coding agent set it up", "I started my agent", shown = noServer, next = listOf(Edge("progress"))),
+        Screen("agent", "S9", "server", "Let your AI agent set it up", "I started my agent", shown = noServer, next = listOf(Edge("progress"))),
         Screen("progress", "S5", "server", "Setting up your server", "Connect to my server", shown = noServer, next = listOf(
             Edge("practice", commit = true, connect = true),
         )),
         Screen("invite", "J1", "server", "Connect to your server", "Connect", shown = noServer, next = listOf(
             Edge("practice", commit = true, connect = true),
         )),
-        Screen("practice", "P0", "you", "Practice the keys", "Next", optional = true, shown = { c, _ -> c.keys }, next = listOf(Edge("hello"))),
+        Screen("practice", "P0", "you", "Try the keys in the demo", "Next", optional = true, shown = { c, _ -> c.keys }, next = listOf(Edge("hello"))),
         Screen("hello", "P1", "you", "What should your agents call you?", "Continue", next = listOf(Edge("model"))),
         Screen("model", "P2", "ai", "Connect your AI account", "Sign in with Claude", optional = true, next = listOf(Edge("github"))),
         Screen("github", "P3", "extras", "Connect GitHub", "Continue", optional = true, shown = { _, a -> a.dev == true }, next = listOf(Edge("bring"))),
         Screen("bring", "P4", "extras", "Bring your work from this computer", "Bring it over", optional = true, shown = { c, _ -> c.bring }, next = listOf(Edge("computer"))),
         Screen("computer", "P5", "extras", "Let agents use apps on this computer?", "Continue", shown = { c, _ -> c.computer }, next = listOf(Edge("access"))),
         Screen("access", "P6", "extras", "Allow two macOS permissions", "Continue", optional = true,
-            shown = { c, a -> c.mac && c.computer && !c.onServer && a.computerUse != false }, next = listOf(Edge("intro"))),
-        Screen("intro", "P7", "start", "Now let’s make Taskdesk yours", "Start setup with my agent", next = listOf(Edge(END))),
+            shown = { c, a -> c.mac && c.computer && a.computerUse != false }, next = listOf(Edge("intro"))),
+        Screen("intro", "P7", "start", "Now let’s make Dreamshift yours", "Start setup with my agent", next = listOf(Edge(END))),
     )
 
     data class Phase(val id: String, val label: String)
@@ -175,6 +177,24 @@ object SetupFlow {
         return f.copy(at = to, history = if (commit || f.at == END) emptyList() else f.history + f.at)
     }
 
+    /**
+     * Back to a screen behind a commit (S5's Try again after a failed rent, back to S4): Back there works as it did
+     * before the commit, along the screens these answers lead through to it (S1 › S2 › S3 › S4). When they do not lead
+     * there, the history starts empty (as `jump` with commit). The same as web/setupflow.ts `retrace`.
+     */
+    fun retrace(f: Flow, c: Ctx, to: String): Flow {
+        val history = mutableListOf<String>()
+        var at = begin(c, answers = f.answers).at
+        var n = 0
+        while (at != END && at != to && n++ <= SCREENS.size) {
+            val e = edgeOf(at, c, f.answers) ?: break
+            if (e.commit || e.connect) break
+            history += at
+            at = firstShown(e.to, c, f.answers)
+        }
+        return f.copy(at = to, history = if (at == to) history else emptyList())
+    }
+
     /** Back: exactly the screen shown before, with every answer kept. */
     fun back(f: Flow): Flow = if (f.history.isEmpty()) f else f.copy(at = f.history.last(), history = f.history.dropLast(1))
 
@@ -194,14 +214,13 @@ object SetupFlow {
 
     /** The phases the bar shows, in order (the server phase only in an app that sets servers up). */
     fun phasesOf(c: Ctx, a: Answers): List<Phase> {
-        val onlyHere = !c.onServer && a.where == "local"
         return PHASES.filter { p ->
             when (p.id) {
                 "server" -> c.app
                 "extras" -> SCREENS.any { it.phase == "extras" && isShown(it.id, c, a.copy(computerUse = a.computerUse ?: true)) }
                 else -> true
             }
-        }.map { if (it.id == "server" && onlyHere) it.copy(label = "This computer") else it } // i18n-ignore: translated where it shows
+        }
     }
 
     data class PhaseState(val id: String, val label: String, val state: String)
@@ -221,6 +240,7 @@ object SetupFlow {
         put("history", JsonArray(f.history.map { JsonPrimitive(it) }))
         put("answers", buildJsonObject {
             f.answers.where?.let { put("where", it) }
+            f.answers.ownServer?.let { put("ownServer", it) }
             f.answers.host?.let { put("host", it) }
             f.answers.byHand?.let { put("byHand", it) }
             f.answers.other?.let { put("other", it) }
@@ -244,6 +264,6 @@ object SetupFlow {
         if (o == null) return Answers()
         fun s(k: String) = (o[k] as? JsonPrimitive)?.contentOrNull
         fun b(k: String) = (o[k] as? JsonPrimitive)?.booleanOrNull
-        return Answers(where = s("where"), host = s("host"), byHand = b("byHand"), other = s("other"), useKey = b("useKey"), dev = b("dev"), computerUse = b("computerUse"))
+        return Answers(where = s("where"), ownServer = s("ownServer"), host = s("host"), byHand = b("byHand"), other = s("other"), useKey = b("useKey"), dev = b("dev"), computerUse = b("computerUse"))
     }
 }

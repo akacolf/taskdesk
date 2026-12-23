@@ -3,9 +3,6 @@ package dev.taskdesk.mobile.ui
 import dev.taskdesk.mobile.tr
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -14,7 +11,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.KeyboardArrowDown
@@ -87,43 +83,24 @@ private fun FoldHead(text: String, n: Int, shut: Boolean, big: Boolean, onClick:
         Modifier.fillMaxWidth().clickable(onClick = onClick).padding(start = 12.dp, top = if (big) 24.dp else 8.dp, bottom = if (big) 4.dp else 2.dp, end = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(if (shut) Icons.AutoMirrored.Filled.KeyboardArrowRight else Icons.Filled.KeyboardArrowDown, if (shut) tr("Unfold") else tr("Fold"), tint = tint, modifier = Modifier.size(18.dp))
+        Icon(if (shut) Icons.AutoMirrored.Filled.KeyboardArrowRight else Icons.Filled.KeyboardArrowDown, if (shut) tr("Unfold") else tr("Fold"), tint = tint, modifier = Modifier.size(IconSize.row))
         Text(text, style = if (big) MaterialTheme.typography.titleSmall else MaterialTheme.typography.labelMedium, fontWeight = if (big) FontWeight.SemiBold else null, color = tint, modifier = Modifier.padding(start = 4.dp))
-        if (shut) Text("$n", style = MaterialTheme.typography.labelMedium, color = p.inkFaint, modifier = Modifier.padding(start = 6.dp))
+        if (shut) Count(n, modifier = Modifier.padding(start = 6.dp))
     }
 }
 
+/** One Bot in the list, like the desktop sidebar: round Bot face with on-Bot status and name. */
 @Composable
-internal fun BotRow(b: BotStats, modifier: Modifier = Modifier, onClick: () -> Unit) {
+internal fun BotRow(b: BotStats, modifier: Modifier = Modifier, query: String = "", onClick: () -> Unit) {
     val p = LocalPalette.current
+    val name = highlighted(b.bot.name.ifBlank { b.title }, query, searchHitColor())
     Row(
         Modifier.fillMaxWidth().background(if (LocalOpenTask.current == b.id) p.bubble else androidx.compose.ui.graphics.Color.Transparent)
             .clickable(onClick = onClick).then(modifier).padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        // A drawn glyph face (the web's BotFace.tsx) shows as the name's initial in its color, without a tile.
-        val text = dev.taskdesk.mobile.BotRules.faceText(b.bot.face)
-        val tint = dev.taskdesk.mobile.BotRules.glyphColor(b.bot.face)
-        Box(Modifier.size(36.dp).then(if (text.isEmpty() && b.bot.face.isNotBlank()) Modifier else Modifier.background(p.surfaceStrong, CircleShape)), contentAlignment = Alignment.Center) {
-            Text(text.ifBlank { b.bot.name.take(1).uppercase() }, style = MaterialTheme.typography.titleMedium, fontWeight = if (text.isEmpty()) FontWeight.Bold else null, color = tint?.let { androidx.compose.ui.graphics.Color(it) } ?: androidx.compose.ui.graphics.Color.Unspecified)
-        }
+        BotFace(face = b.bot.face, state = BotAvatarState.from(b), size = IconSize.chat)
         Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-            Text(b.bot.name.ifBlank { b.title }, fontWeight = FontWeight.Medium, color = p.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            val state = Bots.state(b)
-            Text(
-                state,
-                style = MaterialTheme.typography.labelSmall,
-                color = when { b.needsYou -> p.ink; b.stuck != null -> p.danger; b.working -> p.live; else -> p.inkFaint },
-                maxLines = 1, overflow = TextOverflow.Ellipsis,
-            )
-        }
-        if (b.channel == null && b.budget > 0) {
-            Text(
-                "$" + "%.0f".format(b.spent) + " / $" + "%.0f".format(b.budget),
-                style = MaterialTheme.typography.labelSmall,
-                color = if (b.budgetState == "ok") p.inkFaint else p.danger,
-            )
-        }
+        Text(name, fontWeight = FontWeight.Medium, color = p.ink, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
     }
 }

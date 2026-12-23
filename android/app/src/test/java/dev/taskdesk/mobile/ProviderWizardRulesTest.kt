@@ -14,7 +14,7 @@ class ProviderWizardRulesTest {
         CatalogEntry(kind = "codex", label = "OpenAI Codex", hint = "Your ChatGPT subscription.", multi = false, account = true),
         CatalogEntry(kind = "ollama", label = "Ollama", hint = "Local models.", multi = true),
         CatalogEntry(kind = "anthropic", label = "Anthropic-compatible", hint = "Custom endpoint.", multi = true),
-        CatalogEntry(kind = "acp", agent = "kiro", label = "Kiro", hint = "ACP coding agent.", installed = false, multi = false),
+        CatalogEntry(kind = "acp", agent = "kiro", label = "Kiro", hint = "ACP agent.", installed = false, multi = false),
     )
 
     @Test fun visibleEntriesAndMoreCount() {
@@ -27,11 +27,10 @@ class ProviderWizardRulesTest {
     @Test fun stepsReuseAndValidation() {
         assertEquals(listOf(ProviderWizard.Step.PROVIDER, ProviderWizard.Step.SIGNIN), ProviderWizard.stepsOf(entries[0]))
         assertEquals(listOf(ProviderWizard.Step.PROVIDER, ProviderWizard.Step.IDENTITY, ProviderWizard.Step.SIGNIN), ProviderWizard.stepsOf(entries[1]))
-        assertEquals(listOf(ProviderWizard.Step.PROVIDER, ProviderWizard.Step.IDENTITY, ProviderWizard.Step.CONFIG, ProviderWizard.Step.SIGNIN), ProviderWizard.stepsOf(entries[2]))
+        assertEquals(listOf(ProviderWizard.Step.PROVIDER, ProviderWizard.Step.CONFIG, ProviderWizard.Step.SIGNIN), ProviderWizard.stepsOf(entries[2]))
 
         val existing = listOf(ProviderStub(id = "codex", kind = "codex", name = "Codex"))
         assertTrue(ProviderWizard.reuses(entries[1], existing))
-        assertEquals("OpenAI Codex 2", ProviderWizard.suggestedName(entries[1], existing))
 
         assertTrue(ProviderWizard.configProblems("ollama", mapOf("baseUrl" to "http://127.0.0.1:11434")).isEmpty())
         assertTrue(ProviderWizard.configProblems("ollama", mapOf("baseUrl" to "https://example.com")).isNotEmpty())

@@ -1,5 +1,5 @@
 /**
- * The last part of a Claude Code process's stderr, for sessions Taskdesk starts with its own spawner (run as the owner
+ * The last part of a Claude Code process's stderr, for sessions Dreamshift starts with its own spawner (run as the owner
  * on a shared server, over SSH on another place, on the person's computer). The Agent SDK keeps such a tail and puts
  * it into its exit error (". stderr: …") only for a process it spawned itself; with spawnClaudeCodeProcess its error
  * stays a bare "Claude Code process exited with code 1" and the reason was only in the service log. `withStderrTail`
@@ -20,11 +20,11 @@ export function stderrTail(max = STDERR_TAIL_CHARS): StderrTail {
   let tail = '';
   return {
     add(chunk) {
-      tail = (tail + chunk).slice(-4 * max);
+      tail = (tail + chunk).slice(-4 * max).replace(/^[\uDC00-\uDFFF]/, '');
     },
     text() {
       const clean = tail.replace(ANSI, '').replace(SECRETS, (_m, _key, bearer) => (bearer ? `${bearer}[hidden]` : '[hidden]')).trim();
-      return clean.length > max ? `…${clean.slice(-max).replace(/^\S*\s/, '')}` : clean;
+      return clean.length > max ? `…${clean.slice(-max).replace(/^[\uDC00-\uDFFF]/, '').replace(/^\S*\s/, '')}` : clean;
     },
   };
 }

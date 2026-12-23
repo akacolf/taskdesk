@@ -16,7 +16,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 /** The likeliest code in an SMS (ios SMSCode.extract, tested in SmsCodeTest with the same cases). */
 object SmsCode {
     private const val NUM = """(\d{3,4}[ -]\d{3,4}|\d{4,8})"""
-    private val key = Regex("""(?i)(code|tan|pin|passcode|kennwort|bestätigung\w*|best\.-?code|verification|sicherheitscode|einmal\w*)\D{0,40}?$NUM""")
+    private val key = Regex("""(?i)(?<!\p{L})(\p{L}*code|(?:sms|m|push|i|chip|photo)?tan|(?:e|m)?pin|passcode|kennwort|bestätigung\p{L}*|best\.-?code|verification|sicherheitscode|einmal\p{L}*)(?!\p{L})\D{0,40}?$NUM""")
     private val alone = Regex("""(?<![\d.,:/+€$])(?<!\d[ -])$NUM(?![\d.,:/€$%])(?![ -]\d)""")
 
     /** Digits (4–8, also "123 456" / "123-456") right after a word like Code, TAN or Bestätigung; else the first such
@@ -40,9 +40,9 @@ data class KeptCode(val code: String, val sender: String?, val at: Long, val sni
 /**
  * SMS codes for agents (server/smscode.ts, tool `sms_code`). Android has no Shortcuts automation, but Google Play
  * services' SMS User Consent API: while a request for a code is open and the app is in front, it listens for the
- * next SMS (5 minutes); when one comes, Android asks the person once whether Taskdesk may read that one message.
+ * next SMS (5 minutes); when one comes, Android asks the person once whether Dreamshift may read that one message.
  * Only on Allow does the app see it, keeps the code here (never on disk) and puts it into the request's field; it goes
- * to Taskdesk only with the approval (`/api/vault/sms/<id>/approve`). Without Play services the field is typed.
+ * to Dreamshift only with the approval (`/api/vault/sms/<id>/approve`). Without Play services the field is typed.
  */
 object SmsConsent {
     private const val KEEP_MS = 10 * 60_000L

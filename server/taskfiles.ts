@@ -37,7 +37,7 @@ export function cleanRel(rel: unknown): string {
   const s = typeof rel === 'string' ? rel : '';
   if (s.includes('\0')) throw new FileError(400, 'Bad path.');
   const parts = s.split('/').filter((p) => p && p !== '.');
-  if (parts.some((p) => p === '..') || s.startsWith('/')) throw new FileError(400, 'The path must stay inside the task folder.');
+  if (parts.some((p) => p === '..') || s.startsWith('/')) throw new FileError(400, 'The path must stay inside the chat\'s folder.');
   return parts.join('/');
 }
 
@@ -51,7 +51,7 @@ export function looksBinary(buf: Buffer): boolean {
   return buf.subarray(0, 8192).includes(0);
 }
 
-/** `find -printf '%y\t%s\t%f\0'` output to entries: folders first, then A-Z (case-insensitive). */
+/** `find -printf '%Y\t%s\t%f\0'` output to entries: folders first, then A-Z (case-insensitive). */
 export function parseListing(out: string): FileEntry[] {
   const entries: FileEntry[] = [];
   for (const rec of out.split('\0')) {
@@ -99,15 +99,20 @@ printf '%s\n' '${MARK}'`;
 const SWAP = `LC_ALL=C tr '\\0\\n' '\\n\\0'`;
 
 // The folder's whole file list (the Files tab's filter and list view): git's own list when it is a repository (no
-// ignored files), else find without .git and node_modules. At most MAX_ALL paths.
+// ignored files), else find without .git and node_modules. At most MAX_ALL paths. git's index keeps a file deleted or
+// renamed with rm or mv until the next commit: only the paths that are there stay (a link that points nowhere is there,
+// as in the tree), else the list offers files that open as "Not found.".
 const ALL = `cd -- "$p" || exit 4
-if git -c core.fsmonitor=false rev-parse --is-inside-work-tree >/dev/null 2>&1; then git -c core.fsmonitor=false ls-files -z -co --exclude-standard 2>/dev/null
+if git -c core.fsmonitor=false rev-parse --is-inside-work-tree >/dev/null 2>&1; then git -c core.fsmonitor=false ls-files -z -co --exclude-standard 2>/dev/null |
+  while IFS= read -r -d '' f; do { [ -e "$f" ] || [ -L "$f" ]; } && printf '%s\\0' "$f"; done
 else find . -mindepth 1 \\( -name .git -o -name node_modules \\) -prune -o -type f -print0 2>/dev/null; fi | ${SWAP} | head -n ${MAX_ALL + 1} | ${SWAP}`;
 // Text search in the folder's files ($3, fixed text, any case): git grep in a repository (tracked and untracked, not
-// ignored), else grep. Each hit: path NUL line NUL text (grep: path NUL line:text), at most MAX_HITS, lines cut.
+// ignored), else grep. Each hit: path NUL line NUL text (grep: path NUL line:text), one more than MAX_HITS to tell
+// there are more, lines cut at 4096 bytes (the longest Linux path) so a long path keeps its line number. LC_ALL=C: a Mac's
+// cut stops at the first line that is not UTF-8.
 const GREP = `cd -- "$p" || exit 4
 if git -c core.fsmonitor=false rev-parse --is-inside-work-tree >/dev/null 2>&1; then git -c core.fsmonitor=false -c grep.fallbackToNoIndex=false grep -z -I -n -i -F --untracked --no-color -e "$3" -- . 2>/dev/null
-else grep -rIniF --null --exclude-dir=.git --exclude-dir=node_modules -e "$3" . 2>/dev/null; fi | head -n ${MAX_HITS} | cut -c1-600`;
+else grep -rIniF --null --exclude-dir=.git --exclude-dir=node_modules -e "$3" . 2>/dev/null; fi | head -n ${MAX_HITS + 1} | LC_ALL=C cut -c1-4096`;
 
 export const SCRIPTS = {
   all: `${RESOLVE}
@@ -116,9 +121,11 @@ ${ALL}`,
   grep: `${RESOLVE}
 [ -d "$p" ] || exit 5
 ${GREP}`,
+  // %Y: the type after following a link, so a linked folder is a folder, as on the service's own side (N, a broken
+  // link, and L, a loop, stay files there too).
   list: `${RESOLVE}
 [ -d "$p" ] || exit 5
-find "$p" -mindepth 1 -maxdepth 1 -printf '%y\\t%s\\t%f\\0' 2>/dev/null | head -z -n ${MAX_ENTRIES + 1}`,
+find "$p" -mindepth 1 -maxdepth 1 -printf '%Y\\t%s\\t%f\\0' 2>/dev/null | head -z -n ${MAX_ENTRIES + 1}`,
   read: `${RESOLVE}
 [ -f "$p" ] || exit 5
 stat -c '%s %Y' -- "$p" || exit 6
@@ -172,7 +179,7 @@ export function afterMark(out: Buffer, marked: boolean): Buffer {
 }
 
 function scriptError(code: number | null): FileError {
-  if (code === 3) return new FileError(403, 'The path must stay inside the task folder.');
+  if (code === 3) return new FileError(403, 'The path must stay inside the chat\'s folder.');
   if (code === 4) return new FileError(404, 'Not found.');
   if (code === 5) return new FileError(400, 'Not a file you can open here.');
   if (code === 7) return new FileError(409, 'The file changed on disk since you opened it. Reload it first.');
@@ -207,7 +214,7 @@ function realIn(root: string, rel: string): string {
   } catch {
     throw new FileError(404, 'Not found.');
   }
-  if (!inside(rootReal, real)) throw new FileError(403, 'The path must stay inside the task folder.');
+  if (!inside(rootReal, real)) throw new FileError(403, 'The path must stay inside the chat\'s folder.');
   return real;
 }
 
@@ -339,13 +346,18 @@ const SAFE_GIT = ['-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null'
 /** The folder's uncommitted changes: the changed files and the diff against HEAD (cut at MAX_DIFF). */
 export async function changesOf(person: RunAsPerson | undefined, cwd: string): Promise<Changes> {
   const git = (args: string[]) => (person ? runPerson(person, 'git', [...SAFE_GIT, ...args], cwd) : gitHere(cwd, [...SAFE_GIT, ...args]));
-  const st = await git(['status', '--porcelain=v1', '-z', '--untracked-files=all']);
+  // A task folder below the repository's top: only its changes, with paths from the folder (as Files opens them);
+  // `git status --porcelain` always names paths from the top, so its prefix is cut off.
+  const pre = await git(['rev-parse', '--show-prefix']);
+  if (pre.code !== 0) return { repo: false, files: [], diff: '', cut: false };
+  const prefix = pre.out.toString('utf8').replace(/\r?\n$/, '');
+  const st = await git(['status', '--porcelain=v1', '-z', '--untracked-files=all', '--', '.']);
   if (st.code !== 0) return { repo: false, files: [], diff: '', cut: false };
-  const files = parseStatus(st.out.toString('utf8'));
+  const files = parseStatus(st.out.toString('utf8')).map((f) => (f.path.startsWith(prefix) ? { ...f, path: f.path.slice(prefix.length) } : f));
   // Against HEAD (staged and unstaged together); a repository without a commit yet has no HEAD: the staged diff then.
   // The a/ and b/ prefixes are set here, because the pane's diff reader needs them and a person's diff.noprefix or
   // diff.mnemonicPrefix would otherwise change them.
-  const plain = ['--no-color', '--no-ext-diff', '--no-textconv', '--src-prefix=a/', '--dst-prefix=b/'];
+  const plain = ['--no-color', '--no-ext-diff', '--no-textconv', '--src-prefix=a/', '--dst-prefix=b/', '--relative'];
   let d = await git(['diff', 'HEAD', ...plain, '-M']);
   if (d.code !== 0) d = await git(['diff', '--cached', ...plain]);
   const cut = d.out.length > MAX_DIFF;
@@ -363,7 +375,7 @@ export function parseAll(out: string): AllFiles {
 export function parseHits(out: string): Hits {
   const hits: Hit[] = [];
   const lines = out.split('\n').filter(Boolean);
-  for (const l of lines) {
+  for (const l of lines.slice(0, MAX_HITS)) {
     const a = l.indexOf('\0');
     if (a < 0) continue;
     const file = l.slice(0, a).replace(/^\.\//, '');
@@ -374,7 +386,7 @@ export function parseHits(out: string): Hits {
     if (!file || !Number.isInteger(line) || line < 1) continue;
     hits.push({ path: file, line, text: text.slice(0, 300) });
   }
-  return { hits, more: lines.length >= MAX_HITS };
+  return { hits, more: lines.length > MAX_HITS };
 }
 
 /** Run one of the scripts on the folder: as the person on a shared server, else as the service (bash, no keys). */

@@ -3,6 +3,7 @@ package dev.taskdesk.mobile.ui
 import dev.taskdesk.mobile.tr
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -44,13 +45,15 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.taskdesk.mobile.BugReports
+import dev.taskdesk.mobile.InUseState
 import dev.taskdesk.mobile.LinkOpening
 import dev.taskdesk.mobile.LiveText
 import dev.taskdesk.mobile.Pairing
 import dev.taskdesk.mobile.ServerInfo
 import dev.taskdesk.mobile.SettingsRules
+import dev.taskdesk.mobile.firstChar
 import dev.taskdesk.mobile.SettingsTree
-import dev.taskdesk.mobile.TaskdeskApp
+import dev.taskdesk.mobile.DreamshiftApp
 import dev.taskdesk.mobile.api.AccountUsage
 import dev.taskdesk.mobile.api.BugReportsPage
 import dev.taskdesk.mobile.api.Me
@@ -138,7 +141,7 @@ object SettingsNav {
 
 /**
  * Settings, the same tree on web, iPhone and Android (web/settings.cases.json, SettingsTree.kt): the profile row, then
- * the groups Preferences, AI agents, Connections and Taskdesk with their sections in the spec's order. A section the app cannot
+ * the groups Preferences, AI agents, Connections and Dreamshift with their sections in the spec's order. A section the app cannot
  * show right now (the demo, no computer paired) is left out, never moved.
  */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -156,11 +159,18 @@ fun SettingsScreen(
     pairing: Pairing? = null,
     /** Your computer's connection (the row's hint); null: not known. */
     computerOnline: Boolean? = null,
+    /** False until the first usage load answered: AI models shows a skeleton until then. */
+    usageLoaded: Boolean = true,
+    /** The one account new tasks take (Store.inUse). */
+    inUse: InUseState = InUseState.UNKNOWN,
+    /** Only while Dreamshift runs on one computer alone (no server, no other saved server): the card on top that leads to
+     *  adding a server (the web's serverHint); null: no card. */
+    serverHint: (() -> Unit)? = null,
 ) {
     val demo = pairing?.isDemo ?: server.contains(dev.taskdesk.mobile.Demo.HOST)
     var serverState by remember { mutableStateOf<ServerState?>(null) }
     androidx.compose.runtime.LaunchedEffect(actions.loadServer != null) { serverState = actions.loadServer?.invoke() }
-    // Chat apps: the Personal assistant switch and the messengers the server offers while it is on (loadChatApps); an
+    // Messenger apps: the Personal assistant switch and the messengers the server offers while it is on (loadChatApps); an
     // older server that does not answer: no row.
     var chatApps by remember { mutableStateOf<ChatApps?>(null) }
     var chatAppsSeq by remember { mutableStateOf(0) }
@@ -174,14 +184,18 @@ fun SettingsScreen(
     androidx.compose.runtime.LaunchedEffect(page) { if (page == "places") { SettingsNav.page = null; actions.devices?.invoke() } }
     if (page != null && page != "places") {
         val close = { SettingsNav.page = null }
-        BackHandler { close() }
+        BackHandler { if (page == "todo-import") SettingsNav.page = "todos" else close() }
         when (page) {
             "profile" -> ProfilePage(me, offline, actions, close)
             "behavior" -> BehaviorPage(me, autoNext, offline, actions, close)
-            "notifications" -> NotificationsPage(demo, close)
+            "todos" -> actions.call?.let { TodosSettingsPage(it, me?.multiplayer == true, offline, actions, onImport = { SettingsNav.page = "todo-import" }, onBack = close) } ?: close()
+            // Import to-dos: a page inside To-dos (the spec's `parent`); back goes to To-dos.
+            "todo-import" -> actions.call?.let { TodoImportPage(it, offline) { SettingsNav.page = "todos" } } ?: close()
+            "notifications" -> NotificationsPage(demo, offline, actions.api, close)
             "voice" -> VoicePage(me, serverState?.isServer ?: (me?.multiplayer == true), offline, actions, close)
             "app" -> AppPage(offline, demo, actions, close)
-            "accounts" -> AiModelsPage(me, accounts, providers, offline, usageRefreshing, actions, close)
+            "keybindings" -> KeybindingsPage(actions.call, offline, demo, close)
+            "accounts" -> AiModelsPage(me, accounts, providers, offline, usageRefreshing, actions, close, loaded = usageLoaded, inUse = inUse)
             "care" -> CarePage(
                 actions.loadCare, actions.setCare, offline, bugReports, actions.reportBug,
                 showBugs = { SettingsNav.page = "care/bugs" },
@@ -201,7 +215,10 @@ fun SettingsScreen(
             "chats/telegram", "chats/slack", "chats/discord", "chats/email" -> actions.call?.let { MessengerPage(it, page.removePrefix("chats/"), offline, actions.openUrl, onChanged = { chatAppsSeq++ }) { SettingsNav.page = "chats" } } ?: close()
             "secrets" -> actions.call?.let { SecretsPage(it, offline, close) } ?: close()
             "webhooks" -> actions.call?.let { WebhooksPage(it, offline, close) } ?: close()
-            "browser" -> actions.call?.let { AgentBrowserPage(it, admin, offline, actions.openBrowser?.let { o -> { close(); o() } }, server = isServer, computer = actions.computer != null, onBack = close) } ?: close()
+            "connector-github" -> actions.call?.let { GithubPage(it, offline, actions.openUrl, close) } ?: close()
+            "browser" -> actions.call?.let { AgentBrowserPage(it, admin, offline, actions.openBrowser?.let { o -> { close(); o() } }, openUrl = actions.openUrl, server = isServer, computer = actions.computer != null, onBack = close) } ?: close()
+            // Residential IP; "home-ip" and "browser-sites" are its old ids (until 2026-12 two pages), still sent by older cards and agents.
+            "residential-ip", "home-ip", "browser-sites" -> actions.call?.let { ResidentialIpPage(it, admin, offline, actions.openUrl, onBack = close) } ?: close()
             "people" -> actions.call?.let { PeoplePage(it, offline, close) } ?: close()
             else -> close()
         }
@@ -219,10 +236,12 @@ fun SettingsScreen(
     // A section's row: its value on the right and what a tap opens; null: not shown here now.
     fun row(id: String): Pair<String?, () -> Unit>? = when (id) {
         "behavior" -> SettingsRules.behaviorSummary(autoNext, me?.workingChip == true, false, false) to { SettingsNav.page = "behavior" }
-        "notifications" -> dev.taskdesk.mobile.push.NotifyKinds.summary(TaskdeskApp.pushBuilt, osAllowed, pushOn, pushOff) to { SettingsNav.page = "notifications" }
+        "notifications" -> dev.taskdesk.mobile.push.NotifyKinds.summary(DreamshiftApp.pushBuilt, osAllowed, pushOn, pushOff) to { SettingsNav.page = "notifications" }
         "voice" -> (if (me?.voice == false) tr("Off") else LiveText.name(liveLang)) to { SettingsNav.page = "voice" }
         // App: the app's language, and where links open or the chat's full width when not as by default.
-        "app" -> (listOfNotNull(if (dev.taskdesk.mobile.I18n.lang == dev.taskdesk.mobile.Lang.DE) "Deutsch" else "English", if (linksInApp) tr("Links in app") else null, if (chatFullWidth) tr("Chat full width") else null).joinToString(" · ")) to { SettingsNav.page = "app" } // i18n-ignore: language names stay as written
+        "app" -> (listOfNotNull(dev.taskdesk.mobile.I18n.lang.native, if (linksInApp) tr("Links in app") else null, if (chatFullWidth) tr("Chat full width") else null).joinToString(" · ")) to { SettingsNav.page = "app" } // i18n-ignore: language names stay as written
+        // Keys on a keyboard: only while one is connected (PhoneKeys.kt).
+        "keybindings" -> if (dev.taskdesk.mobile.PhoneKeys.connected(ctx)) null to { SettingsNav.page = "keybindings" } else null
         "accounts" -> null to { SettingsNav.page = "accounts" }
         "connectors" -> actions.connectors?.let { c -> actions.brokenLogins.takeIf { it > 0 }?.let { if (it == 1) tr("1 needs you") else tr("{n} need you", "n" to it) } to c }
         "passwords" -> actions.passwords?.let { null to it }
@@ -232,15 +251,16 @@ fun SettingsScreen(
         // Maintenance: the updates' short state first (the server's), then nothing.
         "care" -> serverState.let { st -> if (demo || st == null) null else if (st.track?.mismatch == true) tr("Not on the server's channel") else ServerInfo.summary(offline, st.update, st.behind) } to { SettingsNav.page = "care" }
         // The sections that read and save through the phone listener (SettingsSections.kt): not in the demo (no `call`).
-        "memory", "secrets", "webhooks" -> actions.call?.let { null to { SettingsNav.page = id } }
-        // Chat apps: also while the personal assistant is off, its switch sits on top of the page (the web's `chatApps`).
+        "memory", "secrets", "webhooks", "connector-github", "todos" -> actions.call?.let { null to { SettingsNav.page = id } }
+        // Messenger apps: also while the personal assistant is off, its switch sits on top of the page (the web's `chatApps`).
         "chats" -> chatApps?.takeIf { actions.call != null }?.let { c ->
             (if (!c.assistant) tr("Off") else c.apps.count { it.state == tr("Linked") }.takeIf { it > 0 }?.let { tr("{n} linked", "n" to it) }) to { SettingsNav.page = "chats" }
         }
-        // Agent browser: the server's browser, the Taskdesk Chrome, and Your Chrome on a paired computer.
+        // Agent browser: the server's browser, the Dreamshift Chrome, and Your Chrome on a paired computer.
         "browser" -> if (actions.call != null) null to { SettingsNav.page = "browser" } else null
-        // Team: admins of a shared server only, as on the web.
-        "people" -> if (actions.call != null && me?.multiplayer == true && me.admin == true) null to { SettingsNav.page = "people" } else null
+        // Team: admins of a shared server, and the one person of a server for one person, who sees there how it becomes a
+        // team server (caps.team; an older server: admins of a shared one), as on the web.
+        "people" -> if (actions.call != null && (if (me?.multiplayer == true) me.admin == true else me?.caps?.team == true)) null to { SettingsNav.page = "people" } else null
         else -> null
     }
     Scaffold(
@@ -248,6 +268,7 @@ fun SettingsScreen(
         topBar = { TopAppBar(title = { Text(tr("Settings"), fontWeight = FontWeight.SemiBold) }, colors = TopAppBarDefaults.topAppBarColors(containerColor = p.bg)) },
     ) { pad ->
         LazyColumn(Modifier.padding(pad).fillMaxSize()) {
+            if (serverHint != null && !isServer && !demo) item(key = "server-hint") { ServerHint(serverHint) }
             item { ProfileRow(me?.name) { SettingsNav.page = SettingsTree.profile.id } }
             SettingsTree.groups.forEach { g ->
                 val shown = SettingsTree.sectionsIn(g).mapNotNull { s -> row(s.id)?.let { s to it } }
@@ -256,9 +277,27 @@ fun SettingsScreen(
                     shown.forEach { (s, r) -> item(key = "s-" + s.id) { SettingsRow(tr(s.key), value = r.first, onClick = r.second) } }
                 }
             }
-            if (demo) item { SetFoot(tr("The demo: sample tasks, nothing runs. Leave it in Environments.")) }
+            if (demo) item { SetFoot(tr("The demo: sample chats, nothing runs. Leave it in Environments.")) }
             item { Spacer8() }
         }
+    }
+}
+
+/** Local only: the card on top of Settings that recommends a server (the web's `.settings-server-hint`). */
+@Composable
+private fun ServerHint(onAdd: () -> Unit) {
+    val p = LocalPalette.current
+    Column(
+        Modifier.fillMaxWidth().padding(16.dp, 8.dp, 16.dp, 12.dp)
+            .background(p.surface, androidx.compose.foundation.shape.RoundedCornerShape(14.dp))
+            .border(1.dp, p.ink, androidx.compose.foundation.shape.RoundedCornerShape(14.dp))
+            .padding(14.dp),
+        verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp),
+    ) {
+        Text(tr("Recommended"), style = MaterialTheme.typography.labelMedium, color = p.onInk, modifier = Modifier.background(p.ink, androidx.compose.foundation.shape.RoundedCornerShape(6.dp)).padding(horizontal = 8.dp, vertical = 2.dp))
+        Text(tr("We highly recommend using Dreamshift with a server"), fontWeight = FontWeight.SemiBold, color = p.ink)
+        Text(tr("Your agents keep working when this computer sleeps or is off, and every device you own reaches them."), style = MaterialTheme.typography.bodyMedium, color = p.inkMuted)
+        androidx.compose.material3.Button(onClick = onAdd) { Text(tr("Set up a server")) }
     }
 }
 
@@ -273,14 +312,14 @@ private fun ProfileRow(name: String?, onClick: () -> Unit) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(Modifier.size(28.dp).background(p.surfaceStrong, androidx.compose.foundation.shape.CircleShape), contentAlignment = Alignment.Center) {
-            Text(n.firstOrNull()?.uppercase() ?: "?", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, color = p.ink) // i18n-ignore: an initial
+            Text(firstChar(n).uppercase().ifEmpty { "?" }, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, color = p.ink) // i18n-ignore: an initial
         }
         Text(tr(SettingsTree.profile.label), color = p.ink, modifier = Modifier.weight(1f).padding(start = 12.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = p.inkFaint, modifier = Modifier.padding(start = 4.dp).size(20.dp))
+        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = p.inkFaint, modifier = Modifier.padding(start = 4.dp).size(IconSize.row))
     }
 }
 
-/** Live text's language: a row that opens the three choices. */
+/** Live text's language: a row that opens the choices. */
 @Composable
 internal fun LanguageRow(current: String, onPick: (String) -> Unit) {
     var open by remember { mutableStateOf(false) }
@@ -327,7 +366,7 @@ internal fun Plain(text: String) {
 
 /** A row that opens something: its title, a short state on the right (`value`) and a chevron. */
 @Composable
-internal fun SettingsRow(title: String, value: String? = null, danger: Boolean = false, chevron: Boolean = true, enabled: Boolean = true, onClick: () -> Unit) {
+internal fun SettingsRow(title: String, value: String? = null, danger: Boolean = false, chevron: Boolean = true, enabled: Boolean = true, loading: Boolean = false, onClick: () -> Unit) {
     val p = LocalPalette.current
     Row(
         Modifier.fillMaxWidth().clickable(enabled = enabled, onClick = onClick).padding(start = 16.dp, end = 12.dp, top = 14.dp, bottom = 14.dp),
@@ -336,9 +375,9 @@ internal fun SettingsRow(title: String, value: String? = null, danger: Boolean =
         Text(title, color = if (danger) p.danger else if (enabled) p.ink else p.inkFaint, modifier = if (value == null) Modifier.weight(1f) else Modifier)
         if (value != null) Text(
             value, style = MaterialTheme.typography.bodySmall, color = p.inkFaint, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.End,
-            modifier = Modifier.weight(1f).padding(start = 12.dp),
+            modifier = Modifier.weight(1f).padding(start = 12.dp).shimmer(loading),
         )
-        if (chevron) Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = p.inkFaint, modifier = Modifier.padding(start = 4.dp).size(20.dp))
+        if (chevron) Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = p.inkFaint, modifier = Modifier.padding(start = 4.dp).size(IconSize.row))
     }
 }
 
@@ -356,11 +395,13 @@ internal fun SwitchRow(title: String, sub: String?, on: Boolean, enabled: Boolea
 
 /** A line that only says how something is (no action). */
 @Composable
-internal fun InfoRow(title: String, value: String) {
+internal fun InfoRow(title: String, value: String, loading: Boolean = false, icon: androidx.compose.ui.graphics.vector.ImageVector? = null) {
     val p = LocalPalette.current
     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(title, color = p.ink, modifier = Modifier.padding(end = 12.dp))
-        Text(value, style = MaterialTheme.typography.bodySmall, color = p.inkFaint, modifier = Modifier.weight(1f), textAlign = TextAlign.End)
+        // The icon of the list column that says the same (a key's "Used by": the terminal), so the column reads.
+        if (icon != null) Icon(icon, null, Modifier.padding(end = 6.dp).size(16.dp), tint = p.inkFaint)
+        Text(value, style = MaterialTheme.typography.bodySmall, color = p.inkFaint, modifier = Modifier.weight(1f).shimmer(loading), textAlign = TextAlign.End)
     }
 }
 

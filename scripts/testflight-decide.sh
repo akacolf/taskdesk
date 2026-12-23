@@ -31,10 +31,13 @@ while read -r tag; do
 done < <(git tag -l 'ios-b*' --sort=-version:refname | head -20)
 
 runs="$(gh api "repos/$REPO/actions/workflows/testflight.yml/runs?per_page=50" \
-  -q '.workflow_runs[] | "\(.id) \(.status) \(.head_sha)"')"
-while read -r id status sha; do
+  -q '.workflow_runs[] | "\(.id) \(.status) \(.head_sha) \(.event) \(.head_branch)"')"
+while read -r id status sha event branch; do
   [ -n "$id" ] || continue
   [ "$id" = "${GITHUB_RUN_ID:-}" ] && continue
+  # A run by hand on another branch never uploads (the environment deploys from master only): a dry run of a pull
+  # request (`-f dry_run=true`). It neither holds up nor counts as a build of master's change.
+  [ "$event" = workflow_dispatch ] && [ "$branch" != master ] && continue
   case "$status" in
     queued|in_progress|waiting|pending|requested) decide false "run $id is $status" ;;
   esac

@@ -5,12 +5,14 @@
 // model of your main provider. Server side: server/routes/speech.ts; pure rules: web/speech.ts.
 import { useCallback, useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { api, type SpeechCloudId, type SpeechPrefs, type SpeechStatus, type SpeechTestResult } from "./api.ts";
-import { micErrorHere, openMicStream, Recorder } from "./voice.ts";
+import { micErrorHere, micProblem, openMicStream, Recorder } from "./voice.ts";
 import { langLocale, useLang, useT } from "./i18n.ts";
 import { SetAdvanced, SetGroup, SetRow, SetSwitch, SetTitle } from "./Settings.tsx";
+import { VoiceShortcuts } from "./VoiceShortcuts.tsx";
 import { Button as UiButton } from "./components/ui/button.tsx";
-import { Badge, Button, Dialog, IconButton, InfoTip, Notice, Select, SkeletonRows, Switch, type SelectOption } from "./ui.tsx";
+import { Dot, Badge, Button, Dialog, IconButton, InfoTip, Notice, Select, SkeletonRows, Switch, type SelectOption, SearchField, SearchEmpty, Highlight } from "./ui.tsx";
 import { Input } from "./components/ui/input.tsx";
+import { Popover, PopoverContent, PopoverTrigger } from "./components/ui/popover.tsx";
 import { Embedded } from "./surface.tsx";
 import { I } from "./icons.tsx";
 import { Logo } from "./Logo.tsx";
@@ -41,14 +43,21 @@ const CLOUD_ICON: Record<SpeechCloudId, () => React.ReactNode> = {
 
 /** The desktop app's calls for this computer (electron/preload.cjs): Apple Speech on a Mac, the microphone order. */
 type AppleOnMac = { available: boolean; why: "mac-only" | "needs-macos-26" | "not-in-build" | null; locales: string[]; on: boolean };
-type DesktopVoice = { appleSpeech?: () => Promise<AppleOnMac>; setAppleSpeech?: (on: boolean) => Promise<boolean>; appleSpeechTest?: (wav: ArrayBuffer) => Promise<SpeechTestResult>; setMics?: (order: string[]) => Promise<boolean> };
-const desktop = (window as Window & { taskdeskApp?: DesktopVoice }).taskdeskApp;
+type DesktopVoice = {
+  appleSpeech?: () => Promise<AppleOnMac>;
+  setAppleSpeech?: (on: boolean) => Promise<boolean>;
+  appleSpeechTest?: (wav: ArrayBuffer) => Promise<SpeechTestResult>;
+  setMics?: (order: string[]) => Promise<boolean>;
+  askPermission?: (kind: string) => Promise<boolean>;
+  permissions?: () => Promise<{ microphone?: boolean | null } | null>;
+};
+const desktop = (window as Window & { dreamshiftApp?: DesktopVoice }).dreamshiftApp;
 const APPLE = "Apple Speech"; // i18n-ignore (a product name)
 
 export function VoicePage({ flash, server, top }: { flash: (text: string) => void; server: boolean; /** the voice on/off switch, on top of the first block */ top?: ReactNode }) {
   const tr = useT();
   const [s, setS] = useState<SpeechStatus | null>(null);
-  // Apple Speech on the Mac the desktop app runs on, while Taskdesk runs on a server (a Mac's own service offers it
+  // Apple Speech on the Mac the desktop app runs on, while Dreamshift runs on a server (a Mac's own service offers it
   // itself, `s.apple`). Its choice is this Mac's own; every other device keeps the server's.
   const [mac, setMac] = useState<AppleOnMac | null>(null);
   const [askKey, setAskKey] = useState<SpeechCloudId | null>(null);
@@ -123,7 +132,7 @@ export function VoicePage({ flash, server, top }: { flash: (text: string) => voi
         <SetTitle title={tr("Voice##settings section")} />
         <SetGroup>
           {top}
-          <SkeletonRows rows={4} label={tr("Loading")} className="set-skel" />
+          <SkeletonRows variant="settings" rows={4} label={tr("Loading")} trailing="switch" />
         </SetGroup>
       </>
     );
@@ -345,6 +354,7 @@ export function VoicePage({ flash, server, top }: { flash: (text: string) => voi
         {transcribe}
         {everywhere}
       </SetGroup>
+      <VoiceShortcuts flash={flash} />
       <Microphones />
       <Dictionary p={p} save={save} />
       <Snippets p={p} save={save} />
@@ -382,6 +392,8 @@ function LiveTextRow() {
     { value: "auto", label: tr("This browser's language") },
     { value: "de-DE", label: tr("German") },
     { value: "en-US", label: tr("English") },
+    { value: "es-ES", label: tr("Spanish") },
+    { value: "fr-FR", label: tr("French") },
   ];
   const state =
     status === "available"
@@ -396,7 +408,7 @@ function LiveTextRow() {
   return (
     <SetRow
       label={tr("Live text")}
-      tip={tr("While you speak, this browser shows a quick preview; the final text from Taskdesk replaces it. Only where the browser recognizes speech on this computer. This device only.")}
+      tip={tr("While you speak, this browser shows a quick preview; the final text from Dreamshift replaces it. Only where the browser recognizes speech on this computer. This device only.")}
       status={state}
     >
       <Select ariaLabel={tr("Live text")} className="live-text-lang" value={lang} options={options} onChange={pick} />
@@ -406,44 +418,50 @@ function LiveTextRow() {
 
 /** Settings › Voice › Microphone: this device's microphones in your order; voice input uses the first
  *  one that is connected (web/mics.ts; the desktop app's dictation gets the same order). */
-const modelName = (m: string) => (/^(sonnet|haiku|opus)$/.test(m) ? m[0].toUpperCase() + m.slice(1) : m);
+/** A clean-up model's name: the server's display name, else (older servers) the id. */
+const modelName = (m: string, labels?: Record<string, string>) => labels?.[m] || (/^(sonnet|haiku|opus)$/.test(m) ? m[0].toUpperCase() + m.slice(1) : m);
 
-/** The clean-up's model: every quick model of the person's providers, the recommended one (a cheap model of the main
- *  provider) preselected; picking it again goes back to automatic. */
+/** The clean-up's model: Automatic (the default: a cheap model of the main provider, then the next subscription when
+ *  that one is out; server speech/llm.ts `autoCleanupModels`), or one fixed model of the person's providers. */
 function CleanupModel({ s, p, save }: { s: SpeechStatus; p: SpeechPrefs; save: (patch: Partial<SpeechPrefs>) => Promise<unknown> | void }) {
   const tr = useT();
   const rec = s.cleanupDefault ?? null;
   const key = (m: { provider: string; model: string }) => `${m.provider}\u0000${m.model}`;
-  const options: SelectOption[] = s.cleanupChoices.flatMap((c) => [
-    { value: `h:${c.provider}`, label: c.name, heading: true },
-    ...c.models.map((m) => {
-      const isRec = !!rec && rec.provider === c.provider && rec.model === m;
-      const icon = c.kind === "anthropic" ? <I.server /> : <Logo kind={c.kind} />;
-      return { value: key({ provider: c.provider, model: m }), label: isRec ? tr("{model} (Recommended)", { model: modelName(m) }) : modelName(m), short: modelName(m), icon };
-    }),
-  ]);
+  const recChoice = rec ? s.cleanupChoices.find((c) => c.provider === rec.provider) : undefined;
+  const recName = rec ? modelName(rec.model, recChoice?.labels) : "";
+  const recIcon = recChoice ? (recChoice.kind === "anthropic" ? <I.server /> : <Logo kind={recChoice.kind} />) : undefined;
+  const options: SelectOption[] = [
+    { value: AUTO, label: rec ? tr("Automatic · {model}", { model: recName }) : tr("Automatic"), short: tr("Automatic"), ...(recIcon ? { icon: recIcon } : {}) },
+    ...s.cleanupChoices.flatMap((c) => [
+      { value: `h:${c.provider}`, label: c.name, heading: true },
+      ...c.models.map((m) => {
+        const icon = c.kind === "anthropic" ? <I.server /> : <Logo kind={c.kind} />;
+        const name = modelName(m, c.labels);
+        return { value: key({ provider: c.provider, model: m }), label: name, short: name, icon };
+      }),
+    ]),
+  ];
   if (!s.cleanupChoices.length) return null;
-  const current = p.cleanup.model ?? rec;
   return (
     // Part of the switch above: no line between them (web/css/voice.css).
     <div className="speech-sub-row">
-      <SetRow label={tr("Clean-up model")} sub={tr("Recommended: a cheap, fast model of your main AI provider.")}>
+      <SetRow label={tr("Clean-up model")} sub={tr("Automatic: a cheap, fast model of your main AI provider, and the next of your subscriptions when it runs out.")}>
         <Select
         withIcon
         ariaLabel={tr("Clean-up model")}
-        value={current ? key(current) : ""}
-        placeholder={tr("Not set")}
+        value={p.cleanup.model ? key(p.cleanup.model) : AUTO}
         options={options}
         onChange={(v) => {
+          if (v === AUTO) return void save({ cleanup: { ...p.cleanup, model: null } });
           const [provider, model] = v.split("\u0000");
-          const auto = !!rec && rec.provider === provider && rec.model === model;
-          void save({ cleanup: { ...p.cleanup, model: auto ? null : { provider, model } } });
+          void save({ cleanup: { ...p.cleanup, model: { provider, model } } });
         }}
       />
       </SetRow>
     </div>
   );
 }
+const AUTO = "auto";
 
 function Microphones() {
   const tr = useT();
@@ -496,7 +514,9 @@ function Microphones() {
     try {
       const st = await openMicStream(() => navigator.mediaDevices.getUserMedia({ audio: true }));
       st.getTracks().forEach((t) => t.stop());
-    } catch {}
+    } catch (e) {
+      if (micProblem(e) === "blocked") await desktop?.askPermission?.("microphone").catch(() => {});
+    }
     void refresh();
   };
   return (
@@ -539,16 +559,16 @@ function Microphones() {
             <span className="speech-mic-grip" aria-hidden="true" data-tip={tr("Drag to change the order")}>
               <I.grip />
             </span>
-            <IconButton size="xs" className="speech-mic-btn" disabled={i === 0} label={tr("Move up")} onClick={() => change(moveEntry(list, i, -1))}>
+            <IconButton size="sm" className="speech-mic-btn" disabled={i === 0} label={tr("Move up")} onClick={() => change(moveEntry(list, i, -1))}>
               <I.arrowUp />
             </IconButton>
-            <IconButton size="xs" className="speech-mic-btn down" disabled={i === list.length - 1} label={tr("Move down")} onClick={() => change(moveEntry(list, i, 1))}>
+            <IconButton size="sm" className="speech-mic-btn down" disabled={i === list.length - 1} label={tr("Move down")} onClick={() => change(moveEntry(list, i, 1))}>
               <I.arrowUp />
             </IconButton>
             {m === DEFAULT_MIC ? (
               <span className="speech-mic-btn-space" />
             ) : (
-              <IconButton size="xs" className="speech-mic-btn" label={tr("Remove {name}", { name: m })} onClick={() => change(list.filter((x) => x !== m))}>
+              <IconButton size="sm" className="close-x speech-mic-btn" label={tr("Remove {name}", { name: m })} onClick={() => change(list.filter((x) => x !== m))}>
                 <I.close />
               </IconButton>
             )}
@@ -678,7 +698,7 @@ function KeyDialog({ cloud, url, picking = false, onClose, onDone }: { cloud: Sp
         }}
       >
         <h2>{cloud.hasKey ? tr("Change {name} key", { name: cloud.label }) : tr("Add {name} key", { name: cloud.label })}</h2>
-        <p className="dialog-lede">{picking ? tr("{name} needs your API key. Taskdesk tries it with one second of quiet audio and switches to {name} only when {name} takes it.", { name: cloud.label }) : tr("Taskdesk tries the key with one second of quiet audio and saves it only when {name} takes it.", { name: cloud.label })}</p>
+        <p className="dialog-lede">{picking ? tr("{name} needs your API key. Dreamshift tries it with one second of quiet audio and switches to {name} only when {name} takes it.", { name: cloud.label }) : tr("Dreamshift tries the key with one second of quiet audio and saves it only when {name} takes it.", { name: cloud.label })}</p>
         <KeyPageLink id={cloud.id} name={cloud.label} />
         <Input
           className="set-input speech-key-input"
@@ -733,12 +753,20 @@ function TestRow({ onMac, cleanup }: { onMac: boolean; cleanup: boolean }) {
   }, [state]);
   const [result, setResult] = useState<SpeechTestResult | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [errorBlocked, setErrorBlocked] = useState(false);
   const rec = useRef<Recorder | null>(null);
   useEffect(() => () => rec.current?.cancel(), []);
+  useEffect(() => {
+    if (!errorBlocked || !desktop?.permissions) return;
+    const check = () => void desktop.permissions?.().then((p) => { if (p?.microphone) { setError(null); setErrorBlocked(false); } }, () => {});
+    window.addEventListener("focus", check);
+    return () => window.removeEventListener("focus", check);
+  }, [errorBlocked]);
   const start = async () => {
     if (rec.current) return;
     setResult(null);
     setError(null);
+    setErrorBlocked(false);
     setLevels([]);
     const r = new Recorder((l) => setLevels((x) => [...x.slice(-71), l]));
     // Before the mic opens: leaving the page cancels it then too.
@@ -747,6 +775,7 @@ function TestRow({ onMac, cleanup }: { onMac: boolean; cleanup: boolean }) {
       await r.start();
     } catch (e) {
       rec.current = null;
+      setErrorBlocked(micProblem(e) === "blocked");
       return setError(micErrorHere(e, tr));
     }
     setStarted(Date.now());
@@ -786,7 +815,7 @@ function TestRow({ onMac, cleanup }: { onMac: boolean; cleanup: boolean }) {
       >
         {state === "recording" ? (
           <span className="speech-test-rec" role="status" aria-label={tr("Recording")}>
-            <span className="voice-dot" />
+            <Dot tone="bad" />
             <span className="speech-test-clock">{Math.floor((now - started) / 1000)} s</span>
             <Bars levels={levels} />
             <Button size="sm" onClick={() => void stop()}>
@@ -799,7 +828,16 @@ function TestRow({ onMac, cleanup }: { onMac: boolean; cleanup: boolean }) {
           </Button>
         )}
       </SetRow>
-      {error && <p className="speech-test-out speech-test-error">{error}</p>}
+      {error && (
+        <div className="speech-test-out speech-test-error" role="alert">
+          <span>{error}</span>
+          {errorBlocked && !!desktop?.askPermission && (
+            <Button size="sm" onClick={() => void desktop.askPermission?.("microphone")}>
+              {tr("Open Settings")}
+            </Button>
+          )}
+        </div>
+      )}
       {result && (
         <div className="speech-test-out">
           <p className="speech-test-text">{result.text || result.raw || tr("(no text)")}</p>
@@ -837,7 +875,7 @@ function Languages({ s, save }: { s: SpeechStatus; save: (patch: Partial<SpeechP
   const sub =
     mine.length === 1
       ? tr("Always transcribed as {lang}. Add a language if you also speak another one.", { lang: nameOf(mine[0]) })
-      : tr("Taskdesk detects which of these languages you speak.");
+      : tr("Dreamshift detects which of these languages you speak.");
   return (
     <div className="speech-langs">
       <SetRow label={tr("Languages")} sub={sub}>
@@ -848,7 +886,7 @@ function Languages({ s, save }: { s: SpeechStatus; save: (patch: Partial<SpeechP
           <span className="speech-word" key={code}>
             {nameOf(code)}
             {mine.length > 1 && (
-              <IconButton size="xs" className="speech-word-x" label={tr("Remove {name}", { name: nameOf(code) })} onClick={() => setLanguages(mine.filter((x) => x !== code))}>
+              <IconButton size="sm" className="close-x speech-word-x" label={tr("Remove {name}", { name: nameOf(code) })} onClick={() => setLanguages(mine.filter((x) => x !== code))}>
                 <I.close />
               </IconButton>
             )}
@@ -868,7 +906,6 @@ function LanguageAdd({ offered, added, nameOf, add }: { offered: string[]; /** a
   const [query, setQuery] = useState("");
   const [hi, setHi] = useState<string>();
   const listId = useId();
-  const box = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const rows: LangRow[] = [...offered, ...added.filter((c) => !offered.includes(c))].map((code) => {
     let native = "";
@@ -881,12 +918,6 @@ function LanguageAdd({ offered, added, nameOf, add }: { offered: string[]; /** a
   });
   const { suggested, rest } = langList(query.trim() ? rows : rows.filter((r) => !added.includes(r.code)), query, suggestLangs(offered, navigator.languages ?? []));
   const { current, previous, next } = langCursor([...suggested, ...rest], added, hi);
-  useEffect(() => {
-    if (!open) return;
-    const away = (e: MouseEvent) => !box.current?.contains(e.target as Node) && setOpen(false);
-    document.addEventListener("mousedown", away);
-    return () => document.removeEventListener("mousedown", away);
-  }, [open]);
   useEffect(() => {
     list.current?.querySelector(".hi")?.scrollIntoView({ block: "nearest" });
   }, [current?.code, query, open]);
@@ -902,7 +933,7 @@ function LanguageAdd({ offered, added, nameOf, add }: { offered: string[]; /** a
   };
   const onKey = (e: React.KeyboardEvent) => {
     e.stopPropagation();
-    if (e.key === "Escape") { e.preventDefault(); close(); }
+    if (e.key === "Escape" && !query) { e.preventDefault(); close(); }
     else if (e.key === "ArrowDown") { e.preventDefault(); setHi(next?.code); }
     else if (e.key === "ArrowUp") { e.preventDefault(); setHi(previous?.code); }
     else if (e.key === "Enter") { e.preventDefault(); pick(current); }
@@ -921,51 +952,50 @@ function LanguageAdd({ offered, added, nameOf, add }: { offered: string[]; /** a
         onMouseEnter={disabled ? undefined : () => setHi(r.code)}
         onMouseDown={(e) => { e.preventDefault(); pick(r); }}
       >
-        <span className="lang-name">{r.name}</span>
+        <span className="lang-name"><Highlight text={r.name} query={query} /></span>
         {disabled ? (
           <span className="lang-native">
             <I.check /> {tr("Added")}
           </span>
         ) : (
-          r.native && r.native.toLowerCase() !== r.name.toLowerCase() && <span className="lang-native">{r.native}</span>
+          r.native && r.native.toLowerCase() !== r.name.toLowerCase() && <span className="lang-native"><Highlight text={r.native} query={query} /></span>
         )}
       </div>
     );
   };
+  // shadcn's Popover: the card goes into a portal, so the settings box (which clips its corners) cannot cut it off;
+  // Radix keeps it on screen (above the button when there is no room below) and closes it on a click outside.
   return (
-    <div ref={box} className="lang-add">
-      <Button size="sm" onClick={() => (open ? close() : setOpen(true))} aria-expanded={open}>
-        <I.plus />
-        {tr("Add a language")}
-      </Button>
-      {open && (
-        <div className="lang-pop">
-          <div className="lang-search">
-            <I.search />
-            <input
-              autoFocus
-              value={query}
-              placeholder={tr("Search languages")}
-              aria-label={tr("Search languages")}
-              role="combobox"
-              aria-expanded="true"
-              aria-controls={listId}
-              aria-activedescendant={current && optionId(current)}
-              aria-autocomplete="list"
-              onChange={(e) => { setQuery(e.target.value); setHi(undefined); }}
-              onKeyDown={onKey}
-            />
-          </div>
-          <div ref={list} id={listId} className="lang-list" role="listbox" aria-label={tr("Languages")}>
-            {suggested.length > 0 && <div className="lang-head">{tr("Suggested")}</div>}
-            {suggested.map(row)}
-            {suggested.length > 0 && rest.length > 0 && <div className="lang-head">{tr("All languages")}</div>}
-            {rest.map(row)}
-            {!suggested.length && !rest.length && <div className="lang-empty">{tr("No language matches “{q}”.", { q: query.trim() })}</div>}
-          </div>
+    <Popover open={open} onOpenChange={(o) => (o ? setOpen(true) : close())}>
+      <PopoverTrigger asChild>
+        <Button size="sm" aria-expanded={open}>
+          <I.plus />
+          {tr("Add a language")}
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent className="lang-pop" align="end" aria-label={tr("Add a language")}>
+        <SearchField
+            className="lang-search"
+            autoFocus
+            value={query}
+            placeholder={tr("Search languages")}
+            role="combobox"
+            aria-expanded="true"
+            aria-controls={listId}
+            aria-activedescendant={current && optionId(current)}
+            aria-autocomplete="list"
+            onChange={(value) => { setQuery(value); setHi(undefined); }}
+            onKeyDown={onKey}
+        />
+        <div ref={list} id={listId} className="lang-list" role="listbox" aria-label={tr("Languages")}>
+          {suggested.length > 0 && <div className="lang-head">{tr("Suggested")}</div>}
+          {suggested.map(row)}
+          {suggested.length > 0 && rest.length > 0 && <div className="lang-head">{tr("All languages")}</div>}
+          {rest.map(row)}
+          {!suggested.length && !rest.length && <SearchEmpty query={query} things={tr("languages")} onClear={() => (setQuery(""), setHi(undefined))} />}
         </div>
-      )}
-    </div>
+      </PopoverContent>
+    </Popover>
   );
 }
 
@@ -1007,7 +1037,7 @@ function Dictionary({ p, save }: { p: SpeechPrefs; save: (patch: Partial<SpeechP
             <span className="speech-word" key={w.term} data-tip={w.learned ? tr("Learned from a correction") : undefined}>
               {w.term}
               {w.learned && <span className="speech-word-learned" aria-label={tr("Learned from a correction")}>·</span>}
-              <IconButton size="xs" className="speech-word-x" label={tr("Remove {name}", { name: w.term })} onClick={() => void save({ words: p.words.filter((x) => x.term !== w.term) })}>
+              <IconButton size="sm" className="close-x speech-word-x" label={tr("Remove {name}", { name: w.term })} onClick={() => void save({ words: p.words.filter((x) => x.term !== w.term) })}>
                 <I.close />
               </IconButton>
             </span>
@@ -1042,7 +1072,7 @@ function Snippets({ p, save }: { p: SpeechPrefs; save: (patch: Partial<SpeechPre
       </div>
       {snippets.map((s) => (
         <SetRow key={s.cue} label={s.cue} status={s.text.length > 80 ? `${s.text.slice(0, 80)}…` : s.text}>
-          <IconButton size="xs" className="speech-word-x" label={tr("Remove {name}", { name: s.cue })} onClick={() => void save({ snippets: snippets.filter((x) => x.cue !== s.cue) })}>
+          <IconButton size="sm" className="close-x speech-word-x" label={tr("Remove {name}", { name: s.cue })} onClick={() => void save({ snippets: snippets.filter((x) => x.cue !== s.cue) })}>
             <I.close />
           </IconButton>
         </SetRow>

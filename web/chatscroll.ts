@@ -11,6 +11,17 @@ export function atBottom(scrollHeight: number, scrollTop: number, clientHeight: 
   return scrollHeight - scrollTop - clientHeight <= BOTTOM_SLACK;
 }
 
+/** A scroll event of a chat that follows the bottom, not at the bottom now: does the person leave the bottom? Only when
+ *  the chat moved up (`top` below the last one, `prevTop`): the person scrolled towards older messages. Content that
+ *  grew below the view (a widget or an image that loads, the chat getting narrower when the side panel opens) moves
+ *  nothing, and the event only reported the gap the chat closes at once: it keeps following. Without this a chat opened
+ *  together with such growth stayed somewhere in the middle. Web only (the phone apps leave the bottom on a drag).
+ *  Within the slack every step up counts: a slow scroll moves 1 px per event or less, and each piece of text the agent
+ *  writes brings the chat back to the bottom (`bottom`, the furthest `top`) in between. */
+export function leavesBottom(prevTop: number, top: number, bottom: number): boolean {
+  return bottom - top > BOTTOM_SLACK ? top < prevTop - 1 : top < prevTop && bottom - top >= 0.5;
+}
+
 type Ev = { kind: string; hidden?: unknown; by?: unknown };
 
 /** A row the pill counts as a message: what the agent writes, a card, a done report, an error. Tool calls, status rows
@@ -29,11 +40,26 @@ export function newSince(events: readonly Ev[], seen: number | null): number {
 }
 
 /** `seen` for `newSince`: right after `last`, the newest event when the person left the bottom. Found by id, not kept
- *  as a count: a chat opened with only its end (chattail.ts) gets its older events in above afterwards. */
-export function seenUpTo(events: readonly { id: string }[], last: string | null): number | null {
+ *  as a count: a chat opened with only its end (chattail.ts) gets its older events in above afterwards. `""` means
+ *  there was no event of the service yet when they left (only a local send): every event that comes is after it. */
+export function seenUpTo(events: readonly { id: string }[], last: string | null | undefined): number | null {
   if (last == null) return null;
+  if (last === "") return 0;
   const i = events.findIndex((e) => e.id === last);
   return i < 0 ? events.length : i + 1;
+}
+
+/** The newest service event when the person leaves the bottom, for `seenUpTo`: `""` only when the events are loaded
+ *  and hold no service event (only a local send); `undefined` while they are still loading, so the count stays 0. */
+export function lastSeen(events: readonly { id: string; local?: unknown }[] | undefined): string | undefined {
+  if (!events) return undefined;
+  return [...events].reverse().find((e) => !e.local)?.id ?? "";
+}
+
+/** The small ↓ at the right above the reply box: while the chat is scrolled up and no "N new messages" pill shows (the
+ *  pill goes to the same place). A way back to the end, where the open card waits, like the button on long web pages. */
+export function showsJumpDown(atEnd: boolean, newCount: number): boolean {
+  return !atEnd && newCount === 0;
 }
 
 export function pillText(n: number): string {
@@ -61,4 +87,15 @@ export function firstBelow(n: number, bottom: (i: number) => number | null, top:
     else lo = mid + 1;
   }
   return lo;
+}
+
+/** The pill's count: 0 while the chat is physically at its bottom, whatever the "left the bottom" mark says. */
+export function pillCount(physicallyAtBottom: boolean, count: number): number {
+  return physicallyAtBottom ? 0 : count;
+}
+
+/** A size change without a scroll event (reply box, step list, card): a chat that is not following but stands at its
+ *  bottom again follows again. */
+export function followsAgainAfterResize(following: boolean, physicallyAtBottom: boolean): boolean {
+  return !following && physicallyAtBottom;
 }

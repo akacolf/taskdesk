@@ -1,11 +1,59 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { accountOf, cannotRunText, catalogExisting, claudeCannotRun, defaultKeyName, inferProvider, refusedModel, nearAddress, needsKey, parseCodexRateLimits, parseOpenRouterUsage, withCustomKey, type Provider } from './providers.ts';
+import { accountOf, antigravityErrorStatus, cannotRunText, catalogExisting, claudeCannotRun, defaultKeyName, dropModelNotice, firstWorking, inferProvider, pickKey, probeAntigravity, refusedModel, takesCap, nearAddress, needsKey, parseCodexRateLimits, parseOpenRouterUsage, withCustomKey, type Provider } from './providers.ts';
 
 const claude: Provider = { id: 'claude', kind: 'claude', name: 'Claude', models: ['opus', 'sonnet'] };
 const openrouter: Provider = { id: 'openrouter', kind: 'openrouter', name: 'OpenRouter', models: ['moonshotai/kimi-k3.1-pro', 'shared/model'] };
 const local: Provider = { id: 'ollama', kind: 'ollama', name: 'Ollama', models: ['shared/model'] };
 const providers = [claude, openrouter, local];
+
+test('every provider hint has its German, Spanish and French text on the web, the iPhone and Android', async () => {
+  const fs = await import('node:fs');
+  const { KINDS } = await import('./providers.ts');
+  const tables: [string, Record<string, string>][] = [];
+  for (const [lang, mod, name] of [['de', '../web/i18n/de/server.ts', 'DE_SERVER'], ['es', '../web/i18n/es/server.ts', 'ES_SERVER'], ['fr', '../web/i18n/fr/server.ts', 'FR_SERVER']] as const) {
+    tables.push([`web ${lang}`, (await import(mod))[name]]);
+    tables.push([`iPhone ${lang}`, JSON.parse(fs.readFileSync(new URL(`../ios/Dreamshift/i18n/i18n-${lang}-server.json`, import.meta.url), 'utf8'))]);
+    tables.push([`Android ${lang}`, JSON.parse(fs.readFileSync(new URL(`../android/app/src/main/assets/i18n/${lang}-server.json`, import.meta.url), 'utf8'))]);
+  }
+  for (const [kind, info] of Object.entries(KINDS)) {
+    // A hint still written with the old name has its text under the new one (#4856 changes those hints).
+    if (!info.hint || /Taskdesk/.test(info.hint)) continue;
+    for (const [where, table] of tables) assert.ok(table[info.hint], `${kind}: no ${where} text for "${info.hint}"`);
+  }
+});
+
+test('the welcome tour\'s short hints of the catalog have German, Spanish and French on the web, the iPhone and Android', async () => {
+  const fs = await import('node:fs');
+  const { providerCatalog } = await import('./providers.ts');
+  const shorts = new Set(providerCatalog().map((e) => e.short).filter((s): s is string => !!s));
+  // Both words for a local model (this computer, this server) and every agent's line, also when this machine is the other one.
+  shorts.add('Free models on this computer.').add('Free models on this server.');
+  const { AGENTS } = await import('./acpagents.ts');
+  for (const a of AGENTS) shorts.add(a.short);
+  for (const [lang, mod, name] of [['de', '../web/i18n/de/server.ts', 'DE_SERVER'], ['es', '../web/i18n/es/server.ts', 'ES_SERVER'], ['fr', '../web/i18n/fr/server.ts', 'FR_SERVER']] as const) {
+    const tables: [string, Record<string, string>][] = [
+      [`web ${lang}`, (await import(mod))[name]],
+      [`iPhone ${lang}`, JSON.parse(fs.readFileSync(new URL(`../ios/Dreamshift/i18n/i18n-${lang}-server.json`, import.meta.url), 'utf8'))],
+      [`Android ${lang}`, JSON.parse(fs.readFileSync(new URL(`../android/app/src/main/assets/i18n/${lang}-server.json`, import.meta.url), 'utf8'))],
+    ];
+    for (const s of shorts) for (const [where, table] of tables) assert.ok(table[s], `no ${where} text for "${s}"`);
+  }
+});
+
+test('the catalog offers an agent to the tour only when it is here or Dreamshift can install it (a pin with its release day)', async () => {
+  const fs = await import('node:fs');
+  const { providerCatalog } = await import('./providers.ts');
+  const pins = JSON.parse(fs.readFileSync(new URL('../deploy/acp-agents.json', import.meta.url), 'utf8')).agents as Record<string, { published?: string | null }>;
+  const agents = providerCatalog().filter((e) => e.kind === 'acp');
+  assert.ok(agents.length > 5);
+  for (const e of agents) {
+    assert.equal(e.installable, !!e.installed || !!pins[e.agent ?? '']?.published, e.agent);
+    assert.ok(e.short, `${e.agent} has a short line`);
+  }
+  const main = providerCatalog().filter((e) => e.kind !== 'acp');
+  for (const e of main) assert.ok(e.short, `${e.kind} has a short line`);
+});
 
 test('a model-only task uses the one provider that offers the model', () => {
   assert.equal(inferProvider('moonshotai/kimi-k3.1-pro', 'claude', providers), 'openrouter');
@@ -149,6 +197,14 @@ test('keyHelperCommand: the kit reads the key from the vaults on every platform,
   assert.throws(() => keyHelperCommand({ ...base, key: 'bad; rm -rf /', platform: 'linux', node: 'n', kit: 'k' }));
 });
 
+test("keyCommand: a Windows terminal runs the kit through node (cmd.exe has no single quotes)", { skip: process.platform !== 'win32' ? 'the double-quoted line is cmd.exe’s' : false }, async () => {
+  const { keyCommand } = await import('./providers.ts');
+  const cmd = keyCommand('OPENROUTER_API_KEY');
+  assert.ok(cmd.startsWith(`"${process.execPath}" "`), cmd);
+  assert.match(cmd, /bin[\\/]dreamshift" secret set OPENROUTER_API_KEY$/);
+  assert.doesNotMatch(cmd, /'/);
+});
+
 test('accountOf: every Codex or Antigravity provider but the first is an account of its own', () => {
   assert.equal(accountOf({ id: 'codex', kind: 'codex' }), undefined);
   assert.equal(accountOf({ id: 'codex-2', kind: 'codex' }), 'codex-2');
@@ -175,6 +231,15 @@ test('the model Claude Code refused, from either form of its error (#1600)', () 
   assert.equal(refusedModel("There's an issue with the selected model (llama3.2:3b). It may not exist or you may not have access to it."), 'llama3.2:3b');
   for (const e of [null, undefined, '', 'Claude Code process exited with code 1', 'API Error: 529 overloaded', 'The agent wrote about the selected model in a file.'])
     assert.equal(refusedModel(e), null, String(e));
+});
+
+test("Claude Code's notice for a listed Claude model it does not know yet is not why a turn failed", () => {
+  const exit = 'Claude Code process exited with code 1';
+  const notice = (m: string) => `[claude-code:unrecognized_model] {"model":"${m}","query_source":"sdk"}`;
+  assert.equal(dropModelNotice(`${exit}. stderr: ${notice('claude-opus-5-6')}`), exit);
+  assert.equal(dropModelNotice(`${exit}. stderr: ${notice('claude-opus-5-6')}\nError: EACCES: permission denied`), `${exit}. stderr: Error: EACCES: permission denied`);
+  // A model nobody lists is still a refused one.
+  for (const e of [`${exit}. stderr: ${notice('gemma4:e4b')}`, exit, 'API Error: 529 overloaded']) assert.equal(dropModelNotice(e), e);
 });
 
 test('plain words for a model Claude Code cannot run: which model, why, where to pick another (#1600)', () => {
@@ -208,4 +273,165 @@ test('catalogExisting returns only lightweight provider summaries without endpoi
     { id: 'gw', kind: 'anthropic', name: 'Gateway' },
     { id: 'kiro', kind: 'acp', name: 'Kiro', agent: 'kiro' },
   ]);
+});
+
+test('tierModelsFor: OpenRouter without a list of its own gets the open models of the week, never a Claude name', async () => {
+  const { tierModelsFor } = await import('./providers.ts');
+  const { openModel } = await import('./openmodels.ts');
+  const t = await tierModelsFor({ id: 'or-empty', kind: 'openrouter', name: 'OpenRouter', models: [] }, null);
+  assert.deepEqual(t, { strong: openModel('best'), fast: openModel('cheap') });
+  assert.ok(t.fast && !/sonnet|haiku|opus/.test(t.fast));
+});
+
+test('probeAntigravity runs models before /usage sequentially and skips /usage on failure', async () => {
+  const calls: string[][] = [];
+  let inFlight = 0;
+  let maxInFlight = 0;
+  const ok = await probeAntigravity(async (args) => {
+    calls.push(args);
+    inFlight++;
+    maxInFlight = Math.max(maxInFlight, inFlight);
+    await Promise.resolve();
+    inFlight--;
+    if (args[0] === 'models') {
+      return { ok: true, out: 'Fetching available models...\ngemini-4-neon-high\tGemini 4 Neon (High)\n' };
+    }
+    return { ok: true, out: 'Gemini Models\tFive Hour Limit Remaining\t90%\t2026-12-15T20:00:00Z\n' };
+  });
+  assert.equal(maxInFlight, 1, 'agy models and /usage must not run concurrently');
+  assert.deepEqual(calls, [['models'], ['-p', '/usage']]);
+  assert.equal(ok.ok, true);
+  if (ok.ok) assert.equal(ok.usage.length, 1);
+
+  const failedCalls: string[][] = [];
+  const failed = await probeAntigravity(async (args) => {
+    failedCalls.push(args);
+    return { ok: false, out: 'Error: reauth required by Google Workspace policy' };
+  });
+  assert.deepEqual(failedCalls, [['models']], '/usage must not run when models fails');
+  assert.deepEqual(failed, { ok: false, out: 'Error: reauth required by Google Workspace policy' });
+
+  const usageFail = await probeAntigravity(async (args) => {
+    if (args[0] === 'models') return { ok: true, out: 'gemini-4-neon-high\tGemini 4 Neon (High)\n' };
+    return { ok: false, out: 'timeout' };
+  });
+  assert.deepEqual(usageFail, { ok: true, usage: [] });
+  const challenge = 'VALIDATION_REQUIRED: verify your Google account';
+  const verify = await probeAntigravity(async (args) => ({ ok: true, out: args[0] === 'models' ? 'gemini-4-neon-high\tGemini 4 Neon' : challenge }));
+  assert.deepEqual(verify, { ok: false, out: challenge });
+});
+
+test('antigravityErrorStatus cuts a real error line at 160: a whole emoji, never half of one', () => {
+  const out = 'Fetching available models...' + String.fromCharCode(10) + 'x'.repeat(159) + '📅tail';
+  assert.equal(antigravityErrorStatus(out), 'x'.repeat(159));
+});
+test('antigravityErrorStatus only says Not signed in for auth errors or empty output', () => {
+  assert.equal(antigravityErrorStatus(''), 'Not signed in: sign in with your Google account');
+  assert.equal(antigravityErrorStatus('   \n  '), 'Not signed in: sign in with your Google account');
+  assert.equal(
+    antigravityErrorStatus('Fetching available models...\nError: Please sign in to view available models.'),
+    'Not signed in: sign in with your Google account',
+  );
+  assert.equal(
+    antigravityErrorStatus('Fetching available models...\nError: invalid_grant: reauth required'),
+    'Error: invalid_grant: reauth required',
+  );
+  assert.equal(antigravityErrorStatus('ETIMEDOUT contacting cloudcode-pa.googleapis.com'), 'ETIMEDOUT contacting cloudcode-pa.googleapis.com');
+  assert.equal(antigravityErrorStatus('x'.repeat(200)).length, 160);
+});
+
+test('takesCap: the subscription sign-ins take a usage cap like a Claude account (Codex, Antigravity, Grok Build)', () => {
+  assert.equal(takesCap({ kind: 'codex' }), true);
+  assert.equal(takesCap({ kind: 'antigravity' }), true);
+  assert.equal(takesCap({ kind: 'acp', agent: 'grok-build' }), true);
+  assert.equal(takesCap({ kind: 'acp', agent: 'kiro' }), false);
+  assert.equal(takesCap({ kind: 'openrouter' }), false);
+});
+
+test('pickKey: a working own key stays private; a missing or refused own key uses a shared key', () => {
+  const shared = [{ key: 'shared-key', source: 'tim', refused: false }];
+  assert.deepEqual(pickKey('own-key', false, shared), { key: 'own-key' });
+  assert.deepEqual(pickKey('own-key', true, shared), { key: 'shared-key', sharedFrom: 'tim' });
+  assert.deepEqual(pickKey(null, false, shared), { key: 'shared-key', sharedFrom: 'tim' });
+  assert.deepEqual(pickKey('own-key', true, [{ key: 'shared-key', source: 'tim', refused: true }]), { key: 'own-key' });
+  assert.deepEqual(pickKey('own-key', true, []), { key: 'own-key' });
+  assert.deepEqual(pickKey(null, false, []), { key: null });
+  assert.deepEqual(
+    pickKey(null, false, [{ key: 'bad', source: 'a', refused: true }, { key: 'ok', source: 'b', refused: false }]),
+    { key: 'ok', sharedFrom: 'b' },
+  );
+});
+
+test('firstWorking: a viewer with no grant is checked; a grant is not hidden by a dead or full own sign-in', async () => {
+  const none = await firstWorking([], 'janik', async (source) => ({ ok: source === 'janik' }));
+  assert.equal(none.source, 'janik');
+  assert.equal(none.shared, false);
+  assert.deepEqual(none.hits, []);
+
+  const seen: (string | null | undefined)[] = [];
+  const onlyShared = await firstWorking([{ source: 'tim' }], 'janik', async (source) => {
+    seen.push(source);
+    return { ok: true, usage: [{ pct: 10 }] };
+  });
+  assert.deepEqual(seen, ['tim']);
+  assert.equal(onlyShared.source, 'tim');
+  assert.equal(onlyShared.shared, true);
+
+  const ownDead = await firstWorking([{ source: 'janik' }, { source: 'tim' }], 'janik', async (source) => (
+    source === 'janik' ? { ok: false } : { ok: true, usage: [{ pct: 40 }] }
+  ));
+  assert.equal(ownDead.source, 'tim');
+  assert.equal(ownDead.shared, true);
+
+  const soon = Date.now() + 3_600_000;
+  const ownFull = await firstWorking([{ source: 'janik' }, { source: 'tim' }], 'janik', async (source) => (
+    source === 'janik' ? { ok: true, usage: [{ pct: 100, resetsAt: soon }] } : { ok: true, usage: [{ pct: 10 }] }
+  ));
+  assert.equal(ownFull.source, 'tim');
+  assert.deepEqual(ownFull.hits.map((h) => h.person), ['janik']);
+
+  const allFull = await firstWorking([{ source: 'janik' }, { source: 'tim' }], 'janik', async () => ({ ok: true, usage: [{ pct: 100, resetsAt: soon }] }));
+  assert.equal(allFull.source, 'janik');
+  assert.equal(allFull.shared, false);
+  assert.deepEqual(allFull.hits.map((h) => h.person), ['tim']);
+
+  const allFail = await firstWorking([{ source: 'janik' }, { source: 'tim' }], 'janik', async (source) => ({ ok: false, out: source }));
+  assert.equal(allFail.source, 'janik');
+  assert.equal(allFail.result.ok, false);
+  assert.deepEqual(allFail.hits, []);
+});
+
+test('fallbackUsage preserves recent non-expired windows when live usage is empty', async () => {
+  const { fallbackUsage, USAGE_FALLBACK_MS, mapLimit } = await import('./providers.ts');
+  const now = 1_700_000_000_000;
+  const fresh = { group: 'Gemini', window: '5h' as const, pct: 35, resetsAt: now + 3_600_000 };
+  const expired = { group: 'Gemini', window: 'week' as const, pct: 100, resetsAt: now - 1_000 };
+  assert.deepEqual(fallbackUsage([], { at: now - 30_000, usage: [fresh, expired] }, now), [fresh]);
+  assert.deepEqual(fallbackUsage([], { at: now - USAGE_FALLBACK_MS - 1, usage: [fresh] }, now), []);
+  const live = [{ group: 'Gemini', window: '5h' as const, pct: 40, resetsAt: now + 3_600_000 }];
+  assert.deepEqual(fallbackUsage(live, { at: now - 10_000, usage: [fresh] }, now), live);
+
+  let active = 0;
+  let peak = 0;
+  const out = await mapLimit([1, 2, 3, 4, 5, 6], 2, async (n) => {
+    active++;
+    peak = Math.max(peak, active);
+    await new Promise<void>((r) => queueMicrotask(r));
+    active--;
+    return n * 10;
+  });
+  assert.deepEqual(out, [10, 20, 30, 40, 50, 60]);
+  assert.ok(peak <= 2);
+});
+
+test('a provider hint that names the app has its German, Spanish and French text: the apps look it up by its English words', async () => {
+  const { KINDS } = await import('./providers.ts');
+  const { DE_SERVER } = await import('../web/i18n/de/server.ts');
+  const { ES_SERVER } = await import('../web/i18n/es/server.ts');
+  const { FR_SERVER } = await import('../web/i18n/fr/server.ts');
+  for (const [kind, info] of Object.entries(KINDS)) {
+    // The rename (#4736) changed the keys to Dreamshift but not three hints written as Taskdesk\'s: they showed in English.
+    if (!info.hint || !/Dreamshift|Taskdesk/.test(info.hint)) continue;
+    for (const [lang, table] of [['de', DE_SERVER], ['es', ES_SERVER], ['fr', FR_SERVER]] as const) assert.ok(table[info.hint], `${kind}: no ${lang} text for "${info.hint}"`);
+  }
 });
