@@ -22,10 +22,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -52,7 +50,8 @@ import dev.taskdesk.mobile.secure.Auth
 import dev.taskdesk.mobile.tr
 import dev.taskdesk.mobile.secure.Cancelled
 import dev.taskdesk.mobile.ui.LocalPalette
-import dev.taskdesk.mobile.ui.TaskdeskTheme
+import dev.taskdesk.mobile.ui.SkeletonRows
+import dev.taskdesk.mobile.ui.DreamshiftTheme
 import dev.taskdesk.mobile.vault.Passwords
 import dev.taskdesk.mobile.vault.PwMatch
 import dev.taskdesk.mobile.vault.PwRef
@@ -61,7 +60,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
- * The one screen behind every fill from Taskdesk's vaults in another app (docs/passwords.md, "On the phone"): the
+ * The one screen behind every fill from Dreamshift's vaults in another app (docs/passwords.md, "On the phone"): the
  * autofill service's suggestions and the Credential Manager's entries open it, with one login (then it asks for the
  * approval at once) or without (then the person picks one from the list, which names the app or site). Every fill
  * asks for the fingerprint, face or screen lock; the vault's key is opened for that fill only, never kept.
@@ -121,7 +120,7 @@ class FillActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        // Runs outside MainActivity (autofill, Credential Manager): the language is loaded by TaskdeskApp, this only covers a miss.
+        // Runs outside MainActivity (autofill, Credential Manager): the language is loaded by DreamshiftApp, this only covers a miss.
         if (I18n.german.isEmpty()) I18n.init(this)
         // Logins on screen: no screenshots, no recents preview (like the Protected pages).
         window.setFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE, android.view.WindowManager.LayoutParams.FLAG_SECURE)
@@ -129,7 +128,7 @@ class FillActivity : ComponentActivity() {
         Passwords.load(this)
         val vault = intent.getStringExtra(VAULT)
         val item = intent.getStringExtra(ITEM)
-        setContent { TaskdeskTheme { FillScreen(vault, item) } }
+        setContent { DreamshiftTheme { FillScreen(vault, item) } }
     }
 
     override fun onResume() { super.onResume(); Auth.attach(this) }
@@ -194,10 +193,13 @@ class FillActivity : ComponentActivity() {
                 catch (e: Exception) { error = e.message ?: tr("Failed."); busy = false }
             }
         }
+        // Until the server's copy came, an empty list means "still loading", not "no logins".
+        var refreshing by remember { mutableStateOf(vault == null || item == null) }
         LaunchedEffect(Unit) {
             if (vault != null && item != null) go(vault, item)
             // The list: the newest copy from the server behind the cached one.
             else Passwords.api(this@FillActivity)?.let { a -> runCatching { Passwords.refresh(this@FillActivity, a) } }
+            refreshing = false
         }
         val all = remember(list, loaded, pkg, domain) { Passwords.logins(pkg, domain) }
         val q = query.trim().lowercase()
@@ -205,17 +207,18 @@ class FillActivity : ComponentActivity() {
         Column(Modifier.fillMaxSize().background(p.bg).safeDrawingPadding().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text("Taskdesk", fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.titleLarge)
+                    Text("Dreamshift", fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.titleLarge)
                     Text(tr("Fill a login into {target}", "target" to target), style = MaterialTheme.typography.bodyMedium, color = p.inkMuted)
                 }
                 TextButton(onClick = ::cancel) { Text(tr("Cancel")) }
             }
             error?.let { Text(it, color = p.danger, style = MaterialTheme.typography.bodyMedium) }
-            if (busy) { CircularProgressIndicator(Modifier.size(28.dp)); return@Column }
-            if (!Passwords.usable()) { Text(tr("Open Taskdesk › Settings › Protected and set up website logins first."), color = p.inkMuted); return@Column }
+            if (busy) { SkeletonRows(2); return@Column }
+            if (!Passwords.usable()) { Text(tr("Open Dreamshift › Settings › Passwords and keys and set up website logins first."), color = p.inkMuted); return@Column }
             OutlinedTextField(query, { query = it }, singleLine = true, label = { Text(tr("Search")) }, modifier = Modifier.fillMaxWidth())
-            if (all.isEmpty()) Text(tr("No Taskdesk logins on this phone yet. Open Taskdesk › Settings › Protected once while your server is reachable."), color = p.inkMuted)
-            if (domain == null && pkg != null && pkg !in PwMatch.BROWSERS) Text(tr("Pick only a login that belongs to {target}: Taskdesk cannot check which site an app is for.", "target" to target), style = MaterialTheme.typography.bodySmall, color = p.inkFaint)
+            if (all.isEmpty() && refreshing) SkeletonRows(3)
+            else if (all.isEmpty()) Text(tr("No Dreamshift logins on this phone yet. Open Dreamshift › Settings › Passwords and keys once while your server is reachable."), color = p.inkMuted)
+            if (domain == null && pkg != null) Text(tr("Pick only a login that belongs to {target}: Dreamshift cannot check which site an app is for.", "target" to target), style = MaterialTheme.typography.bodySmall, color = p.inkFaint)
             LazyColumn(Modifier.fillMaxSize()) {
                 items(shown, key = { it.vault.slug + "/" + it.item.id }) { r ->
                     Column(Modifier.fillMaxWidth().clickable { go(r.vault.slug, r.item.id) }.padding(vertical = 10.dp)) {

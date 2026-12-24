@@ -1,29 +1,39 @@
 name: Desktop release (Mac, Windows, Linux)
 
-# Publishes the desktop app for macOS, Windows and Linux on GitHub Releases whenever the app changed on master: what it is
-# made of (electron/, the icons, scripts/build-desktop.mjs and scripts/desktop-linux.mjs, the Electron version, the
-# Go files of the Taskdesk network's helper taskdesk-net, built into the app with the Go of mesh/go.mod;
-# `build-desktop.mjs --fingerprint`) differs from the newest release. Each release `desktop-v<version>` carries:
-#   macOS:   one app per architecture, signed with Developer ID, notarized, stapled: Taskdesk-arm64.dmg and
-#            Taskdesk-x64.dmg, Taskdesk-darwin-arm64.zip and -x64.zip with RELEASES-darwin-arm64.json and
-#            RELEASES-darwin-x64.json (the installed app's update: Electron's autoUpdater, Squirrel.Mac, serverType
-#            json). Until 2026-12-20 also Taskdesk-darwin-universal.zip and RELEASES.json, the bridge for apps
-#            installed from the earlier universal releases (they look for these two names; no dmg);
+# Builds the desktop app for macOS, Windows and Linux whenever the app changed on master: what it is made of
+# (electron/, the icons, scripts/build-desktop.mjs and scripts/desktop-linux.mjs, the Electron version, the Go files of
+# the Dreamshift network's helper taskdesk-net, built into the app with the Go of mesh/go.mod, and the service the Mac
+# and Linux apps carry: server/, web/, kit/, …; `build-desktop.mjs --fingerprint`) differs from the newest build. A
+# push of the app's own files starts it at once; the service's files change with nearly every merge, so the hourly
+# schedule catches those up (at most one build an hour for them, none when nothing changed). No GitHub release per
+# build (docs/RELEASING.md, "The desktop app"):
+#   - the build is the annotated git tag desktop-v<version>, whose message names the run, the fingerprint and whether
+#     the macOS files are there (scripts/desktop-files.mjs, tagMessage);
+#   - its files are the run's artifact `desktop-build` (90 days), which a promotion puts on the beta or the release;
+#   - on master its files replace those of the one rolling pre-release `desktop-edge`, the edge channel of the
+#     installed apps (electron/updater.cjs). A build of a hotfix branch release/X.Y does not touch edge.
+# The files of a build:
+#   macOS:   the Apple silicon app, signed with Developer ID, notarized, stapled (desktop-mac.yml): Taskdesk-arm64.dmg
+#            and Taskdesk-darwin-arm64.zip (the installed app's update: Electron's autoUpdater, Squirrel.Mac, serverType
+#            json; the feed RELEASES-darwin-arm64.json names the zip's address, so it is made for each release the files
+#            go to, desktop-files.mjs feedsFor). The Intel app (Taskdesk-x64.dmg, Taskdesk-darwin-x64.zip) is built only
+#            when a promotion puts the build on beta or stable (desktop-channel.yml), or here when run by hand with
+#            `intel`: on GitHub's Intel runners macOS minutes count ten times, about 125 a build. Edge has no Intel app;
+#            an Intel app on edge takes the newest beta instead (electron/updater.cjs, macFallbackChannel);
 #   Windows: TaskdeskSetup.exe, the portable zip, and RELEASES + the full .nupkg the installed apps update from;
 #   Linux:   Taskdesk-x86_64.AppImage and Taskdesk-aarch64.AppImage (they update themselves), taskdesk_amd64.deb,
-#            taskdesk_arm64.deb, taskdesk-x86_64.rpm, taskdesk-aarch64.rpm;
+#            taskdesk_arm64.deb, taskdesk-x86_64.rpm, taskdesk-aarch64.rpm (the package dreamshift under the files' old
+#            names), and until 2027-03-31 taskdesk-transitional_<arch>.deb (scripts/desktop-linux.mjs);
 #   SHA256SUMS of every file (the AppImage's updater checks its download against it, electron/updater.cjs).
-# Channels (docs/RELEASING.md, "Channels and promotion"): every release made here is on edge, and installed apps on
-# the edge channel update to it. promote.yml puts the build that belongs to a beta or a stable release on that channel
-# (desktop-channel.yml): the pointer releases desktop-beta and desktop-stable, and for stable the release `desktop`
-# with the files under fixed names (https://github.com/taskdeskdev/taskdesk/releases/download/desktop/<file>) and
-# the package repositories.
-# Versions (docs/RELEASING.md, "Version names"): what a person sees is package.json's version and the build, "0.3.3
-# (build 195)" (the release's title, About, Settings; electron/appversion.cjs), the same version name as the server and
-# the phone apps. The updaters compare a technical version instead: major.minor of package.json, then this workflow's
-# run number (desktop-v0.3.195; the build N is that run number). It must only grow: Squirrel.Mac (NSNumericSearch on
-# the version), Squirrel.Windows (NuGet SemanticVersion), the AppImage updater (electron/updater.cjs), apt and dnf
-# all order by it, and the installed apps are already at desktop-v0.3.94, above any 0.3.<patch>.<n>.
+# Channels (docs/RELEASING.md, "Channels and promotion"): every build is on edge. promote.yml puts the build of a beta
+# or a stable commit on that service release (vX.Y.Z-beta.N, vX.Y.Z; desktop-channel.yml), and for stable also the
+# fixed download links (the release `desktop`) and the package repositories.
+# Versions (docs/RELEASING.md, "Version names"): what a person sees is package.json's version and the build, "0.5.0
+# (build 195)" (About, Settings; electron/appversion.cjs), the same version as the server and the phone apps. The
+# updaters compare a technical version instead: major.minor of package.json, then this workflow's run number
+# (desktop-v0.5.195; the build N is that run number). It must only grow: Squirrel.Mac (NSNumericSearch on the
+# version), Squirrel.Windows (NuGet SemanticVersion), the AppImage updater (electron/updater.cjs), apt and dnf all
+# order by it.
 # Package repositories (Linux): the publish job signs the .rpm files and SHA256SUMS (SHA256SUMS.asc) with the secret
 # LINUX_SIGNING_KEY of the environment "desktop-release" (an armored private key without passphrase; its public half is
 # deploy/linux/taskdesk.asc, fingerprint REPO_KEY in scripts/desktop-linux.mjs). The apt index and the dnf repodata of
@@ -44,15 +54,26 @@ name: Desktop release (Mac, Windows, Linux)
 #   dev.taskdesk.app.logins, which grants the logins helper its keychain group (mac-sign.mjs step 7). Without it the
 #   helper ships without the group, and approvals on a computer need the Computer guard.
 on:
+  # The service the Mac and Linux apps carry (server/, web/, kit/, … scripts/desktop-service.mjs) is in the
+  # fingerprint but not in the paths below: nearly every merge changes it, and a build per merge would run all day.
+  # The schedule builds it at most once an hour (decide skips when nothing changed); a hotfix branch builds on push.
+  schedule:
+    - cron: '23 * * * *'
   push:
     branches: [master, 'release/*']
     paths:
       - 'electron/**'
       - 'assets/Taskdesk.ico'
       - 'assets/Taskdesk.png'
+      - 'assets/Taskdesk.icns'
+      - 'assets/Dreamshift.ico'
+      - 'assets/Dreamshift.png'
+      - 'assets/Dreamshift.icns'
       - 'assets/windows-install.gif'
       - 'scripts/build-desktop.mjs'
       - 'scripts/desktop-linux.mjs'
+      - 'scripts/desktop-service.mjs'
+      - 'scripts/desktop-node.json'
       - 'mesh/go.mod'
       - 'mesh/go.sum'
       - 'mesh/meshclient/**'
@@ -61,6 +82,7 @@ on:
       - 'scripts/windows-setup.mjs'
       - 'scripts/windows-setup/**'
       - 'scripts/mac-sign.mjs'
+      - 'scripts/dmg-volume-icon.swift'
       - 'scripts/desktop-mac.mjs'
       - 'scripts/dmg-requirements.txt'
       - 'assets/dmg/**'
@@ -77,6 +99,10 @@ on:
         description: 'Publish even when the app did not change'
         type: boolean
         default: false
+      intel:
+        description: 'Also build the Intel Mac app (GitHub macOS minutes, ten times the price; promotions build it anyway)'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -90,7 +116,7 @@ concurrency:
 jobs:
   decide:
     # Publishes to the maintainers' repository only, never from a fork.
-    if: github.repository == 'taskdeskdev/taskdesk'
+    if: contains(fromJSON('["taskdeskdev/taskdesk","dreamshiftdev/dreamshift"]'), github.repository)
     name: Changed since the newest release?
     runs-on: ${{ vars.RUNNERS != 'github' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'depot-ubuntu-24.04' || 'ubuntu-24.04' }}
     timeout-minutes: 10
@@ -103,6 +129,7 @@ jobs:
       version: ${{ steps.decide.outputs.version }}
       fingerprint: ${{ steps.decide.outputs.fingerprint }}
       mac: ${{ steps.decide.outputs.mac }}
+      mac_archs: ${{ steps.decide.outputs.mac_archs }}
       shown: ${{ steps.decide.outputs.shown }}
       build: ${{ steps.decide.outputs.build }}
       hotfix_branch: ${{ steps.decide.outputs.hotfix_branch }}
@@ -120,17 +147,26 @@ jobs:
           shown="$(node -p "require('./package.json').version")"
           mm="$(node -p "require('./package.json').version.split('.').slice(0, 2).join('.')")"
           hotfix_branch=""
-          tag_re='^desktop-v[0-9]+\\.[0-9]+\\.[0-9]+$'
-          if [[ "$GITHUB_REF_NAME" =~ ^release/[0-9]+\.[0-9]+$ ]]; then
-            hotfix_branch="$GITHUB_REF_NAME"
-            mm_re="${mm//./\\\\.}"
-            tag_re="^desktop-v${mm_re}\\\\.[0-9]+$"
-          fi
-          last="$(gh release list --limit 50 --json tagName,isDraft --jq "[.[] | select(.isDraft | not) | select(.tagName | test(\"$tag_re\"))][0].tagName // \"\"")"
+          if [[ "$GITHUB_REF_NAME" =~ ^release/[0-9]+\.[0-9]+$ ]]; then hotfix_branch="$GITHUB_REF_NAME"; fi
+          # The newest build tag (of this minor for a hotfix branch) and its fingerprint (scripts/desktop-files.mjs).
+          last="$(node scripts/desktop-files.mjs newest ${hotfix_branch:+--minor "$mm"})"
           prev=""
-          if [ -n "$last" ]; then prev="$(gh release view "$last" --json body --jq '.body' | sed -n 's/^Fingerprint: `\([0-9a-f]*\)`.*/\1/p' | head -1)"; fi
-          echo "fingerprint $fp, newest release ${last:-none} ($prev)${hotfix_branch:+ (hotfix $hotfix_branch)}"
-          if [ "$fp" = "$prev" ] && [ "${{ inputs.force }}" != "true" ]; then
+          prev_mac="true"
+          if [ -n "$last" ]; then
+            info_json="$(node scripts/desktop-files.mjs info --tag "$last")"
+            prev="$(node -e 'const j=JSON.parse(process.argv[1]||"null");console.log(j?.fingerprint||"")' "$info_json")"
+            prev_mac="$(node -e 'const j=JSON.parse(process.argv[1]||"null");console.log(j?.mac===true?"true":"false")' "$info_json")"
+          fi
+          want_mac="false"
+          if [ -f scripts/desktop-mac.mjs ]; then want_mac="true"; fi
+          edge_has_mac="true"
+          if [ "$want_mac" = "true" ] && [ -z "$hotfix_branch" ]; then
+            if ! gh release view desktop-edge -R "${{ github.repository }}" --json assets --jq '.assets[].name' 2>/dev/null | grep -qx 'Taskdesk-darwin-arm64.zip'; then
+              edge_has_mac="false"
+            fi
+          fi
+          echo "fingerprint $fp, newest release ${last:-none} ($prev, mac=$prev_mac, edge_has_mac=$edge_has_mac)${hotfix_branch:+ (hotfix $hotfix_branch)}"
+          if [ "$fp" = "$prev" ] && { [ "$want_mac" != "true" ] || { [ "$prev_mac" = "true" ] && [ "$edge_has_mac" = "true" ]; }; } && [ "${{ inputs.force }}" != "true" ]; then
             echo "publish=false" >> "$GITHUB_OUTPUT"
             echo "The app did not change since the newest release, nothing to publish." >> "$GITHUB_STEP_SUMMARY"
             exit 0
@@ -144,7 +180,11 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "fingerprint=$fp" >> "$GITHUB_OUTPUT"
           echo "hotfix_branch=$hotfix_branch" >> "$GITHUB_OUTPUT"
-          if [ -f scripts/desktop-mac.mjs ]; then echo "mac=true" >> "$GITHUB_OUTPUT"; fi
+          if [ -f scripts/desktop-mac.mjs ]; then
+            echo "mac=true" >> "$GITHUB_OUTPUT"
+            # Apple silicon always; Intel only by hand (a promotion builds it for beta and stable, desktop-channel.yml).
+            if [ "${{ inputs.intel }}" = "true" ]; then echo 'mac_archs=["arm64","x64"]' >> "$GITHUB_OUTPUT"; else echo 'mac_archs=["arm64"]' >> "$GITHUB_OUTPUT"; fi
+          fi
 
   windows:
     needs: decide
@@ -172,6 +212,8 @@ jobs:
       - name: Desktop app tests
         run: node --test electron/window.test.cjs electron/platform.test.cjs electron/connect.test.cjs electron/approval.test.cjs electron/updater.test.cjs electron/appversion.test.cjs electron/computeragent.test.cjs electron/mesh.test.cjs electron/cuadriver.test.cjs scripts/windows-sign.test.mjs scripts/windows-setup.test.mjs
       - name: Cua Driver installs for real (checksums, signatures)
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: node scripts/windows-cua-check.mjs
       - name: Sign in to Azure (Artifact Signing)
         if: vars.AZURE_CLIENT_ID != ''
@@ -240,112 +282,25 @@ jobs:
           name: release-windows
           path: out/*
           retention-days: 3
+          compression-level: 0 # installers and packages are compressed already
 
   # One app per architecture (about half the size of a universal one: docs/RELEASING.md, "One build per architecture"),
-  # each on a runner of its own architecture, so the smoke test runs the very binary people get. `universal` is the
-  # bridge for apps installed from the earlier universal releases: they look for Taskdesk-darwin-universal.zip and
-  # RELEASES.json, so those two keep going out (no dmg) until 2026-12-20 (LEGACY_UNIVERSAL_UNTIL in
-  # scripts/mac-sign.mjs); the app inside already updates into its own architecture's zip.
+  # each on a runner of its own architecture, so the smoke test runs the very binary people get (desktop-mac.yml). Edge
+  # builds only the Apple silicon app; the Intel one is built when a promotion takes the build (desktop-channel.yml).
   mac:
     needs: decide
     if: needs.decide.outputs.publish == 'true' && needs.decide.outputs.mac == 'true'
-    name: Build, sign and notarize macOS (${{ matrix.arch }})
-    # macOS 26 (Xcode 26) for Apple silicon and the universal app: the Apple speech helper (native/applespeech.swift,
-    # Settings › Dictation › Apple Speech) needs its SDK; an older one leaves the helper out (scripts/desktop-mac.mjs).
-    runs-on: ${{ matrix.arch == 'x64' && 'macos-15-intel' || (vars.RUNNERS != 'github' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'depot-macos-26' || 'macos-26') }}
+    name: macOS (${{ matrix.arch }})
     strategy:
       fail-fast: false
       matrix:
-        arch: [arm64, x64, universal]
-    environment: desktop-release
-    timeout-minutes: 90
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
-        with:
-          node-version-file: .nvmrc
-          cache: pnpm
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: mesh/go.mod
-          cache-dependency-path: mesh/go.sum
-      - run: pnpm install --frozen-lockfile --ignore-scripts
-      - run: node node_modules/electron/install.js
-      - name: Build (unsigned, ${{ matrix.arch }})
-        run: node scripts/build-desktop.mjs --out dist-desktop --version ${{ needs.decide.outputs.version }} --build ${{ needs.decide.outputs.build }} --mac --mac-arch ${{ matrix.arch }} --require-net
-      - name: Sign, notarize, staple, check
-        env:
-          MAC_CSC_P12_B64: ${{ secrets.MAC_CSC_P12_B64 }}
-          MAC_CSC_PASSWORD: ${{ secrets.MAC_CSC_PASSWORD }}
-          ASC_KEY_P8_B64: ${{ secrets.ASC_KEY_P8_B64 }}
-          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
-          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
-          # The logins helper's Developer ID provisioning profile (its keychain group; mac-sign.mjs step 7).
-          MAC_LOGINS_PROFILE_B64: ${{ secrets.MAC_LOGINS_PROFILE_B64 }}
-        run: |
-          app="dist-desktop/Taskdesk-darwin-${{ matrix.arch }}/Taskdesk.app"
-          [ -d "$app" ] || { echo "::error::build-desktop.mjs --mac made no $app"; exit 1; }
-          v='${{ needs.decide.outputs.version }}'
-          # mac-sign.mjs makes the dmg (not for universal), zip and feed from the signed app itself.
-          node scripts/mac-sign.mjs --app "$app" --entitlements electron/entitlements.mac.plist --out dist-desktop/mac --arch ${{ matrix.arch }} \
-            --version "$v" --feed-base "https://github.com/${{ github.repository }}/releases/download/desktop-v$v"
-      - name: Opens like a download (quarantine, Gatekeeper)
-        run: |
-          # What a person's Mac does with a file from the browser: quarantined, mounted, assessed before the first start.
-          # The universal bridge has no dmg: its stapled app is checked where it is.
-          arch='${{ matrix.arch }}'
-          if [ "$arch" = universal ]; then
-            mnt="$(mktemp -d)"
-            ditto -x -k dist-desktop/mac/Taskdesk-darwin-universal.zip "$mnt"
-            want='arm64 x86_64'
-          else
-            cp "dist-desktop/mac/Taskdesk-$arch.dmg" "$RUNNER_TEMP/Taskdesk.dmg"
-            xattr -w com.apple.quarantine "0081;$(printf %x "$(date +%s)");Safari;" "$RUNNER_TEMP/Taskdesk.dmg"
-            out="$(spctl -a -t open --context context:primary-signature -vv "$RUNNER_TEMP/Taskdesk.dmg" 2>&1)"
-            echo "$out"
-            grep -q 'source=Notarized Developer ID' <<<"$out"
-            mnt="$(mktemp -d)"
-            hdiutil attach -nobrowse -readonly -mountpoint "$mnt" "$RUNNER_TEMP/Taskdesk.dmg" >/dev/null
-            trap 'hdiutil detach "$mnt" >/dev/null || true' EXIT
-            [ "$arch" = arm64 ] && want='arm64' || want='x86_64'
-          fi
-          out="$(spctl -a -t exec -vv "$mnt/Taskdesk.app" 2>&1)"
-          echo "$out"
-          grep -q 'source=Notarized Developer ID' <<<"$out"
-          xcrun stapler validate "$mnt/Taskdesk.app"
-          codesign --verify --deep --strict "$mnt/Taskdesk.app"
-          archs="$(lipo -archs "$mnt/Taskdesk.app/Contents/MacOS/Taskdesk" | tr ' ' '\n' | sort | tr '\n' ' ' | sed 's/ $//')"
-          want="$(tr ' ' '\n' <<<"$want" | sort | tr '\n' ' ' | sed 's/ $//')"
-          echo "Architectures: $archs (want: $want)"
-          [ "$archs" = "$want" ] || { echo "::error::Taskdesk.app is $archs, not $want"; exit 1; }
-          # Nothing of the other architecture may be left in a single-arch app (that is what makes it half the size).
-          if [ "$arch" != universal ]; then
-            other="$(find "$mnt/Taskdesk.app" -type f \( -perm -u+x -o -name '*.dylib' -o -name '*.node' \) -exec lipo -archs {} \; 2>/dev/null | tr ' ' '\n' | grep -vx "$want" | sort -u | tr '\n' ' ')"
-            [ -z "${other// /}" ] || { echo "::error::Taskdesk.app ($arch) still holds code for: $other"; exit 1; }
-            du -sh "$mnt/Taskdesk.app"
-          fi
-          smoke="$RUNNER_TEMP/taskdesk-mac-smoke"
-          mkdir -p "$smoke/home" "$smoke/data"
-          read -r port mobile < <(node --input-type=module -e '
-            import { createServer } from "node:net";
-            const servers = [createServer(), createServer()];
-            await Promise.all(servers.map(server => new Promise(resolve => server.listen(0, "127.0.0.1", resolve))));
-            console.log(servers.map(server => server.address().port).join(" "));
-            servers.forEach(server => server.close());
-          ')
-          env -u TASKDESK_SOCKET -u TASKDESK_ADMIN_SOCKET -u ELECTRON_RUN_AS_NODE \
-            HOME="$smoke/home" TASKDESK_DATA="$smoke/data" TASKDESK_URL="http://127.0.0.1:$port" TASKDESK_MOBILE_PORT="$mobile" \
-            TASKDESK_SMOKE=1 TASKDESK_SMOKE_SERVICE=1 \
-            "$mnt/Taskdesk.app/Contents/MacOS/Taskdesk" --user-data-dir="$smoke/electron"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: release-mac-${{ matrix.arch }}
-          path: |
-            dist-desktop/mac/*.dmg
-            dist-desktop/mac/*.zip
-            dist-desktop/mac/*.json
-          retention-days: 3
+        arch: ${{ fromJSON(needs.decide.outputs.mac_archs) }}
+    uses: ./.github/workflows/desktop-mac.yml
+    with:
+      arch: ${{ matrix.arch }}
+      version: ${{ needs.decide.outputs.version }}
+      build: ${{ needs.decide.outputs.build }}
+    secrets: inherit
 
   linux:
     needs: decide
@@ -385,7 +340,7 @@ jobs:
         run: xvfb-run -a node scripts/build-desktop.mjs --out dist-desktop --version ${{ needs.decide.outputs.version }} --build ${{ needs.decide.outputs.build }} --smoke --linux --require-net
       - name: Install and start
         run: xvfb-run -a scripts/linux-install-check.sh -A dist-desktop -VersionA ${{ needs.decide.outputs.version }}
-      - name: Taskdesk network (join with a code, open the server over it)
+      - name: Dreamshift network (join with a code, open the server over it)
         run: sudo ./scripts/install-headscale.sh && HEADSCALE_BIN=/usr/local/bin/headscale xvfb-run -a scripts/mesh-desktop-check.sh dist-desktop/Taskdesk-linux-${{ matrix.arch }}/taskdesk
       - name: Run on your computer, in the packaged app
         run: xvfb-run -a node scripts/linux-computer-check.mjs dist-desktop/Taskdesk-${{ matrix.appimage }}.AppImage
@@ -394,10 +349,11 @@ jobs:
           docker run --rm --security-opt seccomp=unconfined -v "$PWD/dist-desktop:/d:ro" fedora:41@sha256:f1a3fab47bcb3c3ddf3135d5ee7ba8b7b25f2e809a47440936212a3a50957f3d bash -c '
             set -e
             dnf install -y -q /d/taskdesk-${{ matrix.rpm }}.rpm xorg-x11-server-Xvfb xorg-x11-xauth which >/dev/null
-            test "$(stat -c %a /opt/Taskdesk/chrome-sandbox)" = 4755
+            test "$(rpm -q --qf %{NAME} dreamshift)" = dreamshift
+            test "$(stat -c %a /opt/Dreamshift/chrome-sandbox)" = 4755
             grep -q x-scheme-handler/taskdesk /usr/share/applications/taskdesk.desktop
             useradd -m u
-            su u -c "cd /tmp && TASKDESK_SMOKE=1 TASKDESK_URL=http://127.0.0.1:9 xvfb-run -a /usr/bin/taskdesk-desktop" > /tmp/smoke.log 2>&1 || true
+            su u -c "cd /tmp && TASKDESK_SMOKE=1 TASKDESK_URL=http://127.0.0.1:9 xvfb-run -a /usr/bin/dreamshift-desktop" > /tmp/smoke.log 2>&1 || true
             grep "\[smoke\] ok: linux, ${{ needs.decide.outputs.version }}," /tmp/smoke.log || { tail -30 /tmp/smoke.log; exit 1; }'
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -405,13 +361,17 @@ jobs:
           path: |
             dist-desktop/Taskdesk-*.AppImage
             dist-desktop/taskdesk_*.deb
+            dist-desktop/taskdesk-transitional_*.deb
             dist-desktop/taskdesk-*.rpm
           retention-days: 3
+          compression-level: 0 # the AppImage, .deb and .rpm are compressed already
 
   publish:
     needs: [decide, windows, linux, mac]
-    if: ${{ !cancelled() && needs.decide.outputs.publish == 'true' && needs.windows.result == 'success' && needs.linux.result == 'success' }}
+    if: ${{ !cancelled() && needs.decide.outputs.publish == 'true' && needs.windows.result == 'success' && needs.linux.result == 'success' && (needs.decide.outputs.mac != 'true' || needs.mac.result == 'success') }}
     name: Publish
+    outputs:
+      before: ${{ steps.before.outputs.version }}
     runs-on: ${{ vars.RUNNERS != 'github' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'depot-ubuntu-24.04' || 'ubuntu-24.04' }}
     environment: desktop-release
     permissions:
@@ -422,14 +382,17 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           path: src
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version-file: src/.nvmrc
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: release-*
           path: out
           merge-multiple: true
       - name: Signing tools
-        # createrepo-c at the exact version of Ubuntu 24.04; gpg and the rpm tools are the image's.
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq rpm createrepo-c=0.17.3-2ubuntu3 >/dev/null
+        # rpmsign (the rpm package); gpg is the image's. The repository indexes (createrepo-c) are desktop-channel.yml's.
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq rpm >/dev/null
       - name: Signing key
         env:
           LINUX_SIGNING_KEY: ${{ secrets.LINUX_SIGNING_KEY }}
@@ -459,55 +422,111 @@ jobs:
         if: vars.RELEASE_APP_CLIENT_ID != ''
         continue-on-error: true
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        # Without owner and repositories the token is for this repository only (also on the hourly schedule, whose event
+        # carries no repository).
         with:
           client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
           private-key: ${{ secrets.RELEASE_APP_KEY }}
-          owner: ${{ github.repository_owner }}
-          repositories: ${{ github.event.repository.name }}
-      - name: Publish
+      - name: Tag the build, keep its files
+        id: tag
         env:
           # GITHUB_TOKEN may not tag a commit whose workflow files differ from master's (master moved on during the
           # ~50 min build after a workflow change: Publish 403 on runs 48328830233, 48337224101). The release app's
           # token (Contents + Workflows write) can, and RELEASE_TOKEN until the app is set; same pattern as promote.yml.
           GH_TOKEN: ${{ steps.app-token.outputs.token || secrets.RELEASE_TOKEN || github.token }}
+          R: ${{ github.repository }}
         run: |
           v="${{ needs.decide.outputs.version }}"
           tag="desktop-v$v"
-          # The name a person reads: the Taskdesk version and the build (the tag keeps the updaters' number).
           shown="${{ needs.decide.outputs.shown }} (build ${{ needs.decide.outputs.build }})"
           cd out
+          # The macOS update feeds name the address of their zip: they are made for each release the files go to.
+          rm -f RELEASES*.json
           files=(TaskdeskSetup.exe RELEASES *-full.nupkg Taskdesk-win32-x64.zip Taskdesk-x86_64.AppImage Taskdesk-aarch64.AppImage taskdesk_amd64.deb taskdesk_arm64.deb taskdesk-x86_64.rpm taskdesk-aarch64.rpm)
-          mac_download=()
-          mac_notes="The macOS download stays on the last signed and notarized release, when available."
-          if [ '${{ needs.mac.result }}' = success ]; then
-            files+=(Taskdesk-arm64.dmg Taskdesk-x64.dmg Taskdesk-darwin-arm64.zip Taskdesk-darwin-x64.zip RELEASES-darwin-arm64.json RELEASES-darwin-x64.json Taskdesk-darwin-universal.zip RELEASES.json)
-            # The signed logins helper on its own, for computers that run Taskdesk from a checkout (install.sh).
-            for f in TaskdeskLogins-*-darwin-*.zip; do [ -f "$f" ] && files+=("$f"); done
-            mac_download+=(Taskdesk-arm64.dmg Taskdesk-x64.dmg)
-            mac_notes="Download **Taskdesk-arm64.dmg** (Apple silicon: M1 and newer) or **Taskdesk-x64.dmg** (Intel Macs), open it and drag Taskdesk into Applications (signed and notarized). Not sure which? Apple menu › About This Mac: Chip Apple M… is arm64, Processor Intel is x64."
+          # The transitional taskdesk .deb (apt upgrade from the old package name to dreamshift), built until 2027-03-31.
+          for f in taskdesk-transitional_amd64.deb taskdesk-transitional_arm64.deb; do [ -f "$f" ] && files+=("$f"); done
+          # When macOS builds are enabled, every architecture the build was asked for must be there, so desktop-edge
+          # never loses its Mac downloads or update feeds when a macOS runner fails. Edge builds are arm64 only; the tag
+          # names the architectures, and a promotion adds the Intel app (desktop-channel.yml).
+          mac=false
+          archs=""
+          if [ "${{ needs.decide.outputs.mac }}" = "true" ]; then
+            archs="$(node -e 'console.log(JSON.parse(process.argv[1]).join(" "))' '${{ needs.decide.outputs.mac_archs }}')"
+            for a in $archs; do
+              for f in "Taskdesk-$a.dmg" "Taskdesk-darwin-$a.zip"; do [ -f "$f" ] || { echo "::error::missing macOS release asset $f"; exit 1; }; files+=("$f"); done
+              # The signed logins helper on its own, for computers that run Dreamshift from a checkout (install.sh).
+              for f in TaskdeskLogins-*-darwin-"$a".zip; do if [ -f "$f" ]; then files+=("$f"); fi; done
+            done
+            mac=true
           fi
           for f in "${files[@]}"; do [ -f "$f" ] || { echo "missing $f"; exit 1; }; done
           sha256sum "${files[@]}" > SHA256SUMS
           cat SHA256SUMS
           # The signature of SHA256SUMS (scripts/linux-repo.mjs); the repository indexes are made by desktop-channel.yml.
           node ../src/scripts/linux-repo.mjs sign --key "$LINUX_KEY" SHA256SUMS
-          repo="https://github.com/${{ github.repository }}/releases/download/desktop"
-          hotfix_branch="${{ needs.decide.outputs.hotfix_branch }}"
-          if [ -n "$hotfix_branch" ]; then
-            channel_note="this hotfix build from $hotfix_branch is not on the edge channel; promote.yml puts it on beta and stable (docs/RELEASING.md)."
-            hotfix_meta="$(printf '\nBranch: %s\n<!-- release-branch: %s -->' "$hotfix_branch" "$hotfix_branch")"
+          mkdir ../build && cp "${files[@]}" SHA256SUMS SHA256SUMS.asc ../build/
+          # The build is an annotated tag (no release): its message names the run whose artifact holds the files.
+          msg="$(node --input-type=module -e "import { tagMessage } from './../src/scripts/desktop-files.mjs'; process.stdout.write(tagMessage({ shown: process.argv[1], commit: process.env.GITHUB_SHA, run: Number(process.env.GITHUB_RUN_ID), fingerprint: process.argv[2], mac: process.argv[3] === 'true', macArchs: process.argv[5].split(' ').filter(Boolean), branch: process.argv[4] }))" "$shown" "${{ needs.decide.outputs.fingerprint }}" "$mac" "${{ needs.decide.outputs.hotfix_branch }}" "$archs")"
+          # A re-run of this job finds its own tag: going on is fine when it is on this commit.
+          # Decide by gh's exit code: on a 404 gh api still prints the error body to stdout.
+          if have="$(gh api "repos/$R/git/ref/tags/$tag" --jq '.object.sha' 2>/dev/null)"; then
+            on="$(gh api "repos/$R/git/tags/$have" --jq .object.sha 2>/dev/null)" || on="$have"
+            [ "$on" = "$GITHUB_SHA" ] || { echo "::error::$tag exists already on $on, not on this commit."; exit 1; }
+            echo "$tag exists already on this commit (a re-run)."
           else
-            channel_note="this build is on the edge channel until it is promoted (docs/RELEASING.md)."
-            hotfix_meta=""
+            obj="$(gh api "repos/$R/git/tags" -f tag="$tag" -f message="$msg" -f object="$GITHUB_SHA" -f type=commit --jq .sha)"
+            gh api "repos/$R/git/refs" -f ref="refs/tags/$tag" -f sha="$obj" >/dev/null
           fi
-          notes="$(printf 'Taskdesk desktop %s.\n\n**macOS**: %s\n\n**Windows**: download **TaskdeskSetup.exe** and run it (per person, no admin; code-signed). The app updates itself; File › Update Now gets a new version at once. Taskdesk-win32-x64.zip is the same app without installer and without updates.\n\n**Linux**: download **Taskdesk-x86_64.AppImage** (or -aarch64), make it executable and start it; it adds itself to the menu, starts at sign-in and updates itself (File › Update Now). Or install **taskdesk_amd64.deb** / **taskdesk-x86_64.rpm** (also arm64/aarch64) with apt or dnf: the package adds our signed repository, so `sudo apt upgrade` / `sudo dnf upgrade` keeps it current (SETUP.md 6b3).\n\nThe newest stable version is always at %s/<file>; %s SHA256SUMS lists every file, SHA256SUMS.asc is its signature (key: taskdesk.asc on the release desktop).\n\nVersion: %s (the updaters compare %s)\nCommit: %s\nFingerprint: `%s`%s\n' "$shown" "$mac_notes" "$repo" "$channel_note" "$shown" "$v" "$GITHUB_SHA" "${{ needs.decide.outputs.fingerprint }}" "$hotfix_meta")"
-          # A draft first: the installed apps see the release only once every file is there.
-          gh release create "$tag" -R "${{ github.repository }}" --draft --target "$GITHUB_SHA" --title "Taskdesk desktop $shown" --notes "$notes" "${files[@]}" SHA256SUMS SHA256SUMS.asc
-          gh release edit "$tag" -R "${{ github.repository }}" --draft=false --latest=false
-          # The fixed download links (the release "desktop") and the apt/dnf repositories follow the stable channel:
-          # desktop-channel.yml fills them when promote.yml makes this build (or a later one) stable. A new build is
-          # on edge only: installed apps on the edge channel update to it (electron/updater.cjs).
-          echo "Published $tag" >> "$GITHUB_STEP_SUMMARY"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "shown=$shown" >> "$GITHUB_OUTPUT"
+          echo "Tagged $tag ($shown, macOS: $mac${archs:+, $archs})" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          # A promotion puts these files on the beta or the release (desktop-channel.yml, scripts/desktop-files.mjs).
+          name: desktop-build
+          path: build/*
+          retention-days: 90
+          compression-level: 0 # every file is compressed already
+      - name: The build before, for the update checks
+        if: needs.decide.outputs.hotfix_branch == ''
+        id: before
+        env:
+          GH_TOKEN: ${{ github.token }}
+          R: ${{ github.repository }}
+        run: |
+          mkdir before
+          prev="$(gh release view desktop-edge -R "$R" --json body --jq .body 2>/dev/null | sed -n 's/.*<!-- desktop: desktop-v\([0-9.]*\) -->.*/\1/p' | head -1 || true)"
+          if [ -n "$prev" ] && gh release download desktop-edge -R "$R" -D before --pattern TaskdeskSetup.exe --pattern Taskdesk-x86_64.AppImage; then
+            echo "version=$prev" >> "$GITHUB_OUTPUT"
+            echo "The update checks start from $prev (desktop-edge before this build)." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "No build on desktop-edge yet: nothing to update from." >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.before.outputs.version != ''
+        with:
+          name: desktop-before
+          path: before/*
+          retention-days: 3
+      - name: On the edge channel (desktop-edge)
+        if: needs.decide.outputs.hotfix_branch == ''
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token || secrets.RELEASE_TOKEN || github.token }}
+          R: ${{ github.repository }}
+          TAG: ${{ steps.tag.outputs.tag }}
+          SHOWN: ${{ steps.tag.outputs.shown }}
+        run: |
+          # One rolling pre-release, never "Latest": its files are replaced by every build (scripts/desktop-files.mjs
+          # put: the big files first, the feeds last, then the build line the apps read). Its notes have no build line
+          # while the files change, so no app takes a half-uploaded build.
+          notes="$(printf 'The newest build of the Dreamshift desktop app from master, %s: the edge channel (Settings › Maintenance › Channel). Its files are replaced by every build; betas and releases are the v… releases.\n\nCommit: %s\n' "$SHOWN" "$GITHUB_SHA")"
+          if gh release view desktop-edge -R "$R" >/dev/null 2>&1; then
+            gh release edit desktop-edge -R "$R" --title "Dreamshift edge $SHOWN" --notes "$notes" --prerelease --latest=false
+          else
+            gh release create desktop-edge -R "$R" --target "$GITHUB_SHA" --title "Dreamshift edge $SHOWN" --notes "$notes" --prerelease --latest=false
+          fi
+          node src/scripts/desktop-files.mjs put --release desktop-edge --tag "$TAG" --dir build --replace
+          echo "desktop-edge → $TAG" >> "$GITHUB_STEP_SUMMARY"
       - name: Release app token failed
         # RELEASE_APP_CLIENT_ID is set, but no app token could be made (a wrong ID or key, the app not installed on
         # this repository, GitHub down). The tag above went on with the fallback; this makes the broken setup visible
@@ -517,44 +536,39 @@ jobs:
           echo "::error::The release app's token could not be made (step \"Release app token\"): check the variable RELEASE_APP_CLIENT_ID, the secret RELEASE_APP_KEY and the app's installation (docs/RELEASING.md, \"Release token\")."
           exit 1
 
-  # The real path of an update: the previous release, installed from GitHub, updates itself from this one.
+  # The real path of an update: the build that was on desktop-edge before, installed, updates itself from this one.
   update-windows:
     needs: [decide, publish]
-    if: needs.decide.outputs.previous != ''
-    name: Update from the previous release (Windows)
+    if: needs.publish.outputs.before != ''
+    name: Update from the previous build (Windows)
     runs-on: ${{ vars.RUNNERS != 'github' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'depot-windows-2025' || 'windows-2025' }}
     timeout-minutes: 30
-    env:
-      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: desktop-before
+          path: previous
       - shell: pwsh
         run: |
-          $prev = '${{ needs.decide.outputs.previous }}'
-          gh release download $prev --pattern TaskdeskSetup.exe --dir previous
-          ./scripts/windows-install-check.ps1 -Clean -A previous -VersionA $prev.Substring('desktop-v'.Length) `
-            -B "https://github.com/${{ github.repository }}/releases/download/desktop-v${{ needs.decide.outputs.version }}" -VersionB ${{ needs.decide.outputs.version }}
+          ./scripts/windows-install-check.ps1 -Clean -A previous -VersionA '${{ needs.publish.outputs.before }}' `
+            -B "https://github.com/${{ github.repository }}/releases/download/desktop-edge" -VersionB ${{ needs.decide.outputs.version }}
 
   update-linux:
     needs: [decide, publish]
-    if: needs.decide.outputs.previous != ''
-    name: Update from the previous release (Linux AppImage)
+    if: needs.publish.outputs.before != ''
+    name: Update from the previous build (Linux AppImage)
     runs-on: ${{ vars.RUNNERS != 'github' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'depot-ubuntu-24.04' || 'ubuntu-24.04' }}
     timeout-minutes: 30
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: desktop-before
+          path: previous
       - run: sudo apt-get update -qq && sudo apt-get install -y -qq xvfb xauth fuse3 xdg-utils libgtk-3-0t64 libnss3 libgbm1 libasound2t64 libxss1 libnotify4 libxtst6 >/dev/null
       - run: |
-          prev='${{ needs.decide.outputs.previous }}'
-          if ! gh release download "$prev" --pattern Taskdesk-x86_64.AppImage --dir previous; then
-            echo "$prev has no AppImage yet (the first Linux release): nothing to update from." >> "$GITHUB_STEP_SUMMARY"
-            exit 0
-          fi
-          if [ -n '${{ needs.decide.outputs.hotfix_branch }}' ]; then
-            gh release download "desktop-v${{ needs.decide.outputs.version }}" --pattern Taskdesk-x86_64.AppImage --dir current
-            xvfb-run -a scripts/linux-install-check.sh -A previous -VersionA "${prev#desktop-v}" -B current -VersionB ${{ needs.decide.outputs.version }} -NoDeb
-          else
-            xvfb-run -a scripts/linux-install-check.sh -A previous -VersionA "${prev#desktop-v}" -B github -VersionB ${{ needs.decide.outputs.version }} -NoDeb
-          fi
+          [ -f previous/Taskdesk-x86_64.AppImage ] || { echo "The build before has no AppImage: nothing to update from." >> "$GITHUB_STEP_SUMMARY"; exit 0; }
+          xvfb-run -a scripts/linux-install-check.sh -A previous -VersionA '${{ needs.publish.outputs.before }}' -B github -VersionB ${{ needs.decide.outputs.version }} -NoDeb

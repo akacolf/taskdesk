@@ -6,7 +6,7 @@
 //
 // It speaks what Chrome sends to an HTTP proxy: CONNECT host:port (https, wss) and plain requests in absolute form
 // (http). Upstreams: socks5:// (host names go to the proxy, so DNS takes the exit's way too), http:// and https://
-// proxies (CONNECT), or direct. Loopback, the tailnet and .local always go direct (Chrome's bypass list keeps them
+// proxies (CONNECT), or direct. Loopback, the Dreamshift network and .local always go direct (Chrome's bypass list keeps them
 // away from here anyway).
 //
 // It runs in the browser host (browserhost.ts: it lives as long as the Chromes that use it, through service restarts)
@@ -16,6 +16,7 @@ import http from 'node:http';
 import net from 'node:net';
 import path from 'node:path';
 import tls from 'node:tls';
+import { relayStatus } from './relaystatus.ts';
 import { domainToASCII } from 'node:url';
 
 export type ProxyConfig = {
@@ -29,15 +30,29 @@ export type ProxyConfig = {
   routesFile?: string | null;
 };
 
-const PROXY = /^(socks5|socks5h|http|https):\/\/[A-Za-z0-9.-]+:\d{1,5}$/;
+// An upstream may carry a login (`user:pass@`, URL-encoded): the residential IP set up in the app (homeip.ts) is a residential
+// or ISP proxy with one. It only ever lives here and in the service's own file; logs and status show it without.
+const PROXY = /^(socks5|socks5h|http|https):\/\/([A-Za-z0-9._~%-]+:[A-Za-z0-9._~%-]+@)?[A-Za-z0-9.-]+:\d{1,5}$/;
 const CONNECT_TIMEOUT_MS = 20_000;
 const HOP = new Set(['connection', 'keep-alive', 'proxy-connection', 'proxy-authorization', 'proxy-authenticate', 'te', 'trailer', 'transfer-encoding', 'upgrade']);
 
-/** Hosts that never take an exit: loopback, private and tailnet addresses, *.ts.net and *.local (same as the old PAC). */
+/** An upstream as logs and status may show it: without its login. */
+export function shownVia(via: string): string {
+  return via.replace(/\/\/[^/@]*@/, '//');
+}
+
+/** The Basic login of an upstream URL, or null. */
+function loginOf(p: URL): { user: string; pass: string } | null {
+  if (!p.username) return null;
+  return { user: decodeURIComponent(p.username), pass: decodeURIComponent(p.password) };
+}
+
+/** Hosts that never take an exit: loopback, private and Dreamshift network (100.64.0.0/10) addresses and *.local (same as the old PAC). */
 export function isLocalHost(host: string): boolean {
   const h = host.toLowerCase().replace(/^\[|\]$/g, '');
-  if (h === 'localhost' || h.endsWith('.localhost') || h === '::1' || h.endsWith('.ts.net') || h.endsWith('.local')) return true;
-  return /^(127\.|10\.|192\.168\.|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.)/.test(h);
+  if (h === 'localhost' || h.endsWith('.localhost') || h === '::1' || h.endsWith('.local')) return true;
+  if (!net.isIPv4(h)) return false;
+  return /^(127\.|10\.|172\.(1[6-9]|2\d|3[01])\.|192\.168\.|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.)/.test(h);
 }
 
 /** A site's host name: two labels or more, the last of letters or punycode (xn--p1ai is .рф, xn--fiqs8s .中国). */
@@ -121,7 +136,7 @@ export class SiteProxy {
 
   /** Open connections now (host and upstream), for tests and status. */
   open(): { host: string; via: string }[] {
-    return [...this.tunnels].map(({ host, via }) => ({ host, via }));
+    return [...this.tunnels].map(({ host, via }) => ({ host, via: shownVia(via) }));
   }
 
   /** Listens on 127.0.0.1 (port 0: a free one) once; returns the port. */
@@ -130,17 +145,18 @@ export class SiteProxy {
     const server = http.createServer((req, res) => void this.plain(req, res));
     this.server = server;
     server.on('connect', (req: http.IncomingMessage, sock: net.Socket, head: Buffer) => void this.connect(req, sock, head));
-    server.on('upgrade', (_req, sock: net.Socket) => sock.end('HTTP/1.1 400 Bad Request\r\n\r\n'));
+    server.on('upgrade', (_req, sock: net.Socket) => {
+      sock.on('error', () => {}); // a client that drops before the refusal is read would end the process
+      sock.end('HTTP/1.1 400 Bad Request\r\n\r\n');
+    });
     server.on('clientError', (_e, sock: net.Socket) => sock.destroy());
     return new Promise((resolve, reject) => {
-      const onErr = (e: Error) => {
-        if (this.server === server) this.server = null;
+      // Stays on after the start: a later error without a listener would end the process.
+      server.on('error', (e) => {
+        this.log(`proxy server: ${e.message}`);
         reject(e);
-      };
-      server.once('error', onErr);
+      });
       server.listen(port, '127.0.0.1', () => {
-        server.off('error', onErr);
-        server.on('error', (e) => this.log(`proxy server: ${e.message}`));
         this.port = (server.address() as net.AddressInfo).port;
         resolve(this.port);
       });
@@ -189,7 +205,7 @@ export class SiteProxy {
     try {
       up = await openUpstream(via, target.host, target.port);
     } catch (e) {
-      this.log(`CONNECT ${target.host}:${target.port} via ${via || 'direct'}: ${(e as Error).message}`);
+      this.log(`CONNECT ${target.host}:${target.port} via ${shownVia(via) || 'direct'}: ${(e as Error).message}`);
       return void client.end('HTTP/1.1 502 Bad Gateway\r\n\r\n');
     }
     if (client.destroyed) return void up.destroy();
@@ -225,14 +241,6 @@ export class SiteProxy {
     const headers: http.OutgoingHttpHeaders = {};
     for (const [k, v] of Object.entries(req.headers)) if (!HOP.has(k) && v !== undefined) headers[k] = v;
     headers.connection = 'close';
-    let reqErr = false;
-    const onEarlyReqErr = () => {
-      reqErr = true;
-      if (!res.destroyed && !res.writableEnded) res.destroy();
-    };
-    const onEarlyResErr = () => {};
-    req.on('error', onEarlyReqErr);
-    res.on('error', onEarlyResErr);
     let sock: net.Socket;
     let path = url.pathname + url.search;
     try {
@@ -241,52 +249,33 @@ export class SiteProxy {
         const p = new URL(via);
         sock = await dial(p.hostname, proxyPort(p), p.protocol === 'https:');
         path = url.href;
+        const login = loginOf(p);
+        if (login) headers['proxy-authorization'] = basic(login);
       } else sock = await openUpstream(via, host, port);
     } catch (e) {
-      this.log(`GET ${host}:${port} via ${via || 'direct'}: ${(e as Error).message}`);
-      if (!res.headersSent && !res.destroyed && !res.writableEnded) res.writeHead(502).end();
-      return;
-    }
-    if (reqErr || res.destroyed || res.writableEnded) {
-      sock.destroy();
+      this.log(`GET ${host}:${port} via ${shownVia(via) || 'direct'}: ${(e as Error).message}`);
+      if (!res.headersSent) res.writeHead(502).end();
       return;
     }
     const t: Tunnel = { host, via, close: () => (sock.destroy(), req.socket.destroy()) };
     this.tunnels.add(t);
     const done = () => this.tunnels.delete(t);
     sock.on('close', done);
-    sock.on('error', () => {});
     const upReq = http.request({ createConnection: () => (process.nextTick(() => sock.resume()), sock), method: req.method, path, headers, setHost: false });
-    const fail = () => {
-      done();
-      sock.destroy();
-      upReq.destroy();
-      if (!res.destroyed && !res.writableEnded) {
-        if (!res.headersSent) res.writeHead(502).end();
-        else res.destroy();
-      }
-    };
     upReq.on('response', (up) => {
-      if (res.destroyed || res.writableEnded) {
-        up.resume();
-        sock.destroy();
-        return;
-      }
       const out: http.OutgoingHttpHeaders = {};
       for (const [k, v] of Object.entries(up.headers)) if (!HOP.has(k) && v !== undefined) out[k] = v;
-      res.writeHead(up.statusCode ?? 502, up.statusMessage, out);
-      up.on('error', fail);
-      up.on('aborted', fail);
+      res.writeHead(relayStatus(up.statusCode), up.statusMessage, out);
+      up.on('error', () => res.destroy()); // the site hung up mid-answer: without this the client waits forever
       up.pipe(res);
     });
-    upReq.on('error', fail);
-    req.off('error', onEarlyReqErr);
-    res.off('error', onEarlyResErr);
-    req.on('error', fail);
-    res.on('error', fail);
+    upReq.on('error', () => {
+      done();
+      if (!res.headersSent) res.writeHead(502).end();
+      else res.destroy();
+    });
     res.on('close', () => {
       done();
-      if (!res.writableFinished) upReq.destroy();
       sock.destroy();
     });
     req.pipe(upReq);
@@ -388,11 +377,23 @@ export async function openUpstream(via: string, host: string, port: number): Pro
   const pport = proxyPort(p);
   if (p.protocol === 'socks5:' || p.protocol === 'socks5h:') {
     const sock = await dial(p.hostname, pport);
-    sock.write(Buffer.from([5, 1, 0]));
+    const login = loginOf(p);
+    // Offer "no login", and "user/password" (RFC 1929) when the URL has one.
+    sock.write(Buffer.from(login ? [5, 2, 0, 2] : [5, 1, 0]));
     const hello = await readAnswer(sock, (b) => (b.length >= 2 ? 2 : null));
-    if (hello[0] !== 5 || hello[1] !== 0) {
+    if (hello[0] !== 5 || (hello[1] !== 0 && !(login && hello[1] === 2))) {
       sock.destroy();
-      throw new Error('the SOCKS proxy wants a login');
+      throw new Error(login ? 'the SOCKS proxy refused the login method' : 'the SOCKS proxy wants a login');
+    }
+    if (hello[1] === 2 && login) {
+      const u = Buffer.from(login.user);
+      const pw = Buffer.from(login.pass);
+      sock.write(Buffer.concat([Buffer.from([1, u.length]), u, Buffer.from([pw.length]), pw]));
+      const auth = await readAnswer(sock, (b) => (b.length >= 2 ? 2 : null));
+      if (auth[1] !== 0) {
+        sock.destroy();
+        throw new Error('the SOCKS proxy refused the login');
+      }
     }
     const ip = net.isIP(host);
     const addr =
@@ -416,7 +417,8 @@ export async function openUpstream(via: string, host: string, port: number): Pro
   }
   const sock = await dial(p.hostname, pport, p.protocol === 'https:');
   const target = net.isIP(host) === 6 ? `[${host}]:${port}` : `${host}:${port}`;
-  sock.write(`CONNECT ${target} HTTP/1.1\r\nHost: ${target}\r\n\r\n`);
+  const login = loginOf(p);
+  sock.write(`CONNECT ${target} HTTP/1.1\r\nHost: ${target}\r\n${login ? `Proxy-Authorization: ${basic(login)}\r\n` : ''}\r\n`);
   const ans = await readAnswer(sock, (b) => {
     const i = b.indexOf('\r\n\r\n');
     return i < 0 ? null : i + 4;
@@ -427,6 +429,10 @@ export async function openUpstream(via: string, host: string, port: number): Pro
     throw new Error(`the proxy answered ${status ?? 'something else'}`);
   }
   return sock;
+}
+
+function basic(l: { user: string; pass: string }): string {
+  return `Basic ${Buffer.from(`${l.user}:${l.pass}`).toString('base64')}`;
 }
 
 function ipv6Bytes(ip: string): Buffer {

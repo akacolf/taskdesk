@@ -10,7 +10,7 @@ fun prop(name: String): String = (findProperty(name) as String?)?.trim().orEmpty
 
 /**
  * Protected accounts (docs/android.md, "Protected"): Google's sign-in comes back to the reversed client id of the
- * iOS-type OAuth client the server names (TASKDESK_VAULT_GOOGLE_ANDROID_CLIENT_ID, on Taskdesk Cloud the Cloud's); the build takes it from the property
+ * iOS-type OAuth client the server names (TASKDESK_VAULT_GOOGLE_ANDROID_CLIENT_ID, on Dreamshift Cloud the Cloud's); the build takes it from the property
  * taskdesk.vault.googleClientId (never from the repository: Google's API terms allow no client in open source
  * projects); without it Google is left out of the build;
  * Microsoft's to msauth.<applicationId>.
@@ -28,7 +28,7 @@ android {
 
     defaultConfig {
         // Forks: your own id here (and in your Firebase project).
-        applicationId = prop("taskdesk.applicationId").ifEmpty { "dev.taskdesk.mobile" }
+        applicationId = prop("taskdesk.applicationId").ifEmpty { "dev.dreamshift.mobile" }
         minSdk = 28
         targetSdk = 36  // Google Play: new apps and updates need 36 since 31.08.2026
         versionCode = prop("taskdesk.versionCode").ifEmpty { "1" }.toInt()
@@ -71,13 +71,46 @@ android {
     }
     // The shared list rule's cases (web/view.cases.json) for ViewRuleTest.
     sourceSets["test"].resources.srcDir("../../web")
+    // The chat's item and feed cases (shared/items, shared/feed: toolargs, noteitem, toolgroup, turnfold, …).
+    sourceSets["test"].resources.srcDir("../../shared/items")
+    sourceSets["test"].resources.srcDir("../../shared/feed")
+    sourceSets["test"].resources.srcDir("../../shared/contracts")
+    // When a token refresh is tried again (shared/oauth/tokenretry.cases.json) for ConnMintTest.
+    sourceSets["test"].resources.srcDir("../../shared/oauth")
+    // Shared chat canary scenario catalog (scripts/chat-canary.scenarios.json) for ChatScenarioUiTest.
+    sourceSets["test"].resources.srcDir("../../scripts")
     // The 1Password SDK for website logins (scripts/onepassword-sdk-android.sh fetches and checks it; not in git).
     sourceSets["main"].assets.srcDir("build/onepassword")
     testOptions.unitTests.isReturnDefaultValues = true
+    testOptions.unitTests.isIncludeAndroidResources = true
 }
 
 /**
- * The Taskdesk network's node (MeshNode.kt): mesh/mobile built with gomobile by scripts/mesh-android.sh (not in git).
+ * The demo tasks and the phone element picker, copied into generated assets
+ * (the rest of web/ stays out of the APK). Unit tests read it from the test resources (web/ above).
+ */
+abstract class DemoAssets : DefaultTask() {
+    @get:InputFile abstract val picker: RegularFileProperty
+    @get:InputFile abstract val source: RegularFileProperty
+    @get:OutputDirectory abstract val outputDir: DirectoryProperty
+    @TaskAction fun copy() {
+        val out = outputDir.get().asFile
+        out.deleteRecursively()
+        out.mkdirs()
+        source.get().asFile.copyTo(out.resolve("demo.json"), overwrite = true)
+        picker.get().asFile.copyTo(out.resolve("mobile-pick.js"), overwrite = true)
+    }
+}
+val demoAssets = tasks.register<DemoAssets>("demoAssets") {
+    source.set(layout.projectDirectory.file("../../web/demo.json"))
+    picker.set(layout.projectDirectory.file("../../web/mobile-pick.js"))
+}
+androidComponents {
+    onVariants { variant -> variant.sources.assets?.addGeneratedSourceDirectory(demoAssets, DemoAssets::outputDir) }
+}
+
+/**
+ * The Dreamshift network's node (MeshNode.kt): mesh/mobile built with gomobile by scripts/mesh-android.sh (not in git).
  */
 val meshAar = file("build/mesh/taskdesk-net.aar")
 if (!meshAar.exists()) throw GradleException("Missing ${meshAar.path}: run ../scripts/mesh-android.sh first (needs Go and the Android NDK).")
@@ -107,5 +140,9 @@ dependencies {
     implementation(libs.androidx.credentials)
     implementation(libs.androidx.window)
     debugImplementation(libs.compose.ui.tooling)
+    debugImplementation(libs.compose.ui.test.manifest)
     testImplementation(libs.junit)
+    testImplementation(libs.robolectric)
+    testImplementation(platform(libs.compose.bom))
+    testImplementation(libs.compose.ui.test.junit4)
 }

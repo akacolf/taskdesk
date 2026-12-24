@@ -1,12 +1,91 @@
 # Changelog
 
-What changed for the person who uses Taskdesk. Versions follow [semantic versioning](https://semver.org); releases are tagged `vX.Y.Z`. How releases are made: [docs/RELEASING.md](docs/RELEASING.md).
+What changed for the person who uses Dreamshift (formerly Taskdesk; entries before the rename say Taskdesk). Versions follow [semantic versioning](https://semver.org); releases are tagged `vX.Y.Z`. How releases are made: [docs/RELEASING.md](docs/RELEASING.md).
 
 ## Unreleased
 
-- The phone app sets Taskdesk up on its own, like the desktop app: a fresh app asks whether you have a server, creates one at Hetzner, DigitalOcean, Vultr or Akamai with your API token, shows the install live and joins it. Any Taskdesk code pairs the phone now, also the setup code of a new server. Then the welcome tour (name, model, GitHub by device code) and the setup session with its checklist run on the phone; what only a computer can do says so and shows a join code for the desktop app.
+## 0.6.4 (2026-12-22)
+
+- Shared server: a chat's Linear tile looks issues up with your own Linear key; the server's key stands in only for an admin, as in the Linear import.
+- Server restore: after a restore to `/` on a new server, the service's access to each person's home uses the service's own user id there, so it never ends up with another person.
+- With a side chat open beside the chat, the chat that does not get your shortcuts and typing fades a little, so you see at once where a key lands. A click in a chat gives it the keys.
+- The local browser fills the whole side panel again while a Side chat tab is open next to it, instead of stopping halfway with the rest of the panel black.
+- Slack: after the computer slept or the VPN dropped, the assistant connects again within minutes instead of staying silent while Settings says connected.
+
+## 0.6.3 (2026-12-20)
+
+- Bots: Back to Bots closes the open done card, so its button goes away, and Undo brings the card back.
+- Desktop dictation: French or Spanish speech is no longer switched to English after the first words.
+- A done card's next-step preview matches what the click sends; Rewind cancels an agent follow-up when its reminder leaves the chat.
+- Excel previews show custom text formats and conditional number formats right; calendar, inbox snippet, server browser and team connector catalog fixes.
+
+## 0.6.2 (2026-12-20)
+
+- Onboarding works all the way through on web, desktop, iPhone and Android: the AI account step uses the same provider catalog as Settings, Finish later asks first, and the setup checklist and demo are in German, Spanish and French.
+- Renting a server goes on at once after a failed try, explains a Hetzner IP limit and a pricier location, and a server that updates itself shows "Updating your server…" instead of connection errors.
+- One connectors catalog on every app (our setups, `server.json` files and GitHub's MCP Registry); a saved key only goes to the connector it was saved for.
+- Agent runs: one failure policy for retries, account moves and error cards; retries and limits survive a restart; coding agents (ACP) count as ready only once signed in.
+- Cards share one look, form fields are typed into the reply box, answered cards fold to one line, and the phones have native foot buttons.
+- Installers, disk image, Windows installer, dialogs and download names all say Dreamshift; the desktop app has a Start at sign-in switch.
+- Fixes: a done card's next step without a description is no longer refused; Rewind's Restore code keeps ignored files; saved cards fill each payment field with its own value; phone server switcher and second servers; Ollama context and errors; Linux keep-awake; bug reports mask more secrets; more Spanish and French.
+
+## 0.6.1 (2026-12-19)
+
+- Security: on a server shared by several people, a member's connectors in Codex, Antigravity and ACP chats could fill `${VAR}` in their headers from the service's own environment, so the server's own keys could reach that member. Connectors now take `${VAR}` only from the environment a chat gets, a person's connectors never use the service's environment, and headers a connector's helper prints are checked and sent as they are. Update shared servers now; single-person installs were not affected.
+- Sign-ins: an address saved with capitals signs in to Google as the same account, and Microsoft 365 sign-in works with an encrypted token cache.
+- Server and network: Oracle Cloud servers find their public IPv4, a firewall rule that shadowed ufw is gone, and a server update that stopped halfway is tried again.
+- Many small fixes across the desktop, iPhone and Android apps.
+
+## 0.6.0 (2026-12-19)
+
+- Dreamshift 0.6.0 introduces the new Obsidian Corona mark and Source Serif 4 wordmark across web, desktop, iPhone, iPad, and Android. Existing installations keep the familiar Taskdesk icon and name until a one-time reveal plays on first launch, then switch the app icon and title automatically; fresh installs start directly as Dreamshift.
+- Taskdesk is now called Dreamshift. The apps, the website (dreamshift.dev) and the texts say Dreamshift; nothing changes in how it works. Commands, folders, settings and links that say `taskdesk` (`taskdesk secret get`, `~/.taskdesk`, `TASKDESK_*`, `taskdesk://`) keep working, and your data, sign-ins and connections stay where they are. On a Mac the app file stays `Taskdesk.app`; Windows replaces its Taskdesk shortcuts with Dreamshift ones on the first update.
+- The usage cap of a Claude account in the phone app takes 0 and 100 like the web: empty, 0 and 100 all mean no cap, so a cap can be set back to the full window from the phone.
+- Tailscale is no longer supported: the Taskdesk network is the only way your computers and phones reach a server, and every device is on it. People join with a code (Settings › Environments › Taskdesk network on a device that is in already, or `sudo taskdesk-join` on the server); `add-person.sh --login` and Tailscale logins are gone. The phone app needs a Taskdesk server: an old Tailscale pairing or code says how to get a phone code. The Chrome extension talks only to the desktop app's relay or a Taskdesk service on the same computer. Server security closes public SSH only once SSH over the Taskdesk network works. A new server is set up only with the Taskdesk network (`TS_AUTHKEY` and `TASKDESK_NETWORK=tailscale` are ignored, and the banner of the last release is gone). `SKIP_TAILSCALE=1` is now `SKIP_MESH_ENGINE=1` (the old name works until 2027-03-31), and `taskdesk use-server --port` is ignored until then. Tailscale itself may stay on a machine for anything else (SSH, other services): Taskdesk never stops, changes or removes a tailscaled that was there before.
+- A server that still ran without the Dreamshift network switches over by itself on its next update (it checks first that port 443 is free and that the server has a public IPv4 address, and never takes over another web server). If that fails, admins see a notice at the top of the app with the reason and the one command to run; after the switch a one-time notice asks to pair phones and other computers again (Settings › Environments › Add). `TASKDESK_MESH_AUTO=off` in the server's env file turns this off.
+- Linux AppImage: Claude Code's hooks, status line and connectors and the `taskdesk` command keep working after the app restarts or updates. What an older version set up is repaired the next time the app starts.
+- Server updates wait at most 15 minutes (down from 45 minutes) to bundle a service restart while chats work, and routine server deploys skip redundant system package and Playwright checks.
+- Nightly care no longer gets the warning meant for a forgotten monitor, which asked its agent to unschedule it, and its done report is no longer turned back because of its own schedule.
+- One account is In use across every provider. Use for new chats holds until that account hits its limit or you pick a preferred model, then your saved order applies again. The pick does not change that order.
+- Icons line up with the first line of longer labels and scale with text on iPhone and iPad. Buttons keep a comfortable touch area on phones.
+- Filters, status labels and counts now share one look on desktop and phones. Notification badges in the system navigation keep their familiar colour.
+- Chats, setup and steps now use the same status symbols across the desktop and phone apps. A muted check means done, a key means approval and a live wave means working.
+- Green and amber status text on the web is easier to read in light mode: Running now, Working now, done ticks in the setup checklist, welcome tour and setup steps, All decided, and a scheduled chat's priority time use the darker green and amber. Dark mode looks the same.
+- Buttons, switches and badges stay readable in dark mode: the phone app's Report it (via GitHub) button and its other main buttons no longer show white text on a white button, switches show their knob, and on the web and Android the banners, counts and done ticks on red, green and blue no longer use white text that vanished on the light dark-mode colors. The Inbox's Sending… countdown bar shows in light mode.
+- The provider sign-in dialog groups the account and email, puts Check again beside the status and keeps Sign in easy to find on narrow screens. After Google asks for verification, waiting chats resume only once Antigravity accepts a prompt on that account.
+- Send now skips a ten-second shutdown delay on shared servers and includes a correction in the first prompt when a chat is still starting, even while an upload is being copied. Later replies stay queued.
+- Add Codex and Antigravity subscriptions by email. Hiding the sign-in terminal keeps the login open, and completing verification resumes chats waiting for that account.
+
+## 0.5.0 (2026-12-15)
+
+- A Claude login that reached its time limit or was revoked shows Sign in again at once, instead of three retries and a bug report card.
+- A reply sent while the service restarts reaches the agent by itself once the service is back, instead of asking you to send it again.
+- A question asked in Ask mode on a finished chat shows its answer once: a second text that only points back at the answer ("The answer is above: …") is left out.
+- Security: an agent can no longer bind a key to an action only the person may run (settings, approvals, the Mac guard, updates).
+- Reporting a bug or an idea offers two ways everywhere: Report it (via GitHub), an issue only, and Report it (via Email), which goes to support@taskdesk.dev without a mail account of your own. The error card adds Show me how the report will look first and Not now. The report sheet also has Copy report and Open a prefilled GitHub issue in my browser, for when neither way can go.
+- Bug reports and ideas sent to GitHub, and Care's upstream reports, now open a precise issue (or a comment on an existing one) and never start a fork or a fix pull request; the old "Issue and fix" Care setting counts as "Issue". Star Taskdesk uses your own stored GitHub sign-in, and when it fails it offers a link to star on GitHub.
+- Mail from a no-reply address (no-reply@, donotreply@ …) is no longer greeted as "No" in drafts and snippets.
+- Changed files show for a repository whose git config sets diff.noprefix or diff.mnemonicPrefix.
+- Security: every Taskdesk server requires a chat's own token when an engine opens its MCP tools, including on a server with one person. Reported by Iyinoluwa Akinpelumi.
+- Security: on a server with several people, only the person adds or removes connectors, changes their keys, starts their sign-ins and edits their folder rules in Settings › Connectors; a chat's agent can no longer do it through the API. Finishing a sign-in by pasting its address is the person's only too, and opens only an address a sign-in came back to (with its code). Reported by Iyinoluwa Akinpelumi.
+- Security: on a server, a connection an agent opens to the service's own unix sockets counts as the agent's, also on a single-user server where agents run as the service's user: it no longer acts as the person on the admin socket, and its own X-Forwarded-For no longer makes it a request from another device. Reported by Iyinoluwa Akinpelumi.
+- Security: the connector gateway refreshes a sign-in only at the token endpoint it signed in with, never where a server's changed metadata points, and sends codes, refresh tokens and client secrets only over https (or to this machine). The secret of your own OAuth app is read from the key store at each refresh, so a rotated one counts, and is no longer copied into the sign-in. `taskdesk secret get` no longer prints the kit's own link to Taskdesk or the gateway's key. Reported by Iyinoluwa Akinpelumi.
+- Security: on a server with several people, an Inbox conversation stays its owner's alone also once they wrote in it: it no longer shows in teammates' chat lists or live updates. Reported by Iyinoluwa Akinpelumi.
+- Security: an Excel or PowerPoint file shown in a file preview is read in time in step with its size, so a crafted file can no longer keep the service busy. Reported by @digvijay2003.
+- Backups: restoring a server's backup on a new server gives each person's home and the service's folders the user ids they have there, so a home can no longer end up owned by another person when people were added in another order. A home whose person is not on the new server yet stays locked until they are added. Reported by Deepanshu Udhwani (@deepanshu1422).
+- A chat whose session was lost just before a restart picks up where it was, instead of sending its first message again.
+- A scheduled run or Run now no longer starts while the chat's own turn waits for room on a computer.
+- Night use, a Bot's weekly budget and month totals count in each person's own time zone, not the server's.
+- Cards name sites like gmx.de, web.de, abc.net.au or u-tokyo.ac.jp by their own name, on the web, iPhone and Android.
+- A connector name with capitals, dots or underscores is refused when it is added, instead of being saved and then refused by the gateway.
+- The phone app sets Taskdesk up on its own, like the desktop app: a fresh app asks whether you have a server, creates one at Hetzner, DigitalOcean, Vultr or Akamai with your API token, shows the install live and joins it. Any Taskdesk code pairs the phone now, also the setup code of a new server. Then the welcome tour (name, model, GitHub by device code) and the setup chat with its checklist run on the phone; what only a computer can do says so and shows a join code for the desktop app.
 - Tailscale goes: this is the last release that supports it. From the next release on the Taskdesk network is the only way your computers and phones reach a server. A device that still connects over Tailscale shows a banner now; join the Taskdesk network on it with a code from Settings › Places › Taskdesk network on a device that is in already (on the server: `sudo taskdesk-join`). `doctor-server.sh` warns on a server Taskdesk still reaches over Tailscale. Tailscale itself may stay on your machine for anything else (SSH, other services).
-- A task no longer stays stuck in Working when the orchestrator returns a malformed decision or fails after a turn; it settles into Needs you so you can see the reply and continue.
+- A chat no longer stays stuck in Working when the orchestrator returns a malformed decision or fails after a turn; it settles into Needs you so you can see the reply and continue.
+- iPhone: Settings › Profile shows your name in its field also when the page opens before the app has heard back from the server.
+- Shared servers: mail servers and a custom speech address are also refused when an internal address is written in an older IPv6 form (IPv4-compatible, IPv4-translated, NAT64, 6to4, Teredo), and the IPv4 ranges 192.0.0.0/24 and 198.18.0.0/15 count as internal too. Reported by @Devil1716.
+- Security: the Inbox reads an HTML mail in time in step with its size, so a crafted mail can no longer keep the service busy while it syncs. A hidden tracking image no longer hides the text up to the next italic word. Reported by @digvijay2003.
+- Passwords: an item saved through the Passwords API can no longer take the name of a connector's sign-in, of Taskdesk's own services or of the kit's own keys, the same names `taskdesk secret set` refuses. Reported by Ahnaf Samin (github.com/saminista7).
+- Connectors: removing a connector removes its server sign-in too, and a connector added again under the same name at another address starts without a sign-in; the gateway never sends a sign-in to another address than the one it was made at. Reported by @YasserShkeir.
 
 ## 0.4.1 (2026-12-12)
 

@@ -6,11 +6,13 @@
 // (OAuth logins), google/ (Google logins); a person's key opens only that person's connectors.
 // - Local (stdio) connectors run here, one shared process each (`taskdesk run <name>`, keys from this user's store).
 //   Every client's initialize is answered from the one upstream initialize; request ids are mapped per client.
+//   A GET opens the server's stream (Streamable HTTP, text/event-stream): the process's list_changed notifications
+//   (tools, prompts, resources) go to every open stream of that connector; its other notifications are dropped.
 // - HTTP connectors with a key (Linear, GitHub) are passed through with their headers filled in here.
 // - HTTP connectors with an OAuth login are passed through with this server's login (gateway-logins.json, 600).
 //   Only the gateway refreshes those tokens, so no other machine ever holds a refresh token that could go stale.
-// It listens on 127.0.0.1 and the Tailscale address only, never on a public interface (on the Taskdesk network the
-// computer reaches it through Taskdesk, server/gatewayroute.ts). Zero dependencies.
+// It listens on 127.0.0.1 only, never on another interface: a computer reaches it over the Dreamshift network through
+// Dreamshift (server/gatewayroute.ts). Zero dependencies.
 import { spawn } from 'node:child_process'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
@@ -21,12 +23,15 @@ import readline from 'node:readline'
 import { Readable } from 'node:stream'
 import { GATEWAY_TOKEN, asksFirst, offForAgents, secretsOf } from './connectors.mjs'
 import { BIN, CONFIG_DIR, NODE, fill, readJson, writeJson } from './util.mjs'
-import { dropGrantFiles, grantDir, grantEnv, grantOf, readCache, readOnlyTool, writeCache } from './protected.mjs'
+import { dropGrantFiles, grantDir, grantEnv, grantOf, isLoopback, readCache, readOnlyTool, writeCache } from './protected.mjs'
 import { signinState } from './signin.mjs'
-import { collect, defOf, exportCred, materialize } from './credseal.mjs'
-import { LINK_NAME, parseLink } from './vaultlink.mjs'
+import { issuersOf, metadataUrls } from './probe.mjs'
+import { defOf, exportCred } from './credseal.mjs'
 import { getSecret } from './secrets.mjs'
 import { APP_TOKEN_KEY, appTokenAt } from './github.mjs'
+import tokenretry from './tokenretry.cjs'
+
+const { retryToken, tokenFailure } = tokenretry
 
 export const DEFAULT_PORT = 7391
 export const TOKEN_NAME = GATEWAY_TOKEN
@@ -36,7 +41,7 @@ export const gatewayConfig = () => readJson(GATEWAY_FILE, null)
 /** The person this Linux user is (gateway.json), else null (no gateway set up for this user). */
 export const ownPerson = () => (validPerson(gatewayConfig()?.person) ? gatewayConfig().person : null)
 export const validPort = p => Number.isInteger(p) && p >= 1024 && p <= 65535
-/** TASKDESK_KIT_GATEWAY_PORT from gateway.env (what the template unit reads), so the CLI sees the same port. */
+/** TASKDESK_KIT_GATEWAY_PORT from gateway.env, read as this user (the template unit does not load it: systemd would read it as root). */
 export function envFilePort(file = path.join(CONFIG_DIR, 'gateway.env')) {
   try {
     return fs.readFileSync(file, 'utf8').match(/^\s*TASKDESK_KIT_GATEWAY_PORT\s*=\s*"?(\d+)"?\s*$/m)?.[1]
@@ -61,16 +66,18 @@ const PROTOCOL = '2025-06-18'
 const IDLE_MS = 30 * 60_000
 const CALL_MS = 15 * 60_000
 
-/** The person's store in this folder, read from the files each time (Taskdesk or an import may change them while the gateway runs). */
+/** The person's store in this folder, read from the files each time (Dreamshift or an import may change them while the gateway runs). */
 export function storeAt(dir, name) {
   if (!validPerson(name) || !fs.existsSync(path.join(dir, 'secrets.json'))) return null
   const logins = path.join(dir, 'gateway-logins.json')
+  const own = path.resolve(dir) === path.resolve(CONFIG_DIR)
   return {
     name,
     dir,
     connectors: () => readJson(path.join(dir, 'connectors.json'), { connectors: {} }).connectors ?? {},
     // GITHUB_APP_TOKEN: the person's GitHub App token (lib/github.mjs), read fresh each call.
-    secret: n => (n === APP_TOKEN_KEY ? appTokenAt(dir) : (readJson(path.join(dir, 'secrets.json'), {})['taskdesk']?.[n] ?? null)),
+    // The gateway's own folder goes through getSecret (the person's vault when linked); other folders (tests) read their file.
+    secret: n => (n === APP_TOKEN_KEY ? appTokenAt(dir) : own ? getSecret(n) : (readJson(path.join(dir, 'secrets.json'), {})['taskdesk']?.[n] ?? null)),
     logins: () => readJson(logins, {}),
     saveLogin(n, entry) {
       const all = readJson(logins, {})
@@ -88,14 +95,18 @@ export function saveLogin(name, entry) {
   writeJson(LOGINS, all)
 }
 
-/** The Tailscale addresses to listen on besides loopback: IPv4 in 100.64/10 only, nothing else. */
-export function tailnetAddresses(ifaces = os.networkInterfaces()) {
-  const out = []
-  for (const list of Object.values(ifaces))
-    for (const a of list ?? []) {
-      if (a.family === 'IPv4' && /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(a.address)) out.push(a.address)
-    }
-  return out
+/** Which keys a local connector would start with now (a hash, in memory only), or null when one cannot be read: Dreamshift
+ *  may be restarting, and the running server has its key. */
+function keyStamp(store, c) {
+  const h = crypto.createHash('sha256')
+  const own = path.resolve(store.dir) === path.resolve(CONFIG_DIR)
+  for (const n of secretsOf(c)) {
+    // The gateway's own folder keeps its keys in the person's vault; GITHUB_APP_TOKEN and other folders go through store.secret.
+    const v = own && n !== APP_TOKEN_KEY ? getSecret(n) : store.secret(n)
+    if (v === null) return null
+    h.update(JSON.stringify([n, v]))
+  }
+  return h.digest('hex')
 }
 
 const isOAuth = c => (c.type === 'http' || c.type === 'sse') && !secretsOf(c).length
@@ -103,6 +114,36 @@ const isOAuth = c => (c.type === 'http' || c.type === 'sse') && !secretsOf(c).le
  * An open server (it answered without a sign-in when it was added: Context7, Exa) goes without one, unless the person
  * signed in anyway, or the server has since asked for a sign-in (`needsLogin`, set by passThrough on a 401).
  */
+/** Addresses compared the way Dreamshift does elsewhere (lib/export.mjs, server/mcpproxy.ts): without trailing slashes. */
+export const sameUrl = (a, b) => (a ?? '').replace(/\/+$/, '') === (b ?? '').replace(/\/+$/, '')
+
+/**
+ * Whether the resource a server's metadata names is that server's own: the connector's address or a parent of it on
+ * the same origin (DigitalOcean names https://mcp.digitalocean.com for …/mcp). Any other is not asked for (RFC 9728,
+ * 3.3): the connector could name another service's API, get the person's token for it and receive it with every call.
+ */
+export function ownResource(resource, serverUrl) {
+  let r, u
+  try {
+    r = new URL(resource)
+    u = new URL(serverUrl)
+  } catch {
+    return false
+  }
+  const base = r.pathname.replace(/\/+$/, '')
+  // Only a plain address goes out as the resource, written the way the URL parser reads it (no user, query, fragment,
+  // dot segments, tabs or other case): the sign-in server must not read another address in it than the one checked here.
+  if (resource !== `${r.origin}${base}` && resource !== `${r.origin}${base}/`) return false
+  return r.origin === u.origin && (u.pathname === base || u.pathname.startsWith(`${base}/`))
+}
+/**
+ * The connector's sign-in, only when it was made at the connector's address: a sign-in kept under the name from a
+ * connector that had another address is none (its token never goes to, or is renewed for, another server).
+ */
+export const loginOf = (store, name, c) => {
+  const l = store.logins()[name]
+  return l && (!l.serverUrl || sameUrl(l.serverUrl, c.url)) ? l : undefined
+}
 export const isOpen = (c, l) => c.login === 'open' && !c.sealed && !l?.accessToken && !l?.needsLogin
 const send = (res, status, body, headers = {}) => {
   res.writeHead(status, { 'content-type': 'application/json', ...headers })
@@ -153,28 +194,29 @@ export async function authServer(serverUrl, f = fetch) {
       return null
     }
   }
-  let issuer = u.origin
+  let issuers = [u.origin]
   let scopes
-  // The resource the tokens are for: the one the server names (RFC 9728), else its URL. DigitalOcean names
-  // https://mcp.digitalocean.com for https://mcp.digitalocean.com/mcp and refuses tokens asked for the URL.
+  // The resource the tokens are for: the one the server names (RFC 9728) when it is the server's own (`ownResource`),
+  // else its URL. DigitalOcean names https://mcp.digitalocean.com for https://mcp.digitalocean.com/mcp and refuses
+  // tokens asked for the URL.
   let resource
   for (const p of [`/.well-known/oauth-protected-resource${u.pathname.replace(/\/$/, '')}`, '/.well-known/oauth-protected-resource']) {
     const j = await lookup(new URL(p, u.origin))
     if (!j) continue
-    if (j.authorization_servers?.[0]) issuer = j.authorization_servers[0]
+    issuers = issuersOf(j, u.origin)
     scopes = j.scopes_supported
-    if (typeof j.resource === 'string' && j.resource) resource = j.resource
+    if (typeof j.resource === 'string' && ownResource(j.resource, serverUrl)) resource = j.resource
     break
   }
   if (unsure) throw noAnswer()
-  const iu = new URL(issuer)
-  const tail = iu.pathname.replace(/\/$/, '')
-  for (const p of [`/.well-known/oauth-authorization-server${tail}`, `${tail}/.well-known/oauth-authorization-server`, `/.well-known/openid-configuration${tail}`, `${tail}/.well-known/openid-configuration`]) {
-    const j = await lookup(new URL(p, iu.origin))
-    if (!j?.token_endpoint) continue
-    const m = { ...j, scopes: scopes ?? j.scopes_supported, resource: resource ?? serverUrl }
-    if (!unsure) meta.set(serverUrl, m)
-    return m
+  for (const issuer of issuers) {
+    for (const at of metadataUrls(issuer)) {
+      const j = await lookup(at)
+      if (!j?.token_endpoint) continue
+      const m = { ...j, scopes: scopes ?? j.scopes_supported, resource: resource ?? serverUrl }
+      if (!unsure) meta.set(serverUrl, m)
+      return m
+    }
   }
   if (unsure) throw noAnswer()
   // Last resort (older servers): the default paths on the server's origin.
@@ -183,21 +225,47 @@ export async function authServer(serverUrl, f = fetch) {
   return m
 }
 
-async function tokenRequest(endpoint, params, entry, f = fetch) {
+/** A token endpoint a code, refresh token or client secret may go to: https, or http on this machine only. */
+export function safeTokenEndpoint(u) {
+  try {
+    const x = new URL(u)
+    return !x.username && !x.password && (x.protocol === 'https:' || (x.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(x.hostname)))
+  } catch {
+    return false
+  }
+}
+
+async function tokenRequest(endpoint, params, entry, f = fetch, { sleep } = {}) {
+  if (!safeTokenEndpoint(endpoint)) throw new Error(`the token endpoint is not an https address (${cutText(endpoint, 100)})`)
   const body = new URLSearchParams({ ...params, client_id: entry.clientId })
   const headers = { 'content-type': 'application/x-www-form-urlencoded', accept: 'application/json' }
   if (entry.clientSecret) body.set('client_secret', entry.clientSecret)
-  const r = await f(endpoint, { method: 'POST', headers, body, signal: AbortSignal.timeout(20_000) })
-  const t = await r.json().catch(() => ({}))
-  if (!r.ok || !t.access_token) throw new Error(`token endpoint ${r.status}${t.error ? ` ${t.error}` : ''}`)
-  return t
+  const once = async () => {
+    const r = await f(endpoint, { method: 'POST', headers, body, signal: AbortSignal.timeout(20_000) })
+    const t = await r.json().catch(() => ({}))
+    if (r.ok && t.access_token) return { ok: true, t }
+    return { ok: false, status: r.status, error: typeof t.error === 'string' ? t.error : undefined, retryAfter: r.headers?.get?.('retry-after') ?? undefined }
+  }
+  // A refresh is tried again on the provider's own blip (tokenretry.cjs); a code is used once, so it is not.
+  const got = params.grant_type === 'refresh_token' ? await retryToken(once, sleep ? { sleep } : {}) : await once()
+  if (got.ok) return got.t
+  const why = got.network ? `no answer: ${got.why}` : `${got.status}${got.error ? ` ${got.error}` : ''}`
+  throw Object.assign(new Error(`token endpoint ${why}`), { kind: got.kind ?? tokenFailure(got) })
+}
+
+/** `s` cut to `n` UTF-16 units, never between the two halves of an emoji (web/imagerefs.ts `clip` is the same rule). */
+const cutText = (s, n) => {
+  const text = String(s ?? '')
+  if (text.length <= n) return text
+  const c = text.charCodeAt(n - 1)
+  return text.slice(0, c >= 0xd800 && c <= 0xdbff ? n - 1 : n)
 }
 
 /** Keeps the last failure on the login (no token in it), so `gateway status` can show it until a login or renewal works. */
 export function noteError(store, name, error, now = Date.now()) {
   try {
     const e = store.logins()[name]
-    if (e) store.saveLogin(name, { ...e, error: String(error).slice(0, 300), errorAt: now })
+    if (e) store.saveLogin(name, { ...e, error: cutText(error, 300), errorAt: now })
   } catch {}
 }
 
@@ -212,33 +280,56 @@ export function loginState(l, now = Date.now()) {
   return 'ok'
 }
 
+/** The secret of the person's own OAuth app (`--client-id`, its secret in the key store), or undefined when the
+ *  connector has none: then the login's own client secret (from a registration) is used. */
+function ownClientSecret(c, secret) {
+  if (!c?.oauthClient?.id || !c.oauthClient.secret) return undefined
+  return fill(c.oauthClient.secret, n => secret(n) ?? '') || ''
+}
+
 const refreshing = new Map()
 /** A valid access token for this connector, refreshed here when it is (nearly) expired or `force`. */
-export function accessToken(store, name, c, { force = false, f = fetch } = {}) {
-  const e = store.logins()[name]
+export function accessToken(store, name, c, { force = false, failedToken = null, f = fetch, sleep } = {}) {
+  const e = loginOf(store, name, c)
   if (!e?.accessToken) return Promise.reject(new Error(`${name} has no login on the server: taskdesk gateway login ${name} --person ${store.name}`))
   if (!force && (!e.expiresAt || e.expiresAt - Date.now() > 60_000)) return Promise.resolve(e.accessToken)
+  if (failedToken && e.accessToken !== failedToken && (!e.expiresAt || e.expiresAt - Date.now() > 60_000)) return Promise.resolve(e.accessToken)
   if (!e.refreshToken || !e.clientId) return Promise.reject(new Error(`${name}: the login expired: taskdesk gateway login ${name} --person ${store.name}`))
-  const key = `${store.dir}|${name}`
+  const key = store.refreshKey ? store.refreshKey(name) : `${store.dir}|${name}`
   if (refreshing.has(key)) return refreshing.get(key)
   const p = (async () => {
     try {
       // Read again: another refresh may have just finished.
-      const now = store.logins()[name]
-      if (now.refreshToken !== e.refreshToken && now.expiresAt - Date.now() > 60_000) return now.accessToken
-      const m = await authServer(e.serverUrl ?? c.url, f)
-      const t = await tokenRequest(m.token_endpoint, { grant_type: 'refresh_token', refresh_token: now.refreshToken, resource: m.resource }, now, f)
+      const now = loginOf(store, name, c)
+      if (!now?.accessToken) throw new Error('the login was removed')
+      const stillFresh = !now.expiresAt || now.expiresAt - Date.now() > 60_000
+      const renewed = failedToken ? now.accessToken !== failedToken : now.refreshToken !== e.refreshToken || now.accessToken !== e.accessToken
+      if (stillFresh && renewed) return now.accessToken
+      if (!now.refreshToken || !now.clientId) throw new Error('no refresh token')
+      // The token endpoint the sign-in used (pinned at finishLogin): a refresh token never follows changed metadata.
+      // Older logins have none and look it up, held to https by tokenRequest.
+      // A resource kept by an older sign-in counts only when it is the connector's own (`ownResource`), else its address.
+      const at = now.serverUrl ?? c.url
+      const m = now.tokenEndpoint ? { token_endpoint: now.tokenEndpoint, resource: now.resource && ownResource(now.resource, at) ? now.resource : at } : await authServer(at, f)
+      // An own OAuth app's secret is read from the key store each time (a rotated one counts), never from a copy.
+      const own = ownClientSecret(c, store.secret)
+      const t = await tokenRequest(m.token_endpoint, { grant_type: 'refresh_token', refresh_token: now.refreshToken, resource: m.resource }, own === undefined ? now : { ...now, clientSecret: own }, f, { sleep })
       const { error: _e, errorAt: _a, ...clean } = now
+      // A copy an older sign-in kept of the own app's secret goes.
+      if (own !== undefined) delete clean.clientSecret
       store.saveLogin(name, { ...clean, accessToken: t.access_token, refreshToken: t.refresh_token ?? now.refreshToken, expiresAt: t.expires_in ? Date.now() + t.expires_in * 1000 : undefined, refreshedAt: Date.now() })
       return t.access_token
     } catch (err) {
+      // The provider's own trouble (still there after the retries): the login is fine, so it is not marked broken
+      // and nobody is sent to sign in again; the next call renews it.
+      if (err.kind === 'temporary') throw new Error(`${name}: the login could not be renewed just now (${err.message}): the provider had a temporary problem, try again in a moment`)
       noteError(store, name, `the login could not be renewed (${err.message})`)
       throw new Error(`${name}: the login could not be renewed (${err.message}): taskdesk gateway login ${name} --person ${store.name}`)
-    } finally {
-      refreshing.delete(key)
     }
   })()
   refreshing.set(key, p)
+  const done = () => { if (refreshing.get(key) === p) refreshing.delete(key) }
+  p.then(done, done)
   return p
 }
 
@@ -272,7 +363,7 @@ export function validRedirect(u) {
  * Starts a browser login for an OAuth connector: registers a client for this redirect when needed, and keeps the
  * PKCE verifier here. Returns what the browser needs (no secret): the authorize URL, the redirect URI and the state.
  */
-export async function startLogin(name, { redirect = LOCAL_REDIRECT, f = fetch, now = Date.now() } = {}) {
+export async function startLogin(name, { redirect = LOCAL_REDIRECT, clientId: hostedClientId, f = fetch, now = Date.now() } = {}) {
   const c = readJson(path.join(CONFIG_DIR, 'connectors.json'), { connectors: {} }).connectors?.[name]
   if (!c) throw new Error(`No connector ${name}`)
   if (!isOAuth(c)) throw new Error(`${name} uses a key, not a login`)
@@ -287,23 +378,29 @@ export async function startLogin(name, { redirect = LOCAL_REDIRECT, f = fetch, n
     clientId = c.oauthClient.id
     clientSecret = c.oauthClient.secret ? fill(c.oauthClient.secret, n => getSecret(n) ?? '') || undefined : undefined
     if (c.oauthClient.secret && !clientSecret) throw new Error(`${name}: the OAuth app's secret is not stored: taskdesk secret set ${c.oauthClient.secret.replace(/^\$\{|\}$/g, '')}`)
+  } else if (hostedClientId && m.client_id_metadata_document_supported === true) {
+    // The Dreamshift server hosts the client metadata document at its own address and passes it at the start of the
+    // sign-in: the client id is that address, so no registration (signinreturn.ts, docs/connectors.md).
+    if (!/^https:\/\/\S+$/.test(hostedClientId)) throw new Error(`--client-id: an https address: ${hostedClientId}`)
+    clientId = hostedClientId
+    clientSecret = undefined
   }
   if (!clientId) {
     // CIMD (OAuth Client ID Metadata Documents, MCP's recommended way): the client id is the https address of a JSON
-    // document that names the redirect. The service fetches it, so it must be public: a tailnet name is not.
+    // document that names the redirect. The service fetches it, so it must be public: this server's name is not.
     if (!m.registration_endpoint && m.client_id_metadata_document_supported === true)
       throw new Error(`${name}: the service takes a client metadata document (CIMD) instead of a registration: publish one that names ${redirect} at a public https address, then add the connector with --client-id <that address> (docs/connectors.md#client-metadata-document)`)
     if (!m.registration_endpoint) throw new Error(`${name}: the service does not let apps register; no login possible this way`)
     const r = await f(m.registration_endpoint, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ client_name: 'Taskdesk', redirect_uris: [redirect], grant_types: ['authorization_code', 'refresh_token'], response_types: ['code'], token_endpoint_auth_method: 'none' }),
+      body: JSON.stringify({ client_name: 'Dreamshift', redirect_uris: [redirect], grant_types: ['authorization_code', 'refresh_token'], response_types: ['code'], token_endpoint_auth_method: 'none' }),
     })
     if (botCheck(r)) throw new Error(`${name}: the service's bot protection blocks this server's address (${r.status}), so no sign-in from here`)
     const j = await r.json().catch(() => ({}))
     // Say the service's own reason (Dropbox: only pre-registered partners; Vercel, Intercom, Square: this return
     // address is not on their list), not just the status.
-    const why = typeof j.error_description === 'string' ? j.error_description.slice(0, 200) : typeof j.error === 'string' ? j.error : ''
+    const why = typeof j.error_description === 'string' ? cutText(j.error_description, 200) : typeof j.error === 'string' ? j.error : ''
     if (!r.ok || !j.client_id) throw new Error(`${name}: client registration failed (${r.status}${why ? `: ${why}` : ''})`)
     clientId = j.client_id
     clientSecret = j.client_secret
@@ -313,7 +410,7 @@ export async function startLogin(name, { redirect = LOCAL_REDIRECT, f = fetch, n
   const u = new URL(m.authorization_endpoint)
   u.search = new URLSearchParams({ response_type: 'code', client_id: clientId, redirect_uri: redirect, code_challenge: crypto.createHash('sha256').update(verifier).digest('base64url'), code_challenge_method: 'S256', state, resource: m.resource, ...(m.scopes?.length ? { scope: m.scopes.join(' ') } : {}) }).toString()
   const pending = Object.fromEntries(Object.entries(readJson(PENDING, {})).filter(([, p]) => p.expiresAt > now && p.connector !== name))
-  pending[state] = { connector: name, serverUrl: c.url, redirectUri: redirect, verifier, clientId, ...(clientSecret ? { clientSecret } : {}), tokenEndpoint: m.token_endpoint, resource: m.resource, expiresAt: now + PENDING_MS }
+  pending[state] = { connector: name, serverUrl: c.url, redirectUri: redirect, verifier, clientId, ...(clientSecret ? { clientSecret } : {}), ...(c.oauthClient?.id && c.oauthClient.secret ? { ownSecret: true } : {}), tokenEndpoint: m.token_endpoint, resource: m.resource, expiresAt: now + PENDING_MS }
   writeJson(PENDING, pending)
   return { connector: name, url: u.toString(), redirectUri: redirect, state, expiresAt: new Date(now + PENDING_MS).toISOString() }
 }
@@ -330,9 +427,11 @@ export async function finishLogin(callbackUrl, { name, f = fetch, now = Date.now
   const p = all[q.get('state') ?? '']
   if (!p || p.expiresAt <= now) throw new Error('No login waits for this address (unknown or expired state): start it again.')
   if (name && p.connector !== name) throw new Error(`That address belongs to the login of ${p.connector}, not ${name}.`)
+  // Read the file again: other sign-ins may have started or finished while the token request ran.
   const done = () => {
-    delete all[q.get('state')]
-    writeJson(PENDING, all)
+    const cur = readJson(PENDING, {})
+    delete cur[q.get('state')]
+    writeJson(PENDING, cur)
   }
   if (q.get('error')) {
     done()
@@ -342,7 +441,8 @@ export async function finishLogin(callbackUrl, { name, f = fetch, now = Date.now
   // The code goes to the token endpoint of the server the sign-in started with (older waiting logins: look it up).
   const m = p.tokenEndpoint ? { token_endpoint: p.tokenEndpoint, resource: p.resource } : await authServer(p.serverUrl, f)
   const t = await tokenRequest(m.token_endpoint, { grant_type: 'authorization_code', code: q.get('code'), redirect_uri: p.redirectUri, code_verifier: p.verifier, resource: m.resource }, p, f)
-  saveLogin(p.connector, { serverUrl: p.serverUrl, clientId: p.clientId, ...(p.clientSecret ? { clientSecret: p.clientSecret } : {}), redirectUri: p.redirectUri, accessToken: t.access_token, refreshToken: t.refresh_token, expiresAt: t.expires_in ? Date.now() + t.expires_in * 1000 : undefined, at: Date.now() })
+  // The token endpoint is kept with the login, for its refreshes. An own app's secret stays in the key store only.
+  saveLogin(p.connector, { serverUrl: p.serverUrl, clientId: p.clientId, ...(p.clientSecret && !p.ownSecret ? { clientSecret: p.clientSecret } : {}), tokenEndpoint: m.token_endpoint, ...(m.resource ? { resource: m.resource } : {}), redirectUri: p.redirectUri, accessToken: t.access_token, refreshToken: t.refresh_token, expiresAt: t.expires_in ? Date.now() + t.expires_in * 1000 : undefined, at: Date.now() })
   done()
   return { connector: p.connector, ok: true }
 }
@@ -385,10 +485,14 @@ async function passThrough(store, name, c, req, res, body, f = fetch, onText = n
   const headers = {}
   for (const h of PASS_REQ) if (req.headers[h]) headers[h] = req.headers[h]
   for (const [k, v] of Object.entries(c.headers ?? {})) headers[k] = fill(v, n => store.secret(n) ?? '')
-  const open = isOAuth(c) && isOpen(c, store.logins()[name])
+  const open = isOAuth(c) && isOpen(c, loginOf(store, name, c))
   const oauth = isOAuth(c) && !open
-  const go = async force => {
-    if (oauth) headers.authorization = `Bearer ${await accessToken(store, name, c, { force, f })}`
+  let sentToken = null
+  const go = async (force, failedToken = null) => {
+    if (oauth) {
+      sentToken = await accessToken(store, name, c, { force, failedToken, f })
+      headers.authorization = `Bearer ${sentToken}`
+    }
     return f(c.url, { method: req.method, headers, body: ['GET', 'HEAD', 'DELETE'].includes(req.method) ? undefined : body, signal: AbortSignal.timeout(CALL_MS) })
   }
   let r
@@ -396,7 +500,7 @@ async function passThrough(store, name, c, req, res, body, f = fetch, onText = n
     r = await go(false)
     if (r.status === 401 && oauth) {
       await r.body?.cancel()
-      r = await go(true)
+      r = await go(true, sentToken)
     }
   } catch (e) {
     return send(res, 502, rpcError(idOf(body), e.message))
@@ -408,7 +512,7 @@ async function passThrough(store, name, c, req, res, body, f = fetch, onText = n
     // Connectors shows it under Needs you with Sign in (and the next call does not go out without one).
     if (open) {
       store.saveLogin(name, { ...store.logins()[name], needsLogin: true, error: 'the server now asks for a sign-in', errorAt: Date.now() })
-      return send(res, 502, rpcError(idOf(body), `${name}: the server now asks for a sign-in: Taskdesk › Connectors › Sign in`))
+      return send(res, 502, rpcError(idOf(body), `${name}: the server now asks for a sign-in: Dreamshift › Connectors › Sign in`))
     }
     return send(res, 502, rpcError(idOf(body), `${name}: the service refused the server's login: taskdesk gateway login ${name} --person ${store.name}`))
   }
@@ -446,26 +550,33 @@ function idOf(body) {
 // ---------- Local (stdio) connectors: one shared process ----------
 
 class Local {
-  constructor(name, command, env) {
+  constructor(name, command, env, idleMs = IDLE_MS) {
     this.name = name
     this.command = command
     this.env = env
+    this.idleMs = idleMs
     this.proc = null
     this.ready = null
     this.pending = new Map()
     this.seq = 0
     this.timer = null
+    this.busy = 0
   }
   start() {
     if (this.ready) return this.ready
     const [cmd, ...args] = this.command
     const p = spawn(cmd, args, { stdio: ['pipe', 'pipe', 'ignore'], cwd: os.homedir(), env: this.env })
     this.proc = p
-    readline.createInterface({ input: p.stdout }).on('line', line => this.onLine(line))
+    // A replaced child can still talk or exit while its successor starts: only the current one acts on this connector.
+    readline.createInterface({ input: p.stdout }).on('line', line => {
+      if (this.proc === p) this.onLine(line)
+    })
     const ended = err => {
+      if (this.proc !== p) return
+      this.proc = null
+      this.ready = null
       for (const { reject } of this.pending.values()) reject(err)
       this.pending.clear()
-      if (this.proc === p) (this.proc = null), (this.ready = null)
     }
     p.on('exit', () => ended(new Error(`${this.name} stopped`)))
     // A command that does not start (ENOENT, EACCES) emits 'error' and never 'exit': fail its calls at once.
@@ -474,21 +585,30 @@ class Local {
     p.stdin.on('error', () => {})
     this.ready = (async () => {
       const init = await this.call('initialize', { protocolVersion: PROTOCOL, capabilities: { roots: { listChanged: false } }, clientInfo: { name: 'taskdesk-gateway', version: '1' } }, 120_000)
-      this.write({ jsonrpc: '2.0', method: 'notifications/initialized' })
+      if (this.proc === p) this.write({ jsonrpc: '2.0', method: 'notifications/initialized' })
       return init
     })()
-    this.ready.catch(() => this.stop())
+    this.ready.catch(() => {
+      if (this.proc === p) this.stop()
+    })
     return this.ready
   }
   stop() {
+    clearTimeout(this.timer)
+    this.timer = null
     this.proc?.kill('SIGTERM')
     this.proc = null
     this.ready = null
+    // Its exit handler will no longer act, so settle its calls now.
+    for (const { reject } of this.pending.values()) reject(new Error(`${this.name} stopped`))
+    this.pending.clear()
     this.onStop?.()
   }
   touch() {
     clearTimeout(this.timer)
-    this.timer = setTimeout(() => this.stop(), IDLE_MS)
+    this.timer = null
+    if (this.busy > 0) return
+    this.timer = setTimeout(() => this.stop(), this.idleMs)
     this.timer.unref?.()
   }
   write(m) {
@@ -520,12 +640,17 @@ class Local {
     if (m.id !== undefined && m.method) {
       const result = m.method === 'roots/list' ? { roots: [] } : m.method === 'ping' ? {} : null
       this.write(result ? { jsonrpc: '2.0', id: m.id, result } : rpcError(m.id, 'not supported by the gateway', -32601))
+      return
     }
+    // Notifications from the server (list_changed, progress, log messages): to whoever listens (serve: noticeOf).
+    if (m.id === undefined && typeof m.method === 'string') this.onNotify?.(m)
   }
   /** One JSON-RPC message from a client; the answer (or null for a notification). */
   async handle(msg) {
     if (msg.id === undefined) return null
-    this.touch()
+    this.busy++
+    clearTimeout(this.timer)
+    this.timer = null
     try {
       const init = await this.start()
       if (msg.method === 'initialize') {
@@ -539,12 +664,15 @@ class Local {
       return { jsonrpc: '2.0', id: msg.id, ...r }
     } catch (e) {
       return rpcError(msg.id, e.message)
+    } finally {
+      this.busy--
+      if (this.proc) this.touch()
     }
   }
 }
 
-async function local(l, req, res, body) {
-  if (req.method === 'GET') return send(res, 405, '', { allow: 'POST' })
+async function local(l, req, res, body, listen) {
+  if (req.method === 'GET') return listen ? listen(req, res) : send(res, 405, '', { allow: 'POST' })
   if (req.method === 'DELETE') return send(res, 200, '{}')
   let j
   try {
@@ -558,6 +686,72 @@ async function local(l, req, res, body) {
   send(res, 200, Array.isArray(j) ? answers : answers[0])
 }
 
+// ---------- Server notifications: the GET stream (Streamable HTTP) ----------
+
+/**
+ * The notifications of a local connector's process that go on to its clients: one of its lists changed. Nothing else
+ * is passed on: progress belongs to a call, whose answer here is one JSON body with no stream to put it in, and the GET
+ * stream carries only messages that belong to no call (MCP 2025-06-18, "Listening for Messages from the Server").
+ */
+export const LIST_CHANGED = new Set(['notifications/tools/list_changed', 'notifications/prompts/list_changed', 'notifications/resources/list_changed'])
+const HEARTBEAT_MS = 25_000
+
+/** The open GET streams of this gateway, by `<person>/<connector>`. */
+class Streams {
+  by = new Map()
+  open(key, res) {
+    res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' })
+    // A comment line: the client has the headers at once and knows the stream is open.
+    res.write(': open\n\n')
+    let set = this.by.get(key)
+    if (!set) this.by.set(key, (set = new Set()))
+    set.add(res)
+    // Keeps proxies on the way (Dreamshift's /gateway route, the computer's network) from closing a quiet stream.
+    const beat = setInterval(() => res.write(': ping\n\n'), HEARTBEAT_MS)
+    beat.unref?.()
+    res.on('close', () => {
+      clearInterval(beat)
+      set.delete(res)
+      if (!set.size && this.by.get(key) === set) this.by.delete(key)
+    })
+  }
+  send(key, m) {
+    const line = `event: message\ndata: ${JSON.stringify(m)}\n\n`
+    for (const res of this.by.get(key) ?? []) if (!res.writableEnded && !res.destroyed) res.write(line)
+  }
+  closeAll() {
+    for (const set of this.by.values()) for (const res of set) res.end()
+    this.by.clear()
+  }
+}
+
+/**
+ * The tool list kept for a connector at "Asks you" (protected.mjs readCache: the answer without an approval) after its
+ * server said the list changed: asked again from that process, or dropped when it does not answer, so no client gets
+ * the old list again. Nothing to do when none is kept.
+ */
+export async function renewKept(store, name, l, ms = 30_000) {
+  if (!readCache(store, name)?.tools) return
+  let tools = null
+  try {
+    const r = await l.call('tools/list', undefined, ms)
+    if (Array.isArray(r?.result?.tools)) tools = r.result.tools
+  } catch {}
+  const { tools: _old, at: _at, ...rest } = readCache(store, name) ?? {}
+  writeCache(store, name, tools ? { ...rest, tools, at: Date.now() } : rest)
+}
+
+/** A local process's notifications: a changed list goes to every open stream of the connector, after the kept tool list
+ *  is renewed (a client that lists again at once gets the new one). */
+function noticeOf(store, name, l, streams) {
+  return m => {
+    if (!LIST_CHANGED.has(m.method)) return
+    const out = { jsonrpc: '2.0', method: m.method, ...(m.params && typeof m.params === 'object' ? { params: m.params } : {}) }
+    const kept = m.method === 'notifications/tools/list_changed' ? renewKept(store, name, l) : Promise.resolve()
+    kept.catch(() => {}).then(() => streams.send(`${store.name}/${name}`, out))
+  }
+}
+
 // ---------- Protected connectors (lib/protected.mjs) ----------
 
 const FREE = new Set(['initialize', 'ping', 'tools/list'])
@@ -568,7 +762,7 @@ const GRANT_IDLE_MS = 5 * 60_000
  * list saved at the last approval; the first time from the server itself, started without any access). With them:
  * the approval's own server process, started with its access token, which goes when the approval ends.
  */
-async function protectedCall(store, name, c, req, res, body, { locals, runCommand }) {
+async function protectedCall(store, name, c, req, res, body, { locals, runCommand, streams }) {
   if (req.method === 'GET') return send(res, 405, '', { allow: 'POST' })
   if (req.method === 'DELETE') return send(res, 200, '{}')
   if (c.type !== 'stdio') return send(res, 200, rpcError(null, `${name}: protected connectors run local servers only for now`))
@@ -579,12 +773,12 @@ async function protectedCall(store, name, c, req, res, body, { locals, runComman
     return send(res, 400, rpcError(null, 'Parse error', -32700))
   }
   const list = Array.isArray(j) ? j : [j]
-  const grant = grantOf(req)
+  const grant = isLoopback(req) ? grantOf(req) : null
   const cache = readCache(store, name)
   const answer = async m => {
     if (m.id === undefined) return null
     if (!grant) {
-      if (!FREE.has(m.method)) return rpcError(m.id, `${name} asks you first (level "Asks you"): it runs only after its owner approves it on their phone (Taskdesk asks when a task calls it).`)
+      if (!FREE.has(m.method)) return rpcError(m.id, `${name} asks you first (level "Asks you"): it runs only after its owner approves it on their phone (Dreamshift asks when a chat calls it).`)
       if (m.method === 'ping') return { jsonrpc: '2.0', id: m.id, result: {} }
       if (cache?.[m.method === 'initialize' ? 'init' : 'tools']) {
         if (m.method === 'initialize') return { jsonrpc: '2.0', id: m.id, result: { ...cache.init, protocolVersion: m.params?.protocolVersion ?? cache.init.protocolVersion ?? PROTOCOL } }
@@ -600,7 +794,8 @@ async function protectedCall(store, name, c, req, res, body, { locals, runComman
     if (!slot) {
       const dir = grant ? grantDir(store.name, grant.id) : null
       const extra = grant ? grantEnv(c, grant.token, { dir, expiresAt: grant.expiresAt, scopes: grant.scopes }) : { env: {} }
-      const l = new Local(name, [...runCommand(), name], { ...process.env, TASKDESK_KIT_HOME: store.dir, TASKDESK_KIT_GRANT_ENV: JSON.stringify(extra.env) })
+      const l = new Local(name, [...runCommand(), name], { ...process.env, TASKDESK_KIT_HOME: store.dir, TASKDESK_KIT_GRANT_ENV: JSON.stringify(extra.env) }, grant ? GRANT_IDLE_MS : 60_000)
+      l.onNotify = noticeOf(store, name, l, streams)
       l.onStop = () => {
         dropGrantFiles(extra.dir)
         locals.delete(id)
@@ -611,10 +806,6 @@ async function protectedCall(store, name, c, req, res, body, { locals, runComman
       if (grant?.expiresAt) setTimeout(() => slot.l.stop(), Math.max(1000, grant.expiresAt - Date.now())).unref?.()
     }
     const r = await slot.l.handle(m)
-    // Idle approvals and list-only servers go soon.
-    clearTimeout(slot.l.timer)
-    slot.l.timer = setTimeout(() => slot.l.stop(), grant ? GRANT_IDLE_MS : 60_000)
-    slot.l.timer.unref?.()
     if (m.method === 'initialize' && r?.result) writeCache(store, name, { ...(readCache(store, name) ?? {}), init: r.result })
     if (m.method === 'tools/list' && r?.result?.tools && !m.params?.cursor) writeCache(store, name, { ...(readCache(store, name) ?? {}), tools: r.result.tools, at: Date.now() })
     return r
@@ -626,10 +817,10 @@ async function protectedCall(store, name, c, req, res, body, { locals, runComman
 
 // ---------- Sealed connectors (lib/credseal.mjs) ----------
 
-/** An approval's opened credential, by `<person>/<grant>`: memory only, gone at its end or a restart. Taskdesk hands it
+/** An approval's opened credential, by `<person>/<grant>`: memory only, gone at its end or a restart. Dreamshift hands it
  *  over once per approval (POST /u/<person>/grant); the calls then carry only the approval's headers. */
 const creds = new Map()
-/** A call of a sealed connector whose credential this gateway has not got (it restarted): Taskdesk sends it again. */
+/** A call of a sealed connector whose credential this gateway has not got (it restarted): Dreamshift sends it again. */
 export const CRED_MISSING = -32050
 
 function credOf(store, name, grant) {
@@ -642,7 +833,7 @@ function credOf(store, name, grant) {
   return e.token === grant.token && e.name === name ? e : null
 }
 
-/** Takes an approval's credential (Taskdesk, right before its first call). */
+/** Takes an approval's credential (Dreamshift, right before its first call). */
 export function takeCred(person, body) {
   const { id, token, name, cred, until } = body ?? {}
   if (typeof id !== 'string' || !/^[a-z0-9_-]{6,80}$/i.test(id) || typeof token !== 'string' || token.length < 10 || typeof name !== 'string' || !cred || typeof cred !== 'object') throw new Error('bad grant')
@@ -653,62 +844,58 @@ export function takeCred(person, body) {
   t.unref?.()
 }
 
-/** A renewed credential goes back to Taskdesk at once, which seals it again (writing needs only the public key); the
- *  clear copy stays only in this approval's memory. */
-export let resealTo = async (store, name, grant, cred, f = fetch) => {
-  const link = parseLink(store.secret(LINK_NAME))
-  if (!link) throw new Error('no link to Taskdesk')
-  const r = await f(`${link.url}/kitapi/connector/reseal`, { method: 'POST', headers: { authorization: `Bearer ${link.key}`, 'content-type': 'application/json' }, body: JSON.stringify({ name, grant: grant.id, token: grant.token, cred }), signal: AbortSignal.timeout(10_000) })
-  if (!r.ok) throw new Error(`Taskdesk answered ${r.status}`)
-}
-export const _setReseal = fn => (resealTo = fn)
-function reseal(store, name, grant, e, cred, log) {
-  e.cred = cred
-  resealTo(store, name, grant, cred).catch(err => log(`gateway: ${name}: the renewed sign-in was not sealed again (${err.message})`))
-}
+/** A call whose access token ends within this margin is not passed on: Dreamshift gets a new one first. */
+const MINT_MARGIN_MS = 2 * 60_000
+/** A call of a sealed connector whose access token ends now: Dreamshift asks the approving device for a new one (it
+ *  refreshes again without asking the person while the approval lasts) and hands it over, then calls again. */
+export const MINT_NEEDED = -32051
 
-/** A call of a sealed connector with an approval: its credential from the approval only, never from a file here. */
-async function sealedCall(store, name, c, req, res, body, grant, e, { locals, runCommand, f, log }) {
+/**
+ * A call of a sealed connector with an approval: only with the access token the approving device minted
+ * (docs/security-model.md "Connector sign-ins: the device mints the access token"). Nothing here can refresh it: a
+ * remote connector's entry has no refresh token, a local one gets the token alone (lib/protected.mjs grantEnv).
+ */
+async function sealedCall(store, name, c, req, res, body, grant, e, { locals, runCommand, f, streams }) {
   // Only for the connector it was sealed for: another URL or program since gets nothing.
-  if (e.cred.def && e.cred.def !== defOf(c)) return send(res, 200, rpcError(idOf(body), `${name}: taskdesk: the connector changed since its sign-in was sealed: sign it in again (Taskdesk › Connectors)`))
+  if (e.cred.def && e.cred.def !== defOf(c)) return send(res, 200, rpcError(idOf(body), `${name}: taskdesk: the connector changed since its sign-in was sealed: sign it in again (Dreamshift › Connectors)`))
+  const m = e.cred.minted
+  const keysOnly = !m && !e.cred.logins && !e.cred.files
+  if (!keysOnly && (typeof m?.accessToken !== 'string' || !m.accessToken)) return send(res, 200, rpcError(idOf(body), `${name}: taskdesk: this approval carries no access token. Update the Dreamshift app on the device that approved it and approve again.`))
+  if (m && !(Number(m.expiresAt) - Date.now() > MINT_MARGIN_MS)) return send(res, 200, rpcError(idOf(body), `${name}: taskdesk: the access token ends; Dreamshift asks the approving device for a new one`, MINT_NEEDED))
   if (c.type !== 'stdio') {
-    // A remote connector: its OAuth sign-in and keys from the approval, in memory.
+    // A remote connector: the access token and keys from the approval, in memory; never refreshed or kept here.
     const overlay = {
       ...store,
-      logins: () => ({ ...store.logins(), [name]: e.cred.logins }),
-      saveLogin: (n, entry) => (n === name ? reseal(store, name, grant, e, { ...e.cred, logins: entry }, log) : store.saveLogin(n, entry)),
+      refreshKey: n => `${store.dir}|${n}#${grant.id}`,
+      logins: () => (m ? { ...store.logins(), [name]: { serverUrl: c.url, accessToken: m.accessToken, expiresAt: Number(m.expiresAt) } } : store.logins()),
+      saveLogin: (n, entry) => (n === name ? undefined : store.saveLogin(n, entry)),
       secret: n => e.cred.keys?.[n] ?? store.secret(n),
     }
     return passThrough(overlay, name, c, req, res, body, f)
   }
-  // A local one: the approval's own server, its token files in the approval's folder on tmpfs.
+  // A local one: the approval's own server with that access token; a new token (the device refreshed) starts a new one.
   const id = `${store.name}/${name}#${grant.id}`
+  const tokenKey = m ? crypto.createHash('sha256').update(m.accessToken).digest('hex').slice(0, 16) : 'keys'
   let slot = locals.get(id)
+  if (slot && slot.token !== tokenKey) {
+    slot.l.stop()
+    slot = null
+  }
   if (!slot) {
-    const dir = grantDir(store.name, grant.id)
-    const mat = materialize(c, e.cred, dir)
-    const l = new Local(name, [...runCommand(), name], { ...process.env, TASKDESK_KIT_HOME: store.dir, TASKDESK_KIT_GRANT_ENV: JSON.stringify(mat.env), TASKDESK_KIT_GRANT_KEYS: JSON.stringify(e.cred.keys ?? {}) })
-    const check = () => {
-      const now = collect(e.cred, mat.files)
-      if (now) reseal(store, name, grant, e, now, log)
-    }
+    const dir = path.join(grantDir(store.name, grant.id), tokenKey)
+    const extra = m ? grantEnv(c, m.accessToken, { dir, expiresAt: Number(m.expiresAt), scopes: typeof m.scope === 'string' ? m.scope.split(/\s+/).filter(Boolean) : undefined, account: m.account }) : { env: {} }
+    const l = new Local(name, [...runCommand(), name], { ...process.env, TASKDESK_KIT_HOME: store.dir, TASKDESK_KIT_GRANT_ENV: JSON.stringify(extra.env), TASKDESK_KIT_GRANT_KEYS: JSON.stringify(e.cred.keys ?? {}) }, GRANT_IDLE_MS)
+    l.onNotify = noticeOf(store, name, l, streams)
+    const mine = { l, key: 'sealed', token: tokenKey }
     l.onStop = () => {
-      check()
-      dropGrantFiles(dir)
-      locals.delete(id)
+      dropGrantFiles(extra.dir)
+      if (locals.get(id) === mine) locals.delete(id)
     }
-    slot = { l, key: 'sealed', check }
+    slot = mine
     locals.set(id, slot)
-    setTimeout(() => slot.l.stop(), Math.max(1000, e.until - Date.now())).unref?.()
+    setTimeout(() => mine.l.stop(), Math.max(1000, Math.min(e.until, m ? Number(m.expiresAt) : e.until) - Date.now())).unref?.()
   }
-  clearTimeout(slot.l.timer)
-  slot.l.timer = setTimeout(() => slot.l.stop(), GRANT_IDLE_MS)
-  slot.l.timer.unref?.()
-  try {
-    return await local(slot.l, req, res, body)
-  } finally {
-    slot.check()
-  }
+  return local(slot.l, req, res, body, (_rq, rs) => streams.open(`${store.name}/${name}`, rs))
 }
 
 /** The free messages of a sealed connector without an approval (initialize, ping, tools/list) from the list kept at
@@ -730,7 +917,8 @@ function freeFromCache(store, name, body) {
     else if (m.method === 'tools/list' && cache?.tools && !m.params?.cursor) answers.push({ jsonrpc: '2.0', id: m.id, result: { tools: cache.tools } })
     else return null
   }
-  return Array.isArray(j) ? answers : (answers[0] ?? null)
+  if (!answers.length) return { status: 202, body: '' }
+  return { status: 200, body: Array.isArray(j) ? answers : answers[0] }
 }
 
 /** Keeps a connector's free answers (initialize, tools/list) for the time its credential is sealed. */
@@ -757,7 +945,7 @@ function keepFree(store, name, body, text) {
  *  tools/list or a notification, or null when all of them may pass. */
 export function asksRefusal(name, body) {
   let j
-  const text = `${name} asks you first (level "Asks you"): it runs only after its owner approves it on their phone (Taskdesk asks when a task calls it).`
+  const text = `${name} asks you first (level "Asks you"): it runs only after its owner approves it on their phone (Dreamshift asks when a chat calls it).`
   try {
     j = JSON.parse(body.toString())
   } catch {
@@ -777,9 +965,10 @@ export function asksRefusal(name, body) {
  * single: { name, dir }: the one person it serves, from that folder (this user's own, one Linux user per person).
  * Options for tests: hosts, port, runCommand, fetch.
  */
-export function serve({ hosts, port = gatewayPort(), single, runCommand = () => [NODE, BIN, 'run'], f = fetch, log = console.error } = {}) {
+export function serve({ hosts, port = gatewayPort(), single, runCommand = () => [NODE, BIN, 'run'], f = fetch, log = console.error, idleMs = IDLE_MS } = {}) {
   if (!validPerson(single?.name) || !single.dir) throw new Error('gateway: no person to serve (gateway.json)')
   const locals = new Map()
+  const streams = new Streams()
   const handler = async (req, res) => {
     const url = new URL(req.url, 'http://gateway')
     if (url.pathname === '/health') return send(res, 200, { ok: true })
@@ -789,11 +978,11 @@ export function serve({ hosts, port = gatewayPort(), single, runCommand = () => 
     const want = store?.secret(TOKEN_NAME)
     if (!sameKey(req.headers.authorization, want)) return send(res, 403, { error: 'forbidden' })
     // A connector at "Never for agents" (connectors.mjs offForAgents) is not listed and refuses every call; one at "Asks
-    // you" (asksFirst) is not listed either: Taskdesk hands it to a task through its approval endpoint.
+    // you" (asksFirst) is not listed either: Dreamshift hands it to a task through its approval endpoint.
     if (m[2] === 'connectors') return send(res, 200, { connectors: Object.entries(store.connectors()).filter(([, c]) => !offForAgents(c) && !asksFirst(c)).map(([n]) => n).sort() })
-    // A sealed connector's credential for one approval (Taskdesk, server/vaultmcp.ts), loopback only.
+    // A sealed connector's credential for one approval (Dreamshift, server/vaultmcp.ts), loopback only.
     if (m[2] === 'grant') {
-      if (req.method !== 'POST' || !['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress)) return send(res, 403, { error: 'forbidden' })
+      if (req.method !== 'POST' || !isLoopback(req)) return send(res, 403, { error: 'forbidden' })
       const chunks = []
       for await (const ch of req) chunks.push(ch)
       try {
@@ -813,16 +1002,16 @@ export function serve({ hosts, port = gatewayPort(), single, runCommand = () => 
     const name = m[3]
     const c = store.connectors()[name]
     if (!c) return send(res, 404, rpcError(null, `no connector ${name} on the server`))
-    if (offForAgents(c)) return send(res, 200, rpcError(null, `${name} is turned off for agents (level "Never for agents"). Only the person can change that, in Taskdesk › Connectors.`))
+    if (offForAgents(c)) return send(res, 200, rpcError(null, `${name} is turned off for agents (level "Never for agents"). Only the person can change that, in Dreamshift › Connectors.`))
     const chunks = []
     for await (const ch of req) chunks.push(ch)
     const body = Buffer.concat(chunks)
-    if (c.protected) return protectedCall(store, name, c, req, res, body, { locals, runCommand })
-    // "Asks you" (asksFirst): without an approval's headers only initialize, ping and tools/list (the tool names, no
-    // data); with them the call runs as usual, with the key or sign-in the kit keeps (nothing is minted).
-    const grant = asksFirst(c) ? grantOf(req) : null
+    if (c.protected) return protectedCall(store, name, c, req, res, body, { locals, runCommand, streams })
+    // "Asks you" (asksFirst): without an approval's headers (loopback only, from Dreamshift) only initialize, ping and
+    // tools/list (the tool names, no data); with them the call runs as usual, with the key or sign-in the kit keeps.
+    const grant = asksFirst(c) && isLoopback(req) ? grantOf(req) : null
     // Sealed: its sign-in is in the person's vault that asks, none here. A new sign-in since (Sign in again) is in the
-    // clear here until Taskdesk seals it: that one is used as usual.
+    // clear here until Dreamshift seals it: that one is used as usual.
     const sealed = !!c.sealed && !exportCred(name, c, { dir: store.dir })
     if (asksFirst(c) && !grant) {
       const refused = asksRefusal(name, body)
@@ -831,7 +1020,7 @@ export function serve({ hosts, port = gatewayPort(), single, runCommand = () => 
       // kept at the last one.
       if (sealed) {
         const cached = freeFromCache(store, name, body)
-        if (cached) return send(res, 200, cached)
+        if (cached) return send(res, cached.status, cached.body)
       }
     }
     // Sealed: a server still running from before (it had the clear sign-in) stops.
@@ -843,7 +1032,7 @@ export function serve({ hosts, port = gatewayPort(), single, runCommand = () => 
     if (grant && sealed) {
       const e = credOf(store, name, grant)
       if (!e) return send(res, 200, rpcError(idOf(body), `${name}: taskdesk: this approval's credential is not here (the gateway restarted)`, CRED_MISSING))
-      return sealedCall(store, name, c, req, res, body, grant, e, { locals, runCommand, f, log })
+      return sealedCall(store, name, c, req, res, body, grant, e, { locals, runCommand, f, streams })
     }
     // A free answer of a connector at "Asks you" is kept for the time its credential is sealed.
     const keep = asksFirst(c) && !grant ? (text => keepFree(store, name, body, text)) : null
@@ -853,10 +1042,14 @@ export function serve({ hosts, port = gatewayPort(), single, runCommand = () => 
       // it (it may hold the token in memory); a new sign-in starts a fresh one too.
       const g = signinState(name, c, { dir: store.dir })
       const key = `${JSON.stringify(c)}${g ? `|${g.signedIn}` : ''}`
-      if (locals.get(id)?.key !== key) {
-        locals.get(id)?.l.stop()
+      const keys = keyStamp(store, c)
+      const had = locals.get(id)
+      if (had?.key !== key || (keys !== null && had.keys !== keys)) {
+        had?.l.stop()
         // `taskdesk run` with this person's folder: their connectors.json and keys, nobody else's.
-        locals.set(id, { key, l: new Local(name, [...runCommand(), name], { ...process.env, TASKDESK_KIT_HOME: store.dir }) })
+        const l = new Local(name, [...runCommand(), name], { ...process.env, TASKDESK_KIT_HOME: store.dir }, idleMs)
+        l.onNotify = noticeOf(store, name, l, streams)
+        locals.set(id, { key, keys, l })
       }
       if (keep) {
         let one = null
@@ -869,11 +1062,12 @@ export function serve({ hosts, port = gatewayPort(), single, runCommand = () => 
           return send(res, 200, r)
         }
       }
-      return local(locals.get(id).l, req, res, body)
+      // GET: the connector's stream of notifications (its lists changed), for as long as the client keeps it open.
+      return local(locals.get(id).l, req, res, body, (_rq, rs) => streams.open(id, rs))
     }
     return passThrough(store, name, c, req, res, body, f, keep)
   }
-  const list = hosts ?? ['127.0.0.1', ...tailnetAddresses()]
+  const list = hosts ?? ['127.0.0.1']
   const servers = list.map(h =>
     http
       .createServer((req, res) =>
@@ -889,26 +1083,15 @@ export function serve({ hosts, port = gatewayPort(), single, runCommand = () => 
   return {
     servers,
     close: () => {
+      streams.closeAll()
       for (const { l } of locals.values()) l.stop()
       return Promise.all(servers.map(s => new Promise(r => s.close(r))))
     },
   }
 }
 
-/** Whether this machine has Tailscale at all (its command in a system folder). A server only on the Taskdesk network
- * has none: its people reach the gateway through Taskdesk (server/gatewayroute.ts), on loopback. */
-export function hasTailscale(exists = fs.existsSync) {
-  return ['/usr/bin/tailscale', '/usr/sbin/tailscale', '/usr/local/bin/tailscale'].some(f => exists(f))
-}
-
-/** For the systemd unit: waits for the Tailscale address (tailscaled may come up later), then serves. Without Tailscale
- * (a server only on the Taskdesk network) at once on loopback. */
-export async function serveWhenReady({ port = gatewayPort(), tailscale = hasTailscale() } = {}) {
-  if (tailscale) {
-    if (!tailnetAddresses().length) console.error('gateway: waiting up to 5 minutes for a Tailscale address')
-    for (let i = 0; !tailnetAddresses().length && i < 60; i++) await new Promise(r => setTimeout(r, 5000))
-    if (!tailnetAddresses().length) console.error('gateway: no Tailscale address; serving on 127.0.0.1 only')
-  }
+/** For the systemd unit: serves this person's gateway on loopback at once. */
+export async function serveWhenReady({ port = gatewayPort() } = {}) {
   const me = ownPerson()
   if (!me) throw new Error(`gateway: no person in ${GATEWAY_FILE} (export-to --user td-<person> writes it)`)
   const g = serve({ port, single: { name: me, dir: CONFIG_DIR } })
@@ -916,7 +1099,7 @@ export async function serveWhenReady({ port = gatewayPort(), tailscale = hasTail
 }
 
 /**
- * This person's gateway key. A server set up without a Mac (connectors added in Taskdesk, no export-to) has none,
+ * This person's gateway key. A server set up without a Mac (connectors added in Dreamshift, no export-to) has none,
  * and then the gateway answers every call with 403 and `gateway check` cannot ask it. So the server makes one here
  * (only where this user has its own gateway); a later export-to from the Mac replaces it with the Mac's own.
  */
@@ -950,7 +1133,7 @@ export async function checkConnector(name, { port = gatewayPort(), person: p = o
       msg = j?.error?.message ?? null
     } catch {}
     if (r.ok && !msg) return { name, ok: true }
-    return { name, ok: false, error: (msg ?? `the gateway answered ${r.status}`).replace(/: taskdesk gateway login .*$/, '').slice(0, 300) }
+    return { name, ok: false, error: cutText((msg ?? `the gateway answered ${r.status}`).replace(/: taskdesk gateway login .*$/, ''), 300) }
   } catch (e) {
     return { name, ok: false, error: `gateway not reachable (${e.message})` }
   }

@@ -8,17 +8,18 @@ import { Select as UiSelect, SelectContent, SelectGroup, SelectItem, SelectLabel
 import { cn } from "./lib/utils.ts";
 
 // The shared parts: one import for every page (docs/design-system.md).
-export { Button, IconButton, CloseX, Badge, Card, Dot, Chip, Menu, MenuSep, Empty, Progress, Segmented, type SegOption, Notice, Kbd, Switch, Icon, type IconName } from "./ui/parts.tsx";
-export { Skeleton, SkeletonRows } from "./components/ui/skeleton.tsx";
+export { Button, IconButton, CloseX, Badge, Card, Count, StepNumber, Dot, StatusMark, IconRow, Chip, Menu, MenuSep, Empty, Progress, Segmented, type SegOption, Notice, Kbd, Switch, SidebarRow, Icon, type IconName } from "./ui/parts.tsx";
+export { SearchField, SearchEmpty, Highlight, type SearchFieldProps } from "./ui/SearchField.tsx";
+export { Skeleton, SkeletonRows, SetRowsSkeleton } from "./components/ui/skeleton.tsx";
 export { Shimmer } from "./components/ui/shimmer.tsx";
 export { Surface as Dialog, CloseButton } from "./surface.tsx";
-export type { ButtonVariant, ButtonSize, BadgeTone, DotTone, ProgressTone, NoticeTone, IconButtonSize } from "./ui/classes.ts";
+export type { ButtonVariant, ButtonSize, BadgeTone, CountTone, DotTone, IconSize, ProgressTone, NoticeTone, IconButtonSize, SidebarRowSize, StatusState, StatusMarkSize } from "./ui/classes.ts";
 
 /** An ⓘ next to a title or a settings row: extra detail people can skip (never a cost, a risk or a state: those stay
  *  on the page). A tap or click opens its card and closes it again; Esc or a tap outside closes it too. On a device with
  *  a mouse the card also shows on hover (links inside it can be clicked). `label` names what it explains ("Keep awake"),
  *  so a screen reader says "More about Keep awake". */
-export function InfoTip({ children, label, side = "start" }: { children: ReactNode; label?: string; side?: "start" | "end" }) {
+export function InfoTip({ children, label, side = "start", warn }: { children: ReactNode; label?: string; side?: "start" | "end"; /** a warning sign instead of ⓘ: a problem to know about, its text on hover or a tap */ warn?: boolean }) {
   const tr = useT();
   // Open by a click (stays until a click elsewhere or Esc) or by the mouse resting on the ⓘ or its card.
   const [open, setOpen] = useState(false);
@@ -82,12 +83,12 @@ export function InfoTip({ children, label, side = "start" }: { children: ReactNo
     leave.current = setTimeout(() => setHover(false), 120);
   };
   return (
-    <span ref={box} className={`infotip ${side} ${open ? "open" : ""}`}>
+    <span ref={box} className={`infotip ${side} ${warn ? "warn" : ""} ${open ? "open" : ""}`}>
       <button
         ref={btn}
         type="button"
         className="infotip-btn"
-        aria-label={label ? tr("More about {name}", { name: label }) : tr("More info")}
+        aria-label={warn ? (label ? tr("Warning about {name}", { name: label }) : tr("Warning")) : label ? tr("More about {name}", { name: label }) : tr("More info")}
         aria-expanded={open}
         aria-controls={shown ? cardId : undefined}
         onPointerEnter={enter}
@@ -98,7 +99,7 @@ export function InfoTip({ children, label, side = "start" }: { children: ReactNo
           setOpen((o) => !o);
         }}
       >
-        <I.info />
+        {warn ? <I.warn /> : <I.info />}
       </button>
       {shown &&
         createPortal(

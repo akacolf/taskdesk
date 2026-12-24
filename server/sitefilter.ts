@@ -1,31 +1,23 @@
 // "Send login to server": which cookies and storage belong to one site. Chrome's Storage.getCookies returns every cookie
 // of the profile (httpOnly ones too), so this filter is the only thing that keeps other sites' sessions on the Mac.
 // Used on the Mac (what to send) and again on the server (what to accept).
-
-/** Second-level labels under a country code that are themselves public suffixes (co.uk, com.au, ...). Not the whole
- * Public Suffix List, but it keeps "example.co.uk" from turning into "co.uk". */
-const TWO_LEVEL = new Set(['co', 'com', 'net', 'org', 'gov', 'edu', 'ac', 'or', 'ne', 'go', 'gv', 'ltd', 'plc', 'me', 'nom', 'mil']);
-/** Hosting suffixes where every subdomain is a different owner: the site is one label below them. */
-const SHARED_SUFFIXES = ['github.io', 'vercel.app', 'netlify.app', 'pages.dev', 'workers.dev', 'herokuapp.com', 'web.app', 'firebaseapp.com', 'azurewebsites.net', 'cloudfront.net', 'appspot.com', 'ts.net', 'onrender.com', 'fly.dev'];
+import { getDomain, getDomainWithoutSuffix, getPublicSuffix } from 'tldts';
+import { siteHost } from './browserproxy.ts';
 
 /** Sessions that never leave the Mac by handoff (security rule 8): Google and Apple accounts, email providers. */
 const NEVER = ['google.com', 'gmail.com', 'youtube.com', 'googleusercontent.com', 'apple.com', 'icloud.com', 'live.com', 'outlook.com', 'microsoftonline.com', 'microsoft.com', 'office.com', 'yahoo.com', 'proton.me', 'protonmail.com', 'gmx.de', 'gmx.net', 'web.de', 'fastmail.com'];
+/** Google's own names, blocked under any country suffix too (google.de, accounts.google.co.uk, youtube.com.br). */
+const NEVER_NAMES = ['google', 'gmail', 'youtube'];
 
-/** The host of a cookie domain (".www.example.com" → "www.example.com"), lower case, without a port. */
-export const bareHost = (domain: string) => domain.trim().toLowerCase().replace(/^\./, '').replace(/:\d+$/, '').replace(/\.$/, '');
+/** The host of a cookie domain (".www.example.com" → "www.example.com"), lower case, without a port. The last
+ * group of an IPv6 address without brackets is not a port. */
+export const bareHost = (domain: string) => domain.trim().toLowerCase().replace(/^\./, '').replace(/^([^:]*|\[.*\]):\d+$/, '$1').replace(/\.$/, '');
 
-/** The registrable site of a host: "app.stripe.com" → "stripe.com", "a.b.example.co.uk" → "example.co.uk". */
+/** The registrable site of a host by the Public Suffix List, private suffixes included: "app.stripe.com" → "stripe.com",
+ * "a.b.example.co.uk" → "example.co.uk", "my-app.europe-west1.run.app" stays whole (every app there has its own owner). */
 export function siteOf(domain: string): string {
   const host = bareHost(domain);
-  if (!host || /^[\d.]+$/.test(host) || host.includes(':') || !host.includes('.')) return host; // IP, IPv6, localhost
-  for (const s of SHARED_SUFFIXES) if (host === s || host.endsWith(`.${s}`)) {
-    if (host === s) return host;
-    const rest = host.slice(0, -(s.length + 1)).split('.');
-    return `${rest[rest.length - 1]}.${s}`;
-  }
-  const parts = host.split('.');
-  if (parts.length >= 3 && parts[parts.length - 1].length === 2 && TWO_LEVEL.has(parts[parts.length - 2])) return parts.slice(-3).join('.');
-  return parts.slice(-2).join('.');
+  return getDomain(host, { allowPrivateDomains: true }) ?? host; // none: an IP, localhost or a suffix itself
 }
 
 /** A site the person may type: "https://Stripe.com/login" → "stripe.com". Null when it is not a usable site. */
@@ -38,8 +30,10 @@ export function normSite(input: string): string | null {
     return null;
   }
   s = bareHost(s.split('/')[0]);
+  if (/[^\x00-\x7f]/.test(s)) { const a = siteHost(s); if (!a) return null; s = a; }
   if (!/^[a-z0-9.-]+$/.test(s) || !s.includes('.') || s.startsWith('.') || s.includes('..')) return null;
-  return siteOf(s);
+  const site = siteOf(s);
+  return getPublicSuffix(site, { allowPrivateDomains: true }) === site ? null : site; // "github.io": every site below it has its own owner
 }
 
 /** True when a cookie/storage host belongs to the site (the site itself or a subdomain of it). */
@@ -52,7 +46,7 @@ export function onSite(domain: string, site: string): boolean {
 /** Why a site may not be handed off, or null when it may. */
 export function blockedSite(site: string): string | null {
   const s = bareHost(site);
-  if (NEVER.some((n) => onSite(s, n))) return `${s} is an account or email login: sign in to it on the server directly (live view), never by handoff.`;
+  if (NEVER.some((n) => onSite(s, n)) || NEVER_NAMES.includes(getDomainWithoutSuffix(s) ?? '')) return `${s} is an account or email login: sign in to it on the server directly (live view), never by handoff.`;
   return null;
 }
 

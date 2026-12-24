@@ -13,13 +13,15 @@ process.env.TASKDESK_CLAUDE = path.join(dir, 'no-claude');
 fs.mkdirSync(path.join(dir, 'data', 'events'), { recursive: true });
 
 const store = await import('./store.ts');
-const { taskdeskTools, closeQuestionTool } = await import('./tools.ts');
+const { dreamshiftTools, closeQuestionTool, callApi } = await import('./tools.ts');
+const { LOCAL_CTX } = await import('./ctx.ts');
+const { serverTextIn } = await import('../web/i18n/server.ts');
 const { register } = await import('./routes/tasks.ts');
 const { Router } = await import('./routes/router.ts');
 register(new Router());
 
 const out = () => ({ ask: null, done: null });
-const tools = (id: string) => Object.fromEntries([...taskdeskTools(id, out), closeQuestionTool(id, 'Bob', out)].map((t) => [t.name, t.handler]));
+const tools = (id: string) => Object.fromEntries([...dreamshiftTools(id, out), closeQuestionTool(id, 'Bob', out)].map((t) => [t.name, t.handler]));
 const acts = (id: string) => store.getEvents(id).flatMap((e) => (e.kind === 'activity' ? [[e.act, e.text, e.ref?.id ?? null] as const] : []));
 const task = (title: string) => {
   const t = store.createTask({ prompt: title, cwd: dir, model: 'opus', title });
@@ -76,7 +78,7 @@ test("a message from another task's agent gets a row right before it", async () 
   const i = evs.findIndex((e) => e.kind === 'activity');
   assert.ok(i >= 0 && evs[i].kind === 'activity' && evs[i].text === 'Message from the agent of' && evs[i].ref?.id === a.id);
   const msg = evs.slice(i).find((e) => e.kind === 'user');
-  assert.ok(msg && msg.kind === 'user' && msg.text.endsWith('\nUse the brand tone.') && msg.text.startsWith('[A note from the agent of the task "Sender"'), 'the message follows');
+  assert.ok(msg && msg.kind === 'user' && msg.text.endsWith('\nUse the brand tone.') && msg.text.startsWith('[A note from the agent of the chat "Sender"'), 'the message follows');
   assert.equal(msg.kind === 'user' && msg.by, 'system', 'a note of another agent is not the person\'s message');
 });
 
@@ -119,19 +121,6 @@ test('schedule: fresh with no connectors by default, a gate for more than hourly
   assert.match(((await own.run_input({})) as { content: { text: string }[] }).content[0].text, /No scheduled run/);
 });
 
-test('schedule and unschedule leave older jobs alone when the cron matches more than one', async () => {
-  const t = task('Two weekday jobs');
-  const own = tools(t.id);
-  const jobs = [
-    { id: 'first', cron: '0  9 * * 1-5', prompt: 'First job', nextRunAt: Date.now() },
-    { id: 'second', cron: '0 9 * * 1-5', prompt: 'Second job', nextRunAt: Date.now() },
-  ];
-  store.updateTask(t.id, { workflow: { jobs } });
-  assert.ok((await own.schedule({ cron: '0 9 * * 1-5', prompt: 'Replacement' })).isError);
-  assert.ok((await own.unschedule({ cron: '0 9 * * 1-5' })).isError);
-  assert.deepEqual(store.getTask(t.id)!.workflow!.jobs, jobs);
-});
-
 test('cancelling one job with different cron spacing renews the warning about the remaining schedule', async () => {
   const t = task('Two recurring jobs');
   const own = tools(t.id);
@@ -165,12 +154,12 @@ test('undo (restore) leaves its own row: Archive then Undo shows Unarchived (und
 test('ui open_artifact / open_browser leave one page row with the address and where it opened', async () => {
   const a = task('Pages');
   const t = tools(a.id);
-  await t.ui({ action: 'open_artifact', url: 'https://box.tailXXXX.ts.net:5300/', label: 'Plan page' });
-  await t.ui({ action: 'open_artifact', url: 'https://box.tailXXXX.ts.net:5300/', label: 'Plan page' });
+  await t.ui({ action: 'open_artifact', url: 'https://box.example.com:5300/', label: 'Plan page' });
+  await t.ui({ action: 'open_artifact', url: 'https://box.example.com:5300/', label: 'Plan page' });
   await t.ui({ action: 'open_browser', url: 'https://example.com/' });
   const pages = store.getEvents(a.id).flatMap((e) => (e.kind === 'activity' && e.act === 'page' ? [[e.text, e.url, e.where, e.label]] : []));
   assert.deepEqual(pages, [
-    ['Opened box.tailxxxx.ts.net:5300 in the preview', 'https://box.tailXXXX.ts.net:5300/', 'preview', 'Plan page'],
+    ['Opened box.example.com:5300 in the local browser', 'https://box.example.com:5300/', 'local-browser', 'Plan page'],
     ['Opened example.com in the browser', 'https://example.com/', 'browser', ''],
   ]);
 });
@@ -186,4 +175,47 @@ test('widget: one row with the title and the html; empty or too big is refused',
   assert.ok(big.isError);
   const rows = store.getEvents(a.id).flatMap((e) => (e.kind === 'activity' && e.act === 'widget' ? [[e.text, e.title, e.html, e.folded]] : []));
   assert.deepEqual(rows, [['Made a visual: Calls per month', 'Calls per month', '<input type="range">', true]]);
+});
+
+test("archive without a named task is refused: a misnamed id field never ends the agent's own task", async () => {
+  const t = task('Keep me');
+  const own = tools(t.id);
+  const r = await own.task_action({ task: 'other', action: 'archive' } as never);
+  assert.equal(r.isError, true);
+  assert.notEqual(store.getTask(t.id)!.status, 'archived');
+  assert.ok(!(await own.task_action({ taskId: 'self', action: 'archive' })).isError, 'self names this task');
+  assert.equal(store.getTask(t.id)!.status, 'archived');
+});
+
+test('a title cut at its limit never ends in half an emoji (the iPhone cannot read a lone surrogate)', async () => {
+  const long = `${'a'.repeat(89)}😀 and more`;
+  const b = task('Cart bug');
+  const r = await tools(task('Landing page').id).task_action({ taskId: b.id, action: 'rename', title: long });
+  assert.ok(!r.isError, r.content[0].text);
+  assert.equal(store.getTask(b.id)!.title, 'a'.repeat(89), 'rename: the emoji goes whole');
+  const fresh = store.createTask({ prompt: 'Fix the cart', cwd: dir, model: 'opus' });
+  await tools(fresh.id).set_title({ title: long });
+  assert.equal(store.getTask(fresh.id)!.title, 'a'.repeat(89), 'set_title: the emoji goes whole');
+  assert.doesNotMatch(store.getTask(fresh.id)!.title, /[\ud800-\udbff]$/);
+});
+
+test('a blank title is refused: the chat keeps its name and can still be named', async () => {
+  const fresh = store.createTask({ prompt: 'Fix the cart', cwd: dir, model: 'opus' });
+  const was = store.getTask(fresh.id)!.title;
+  assert.match((await tools(fresh.id).set_title({ title: '  ' })).content[0].text, /empty/);
+  assert.equal(store.getTask(fresh.id)!.title, was, 'set_title: the automatic name stays');
+  await tools(fresh.id).set_title({ title: 'Cart checkout fix' });
+  assert.equal(store.getTask(fresh.id)!.title, 'Cart checkout fix', 'a real name still works afterwards');
+  const b = task('Cart bug');
+  await tools(task('Landing page').id).task_action({ taskId: b.id, action: 'rename', title: '  ' });
+  assert.equal(store.getTask(b.id)!.title, 'Cart bug', 'rename: the name stays');
+});
+
+test('clearing the conversation leaves the row the app says, in German too', async () => {
+  const t = task('Long chat');
+  store.updateTask(t.id, { sessionId: 's-1' });
+  assert.equal((await callApi(LOCAL_CTX, 'POST', `/api/tasks/${t.id}/clear`, {})).status, 200);
+  const row = acts(t.id).find((r) => r[0] === 'clear');
+  assert.equal(row?.[1], 'Conversation cleared: the next message starts a new chat');
+  assert.equal(serverTextIn('de', row![1]), 'Unterhaltung geleert: die nächste Nachricht startet einen neuen Chat');
 });

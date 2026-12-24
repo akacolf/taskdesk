@@ -89,12 +89,33 @@ test('skips the round while a switch holds the lock', async () => {
   assert.equal(w.calls.length, 0)
 })
 
+test('only: renews just the one account the service asks for, under the same lock and checks', async () => {
+  const w = world({ 'b@example.com': creds('rt-b', now - H), 'd@example.com': creds('rt-d', now - H) })
+  const res = await accounts.renewSaved({ now, force: true, only: 'd@example.com', io: w.io })
+  assert.deepEqual(res.map(r => [r.email, r.ok]), [['d@example.com', true]])
+  assert.deepEqual(w.calls.map(c => c.body.refresh_token), ['rt-d'])
+  assert.equal(w.store['b@example.com'].claudeAiOauth.refreshToken, 'rt-b')
+  // A switch (or the kit's own round) holds the lock: the service's renewal waits for the next time, no request.
+  w.io.lock()
+  assert.deepEqual(await accounts.renewSaved({ now, force: true, only: 'b@example.com', io: w.io }), [])
+  assert.equal(w.calls.length, 1)
+  // The active account and the live login are never renewed, also when asked for by name.
+  w.io.unlock()
+  assert.deepEqual(await accounts.renewSaved({ now, force: true, only: 'a@example.com', io: w.io }), [])
+})
+
 test('account add finds Claude Code by its full path (a fresh PATH often lacks ~/.local/bin)', () => {
-  assert.equal(accounts.claudeCli({}, root), 'claude')
+  // The system places are temp paths too: a Claude Code installed by Homebrew or npm on the computer that runs the
+  // tests (/opt/homebrew/bin/claude) must not change the answer.
+  const system = path.join(root, 'system/claude')
+  assert.equal(accounts.claudeCli({}, root, [system]), 'claude')
+  fs.mkdirSync(path.dirname(system), { recursive: true })
+  fs.writeFileSync(system, '#!/bin/sh\n', { mode: 0o755 })
+  assert.equal(accounts.claudeCli({}, root, [system]), system)
   fs.mkdirSync(path.join(root, '.local/bin'), { recursive: true })
   fs.writeFileSync(path.join(root, '.local/bin/claude'), '#!/bin/sh\n', { mode: 0o755 })
-  assert.equal(accounts.claudeCli({}, root), path.join(root, '.local/bin/claude'))
-  assert.equal(accounts.claudeCli({ TASKDESK_CLAUDE: '/x/claude' }, root), '/x/claude')
+  assert.equal(accounts.claudeCli({}, root, [system]), path.join(root, '.local/bin/claude'))
+  assert.equal(accounts.claudeCli({ TASKDESK_CLAUDE: '/x/claude' }, root, [system]), '/x/claude')
   assert.match(accounts.CLAUDE_MISSING, /not installed/)
 })
 

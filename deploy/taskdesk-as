@@ -16,8 +16,8 @@
 # person  a td-* user listed in /etc/taskdesk/people.allow. People also listed in /etc/taskdesk/people.sudo (general
 #         sudo, add-person.sh --sudo) run without the unit sandbox; everyone else is sandboxed (see run= below).
 # mode    claude = ~/.local/bin/claude, agy = /usr/local/bin/agy (the pinned Antigravity CLI, scripts/install-agy.sh),
-#         codex = /usr/local/bin/codex (the Codex CLI of Taskdesk's lockfile, scripts/install-codex.sh),
-#         kit = /opt/taskdesk/kit/bin/taskdesk, git = /usr/bin/git, pty = /bin/bash -l,
+#         codex = /usr/local/bin/codex (the Codex CLI of Dreamshift's lockfile, scripts/install-codex.sh),
+#         kit = /opt/taskdesk/kit/bin/dreamshift, git = /usr/bin/git, pty = /bin/bash -l,
 #         dev = /bin/bash -l for a dev server (server/devservers.ts): its unit (td-dev-*) runs on its own, like the
 #         relay's (no --wait/--pipe, stdin /dev/null, output to the journal, read back with `logs`), and keeps running
 #         when this process or the service ends; `stop <unit>` ends it.
@@ -35,8 +35,8 @@
 # unit    ^td-[a-z0-9-]{1,60}$, the unit becomes <unit>.service
 # --cwd   working directory, the person's home or below it (default: home); incognito: /home/user or below it
 # --env   extra environment, keys ANTHROPIC_MODEL, CLAUDE_CODE_*, TASKDESK_*, MAX_THINKING_TOKENS,
-#         CLAUDE_AGENT_SDK_VERSION, CLAUDE_AUTOCOMPACT_PCT_OVERRIDE, FORCE_COLOR, NO_COLOR, and TERM, COLUMNS, LINES for
-#         terminals. HOME USER LOGNAME SHELL PATH TMPDIR LANG TERM XDG_RUNTIME_DIR DOCKER_HOST are set here.
+#         CLAUDE_AGENT_SDK_VERSION, CLAUDE_AUTOCOMPACT_PCT_OVERRIDE, FORCE_COLOR, NO_COLOR, TZ (a time zone name,
+#         valid_tz), and TERM, COLUMNS, LINES for terminals. HOME USER LOGNAME SHELL PATH TMPDIR LANG TERM XDG_RUNTIME_DIR DOCKER_HOST are set here.
 # --tmp   the task's own /tmp and /var/tmp (^task-[a-z0-9-]{1,55}$, the task's unit name without td-): sandboxed units
 #         get /var/lib/taskdesk-tmp/<person>/<key>/{tmp,var-tmp} bound there instead of PrivateTmp, so files in /tmp
 #         stay from one turn (unit) of the task to the next (issue #1141), and no other person or task sees them. Without
@@ -86,10 +86,33 @@ usage() {
 # A sign-in file of a person, read as that person (never by root through a path they control: a link swapped in after
 # the checks would let root read any file), at most 1 MB, within 10 s (a FIFO there must not hold the wrapper).
 read_as_owner() { timeout 10 setpriv --reuid="$1" --regid="$2" --clear-groups --no-new-privs -- head -c 1048576 -- "$3"; }
+# $1 home, $2 path under it, $3 owner uid. True when that file is a regular file of that user and no parent is a link.
+auth_owned() {
+  [ ! -L "$1" ] || return 1
+  local path="$1" rest="$2" part
+  # Reject anything outside a relative path of these characters (a glob, a space, `..`, an absolute path).
+  [[ $rest == /* || $rest == *..* || $rest == *' '* || $rest == *[^A-Za-z0-9._/-]* ]] && return 1
+  while [ -n "$rest" ]; do
+    part=${rest%%/*}
+    [[ $part == '' || $part == . || $part == .. ]] && return 1
+    path="$path/$part"
+    [ ! -L "$path" ] || return 1
+    if [ "$rest" = "$part" ]; then
+      [ -f "$path" ] && [ "$(stat -c %u -- "$path")" = "$3" ]
+      return
+    fi
+    [ -d "$path" ] || return 1
+    rest=${rest#*/}
+  done
+  return 1
+}
 valid_unit() { [[ $1 =~ ^td-[a-z0-9-]{1,60}$ ]]; }
 valid_dev_unit() { [[ $1 =~ ^td-dev-[a-z0-9-]{1,53}$ ]]; }
 valid_box() { [[ $1 =~ ^[a-z0-9][a-z0-9-]{0,59}$ ]]; }
 valid_tmp() { [[ $1 =~ ^task-[a-z0-9-]{1,55}$ ]]; }
+# TZ: a zone name only ("America/Los_Angeles", "UTC"; #2864). No '.', so no '..'; no leading ':' or '/', so TZ never
+# names a file (glibc reads ":path" and "/path" as a zone file, and this runs as root).
+valid_tz() { [[ ${#1} -le 64 && $1 =~ ^[A-Za-z0-9_+-]+(/[A-Za-z0-9_+-]+)*$ ]]; }
 valid_person() { [[ $1 =~ ^td-[a-z][a-z0-9-]{0,30}$ ]]; }
 # Task /tmp folders (--tmp). Root-owned down to the key, so a person can neither list them nor put a link in the place
 # of their own folders (systemd binds the source as root: a link there could bind another person's files). Only the
@@ -229,10 +252,11 @@ IFS=: read -r _ _ uid gid _ home _ <<<"$pw"
 # agent, agent_dir and real (the checked file).
 mode_exe() {
   case "$1" in
-    claude) exe=$home/.local/bin/claude ;;
+    # The person's own Claude Code (people added before it was shared), else the server's one (scripts/install-claude.sh).
+    claude) if [ -e "$home/.local/bin/claude" ] || [ -L "$home/.local/bin/claude" ]; then exe=$home/.local/bin/claude; else exe=/usr/local/bin/claude; fi ;;
     agy)    exe=/usr/local/bin/agy ;;
     codex)  exe=/usr/local/bin/codex ;;
-    kit)    exe=/opt/taskdesk/kit/bin/taskdesk ;;
+    kit)    exe=/opt/taskdesk/kit/bin/dreamshift ;; # the command (its old name bin/taskdesk is a shim, kit/lib/cliname.mjs)
     git)    exe=/usr/bin/git ;;
     pty)    exe=/bin/bash ;;
     dev)    exe=/bin/bash ;;
@@ -253,14 +277,30 @@ mode_exe() {
     *)      die "mode not allowed: $1" ;;
   esac
   [ -x "$exe" ] || die "$1: $exe is not installed for $person"
-  # An agent's fixed environment, and folders before the PATH (pi-acp starts the pinned `pi` next to it).
+  # An agent's fixed environment, and folders before the PATH (pi-acp starts the pinned `pi` next to it). Each agent's
+  # own updater is off, so it stays on its pinned version (server/acpagents.ts env).
   agent_env=() agent_path=
   case "$1" in
+    acp-kiro)      agent_env=(-E KIRO_NO_AUTO_UPDATE=1) ;;
+    acp-opencode)  agent_env=(-E OPENCODE_DISABLE_AUTOUPDATE=1) ;;
+    acp-gemini)    agent_env=(-E GEMINI_CLI_SYSTEM_DEFAULTS_PATH="$AGENTS/gemini/system-defaults.json") ;;
+    acp-github-copilot-cli) agent_env=(-E COPILOT_AUTO_UPDATE=false) ;;
     acp-muse-code) agent_env=(-E MUSE_EXPERIMENTAL_ACP=on -E MUSE_NO_AUTO_UPDATE=1) ;;
     acp-goose)     agent_env=(-E GOOSE_MODE=auto) ;;
     acp-pi-acp)    agent_env=(-E PI_SKIP_VERSION_CHECK=1); agent_path=$AGENTS/pi-acp/path: ;;
     acp-grok-build) agent_env=(-E GROK_DISABLE_AUTOUPDATER=1) ;;
+    acp-qwen-code) agent_env=(-E QWEN_CODE_SKIP_UPDATE_CHECK_ONCE=true) ;;
   esac
+  if [ "$1" = claude ] && [ "$exe" = /usr/local/bin/claude ]; then
+    # The shared one: root-owned in its install folder (no person may put another program there), and its updater off
+    # (a deploy moves it, with the lockfile).
+    real=$(readlink -f -- "$exe") || die "claude: cannot resolve $exe"
+    cdir=${real%/*}
+    [[ $cdir == /usr/local/lib/taskdesk-claude/* && $cdir != /usr/local/lib/taskdesk-claude/*/* ]] || die "claude: $real is not a Claude Code install"
+    bad=$(find /usr/local/lib/taskdesk-claude "$cdir" "$real" -maxdepth 0 \( -perm /022 -o ! -user 0 \) -print -quit) || die "claude: cannot check $cdir"
+    [ -z "$bad" ] || die "claude: $bad must be root-owned and not writable by group or others"
+    agent_env=(-E DISABLE_AUTOUPDATER=1)
+  fi
   if [[ $1 == acp-* ]]; then
     # The file (after links) and its agent folder belong to root and nobody else may write them: a person must not be
     # able to put another program in the place of an agent that other people's tasks start.
@@ -282,6 +322,10 @@ mode_exe() {
     # Nothing in the agent's folder that another user owns or may write (links themselves are always 0777: skipped).
     bad=$(find "$agent_dir" \( \( ! -type l -perm /022 \) -o ! -user 0 \) -print -quit 2>/dev/null) || die "$1: cannot check $agent_dir"
     [ -z "$bad" ] || die "$1: $bad in $agent_dir must be root-owned and not writable by group or others"
+    # Qwen Code's launcher runs a version it once downloaded into ~/.qwen/updates in place of its own file: pinned to
+    # this file, no such version (the pin Qwen sets itself for nested starts).
+    [[ $real != *[\"\\]* && $agent_dir != *[\"\\]* ]] || die "$1: unexpected character in $real"
+    [ "$1" != acp-qwen-code ] || agent_env+=(-E "QWEN_CODE_MANAGED_NPM_PIN={\"bootstrap\":\"$real\",\"updateRoot\":\"$agent_dir/no-updates\",\"version\":null}")
   fi
 }
 mode_exe "$mode"
@@ -290,7 +334,7 @@ case "$mode" in incognito|incognito-put) incognito=1 ;; esac
 
 valid_unit "$unit" || die "invalid unit: $unit"
 
-cwd=$home secrets=0 term=xterm-256color box= relay=0 tmpkey= account='' shared_from='' engine=claude
+cwd=$home secrets=0 term=xterm-256color box='' relay=0 tmpkey='' account='' shared_from='' no_copy=0 engine=claude
 [ "$incognito" = 1 ] && cwd=/home/user
 envs=()
 seen_dashdash=0
@@ -325,6 +369,9 @@ while [ $# -gt 0 ]; do
         CLAUDE_CODE_OAUTH_TOKEN|ANTHROPIC_API_KEY|GH_TOKEN|CODEX_API_KEY|TASKDESK_MCP_TOKEN) die "--env $k: secrets go through --secrets (stdin), never argv" ;;
         TERM) [[ $v =~ ^[A-Za-z0-9.+_-]{1,40}$ ]] || die "--env TERM: invalid value"; term=$v ;;
         COLUMNS|LINES) [[ $v =~ ^[0-9]{1,4}$ ]] || die "--env $k: invalid value"; envs+=(-E "$k=$v") ;;
+        TZ) valid_tz "$v" || die "--env TZ: not a time zone name"; envs+=(-E "TZ=$v") ;;
+        # The heavy-job slots of a Codex or ACP agent turn (server/heavy.ts): only the kit's own root-owned file.
+        BASH_ENV) [ "$v" = /opt/taskdesk/kit/bin/heavy-env ] || die "--env BASH_ENV: only /opt/taskdesk/kit/bin/heavy-env"; envs+=(-E "BASH_ENV=$v") ;;
         *)
           [[ $k =~ ^(ANTHROPIC_MODEL|CLAUDE_CODE_[A-Z_]+|TASKDESK_[A-Z_]+|MAX_THINKING_TOKENS|CLAUDE_AGENT_SDK_VERSION|CLAUDE_AUTOCOMPACT_PCT_OVERRIDE|FORCE_COLOR|NO_COLOR)$ ]] || die "--env key not allowed: $k"
           envs+=(-E "$k=$v") ;;
@@ -340,13 +387,20 @@ while [ $# -gt 0 ]; do
       [ $# -ge 2 ] || usage
       account=$2; shift 2
       case "$mode" in codex|agy|pty|incognito) ;; *) die "--account is for the modes codex, agy, pty and incognito (with --engine agy)" ;; esac
-      [[ ${#account} -le 40 && $account =~ ^[a-z0-9]+(-[a-z0-9]+)*$ ]] || die "invalid account: $account"
+      if [ "$mode" != codex ] || [[ ! $account =~ ^shared-td-[a-z][a-z0-9-]{0,30}(-codex-[0-9]{1,34})?$ ]]; then
+        [[ ${#account} -le 40 && $account =~ ^[a-z0-9]+(-[a-z0-9]+)*$ ]] || die "invalid account: $account"
+      fi
       ;;
     --shared-from)
       [ $# -ge 2 ] || usage
       shared_from=$2; shift 2
-      case "$mode" in codex|agy) ;; *) die "--shared-from is for the modes codex and agy" ;; esac
+      case "$mode" in codex|agy|acp-*) ;; *) die "--shared-from is for the modes codex, agy and acp-*" ;; esac
       valid_person "$shared_from" && grep -qxF -- "$shared_from" "$ALLOW" || die "shared-from person not allowed: $shared_from"
+      ;;
+    --no-copy)
+      shift
+      [ "$mode" = codex ] || die "--no-copy is for the mode codex"
+      no_copy=1
       ;;
     --relay)
       shift
@@ -371,6 +425,7 @@ done
 [ "$seen_dashdash" = 1 ] || die "missing -- before argv"
 [ "$incognito" = 1 ] || [ -d "$cwd" ] || die "--cwd does not exist: $cwd"
 [ -z "$account" ] || [ "$mode" != incognito ] || [ "$engine" = agy ] || die "--account in the mode incognito is for --engine agy"
+[ "$no_copy" = 0 ] || { [[ $account == shared-* ]] && [ -z "$shared_from" ]; } || die "--no-copy needs a shared Codex --account without --shared-from"
 
 # Secrets on a terminal would be echoed back into the terminal output: only accept them on a pipe or file.
 if [ "$secrets" -gt 0 ] && [ -t 0 ]; then die "--secrets needs stdin that is not a terminal"; fi
@@ -379,7 +434,8 @@ if [ "$secrets" -gt 0 ] && [ -t 0 ]; then die "--secrets needs stdin that is not
 # is a fixed string; the count and argv are positional parameters. bash reads a pipe byte by byte, so everything
 # after the secret lines stays in stdin for the child.
 # shellcheck disable=SC2016  # expanded inside the unit, not here
-# $2 is 1 for an agent mode (agy, acp-*): it may also get its own API key (the name rule of loginmethods.ts agentEnvOk).
+# $2 is the agent of an agent mode (agy, acp-*), else 0: it may also get its own API key (the name rule of loginmethods.ts
+# agentEnvOk). Gemini CLI with its key starts on the key, not on a saved Google sign-in (acpagents.ts agentAuthEnv).
 SECRET_SHIM='n=$1; agent=$2; shift 2; i=0
 while [ "$i" -lt "$n" ]; do
   IFS= read -r kv || { echo "taskdesk-as: missing secret line" >&2; exit 2; }
@@ -387,25 +443,26 @@ while [ "$i" -lt "$n" ]; do
   case "$k" in
     CLAUDE_CODE_OAUTH_TOKEN|ANTHROPIC_API_KEY|GH_TOKEN|CODEX_API_KEY|TASKDESK_MCP_TOKEN) ;;
     *)
-      if [ "$agent" = 1 ] && [[ $k =~ ^[A-Z][A-Z0-9_]{0,59}_(KEY|TOKEN)$ ]] \
+      if [ "$agent" != 0 ] && [[ $k =~ ^[A-Z][A-Z0-9_]{0,59}_(KEY|TOKEN)$ ]] \
         && ! [[ $k =~ ^(ANTHROPIC|CLAUDE|TASKDESK|OPENROUTER|OPENAI|CODEX|APNS|FCM|VAPID|LINEAR|GH|GITHUB|AWS|AZURE|AGENT|CUSTOM|SLACK|TELEGRAM|DISCORD|STRIPE|NPM|NODE|SSH)_ ]]; then :
       else echo "taskdesk-as: secret key not allowed" >&2; exit 2; fi ;;
   esac
   [ -n "${kv#*=}" ] || { echo "taskdesk-as: empty secret" >&2; exit 2; }
+  [ "$agent" = acp-gemini ] && [ "$k" = GEMINI_API_KEY ] && export GEMINI_CLI_AUTH_OVERRIDE=gemini-api-key
   export "$kv"; i=$((i + 1))
 done
 unset kv n i k agent
 exec "$@"'
 agent_secrets=0
-case "$mode" in agy|acp-*) agent_secrets=1 ;; esac
-[ "$mode" = incognito ] && case "$engine" in agy|acp-*) agent_secrets=1 ;; esac
+case "$mode" in agy|acp-*) agent_secrets=$mode ;; esac
+[ "$mode" = incognito ] && case "$engine" in agy|acp-*) agent_secrets=$engine ;; esac
 
 # ---- incognito -------------------------------------------------------------------------------------------------------
 # A box is what a new computer with a new Claude Code is: an empty home /home/user, a user "user" with a uid of its
 # own (one per box, so boxes cannot see or signal each other), the system's programs, the internet. Nothing of the
 # person and nothing of this server: /home, /root, /opt, /srv, /var, /run, /usr/local and /etc are empty but for a
 # list of system files; passwd, group, hosts and hostname are the box's own; other users' processes are hidden;
-# localhost (Taskdesk, the connector gateway), the private ranges and the tailnet cannot be reached (the DNS stub
+# localhost (Dreamshift, the connector gateway), the private ranges and the Dreamshift network cannot be reached (the DNS stub
 # can). Also for people with general sudo. The person only says whose Claude Code version runs in it (a root-owned
 # copy; the person's own file is never mounted, its path would show in the box).
 if [ "$incognito" = 1 ]; then
@@ -435,10 +492,15 @@ if [ "$incognito" = 1 ]; then
   buid=$(cat "$b/uid")
   [[ $buid =~ ^[0-9]+$ ]] && [ "$buid" -ge "$BOX_UID_MIN" ] && [ "$buid" -le "$BOX_UID_MAX" ] || die "box $box has a bad uid"
   if [ "$mode" = incognito ] && [ "$engine" = claude ]; then
-  # The person's Claude Code version, as a copy root owns. Older copies go once two newer ones are there.
-  [ -x "$home/.local/bin/claude" ] || die "incognito: $home/.local/bin/claude is not installed for $person"
-  real=$(readlink -f "$home/.local/bin/claude")
+  # The person's Claude Code version (their own, else the server's), as a copy root owns. Older copies go once two
+  # newer ones are there.
+  own=$home/.local/bin/claude
+  { [ -e "$own" ] || [ -L "$own" ]; } || own=/usr/local/bin/claude
+  [ -x "$own" ] || die "incognito: Claude Code is not installed for $person"
+  real=$(readlink -f "$own")
   ver=$(basename "$real")
+  # The server's one is <hash>/claude: the folder names the version.
+  [ "$ver" = claude ] && ver=$(basename "$(dirname "$real")")
   [[ $ver =~ ^[A-Za-z0-9._-]{1,40}$ ]] || ver=current
   bin=$BOXES/bin/claude-$ver
   if [ ! -x "$bin" ] || [ "$(stat -c %s "$bin")" != "$(stat -c %s "$real")" ]; then
@@ -524,6 +586,7 @@ rm -f -- "$2" && exec cat >"$2"' put "$b/home/uploads" "$1"
     elif [ "$secrets" = 0 ]; then
       die "agy: no Google sign-in for $person${account:+ ($account)} and no key"
     fi
+    envs+=(-E "GEMINI_HOME=/home/user/.gemini" -E "AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1" -E "AGY_ACP_FORCE_FILE_STORAGE=1")
   fi
   # The system files programs need. Not: machine-id, subuid, fstab, systemd, ssh, sudoers, cron, the server's own folders.
   for f in alternatives bash.bashrc bash_completion bash_completion.d ca-certificates ca-certificates.conf debian_version \
@@ -556,8 +619,8 @@ if [ -e "$SUDO_LIST" ]; then
   done <"$SUDO_LIST"
 fi
 
-# No BindsTo=taskdesk.service: with it, a stop or restart of Taskdesk stopped every task unit before Taskdesk itself
-# got SIGTERM, so it could not let an agent finish its tool call. Taskdesk ends its units itself (stop, drain on
+# No BindsTo=taskdesk.service: with it, a stop or restart of Dreamshift stopped every task unit before Dreamshift itself
+# got SIGTERM, so it could not let an agent finish its tool call. Dreamshift ends its units itself (stop, drain on
 # SIGTERM) and stops a unit left from a crash before it resumes that task.
 run=(systemd-run --quiet --collect --wait --pipe --expand-environment=no
   "--unit=$unit" "--uid=$person" "--gid=$person" "--working-directory=$cwd"
@@ -615,7 +678,7 @@ if [ -n "$shared_from" ] && [ "$mode" = agy ]; then
     /bin/sh -c 'umask 077; mkdir -p -- "$1/.gemini/antigravity-cli" && cat > "$1/.gemini/antigravity-cli/antigravity-oauth-token.tmp" && mv -f -- "$1/.gemini/antigravity-cli/antigravity-oauth-token.tmp" "$1/.gemini/antigravity-cli/antigravity-oauth-token"' \
     _ "$agy_home" || die "could not copy the shared Antigravity sign-in of $shared_from"
   [ "$sandbox" = 1 ] && run+=(-p "ReadWritePaths=$agy_home")
-  run+=(-E "TASKDESK_AGY_HOME=$agy_home" -E "TASKDESK_REAL_HOME=$home" -E "HOME=$agy_home")
+  run+=(-E "TASKDESK_AGY_HOME=$agy_home" -E "TASKDESK_REAL_HOME=$home" -E "HOME=$agy_home" -E "GEMINI_HOME=$agy_home/.gemini" -E "AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1" -E "AGY_ACP_FORCE_FILE_STORAGE=1")
 elif [ -n "$account" ] && { [ "$mode" = agy ] || { [ "$mode" = pty ] && [[ $account == antigravity-* ]]; }; }; then
   # Root-owned up to the account's home, so the person cannot swap it; root never writes inside it.
   install -d -m 0711 -o root -g root "$ACCOUNTS" "$ACCOUNTS/$person"
@@ -623,9 +686,11 @@ elif [ -n "$account" ] && { [ "$mode" = agy ] || { [ "$mode" = pty ] && [[ $acco
   [ -e "$agy_home" ] || [ -L "$agy_home" ] || install -d -m 0700 -o "$person" -g "$(id -g "$person")" "$agy_home"
   [ -d "$agy_home" ] && [ ! -L "$agy_home" ] && [ "$(stat -c %u -- "$agy_home")" = "$uid" ] || die "$agy_home must be the person's own folder"
   [ "$sandbox" = 1 ] && run+=(-p "ReadWritePaths=$agy_home")
-  run+=(-E "TASKDESK_AGY_HOME=$agy_home" -E "TASKDESK_REAL_HOME=$home")
-  # agy: its HOME is the account's (Antigravity keeps its sign-in in $HOME/.gemini and has no setting for it).
+  run+=(-E "TASKDESK_AGY_HOME=$agy_home" -E "TASKDESK_REAL_HOME=$home" -E "GEMINI_HOME=$agy_home/.gemini" -E "AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1" -E "AGY_ACP_FORCE_FILE_STORAGE=1")
+  # agy: its HOME is the account's (Antigravity keeps its sign-in in $HOME/.gemini).
   [ "$mode" = agy ] && run+=(-E "HOME=$agy_home")
+elif [ "$mode" = agy ]; then
+  run+=(-E "GEMINI_HOME=$home/.gemini" -E "AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1" -E "AGY_ACP_FORCE_FILE_STORAGE=1")
 fi
 if [ -n "$shared_from" ] && [ "$mode" = codex ]; then
   src_pw=$(getent passwd "$shared_from") || die "no such user: $shared_from"
@@ -644,22 +709,61 @@ if [ -n "$shared_from" ] && [ "$mode" = codex ]; then
 elif [ -n "$account" ] && { [ "$mode" = codex ] || { [ "$mode" = pty ] && [[ $account != antigravity-* ]]; }; }; then
   run+=(-E "CODEX_HOME=$home/.codex-accounts/$account")
 fi
+# ACP shared sign-in: the same private home, but only the files named in server/acpagents.ts (`authFiles`).
+# A mode with no line here has no known sign-in file; copying anything else could take the wrong secret.
+if [[ $mode == acp-* ]] && [ -n "$shared_from" ]; then
+  src_pw=$(getent passwd "$shared_from") || die "no such user: $shared_from"
+  IFS=: read -r _ _ src_uid _ _ src_home _ <<<"$src_pw"
+  [ "$src_uid" -ge 1000 ] && [ "$src_uid" -lt 60000 ] || die "refusing uid $src_uid for $shared_from"
+  auth_files=()
+  case "$mode" in
+    acp-opencode)   auth_files=(".local/share/opencode/auth.json") ;;
+    acp-gemini)     auth_files=(".gemini/oauth_creds.json") ;;
+    acp-grok-build) auth_files=(".grok/auth.json") ;;
+    acp-qwen-code)  auth_files=(".qwen/oauth_creds.json") ;;
+    *) die "no shared auth file for $mode" ;;
+  esac
+  [ "${#auth_files[@]}" -gt 0 ] || die "no shared auth file for $mode"
+  install -d -m 0711 -o root -g root "$ACCOUNTS" "$ACCOUNTS/$person"
+  agy_home=$ACCOUNTS/$person/shared-$shared_from
+  [ -e "$agy_home" ] || [ -L "$agy_home" ] || install -d -m 0700 -o "$person" -g "$(id -g "$person")" "$agy_home"
+  [ -d "$agy_home" ] && [ ! -L "$agy_home" ] && [ "$(stat -c %u -- "$agy_home")" = "$uid" ] || die "$agy_home must be the person's own folder"
+  src_gid=$(id -g "$src_uid")
+  for rel in "${auth_files[@]}"; do
+    auth_owned "$src_home" "$rel" "$src_uid" || die "shared auth missing or invalid for $shared_from"
+    read_as_owner "$src_uid" "$src_gid" "$src_home/$rel" | setpriv --reuid="$uid" --regid="$gid" --clear-groups --no-new-privs -- \
+      /bin/sh -c 'umask 077; dir=$(dirname -- "$1/$2"); mkdir -p -- "$dir" && cat > "$1/$2.tmp" && mv -f -- "$1/$2.tmp" "$1/$2"' \
+      _ "$agy_home" "$rel" || die "could not copy the shared sign-in of $shared_from"
+  done
+  [ "$sandbox" = 1 ] && run+=(-p "ReadWritePaths=$agy_home")
+  run+=(-E "TASKDESK_REAL_HOME=$home" -E "HOME=$agy_home")
+fi
 
 child=("$exe")
 { [ "$mode" = pty ] || [ "$mode" = dev ]; } && child+=(-l)
 child+=("$@")
 # Codex wants its folder to exist: the person's own process makes it.
 # shellcheck disable=SC2016  # expanded inside the unit, not here
-if [ -n "$account" ] && { [ "$mode" = codex ] || { [ "$mode" = pty ] && [[ $account != antigravity-* ]]; }; }; then
+# A teammate's Codex on a shared sign-in (codex-nocopy): the server hands the owner's tokens over the app-server, so no
+# copy of the owner's auth.json may stay in the shared folder (a copy's refresh token, once used, signs the owner out).
+# With --no-copy (brokered starts only, never racing a concurrent --shared-from exec turn), the person's own process
+# removes an old copy at each start before Codex runs.
+if [ "$no_copy" = 1 ] && [ -n "$account" ] && [ "$mode" = codex ] && [[ $account == shared-* ]] && [ -z "$shared_from" ]; then
+  child=(/bin/sh -c '/bin/mkdir -p -m 0700 -- "$CODEX_HOME" && /bin/rm -f -- "$CODEX_HOME/auth.json" && exec "$@"' codex-home "${child[@]}")
+elif [ -n "$account" ] && { [ "$mode" = codex ] || { [ "$mode" = pty ] && [[ $account != antigravity-* ]]; }; }; then
   child=(/bin/sh -c '/bin/mkdir -p -m 0700 -- "$CODEX_HOME" && exec "$@"' codex-home "${child[@]}")
 fi
 # The agent's tools keep the person's git, GitHub, SSH and npm settings: links into the real home, made by the
-# person's own process inside the account's home (never by root).
+# person's own process inside the private home (never by root). Antigravity and an ACP shared sign-in both use it.
+# pnpm keeps its store under the real home too (PNPM_HOME, pnpm's default there): with the account's home as HOME its
+# store path differs from the one in a checkout's node_modules, and `pnpm install` then asks "The modules directory …
+# will be removed and reinstalled from scratch. Proceed?" in the agent's terminal, which nobody answers: the turn hung
+# for hours.
 # shellcheck disable=SC2016  # expanded inside the unit, not here
-if [ "$mode" = agy ] && [ -n "$agy_home" ]; then
+if { [ "$mode" = agy ] || [[ $mode == acp-* ]]; } && [ -n "$agy_home" ]; then
   child=(/bin/sh -c 'for f in .gitconfig .git-credentials .ssh .npmrc .netrc .docker .config/gh .config/git; do
       [ -e "$TASKDESK_REAL_HOME/$f" ] && [ ! -e "$HOME/$f" ] && [ ! -L "$HOME/$f" ] && { /bin/mkdir -p -m 0700 -- "$(dirname -- "$HOME/$f")"; /bin/ln -s -- "$TASKDESK_REAL_HOME/$f" "$HOME/$f"; }
-    done; exec "$@"' agy-home "${child[@]}")
+    done; PNPM_HOME="$TASKDESK_REAL_HOME/.local/share/pnpm"; export PNPM_HOME; exec "$@"' agy-home "${child[@]}")
 fi
 
 if [ "$secrets" -gt 0 ]; then

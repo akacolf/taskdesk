@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { once } from 'node:events';
 import fs from 'node:fs';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -29,8 +30,9 @@ function get(port: number, p: string): Promise<{ status?: number; body?: string;
 
 test('GET /api/sounds/:id: a sound file that cannot be read ends only that request, the server keeps answering', async () => {
   const wav = Buffer.concat([Buffer.from('RIFF\0\0\0\0WAVE'), Buffer.alloc(200)]);
+  const badWav = Buffer.concat([Buffer.from('RIFF\0\0\0\0WAVE'), Buffer.alloc(200, 1)]);
   const good = addSound(wav, 'good.wav', 'alice', data);
-  const bad = addSound(wav, 'bad.wav', 'alice', data);
+  const bad = addSound(badWav, 'bad.wav', 'alice', data);
   // The stored file turns into a directory: the read stream fails with EISDIR after the headers went out.
   const file = path.join(data, 'sounds', `${bad.id}.bin`);
   fs.rmSync(file);
@@ -51,4 +53,22 @@ test('GET /api/sounds/:id: a sound file that cannot be read ends only that reque
     await new Promise((r) => server.close(r));
     fs.rmSync(data, { recursive: true, force: true });
   }
+});
+
+test('POST /api/sounds: a sound that is too large gets its 413 while it is still being sent, not a dropped connection', async () => {
+  const router = new Router();
+  register(router);
+  let got!: http.IncomingMessage;
+  const server = http.createServer((req, res) => void router.handle({} as Ctx, (got = req), res, new URL(req.url ?? '/', 'http://127.0.0.1')));
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  const { port } = server.address() as AddressInfo;
+  const req = http.request({ host: '127.0.0.1', port, path: '/api/sounds', method: 'POST' }).on('error', () => {});
+  req.write(Buffer.alloc(1_200_000));
+  const [res] = (await once(req, 'response')) as [http.IncomingMessage];
+  assert.equal(res.statusCode, 413);
+  assert.equal(res.headers.connection, 'close');
+  req.end(Buffer.alloc(1_200_000));
+  assert.match(Buffer.concat(await res.toArray()).toString(), /at most 1000 KB/);
+  await new Promise((r) => server.close(r));
+  assert.equal(got.complete, true, 'the rest of the body was taken, so the connection was not reset');
 });

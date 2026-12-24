@@ -36,8 +36,9 @@ export function check(call) {
     if (!GIT.test(cmd) && !GH.test(cmd)) return []
     text = cmd
     branchy = true
-    // git commit -F msg.txt / --file=msg.txt: the message is in the file.
-    for (const m of cmd.matchAll(/(?:\s-F\s*|\s--file[=\s])['"]?([^\s'"]+)/g)) {
+    // git commit -F msg.txt / --file=msg.txt, gh pr create --body-file body.md, gh release create --notes-file notes.md:
+    // the text is in the file.
+    for (const m of cmd.matchAll(/(?:\s-F\s*|\s--(?:file|body-file|notes-file)[=\s])['"]?([^\s'"]+)/g)) {
       const f = path.resolve(call.cwd ?? process.cwd(), m[1])
       try {
         text += `\n${fs.readFileSync(f, 'utf8')}`
@@ -54,7 +55,7 @@ export function check(call) {
   return found
 }
 
-const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)
+const isMain = process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)
 if (isMain) {
   let call = {}
   try {

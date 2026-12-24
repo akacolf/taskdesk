@@ -2,7 +2,7 @@ import { useEffect, useRef } from "react";
 import type { Slash } from "./slash.ts";
 import { useT } from "./i18n.ts";
 
-/** A slash command picked or sent: App runs Taskdesk's own (a ⌘K command, the details panel, /clear). */
+/** A slash command picked or sent: App runs Dreamshift's own (a ⌘K command, the details panel, /clear). */
 export const SLASH_RUN = "taskdesk:slash-run";
 export type SlashRunDetail = { slash: Slash; args: string };
 
@@ -34,7 +34,7 @@ export function SlashMenu({ items, selected, onPick, onHover }: { items: Slash[]
             {s.argumentHint && <span className="slash-arg"> {s.argumentHint}</span>}
           </span>
           <span className="slash-desc">{tr(s.description)}</span>
-          {!s.own && <span className="slash-tag" title={tr("Runs in the agent's Claude Code")}>{tr("agent")}</span>}
+          {!s.own && <span className="slash-tag" title={tr("Runs in the agent itself")}>{tr("agent")}</span>}
         </button>
       ))}
       <div className="slash-foot">{tr("↑ ↓ choose · ↵ run · ⇥ complete · esc close")}</div>

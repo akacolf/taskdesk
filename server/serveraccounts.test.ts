@@ -116,7 +116,7 @@ test('a rejected token is skipped like a limit without an end', () => {
 
 test('tidy drops accounts that are gone and falls back to the first one', () => {
   const a = parseServerAccounts(ENV);
-  const s = tidy(a, state({ active: 'gone', limited: { gone: NOW + 1000, bob: NOW + 1000 }, rejected: { gone: 1 } }), NOW);
+  const s = tidy(a, state({ active: 'gone', limited: { gone: NOW + 1000, bob: NOW + 1000 }, rejected: { gone: 'hash' } }), NOW);
   assert.equal(s.active, 'claude@example.com');
   assert.deepEqual(Object.keys(s.limited), ['bob']);
   assert.deepEqual(s.rejected, {});
@@ -126,8 +126,12 @@ test('AUTH_ERROR matches what Claude Code says for a bad token, not ordinary tex
   assert.match('OAuth token has expired. Please obtain a new token or refresh your existing token.', AUTH_ERROR);
   assert.match('Invalid API key · Please run /login', AUTH_ERROR);
   assert.match('Failed to authenticate: OAuth session expired and could not be refreshed', AUTH_ERROR);
+  assert.match('Failed to authenticate: this login reached its time limit and cannot be renewed. Run `claude auth login` to sign in again, or use `claude setup-token` and set CLAUDE_CODE_OAUTH_TOKEN for unattended jobs', AUTH_ERROR);
+  assert.match('Failed to authenticate: this login reached its time limit · Sign in again to continue', AUTH_ERROR);
+  assert.match('Failed to authenticate: OAuth token revoked. Please log in again or contact your administrator.', AUTH_ERROR);
   assert.match('API Error: 401 {"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"}}', AUTH_ERROR);
   assert.doesNotMatch('Fixed the 401 handling in the login page.', AUTH_ERROR);
+  assert.doesNotMatch('The job reached its time limit, so I split the login tests.', AUTH_ERROR);
 });
 
 // ---- Multiplayer registry ----
@@ -299,6 +303,10 @@ test('checks: the unified rate-limit headers and what a refusal means for the ac
     auth: false,
   });
   assert.equal((checkResult(401, hdr({}), '{"error":{"message":"OAuth token has been revoked"}}', NOW) as { auth: boolean }).auth, true);
+  // The provider's words cut at 200 keep a whole emoji.
+  const longReason = (checkResult(401, hdr({}), JSON.stringify({ error: { message: `${'a'.repeat(199)}📅tail` } }), NOW) as { reason: string }).reason;
+  assert.equal(longReason.length, 199);
+  assert.ok(!/[\uD800-\uDBFF]/.test(longReason));
   assert.equal(checkResult(400, hdr({}), '{"error":{"message":"Your credit balance is too low"}}', NOW).kind, 'problem');
   assert.equal(checkResult(500, hdr({}), 'oops', NOW).kind, 'unknown');
   // A refused weekly claim that extra usage pays for (company accounts): the account works.

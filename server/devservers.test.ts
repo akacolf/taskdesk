@@ -5,7 +5,8 @@ import { once } from 'node:events';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { devScript, devUnit, devUrl, parseLaunch, readLaunch, safeRel, shq } from './devservers.ts';
+import net from 'node:net';
+import { devScript, devUnit, devUrl, parseLaunch, portAnswers, readLaunch, safeRel, shq, startDevServer, stopDevServer } from './devservers.ts';
 
 test('parseLaunch reads the configurations', () => {
   const r = parseLaunch(JSON.stringify({
@@ -20,6 +21,12 @@ test('parseLaunch reads the configurations', () => {
   assert.deepEqual(r.configs[0], { name: 'web', runtimeExecutable: 'npm', runtimeArgs: ['run', 'dev'], port: 5774, env: { NODE_ENV: 'development' }, autoPort: false });
   assert.equal(r.configs[1].cwd, 'api');
   assert.equal(r.configs[1].autoPort, true);
+});
+
+test('parseLaunch reads a launch.json saved with a byte order mark', () => {
+  const r = parseLaunch('\uFEFF' + JSON.stringify({ configurations: [{ name: 'web', runtimeExecutable: 'npm', runtimeArgs: ['run', 'dev'], port: 5774 }] }));
+  assert.deepEqual(r.errors, []);
+  assert.equal(r.configs[0]?.name, 'web');
 });
 
 test('parseLaunch skips bad entries with a reason', () => {
@@ -54,6 +61,10 @@ test('devScript quotes every word and sets PORT', () => {
   assert.match(s, /^export PORT=5774$/m);
   assert.match(s, /\( sudo expose-port 5774 \) >\/dev\/null 2>&1 <\/dev\/null \|\| true/);
   assert.match(s, /^exec 'npm' 'run' 'it'\\''s; rm -rf \/'$/m);
+  assert.doesNotMatch(s, /^cd -- '\//m, 'no root: no cd to it');
+  const rooted = devScript(c, 5774, { expose: 'sudo expose-port <port>', root: "/srv/it's app" }).split('\n');
+  assert.equal(rooted[0], `cd -- '/srv/it'\\''s app' || exit 1`, 'into the project before anything else (a login profile may have moved the shell)');
+  assert.equal(rooted[2], `cd -- 'web dir' || exit 1`);
   // bash reads it back as the same words
   const out = execFileSync('/bin/bash', ['-c', `${shq('printf')} '%s\\n' ${["it's; rm -rf /", '$(x)'].map(shq).join(' ')}`]).toString();
   assert.equal(out, "it's; rm -rf /\n$(x)\n");
@@ -73,12 +84,11 @@ test('devUnit is a valid, stable unit name per task and server', () => {
   assert.notEqual(u, devUnit('task-2', 'web'));
 });
 
-test('devUrl: the config url, else the tailnet name, else localhost', () => {
+test('devUrl: the config url, else localhost', () => {
   const [c] = parseLaunch(JSON.stringify({ configurations: [{ name: 'w', runtimeExecutable: 'x', port: 5774 }] })).configs;
-  assert.equal(devUrl(c, 5774, 'host.tailXXXX.ts.net'), 'https://host.tailXXXX.ts.net:5774');
-  assert.equal(devUrl(c, 5774, null), 'http://localhost:5774');
-  assert.equal(devUrl({ ...c, url: 'http://app.example.com:5774/x' }, 5775, null), 'http://app.example.com:5775/x');
-  assert.equal(devUrl({ ...c, port: undefined }, undefined, null), null);
+  assert.equal(devUrl(c, 5774), 'http://localhost:5774');
+  assert.equal(devUrl({ ...c, url: 'http://app.example.com:5774/x' }, 5775), 'http://app.example.com:5775/x');
+  assert.equal(devUrl({ ...c, port: undefined }, undefined), null);
 });
 
 test('readLaunch prefers .taskdesk/launch.json and falls back to .claude/launch.json', async () => {
@@ -103,11 +113,16 @@ test('a detached dev-server spawn failure is reported without crashing the calle
   const data = fs.mkdtempSync(path.join(os.tmpdir(), 'td-devservers-data-'));
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'td-devservers-project-'));
   const ready = path.join(root, '.ready');
+  // A login profile that changes folder, like a GitHub Codespace's (/etc/profile.d/codespaces.sh): the server must
+  // still start in its project, and the trap removes the project by its path, never "$PWD".
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'td-devservers-home-'));
+  const elsewhere = fs.mkdtempSync(path.join(os.tmpdir(), 'td-devservers-elsewhere-'));
+  fs.writeFileSync(path.join(home, '.bash_profile'), `cd -- ${shq(elsewhere)}\n`);
   const launch = {
     configurations: [{
       name: 'web',
       runtimeExecutable: '/bin/bash',
-      runtimeArgs: ['-c', `trap 'rm -rf -- "$PWD"; exit 0' TERM; : > .ready; while :; do sleep 0.05; done`],
+      runtimeArgs: ['-c', `trap ${shq(`rm -rf -- ${shq(root)}; exit 0`)} TERM; : > .ready; while :; do sleep 0.05; done`],
     }],
   };
   fs.mkdirSync(path.join(root, '.claude'));
@@ -130,7 +145,7 @@ test('a detached dev-server spawn failure is reported without crashing the calle
     }
   `;
   const child = spawnChild(process.execPath, ['--input-type=module', '-e', script], {
-    env: { PATH: process.env.PATH, HOME: process.env.HOME, TASKDESK_DATA: data },
+    env: { PATH: process.env.PATH, HOME: home, TASKDESK_DATA: data },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   let stdout = '';
@@ -146,35 +161,75 @@ test('a detached dev-server spawn failure is reported without crashing the calle
     assert.equal(result.restarted.ok, false);
     assert.equal(result.restarted.error, 'The server could not be started.');
     assert.match(result.restarted.log, /ENOENT/);
+    assert.deepEqual(fs.readdirSync(elsewhere), [], 'the folder the profile went to stays untouched');
   } finally {
-    fs.rmSync(root, { recursive: true, force: true });
-    fs.rmSync(data, { recursive: true, force: true });
+    for (const d of [root, data, home, elsewhere]) fs.rmSync(d, { recursive: true, force: true });
   }
 });
 
-test('devShare: on the Taskdesk network a dev server gets one share link (the same across restarts) with its tailnet address', async () => {
+test('stopDevServer ends the server too when its wrapper is gone first', { skip: process.platform === 'win32' }, async () => {
+  const probe = net.createServer().listen(0, '127.0.0.1');
+  await once(probe, 'listening');
+  const { port } = probe.address() as net.AddressInfo;
+  probe.close();
+  await once(probe, 'close');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'td-devstop-'));
+  // The wrapper ends at SIGTERM; the server it started ignores it (and ends by itself after 30 s, should Stop miss it).
+  const server = `process.on('SIGTERM', () => {}); require('node:net').createServer().listen(${port}, '127.0.0.1'); setTimeout(() => process.exit(), 30000)`;
+  const wrapper = `trap 'exit 0' TERM; ${shq(process.execPath)} -e ${shq(server)} & wait`;
+  fs.mkdirSync(path.join(root, '.taskdesk'));
+  fs.writeFileSync(path.join(root, '.taskdesk', 'launch.json'), JSON.stringify({ configurations: [{ name: 'web', runtimeExecutable: '/bin/bash', runtimeArgs: ['-c', wrapper], port }] }));
+  const task = { id: 'stop-group-test', cwd: root } as Parameters<typeof readLaunch>[0];
+  try {
+    const started = await startDevServer(task, 'web');
+    assert.equal(started.ok, true, started.error);
+    await stopDevServer(task, 'web');
+    assert.equal(await portAnswers(port), false);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('devShare: on the Dreamshift network a dev server gets one share link (the same across restarts)', async () => {
   const { devShare } = await import('./devservers.ts');
   const { getShare, deleteShare, listShares } = await import('./meshshare.ts');
   const mesh = { TASKDESK_MESH_CONTROL: 'https://mesh.example.com', TASKDESK_MESH_NAME: 'taskdesk.mesh.internal' } as NodeJS.ProcessEnv;
   const task = { id: 'devshare-test', owner: undefined };
-  assert.equal(devShare(task, 'web', 5199, null, { create: true, env: {} }), null, 'no Taskdesk network: no share');
-  assert.equal(devShare(task, 'web', undefined, null, { create: true, env: mesh }), null, 'no port: no share');
-  const a = devShare(task, 'web', 5199, 'box.tailxxxx.ts.net', { create: true, env: mesh });
+  assert.equal(devShare(task, 'web', 5199, { create: true, env: {} }), null, 'no Dreamshift network: no share');
+  assert.equal(devShare(task, 'web', undefined, { create: true, env: mesh }), null, 'no port: no share');
+  const a = devShare(task, 'web', 5199, { create: true, env: mesh });
   assert.match(a ?? '', /^taskdesk:\/\/netshare\/[a-f0-9]{16}$/);
-  const b = devShare(task, 'web', 5199, 'box.tailxxxx.ts.net', { create: true, env: mesh });
+  const b = devShare(task, 'web', 5199, { create: true, env: mesh });
   assert.equal(b, a, 'a restart keeps the link');
-  assert.equal(devShare(task, 'web', 5199, null, { env: mesh }), a, 'the list finds it without making one');
+  const c = devShare(task, 'web', 5201, { create: true, env: mesh });
+  assert.equal(c, a, 'an autoPort port change keeps the same deterministic link');
+  assert.equal(devShare(task, 'web', 5201, { env: mesh }), a, 'the list finds it without making one');
   const id = a!.split('/').pop()!;
-  assert.equal(getShare(id)?.tailnet, 'https://box.tailxxxx.ts.net:5199');
+  assert.equal(getShare(id)?.port, 5201);
   for (const s of listShares(null, false)) if (s.task === task.id) deleteShare(s.id, null, false, true);
 });
 
-test('agent texts: the Taskdesk network gets share links, a tailnet server the tailnet', async () => {
-  const { pagesByUrl, serverPagesNote } = await import('./prompts.ts');
+test('agent texts: share links on the Dreamshift network, never a tailnet address or tailscale serve', async () => {
+  const { pagesByUrl, serverPagesNote, previewCommand, previewStopCommand } = await import('./prompts.ts');
   const mesh = { TASKDESK_MESH_CONTROL: 'https://mesh.example.com', TASKDESK_MESH_NAME: 'taskdesk.mesh.internal' } as NodeJS.ProcessEnv;
-  assert.match(serverPagesNote(mesh), /share_port/);
-  assert.doesNotMatch(serverPagesNote(mesh), /tailscale serve/);
+  assert.match(serverPagesNote(), /share_port/);
+  assert.match(serverPagesNote(), /dev server API.*quota handoffs/);
+  assert.match(serverPagesNote(), /independently of the agent/);
+  assert.doesNotMatch(serverPagesNote(), /tailscale serve/);
   assert.match(pagesByUrl('Alex', mesh), /taskdesk:\/\/netshare/);
-  assert.match(serverPagesNote({}), /tailscale serve/);
-  assert.match(pagesByUrl('Alex', {}), /ts\.net/);
+  assert.doesNotMatch(pagesByUrl('Alex', {}), /ts\.net|tailnet/);
+  assert.equal(previewCommand({}), null);
+  assert.equal(previewStopCommand({}), null);
+  assert.equal(previewCommand({ TASKDESK_PREVIEW_COMMAND: ' sudo my-preview <port> ' }), 'sudo my-preview <port>');
+});
+
+test('portAnswers finds a server that listens on ::1 only', async () => {
+  const server = net.createServer().listen(0, '::1');
+  await once(server, 'listening').catch(() => {});
+  if (!server.listening) return; // this machine has no IPv6 loopback
+  try {
+    assert.equal(await portAnswers((server.address() as net.AddressInfo).port), true);
+  } finally {
+    server.close();
+  }
 });

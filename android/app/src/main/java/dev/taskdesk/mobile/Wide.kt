@@ -7,7 +7,7 @@ import kotlinx.coroutines.flow.StateFlow
 
 /**
  * A wide screen (a tablet, an opened foldable, a phone turned sideways): the iPhone's split view
- * (ios/Taskdesk/TaskListView.swift `tasksPage`) as a list–detail layout. Pure rules, tested in WideTest.
+ * (ios/Dreamshift/TaskListView.swift `tasksPage`) as a list–detail layout. Pure rules, tested in WideTest.
  */
 object Wide {
     /** From this window width (dp) on: the navigation rail, and the list beside the chat. Material's "medium" width class. */
@@ -16,6 +16,8 @@ object Wide {
     const val READABLE = 820
     /** Single pages (Settings, To-dos) on a wide window. */
     const val PAGE = 720
+    /** Material 3's bottom NavigationBar height (dp) on a narrow window. */
+    const val NAV_BAR_HEIGHT = 80
 
     fun isWide(widthDp: Int) = widthDp >= MIN_WIDTH
 
@@ -33,7 +35,14 @@ object Wide {
         else -> hidden
     }
 
-    /** "Chat full width by default" (Settings › Tasks and replies): this device only, like the iPhone's `Store.chatFullscreenKey`. */
+    /** Bottom offset (dp above the system navigation bar) of the toast: above a 16 dp + 56 dp FAB, and above the
+     *  bottom NavigationBar too while it is shown, where the screen's FAB sits higher (#5672). */
+    fun toastBottomDp(bottomBar: Boolean) = 84 + if (bottomBar) NAV_BAR_HEIGHT else 0
+
+    /** Bottom offset of the shortcut hint pill: 64 dp above the toast. */
+    fun keyHintBottomDp(bottomBar: Boolean) = toastBottomDp(bottomBar) + 64
+
+    /** "Chat full width by default" (Settings › App › This device): this device only, like the iPhone's `Store.chatFullscreenKey`. */
     private const val KEY = "chatFullscreen"
     private var flow: MutableStateFlow<Boolean>? = null
 
@@ -76,7 +85,7 @@ object Shortcuts {
             KeyEvent.KEYCODE_A -> Key.Archive
             else -> null
         } else when (keyCode) {
-            in KeyEvent.KEYCODE_1..KeyEvent.KEYCODE_4 -> Key.Tab(keyCode - KeyEvent.KEYCODE_1)
+            in KeyEvent.KEYCODE_1..KeyEvent.KEYCODE_5 -> Key.Tab(keyCode - KeyEvent.KEYCODE_1)
             KeyEvent.KEYCODE_N -> Key.NewTask
             KeyEvent.KEYCODE_R -> Key.Refresh
             KeyEvent.KEYCODE_LEFT_BRACKET -> Key.Back
@@ -89,13 +98,13 @@ object Shortcuts {
 
     /** The helper's list (label in the app's language, key code, Ctrl/Shift as `KeyEvent` meta flags). */
     val listed: List<Triple<String, Int, Int>> get() = listOf(
-        Triple(tr("New task"), KeyEvent.KEYCODE_N, KeyEvent.META_CTRL_ON),
+        Triple(tr("New chat"), KeyEvent.KEYCODE_N, KeyEvent.META_CTRL_ON),
         Triple(tr("Refresh / reply"), KeyEvent.KEYCODE_R, KeyEvent.META_CTRL_ON),
         Triple(tr("Send"), KeyEvent.KEYCODE_ENTER, KeyEvent.META_CTRL_ON),
         Triple(tr("Back"), KeyEvent.KEYCODE_LEFT_BRACKET, KeyEvent.META_CTRL_ON),
         Triple(tr("Archive##verb"), KeyEvent.KEYCODE_A, KeyEvent.META_CTRL_ON or KeyEvent.META_SHIFT_ON),
         Triple(tr("Chat full width / Show the list"), KeyEvent.KEYCODE_S, KeyEvent.META_CTRL_ON or KeyEvent.META_SHIFT_ON),
-        Triple(tr("Tasks"), KeyEvent.KEYCODE_1, KeyEvent.META_CTRL_ON),
+        Triple(tr("Chats"), KeyEvent.KEYCODE_1, KeyEvent.META_CTRL_ON),
         Triple(tr("To-dos"), KeyEvent.KEYCODE_2, KeyEvent.META_CTRL_ON),
         Triple(tr("Browser or Settings"), KeyEvent.KEYCODE_3, KeyEvent.META_CTRL_ON),
         Triple(tr("Settings"), KeyEvent.KEYCODE_4, KeyEvent.META_CTRL_ON),

@@ -1,5 +1,5 @@
 // Web Push (RFC 8030) for the web UI in a browser: a system notification when a task needs the person, also while
-// no Taskdesk tab is open. For people who use Taskdesk only in the browser (a server over Tailscale, an Android phone
+// no Dreamshift tab is open. For people who use Dreamshift only in the browser (a server over the Dreamshift network, an Android phone
 // without the app, a desktop browser). The phone apps keep APNs and FCM (push.ts); this is a third kind of device next
 // to them, with the same triggers.
 //
@@ -13,13 +13,23 @@
 import { createCipheriv, createECDH, createPrivateKey, hkdfSync, randomBytes, sign, type KeyObject } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { clip } from '../web/imagerefs.ts';
 import { DATA_DIR } from './store.ts';
+import { setAside } from './setaside.ts';
+import { onServer } from './people.ts';
 
-/** One browser's subscription (PushSubscription.toJSON()), the person it belongs to (single-user: null). */
-export type WebSub = { endpoint: string; p256dh: string; auth: string; person: string | null; name?: string; at: number };
+/** One browser's subscription (PushSubscription.toJSON()), the person it belongs to (single-user: null). off: the kinds
+ *  of notifications this browser does not want (push.ts `NOTIFY_KINDS`, Settings › Notifications › What reaches this
+ *  device), like a phone's `off`: each browser has its own. */
+export type WebSub = { endpoint: string; p256dh: string; auth: string; person: string | null; name?: string; at: number; off?: string[] };
 
 /** What a notification shows and does (web/sw.js reads the same fields). */
-export type WebNote = { title: string; body?: string; tag?: string; taskId?: string; url?: string; urgent?: boolean };
+export type WebNote = { title: string; body?: string; tag?: string; taskId?: string; url?: string; urgent?: boolean;
+  taskVersion?: string;
+  actions?: { action: 'answer' | 'reply' | 'remind' | 'archive'; title: string }[];
+  askId?: string;
+  answer?: string;
+};
 
 const SUBS_FILE = path.join(DATA_DIR, 'webpush-subs.json');
 const KEY_FILE = path.join(DATA_DIR, 'webpush-vapid.json');
@@ -31,7 +41,7 @@ const unb64 = (s: string) => Buffer.from(s, 'base64url');
 // ---------- where a push may go ----------
 
 /** The push services of the browsers. Only these: the server POSTs to the endpoint a browser gave it, so an endpoint
- *  anywhere else (a host in the tailnet, the cloud metadata address) is refused. */
+ *  anywhere else (a host in the Dreamshift network, the cloud metadata address) is refused. */
 const PUSH_HOSTS = ['fcm.googleapis.com', 'updates.push.services.mozilla.com', 'push.services.mozilla.com', 'web.push.apple.com'];
 // Chrome's newer endpoints are on jmt<n>.google.com.
 const PUSH_SUFFIXES = ['.google.com', '.push.apple.com', '.notify.windows.com'];
@@ -50,26 +60,14 @@ export function endpointAllowed(endpoint: string): boolean {
 
 // ---------- subscriptions ----------
 
-/** The subscriptions as saved. Only a missing file is none; a file that does not read throws, so that no subscribe or
- *  unsubscribe saves over it and drops every other browser. */
-function readSubs(): WebSub[] {
-  let list: unknown;
-  try {
-    list = JSON.parse(fs.readFileSync(SUBS_FILE, 'utf8'));
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return [];
-    throw new Error(`The list of browsers for notifications does not read: ${(e as Error).message}`);
-  }
-  if (!Array.isArray(list)) throw new Error('The list of browsers for notifications does not read: it is not a list.');
-  return (list as WebSub[]).filter((s) => s && typeof s.endpoint === 'string' && endpointAllowed(s.endpoint));
-}
-
-/** For sending and showing: a list that does not read counts as no browsers, and the log says why. */
 export function webSubscriptions(): WebSub[] {
   try {
-    return readSubs();
+    const list = JSON.parse(fs.readFileSync(SUBS_FILE, 'utf8')) as WebSub[];
+    if (!Array.isArray(list)) throw new Error('not a list');
+    return list.filter((s) => s && typeof s.endpoint === 'string' && endpointAllowed(s.endpoint));
   } catch (e) {
-    console.error(`[webpush] ${(e as Error).message}`);
+    // Only a missing file is no browsers; a file that does not read is kept aside, not saved over.
+    if ((e as NodeJS.ErrnoException).code !== 'ENOENT') setAside(SUBS_FILE, e);
     return [];
   }
 }
@@ -82,7 +80,7 @@ function saveSubs(list: WebSub[]) {
 }
 
 /** A browser subscribed (on every start of the web app: the endpoint can change). One entry per endpoint. */
-export function addWebSub(input: { endpoint?: unknown; keys?: unknown; name?: unknown }, person: string | null, now = Date.now()): WebSub {
+export function addWebSub(input: { endpoint?: unknown; keys?: unknown; name?: unknown; off?: string[] }, person: string | null, now = Date.now()): WebSub {
   const endpoint = typeof input.endpoint === 'string' ? input.endpoint : '';
   if (endpoint.length > 2000 || !endpointAllowed(endpoint)) throw new Error('This push service is not supported');
   const keys = (input.keys ?? {}) as { p256dh?: unknown; auth?: unknown };
@@ -91,24 +89,41 @@ export function addWebSub(input: { endpoint?: unknown; keys?: unknown; name?: un
   if (!B64URL_RE.test(p256dh) || unb64(p256dh).length !== 65 || unb64(p256dh)[0] !== 4) throw new Error('Bad p256dh key');
   if (!B64URL_RE.test(auth) || unb64(auth).length !== 16) throw new Error('Bad auth secret');
   const name = typeof input.name === 'string' ? input.name.slice(0, 80) : undefined;
-  const sub: WebSub = { endpoint, p256dh, auth, person, ...(name ? { name } : {}), at: now };
+  const list = webSubscriptions();
+  // The kinds turned off stay with the endpoint across the start-up subscribes (the same person's); a new endpoint of
+  // the same browser (a new VAPID key) brings them along in `off`.
+  const was = list.find((s) => s.endpoint === endpoint && s.person === person);
+  const off = input.off ?? was?.off ?? [];
+  const sub: WebSub = { endpoint, p256dh, auth, person, ...(name ? { name } : {}), at: now, ...(off.length ? { off } : {}) };
   // An endpoint is one browser profile: whoever subscribes it last owns it.
-  saveSubs([...readSubs().filter((s) => s.endpoint !== endpoint), sub]);
+  saveSubs([...list.filter((s) => s.endpoint !== endpoint), sub]);
   return sub;
+}
+
+/** The kinds this browser does not want (only the person's own subscription). False: no such subscription. */
+export function setWebSubOff(endpoint: string, person: string | null, off: string[]): boolean {
+  const list = webSubscriptions();
+  const i = list.findIndex((s) => s.endpoint === endpoint && s.person === person);
+  if (i < 0) return false;
+  const { off: _old, ...rest } = list[i];
+  list[i] = { ...rest, ...(off.length ? { off } : {}) };
+  saveSubs(list);
+  return true;
 }
 
 /** The browser unsubscribed (notifications off) or the push service says it is gone. Only the person's own. */
 export function removeWebSub(endpoint: string, person?: string | null) {
-  let list: WebSub[];
-  try {
-    list = readSubs();
-  } catch (e) {
-    // Kept as it is: the other browsers stay in it.
-    console.error(`[webpush] ${(e as Error).message}`);
-    return;
-  }
+  const list = webSubscriptions();
   const keep = list.filter((s) => !(s.endpoint === endpoint && (person === undefined || s.person === person)));
   if (keep.length !== list.length) saveSubs(keep);
+}
+
+/** A person was removed from the server (removeperson.ts): their browsers are forgotten. The number forgotten. */
+export function forgetBrowsers(person: string): number {
+  const list = webSubscriptions();
+  const keep = list.filter((s) => s.person !== person);
+  if (keep.length !== list.length) saveSubs(keep);
+  return list.length - keep.length;
 }
 
 // ---------- VAPID ----------
@@ -117,7 +132,7 @@ type Vapid = { key: KeyObject; publicKey: string; subject: string };
 let cachedVapid: Vapid | null | undefined;
 
 /** The P-256 key from its 32-byte private part (base64url): the public point comes from it. */
-export function vapidFrom(d: string, subject = 'https://github.com/taskdeskdev/taskdesk'): Vapid {
+export function vapidFrom(d: string, subject = 'https://github.com/dreamshiftdev/dreamshift'): Vapid {
   // Node's getPrivateKey() drops leading zero bytes (about 1 key in 256 is 31 bytes): put them back.
   const raw = unb64(d.trim());
   if (raw.length < 1 || raw.length > 32) throw new Error('the VAPID private key must be 32 bytes, base64url');
@@ -146,7 +161,10 @@ export function vapid(env: NodeJS.ProcessEnv = process.env): Vapid | null {
       ecdh.generateKeys();
       const raw = ecdh.getPrivateKey();
       d = b64url(Buffer.concat([Buffer.alloc(32 - raw.length), raw])); // always 32 bytes (see vapidFrom)
-      fs.writeFileSync(KEY_FILE, JSON.stringify({ d }), { mode: 0o600 });
+      // Whole or not at all: a half-written key file reads as garbage later and would silently rotate the key.
+      const tmp = `${KEY_FILE}.${process.pid}.tmp`;
+      fs.writeFileSync(tmp, JSON.stringify({ d }), { mode: 0o600 });
+      fs.renameSync(tmp, KEY_FILE);
     }
     cachedVapid = vapidFrom(d, subject);
   } catch (e) {
@@ -167,11 +185,12 @@ export function vapidAuth(v: Vapid, endpoint: string, now = Date.now()): string 
 // ---------- encryption (RFC 8291 + RFC 8188, one record) ----------
 
 const RECORD = 4096;
+const MAX_PLAIN = RECORD - 17 - 86;
 
 /** The body of one push: salt, record size, the server's ephemeral public key, then the sealed message. `as` and
  *  `salt` only for tests. */
 export function encrypt(plain: Buffer, sub: Pick<WebSub, 'p256dh' | 'auth'>, opts: { as?: Buffer; salt?: Buffer } = {}): Buffer {
-  if (plain.length > RECORD - 17 - 86) throw new Error('Push message too large');
+  if (plain.length > MAX_PLAIN) throw new Error('Push message too large');
   const uaPublic = unb64(sub.p256dh);
   const ecdh = createECDH('prime256v1');
   if (opts.as) ecdh.setPrivateKey(opts.as);
@@ -192,10 +211,14 @@ export function encrypt(plain: Buffer, sub: Pick<WebSub, 'p256dh' | 'auth'>, opt
 
 // ---------- send ----------
 
-/** The text of a notification, cut to what fits one record. */
+/** The text of a notification, cut to what fits one record. Title and body are cut to 120 and 400 characters and fit
+ *  alone; a push still over the record loses the recommended answer and its button. */
 export function noteBody(n: WebNote): Buffer {
-  const cut = (s: string | undefined, max: number) => (s && s.length > max ? `${s.slice(0, max - 1)}…` : s);
-  return Buffer.from(JSON.stringify({ ...n, title: cut(n.title, 120), body: cut(n.body, 400) }));
+  const cut = (s: string | undefined, max: number) => (s && s.length > max ? `${clip(s, max - 1)}…` : s);
+  const note = { ...n, title: cut(n.title, 120), body: cut(n.body, 400) };
+  const out = Buffer.from(JSON.stringify(note));
+  if (out.length <= MAX_PLAIN) return out;
+  return Buffer.from(JSON.stringify({ ...note, answer: undefined, askId: undefined, actions: note.actions?.filter((a) => a.action !== 'answer') }));
 }
 
 export type WebSent = { ok: boolean; gone?: boolean; status: number };
@@ -235,10 +258,11 @@ export async function sendWebPush(sub: WebSub, n: WebNote, f: typeof fetch = fet
   return { ok: false, status };
 }
 
-/** To every browser that matches; the number that took it. */
-export async function notifyBrowsers(match: (s: WebSub) => boolean, n: WebNote): Promise<number> {
-  const subs = webSubscriptions().filter(match);
+/** To every browser that matches, one note or one built for each browser (its person's language); the number that took it. */
+export async function notifyBrowsers(match: (s: WebSub) => boolean, n: WebNote | ((s: WebSub) => WebNote)): Promise<number> {
+  // None of a person no longer on the server (removed: removeperson.ts forgets them, this holds in between too).
+  const subs = webSubscriptions().filter((s) => onServer(s.person) && match(s));
   if (!subs.length) return 0;
-  const done = await Promise.all(subs.map((s) => sendWebPush(s, n)));
+  const done = await Promise.all(subs.map((s) => sendWebPush(s, typeof n === 'function' ? n(s) : n)));
   return done.filter((r) => r.ok).length;
 }

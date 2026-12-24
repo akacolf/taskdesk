@@ -19,15 +19,12 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -35,8 +32,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextField
-import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -54,12 +49,11 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import dev.taskdesk.mobile.ModelOptions
 import dev.taskdesk.mobile.ModelRows
+import dev.taskdesk.mobile.SearchMatch
 import kotlinx.serialization.json.JsonPrimitive
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material3.DropdownMenu
@@ -90,21 +84,31 @@ fun ModelSheet(
     /** The picks of the model's options; with `onTraits` the sheet shows them as chips under the list. */
     traits: Map<String, JsonPrimitive>? = null,
     onTraits: ((Map<String, JsonPrimitive>) -> Unit)? = null,
+    /** Automatic's mode for this task (`economy`, `balanced`, `quality`), when routing is on. */
+    autoMode: String? = null,
+    /** The person's default Automatic mode (Settings › AI providers › Automatic choice prefers). */
+    personMode: String = "balanced",
+    /** Automatic's mode changed for this task (the `route-mode` task action). */
+    onAutoMode: ((String) -> Unit)? = null,
+    /** False until the model list answered: loading rows until then (an empty list after it is "No models found"). */
+    loaded: Boolean = true,
     onPick: (provider: String, model: String?) -> Unit,
 ) {
     val p = LocalPalette.current
     val ctx = LocalContext.current
+    // A task on one of an agent's accounts (`codex-3`) shows on its agent (OpenAI Codex; one provider per agent).
+    val here = agentPick(current, providers)
     val withModels = models.map { it.provider }.toSet()
-    val shown = providers.filter { it.ready || it.id == current.provider || it.id in withModels }
+    val shown = providers.filter { it.ready || it.id == here.provider || it.id in withModels }
         .map { ModelRows.Provider(it.id, it.name.ifBlank { it.id }, it.kind, it.ready, it.agent) }
     val recents = remember { ModelRows.recents(ctx) }
-    var q by rememberSaveable { mutableStateOf("") }
+    var q by remember { mutableStateOf("") }
     var chosen by rememberSaveable { mutableStateOf<String?>(null) }
     var open by remember { mutableStateOf(setOf<String>()) }
-    val tab = chosen ?: ModelRows.initialTab(shown, favorites, recents, current, auto = true)
-    val searching = q.isNotBlank()
+    val tab = chosen ?: ModelRows.initialTab(shown, favorites, recents, here, auto = true)
+    val searching = SearchMatch.terms(q).isNotEmpty()
     val list = models.map { ModelRows.Model(it.provider, it.id, it.label, it.isDefault) }
-    val rows = ModelRows.rows(list, shown, favorites, recents, tab, q, open, true, current)
+    val rows = ModelRows.rows(list, shown, favorites, recents, tab, q, open, true, here)
     val tags = ModelRows.kindTags(shown)
     val nameOf = { id: String -> shown.firstOrNull { it.id == id }?.name ?: id }
     val logoOf = { id: String -> shown.firstOrNull { it.id == id }?.let(ModelRows::logoKey) ?: "anthropic" }
@@ -117,22 +121,8 @@ fun ModelSheet(
 
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = p.bg) {
         Text(tr("Model"), style = MaterialTheme.typography.titleMedium, color = p.ink, modifier = Modifier.padding(start = 20.dp, bottom = 8.dp))
-        TextField(
-            value = q,
-            onValueChange = { q = it },
-            placeholder = { Text(tr("Search models")) },
-            leadingIcon = { Icon(Icons.Filled.Search, null, tint = p.inkFaint) },
-            trailingIcon = { if (q.isNotEmpty()) IconButton(onClick = { q = "" }) { Icon(Icons.Filled.Close, tr("Clear"), tint = p.inkFaint) } },
-            singleLine = true,
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-            keyboardActions = KeyboardActions(onDone = { rows.firstOrNull { it.isModel }?.let(::pick) }),
-            shape = RoundedCornerShape(12.dp),
-            colors = TextFieldDefaults.colors(
-                focusedContainerColor = p.surfaceStrong.copy(alpha = 0.5f), unfocusedContainerColor = p.surfaceStrong.copy(alpha = 0.5f),
-                focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent,
-            ),
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-        )
+        SearchField(q, { q = it }, tr("Search models"), Modifier.padding(horizontal = 16.dp),
+            onSearch = { rows.firstOrNull { it.isModel }?.let(::pick) })
         // ♥ first, then one logo per provider (a number on a logo two providers share), scrolling sideways.
         if (shown.isNotEmpty()) Row(
             Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 10.dp),
@@ -140,7 +130,7 @@ fun ModelSheet(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             RailButton(on = tab == ModelRows.FAV && !searching, label = tr("Favorites"), dim = false, onClick = { q = ""; chosen = ModelRows.FAV }) { on ->
-                Icon(Icons.Filled.Favorite, null, tint = if (on) p.onInk else p.ink, modifier = Modifier.size(20.dp))
+                Icon(Icons.Filled.Favorite, null, tint = if (on) p.onInk else p.ink, modifier = Modifier.size(IconSize.row))
             }
             Box(Modifier.width(1.dp).height(28.dp).background(p.line))
             for (pr in shown) {
@@ -148,28 +138,37 @@ fun ModelSheet(
                 RailButton(on = tab == pr.id && !searching, label = label, dim = pr.ready == false, onClick = { q = ""; chosen = pr.id }) { on ->
                     Box {
                         ProviderLogo(ModelRows.logoKey(pr), 22, if (on) p.onInk else null)
-                        tags[pr.id]?.let { t ->
-                            Text(t, fontSize = 9.sp, fontWeight = FontWeight.Bold, color = if (on) p.ink else p.onInk, // i18n-ignore: a number
-                                modifier = Modifier.align(Alignment.BottomEnd).offset(6.dp, 5.dp).background(if (on) p.onInk else p.ink, RoundedCornerShape(50)).padding(horizontal = 3.dp))
+                        tags[pr.id]?.toIntOrNull()?.let { n ->
+                            Count(n, if (on) CountTone.neutral else CountTone.strong,
+                                modifier = Modifier.align(Alignment.BottomEnd).offset(6.dp, 5.dp), size = CountSize.compact)
                         }
                     }
                 }
             }
+        } else if (!loaded) Row(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            repeat(6) { Skeleton(width = 44.dp, height = 44.dp, radius = 12.dp) }
         }
         HorizontalDivider(color = p.line)
-        val options = optionsOf(models, current)
-        var picks by remember(current) { mutableStateOf(traits) }
+        val autoCol = here.provider == "auto" && onAutoMode != null
+        val options = if (autoCol) listOf(routeModeDescriptor(personMode)) else optionsOf(models, here)
+        var picks by remember(here) { mutableStateOf(traits) }
+        var pickedAuto by remember(here, autoMode) { mutableStateOf(autoMode) }
+        val showBar = options.isNotEmpty() && (autoCol || onTraits != null)
         val inFav = tab == ModelRows.FAV && !searching
-        LazyColumn(Modifier.heightIn(min = 200.dp, max = 520.dp).padding(bottom = if (onTraits != null && options.isNotEmpty()) 0.dp else 16.dp)) {
-            if (models.isEmpty()) item { Text(tr("Loading…"), color = p.inkFaint, modifier = Modifier.padding(20.dp)) }
+        LazyColumn(Modifier.heightIn(min = 200.dp, max = 520.dp).padding(bottom = if (showBar) 0.dp else 16.dp)) {
+            if (models.isEmpty() && !loaded) item { SkeletonRows(4, leading = SkeletonLeading.CIRCLE, trailing = SkeletonTrailing.BADGE) }
+            else if (rows.isEmpty() && searching) item { SearchEmpty(q, tr("models"), { q = "" }) }
             else if (rows.isEmpty()) item { Text(if (inFav) tr("No favorites yet") else tr("No models found"), color = p.inkFaint, modifier = Modifier.padding(20.dp)) }
             else if (inFav) {
                 // Automatic and the favourites, then each provider's last used and recommended model.
                 val isFav = { r: ModelRows.Row -> r.provider == "auto" || ModelRows.Pick(r.provider, r.id) in favorites }
-                items(rows.filter(isFav), key = { it.key }) { r -> ModelLine(r, current, favorites, inFav = true, searching = false, nameOf, logoOf, onToggleFavorite, ::pick) }
+                items(rows.filter(isFav), key = { it.key }) { r -> ModelLine(r, here, favorites, inFav = true, query = "", nameOf, logoOf, onToggleFavorite, ::pick) }
                 val rest = rows.filterNot(isFav)
                 if (rest.isNotEmpty()) item { SectionHead(tr("Last used & recommended")) }
-                items(rest, key = { it.key }) { r -> ModelLine(r, current, favorites, inFav = true, searching = false, nameOf, logoOf, onToggleFavorite, ::pick) }
+                items(rest, key = { it.key }) { r -> ModelLine(r, here, favorites, inFav = true, query = "", nameOf, logoOf, onToggleFavorite, ::pick) }
             } else {
                 val pr = shown.firstOrNull { it.id == tab }
                 if (!searching && pr != null) item {
@@ -179,7 +178,7 @@ fun ModelSheet(
                     }
                 }
                 items(rows, key = { it.key }) { r ->
-                    if (r.isModel) ModelLine(r, current, favorites, inFav = false, searching = searching, nameOf, logoOf, onToggleFavorite, ::pick)
+                    if (r.isModel) ModelLine(r, here, favorites, inFav = false, query = q, nameOf, logoOf, onToggleFavorite, ::pick)
                     else Text(if (r.open == true) tr("Show less") else tr("Show more"), color = p.info,
                         modifier = Modifier.fillMaxWidth().clickable { open = if (r.provider in open) open - r.provider else open + r.provider }.padding(horizontal = 20.dp, vertical = 14.dp))
                 }
@@ -188,17 +187,30 @@ fun ModelSheet(
                     item { Text(status.ifBlank { tr("Not ready") }, color = p.inkFaint, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(20.dp)) }
                 }
             }
+            if (rows.isNotEmpty() && !loaded) item(key = "models-loading-more") {
+                SkeletonRows(2, label = tr("Checking providers…"), leading = SkeletonLeading.CIRCLE, trailing = SkeletonTrailing.BADGE)
+            }
         }
-        if (onTraits != null && options.isNotEmpty()) {
+        if (showBar) {
             HorizontalDivider(color = p.line)
-            OptionsBar(options, picks) { id, v ->
-                val next = ModelOptions.next(options, picks, id, v)
-                picks = next
-                onTraits(next)
+            val shownPicks = if (autoCol) mapOf(ROUTE_MODE_ID to JsonPrimitive(pickedAuto ?: autoMode ?: personMode)) else picks
+            OptionsBar(options, shownPicks) { id, v ->
+                if (autoCol && id == ROUTE_MODE_ID) {
+                    pickedAuto = v.content
+                    onAutoMode?.invoke(v.content)
+                } else {
+                    val next = ModelOptions.next(options, picks, id, v)
+                    picks = next
+                    onTraits?.invoke(next)
+                }
             }
         }
     }
 }
+
+/** [pick] with its provider as its agent (ProviderUsage.agentId): `codex-3` → `codex`; Automatic and none as they are. */
+fun agentPick(pick: ModelRows.Pick, providers: List<ProviderUsage>): ModelRows.Pick =
+    if (pick.provider == "auto" || pick.provider.isEmpty()) pick else pick.copy(provider = ProviderUsage.agentId(pick.provider, providers))
 
 /** A task's model as the sheet's `current`: Automatic while routing is on, else its provider (Claude when none) and model. */
 fun currentOf(task: TaskItem) = if (task.route != null) ModelRows.Pick("auto", "auto") else ModelRows.Pick(task.provider ?: "claude", task.model ?: "")
@@ -210,6 +222,20 @@ fun optionsOf(models: List<Model>, current: ModelRows.Pick): List<ModelOptions.D
     val m = mine.firstOrNull { it.id == current.model } ?: if (current.model.isEmpty()) mine.firstOrNull { it.isDefault == true } else null
     return m?.options.orEmpty()
 }
+
+private const val ROUTE_MODE_ID = "routeMode"
+
+private fun routeModeDescriptor(personMode: String): ModelOptions.Descriptor = ModelOptions.Descriptor(
+    id = ROUTE_MODE_ID,
+    label = "Automatic", // i18n-ignore: translated where shown
+    type = "select",
+    role = "reasoning",
+    options = listOf(
+        ModelOptions.Choice("economy", "Economy", "More chats on the fast model, Low or Medium effort (never High)", isDefault = if (personMode == "economy") true else null), // i18n-ignore: translated where shown
+        ModelOptions.Choice("balanced", "Balanced", "The fast model only when sure; Low, Medium (preferred for standard tasks) or High effort", isDefault = if (personMode == "balanced") true else null), // i18n-ignore: translated where shown
+        ModelOptions.Choice("quality", "Quality", "Every chat on the strong model, Medium or High effort (never Low)", isDefault = if (personMode == "quality") true else null), // i18n-ignore: translated where shown
+    ),
+)
 
 /** The model's options as chips under the list: a select opens a menu of its choices (the default marked Recommended),
  *  a switch turns on and off (the iPhone's ModelPicker `optionsBar`). */
@@ -227,20 +253,16 @@ private fun OptionsBar(options: List<ModelOptions.Descriptor>, picks: Map<String
                 val label = tr(d.options.firstOrNull { it.id == v }?.label ?: v)
                 var open by remember { mutableStateOf(false) }
                 Box {
-                    OptionChip(on = false, desc = "${tr(d.label)}: $label", onClick = { open = true }) {
-                        Text(tr(d.label), color = p.inkFaint, style = MaterialTheme.typography.labelLarge)
-                        Text(label, color = p.ink, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.labelLarge)
-                        Icon(Icons.Filled.ArrowDropDown, null, tint = p.inkFaint, modifier = Modifier.size(18.dp))
-                    }
+                    ActionChip("${tr(d.label)}: $label", onClick = { open = true }, icon = Icons.Filled.ArrowDropDown)
                     DropdownMenu(expanded = open, onDismissRequest = { open = false }, containerColor = p.surface) {
                         for (o in d.options.filter { it.id !in d.promptInjectedValues.orEmpty() }) DropdownMenuItem(
                             text = {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Text(tr(o.label), color = p.ink)
-                                    if (o.isDefault == true) Text(tr("Recommended"), style = MaterialTheme.typography.labelSmall, color = p.inkFaint)
+                                    if (o.isDefault == true) Badge(if (d.id == ROUTE_MODE_ID) tr("Default") else tr("Recommended"), size = BadgeSize.sm)
                                 }
                             },
-                            trailingIcon = { if (o.id == v) Icon(Icons.Filled.Check, null, tint = p.info, modifier = Modifier.size(18.dp)) },
+                            trailingIcon = { if (o.id == v) Icon(Icons.Filled.Check, null, tint = p.info, modifier = Modifier.size(IconSize.row)) },
                             onClick = { open = false; onSet(d.id, JsonPrimitive(o.id)) },
                         )
                     }
@@ -248,23 +270,10 @@ private fun OptionsBar(options: List<ModelOptions.Descriptor>, picks: Map<String
             } else {
                 val on = ModelOptions.current(d, picks).content == "true"
                 val name = if (d.id == "fastMode") tr("Fast") else tr(d.label)
-                OptionChip(on = on, desc = d.description?.let { "$name, ${tr(it)}" } ?: name, onClick = { onSet(d.id, JsonPrimitive(!on)) }) {
-                    Text(name, color = if (on) p.onInk else p.ink, style = MaterialTheme.typography.labelLarge)
-                }
+                Chip(name, on, onClick = { onSet(d.id, JsonPrimitive(!on)) }, modifier = Modifier.semantics { contentDescription = d.description?.let { "$name, ${tr(it)}" } ?: name })
             }
         }
     }
-}
-
-@Composable
-private fun OptionChip(on: Boolean, desc: String, onClick: () -> Unit, content: @Composable () -> Unit) {
-    val p = LocalPalette.current
-    Row(
-        Modifier.height(36.dp).background(if (on) p.ink else p.surfaceStrong.copy(alpha = 0.5f), RoundedCornerShape(50)).clickable(onClick = onClick)
-            .semantics(mergeDescendants = true) { contentDescription = desc; selected = on }.padding(horizontal = 14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(5.dp),
-    ) { content() }
 }
 
 @Composable
@@ -291,20 +300,22 @@ private fun ModelLine(
     current: ModelRows.Pick,
     favorites: List<ModelRows.Pick>,
     inFav: Boolean,
-    searching: Boolean,
+    query: String,
     nameOf: (String) -> String,
     logoOf: (String) -> String,
     onToggleFavorite: (ModelRows.Pick) -> Unit,
     onPick: (ModelRows.Row) -> Unit,
 ) {
     val p = LocalPalette.current
+    val searching = SearchMatch.terms(query).isNotEmpty()
+    val hitColor = searchHitColor()
     val isAuto = r.provider == "auto"
     val sel = r.provider == current.provider && (r.id == current.model || (current.model.isEmpty() && r.isDefault == true))
     val fav = ModelRows.Pick(r.provider, r.id) in favorites
     // On ♥ and in a search the provider's name says where a model is from; on ♥ also why it shows.
     val why = if (r.recent == true) tr("Last used") else if (r.isDefault == true) tr("Recommended") else null
     val sub = when {
-        isAuto -> tr("Taskdesk picks per turn")
+        isAuto -> tr("Dreamshift picks per turn")
         r.typed == true -> null
         inFav -> listOfNotNull(nameOf(r.provider), why).joinToString(" · ")
         searching -> nameOf(r.provider)
@@ -315,20 +326,20 @@ private fun ModelLine(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        if (isAuto) Icon(Icons.Filled.Refresh, null, tint = p.ink, modifier = Modifier.size(20.dp))
+        if (isAuto) Icon(Icons.Filled.Refresh, null, tint = p.ink, modifier = Modifier.size(IconSize.row))
         else ProviderLogo(logoOf(r.provider), 20)
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(if (isAuto) tr("Automatic") else r.label, color = p.ink, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                Text(highlighted(if (isAuto) tr("Automatic") else r.label, query, hitColor), color = p.ink, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                 if (!inFav && !searching && why != null) Text(why, style = MaterialTheme.typography.labelSmall, color = p.inkFaint,
                     modifier = Modifier.background(p.surfaceStrong.copy(alpha = 0.6f), RoundedCornerShape(5.dp)).padding(horizontal = 6.dp, vertical = 1.dp))
             }
-            if (sub != null) Text(sub, style = MaterialTheme.typography.labelSmall, color = p.inkFaint, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (sub != null) Text(highlighted(sub, query, hitColor), style = MaterialTheme.typography.labelSmall, color = p.inkFaint, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        if (sel) Icon(Icons.Filled.Check, null, tint = p.info, modifier = Modifier.size(20.dp))
+        if (sel) Icon(Icons.Filled.Check, null, tint = p.info, modifier = Modifier.size(IconSize.row))
         if (!isAuto && r.typed != true) IconButton(onClick = { onToggleFavorite(ModelRows.Pick(r.provider, r.id)) }) {
             Icon(if (fav) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder, if (fav) tr("Remove from favorites") else tr("Add to favorites"),
-                tint = if (fav) p.danger else p.inkFaint, modifier = Modifier.size(20.dp))
+                tint = if (fav) p.danger else p.inkFaint, modifier = Modifier.size(IconSize.row))
         } else Spacer(Modifier.width(8.dp))
     }
 }

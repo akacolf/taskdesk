@@ -43,8 +43,10 @@ export const whenText = (ms: number, nowMs = Date.now(), tr: Tr = plain, locale?
   const sameDay = (a: Date, b: Date) => a.toDateString() === b.toDateString();
   if (sameDay(d, now)) return tr('today {time}', { time: timeStr });
   if (sameDay(d, addDays(now, 1))) return tr('tomorrow {time}', { time: timeStr });
-  if (ms - nowMs < 6 * DAY) return `${new Intl.DateTimeFormat(locale, { weekday: 'short' }).format(d)} ${timeStr}`;
-  return new Intl.DateTimeFormat(locale, { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }).format(d);
+  if (ms >= nowMs && ms - nowMs < 6 * DAY) return `${new Intl.DateTimeFormat(locale, { weekday: 'short' }).format(d)} ${timeStr}`;
+  // Another year's day names its year: "Fri, Dec 17, 2027", never "Fri, Dec 17" (a day just behind).
+  const year = d.getFullYear() !== now.getFullYear() ? { year: 'numeric' as const } : {};
+  return new Intl.DateTimeFormat(locale, { weekday: 'short', day: 'numeric', month: 'short', ...year, hour: 'numeric', minute: '2-digit' }).format(d);
 };
 
 // ── Autocomplete (like Superhuman): "2d" → "In 2 days"; "2" → in 2 hours, 2 days, 2 weeks, … and 2 PM / 2 AM;
@@ -89,6 +91,8 @@ export function suggestWhen(text: string, nowMs = Date.now(), max = 8): Suggesti
     const n = NUMBERS[rel[1]] ?? Number(rel[1].replace(',', '.'));
     const prefix = rel[2];
     const word = rel[1] === 'an' ? 'a' : rel[1].replace(',', '.');
+    // Two digits after a dot are a time first: "17.30" is 17:30, then 17.3 hours.
+    if (/[.,]\d\d$/.test(s) && exact !== null) add(labelFor(s, exact, now), exact);
     // A unit typed in full or as its short form comes first: "2 m" → minutes, then months.
     const units = [...REL_UNITS].sort((a, b) => Number(b.aliases.some(alias => alias === prefix)) - Number(a.aliases.some(alias => alias === prefix)));
     for (const u of units) {
@@ -114,10 +118,12 @@ export function suggestWhen(text: string, nowMs = Date.now(), max = 8): Suggesti
       if (candidate.ambiguousHour) {
         addClockReadings(name, candidate);
       } else {
-        // A bare hour that a part of the day put in the afternoon or evening says so: "tonight 9" is "Tonight 9 PM".
+        // A bare hour that a part of the day put in the afternoon or evening says so: "tonight 9" is "Tonight 9 PM",
+        // and "tonight 12" is "Tonight 12 AM" (the midnight that ends tonight), not noon.
         const hour = Number(m[2]);
-        const pm = candidate.part && candidate.time && candidate.time[0] === hour + 12;
-        add(pm ? `${name} ${hourLabel(hour, 'pm')}` : label, resolveReminder(candidate, nowMs));
+        const shown = candidate.part && candidate.time?.[0];
+        const half = (shown === 24 && hour === 12) || shown === hour + 24 ? 'am' : shown === hour + 12 ? 'pm' : null;
+        add(half ? `${name} ${hourLabel(hour === 0 ? 12 : hour, half)}` : label, resolveReminder(candidate, nowMs));
       }
     }
     if (intent?.kind === 'wall' && intent.ambiguousHour) addClockReadings(cap(m[1]), intent);
@@ -130,6 +136,12 @@ export function suggestWhen(text: string, nowMs = Date.now(), max = 8): Suggesti
 
   // 4. The exact reading (when no phrase above has the same time).
   if (exact !== null) add(labelFor(s, exact, now), exact);
+  // "today 4:30" and "tomorrow 3:30" can mean the afternoon too, as "today 4" does.
+  if (intent?.kind === 'wall' && intent.maybePm && intent.time) {
+    const [h, m] = intent.time;
+    const typed = new RegExp(`\\b${h}[:.]${String(m).padStart(2, '0')}\\b(?!\\.)`);
+    add(cap(s.replace(typed, '$& PM')), resolveReminder({ ...intent, time: [h + 12, m] }, nowMs));
+  }
 
   return out.slice(0, max);
 

@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
+import { until } from './testuntil.ts';
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'td-heavy-'));
 process.env.TASKDESK_HEAVY_DIR = path.join(dir, 'slots');
@@ -37,6 +38,12 @@ test('heavy commands: type checks, linters, test runners, builds, browser tests'
     'bun run build',
     'git pull && pnpm build',
     'scripts/check.sh; pnpm lint',
+    // A light command next to it on the same line does not hide it.
+    'pnpm typecheck 2>&1 | grep -v node_modules',
+    'npx tsc --noEmit | grep -v TS6133 | head',
+    'pnpm build && du -h dist',
+    'git diff --stat && pnpm typecheck',
+    'cat package.json; pnpm build',
   ])
     assert.equal(isHeavy(c), true, c);
 });
@@ -189,6 +196,10 @@ test('hooksPathOf reads core.hooksPath like git does', () => {
   assert.equal(hooksPathOf('[core]\n\thooksPath = a\n[remote "origin"]\n\thooksPath = b\n'), 'a');
   assert.equal(hooksPathOf('[core]\n\thooksPath = a\n[core]\n\thooksPath = b\n'), 'b');
   assert.equal(hooksPathOf('[core] hooksPath = c\n'), 'c');
+  assert.equal(hooksPathOf('[core]\n\thooksPath = "/tmp/my #1/hooks" # trailing comment\n'), '/tmp/my #1/hooks');
+  assert.equal(hooksPathOf('[core]\n\thooksPath = "/tmp/a ; b/hooks" ; trailing comment\n'), '/tmp/a ; b/hooks');
+  assert.equal(hooksPathOf('[core]\n\thooksPath=.githooks#comment\n'), '.githooks');
+  assert.equal(hooksPathOf('[core]\n\thooksPath=.githooks;comment\n'), '.githooks');
 });
 
 test('script suffixes count, watchers do not', () => {
@@ -202,13 +213,24 @@ test('script suffixes count, watchers do not', () => {
 const sh = (cmd: string, env: Record<string, string> = {}) =>
   new Promise<{ code: number | null; out: string; err: string; ms: number }>((resolve) => {
     const t = Date.now();
-    const c = spawn('bash', ['-c', cmd], { env: { ...process.env, ...env } });
+    const c = spawn('bash', ['--norc', '-c', cmd], { env: { ...process.env, ...env } });
     let out = '';
     let err = '';
     c.stdout.on('data', (d) => (out += d));
     c.stderr.on('data', (d) => (err += d));
     c.on('close', (code) => resolve({ code, out, err, ms: Date.now() - t }));
   });
+
+test('a marker that links to a file outside the folder is not read; the real ones beside it are', () => {
+  const real = fs.mkdtempSync(path.join(dir, 'marks-'));
+  const slots = path.join(dir, 'marks-link'); // the folder itself may sit behind a link (/var/run, /tmp on a Mac)
+  fs.symlinkSync(real, slots);
+  const other = path.join(dir, 'other-file');
+  fs.writeFileSync(other, 'cccccccc\t1700000000\tnot a marker\n');
+  fs.symlinkSync(other, path.join(slots, 'wait.424243'));
+  fs.writeFileSync(path.join(slots, 'wait.424244'), 'dddddddd\t1700000000\tslow build\n');
+  assert.deepEqual(heavyMarks(slots, () => true), [{ kind: 'wait', pid: 424244, task: 'dddddddd', since: 1_700_000_000_000, label: 'slow build' }]);
+});
 
 test('slot script: one slot, the second command waits, gets it when the first ends, and keeps its exit code', { skip: !hasFlock }, async () => {
   const first = sh(wrapHeavy('sleep 1.5; echo first', 1, 10, SCRIPT), { TASKDESK_TASK: 'aaaaaaaa' });
@@ -245,7 +267,7 @@ test('slot script: two slots run two at once; a killed holder frees its slot', {
   const [ra, rb] = await Promise.all([a, b]);
   assert.ok(ra.ms < 2500 && rb.ms < 2500, `both ran at once (${ra.ms}, ${rb.ms} ms)`);
   // Its children hold the slot too (a command it started in the background); Bash's own kill ends the whole group.
-  const c = spawn('bash', ['-c', wrapHeavy('sleep 30', 1, 10, SCRIPT)], { detached: true });
+  const c = spawn('bash', ['--norc', '-c', wrapHeavy('sleep 30', 1, 10, SCRIPT)], { detached: true });
   await new Promise((r) => setTimeout(r, 300));
   process.kill(-c.pid!, 'SIGKILL');
   await new Promise((r) => setTimeout(r, 100));
@@ -302,4 +324,79 @@ test('slot script in a folder of another owner (like the server one, made by roo
   // / is not ours to write: nothing gets made, the command runs at once.
   const r = await sh(wrapHeavy('echo ok', 1, 5, SCRIPT), { TASKDESK_HEAVY_DIR: '/' });
   assert.equal(r.out.trim(), 'ok');
+});
+
+// Codex and the ACP agents (agy): no hook can change their command, so their shell reads kit/bin/heavy-env (BASH_ENV).
+const ENVFILE = path.join(import.meta.dirname, '..', 'kit', 'bin', 'heavy-env');
+const engineEnv = (task: string, slots = '1') => ({ BASH_ENV: ENVFILE, TASKDESK_HEAVY_SLOTS: slots, TASKDESK_TASK: task, TD_HEAVY_HELD: '' });
+
+test('heavy-env (BASH_ENV): a heavy bash -c waits for a slot, keeps its exit code, light ones and nested shells run at once', { skip: !hasFlock }, async () => {
+  const first = sh('vitest() { sleep 1.5; echo first; }; vitest run', engineEnv('cccccccc'));
+  await until('the first holds the slot', () => heavyMarks().some((m) => m.kind === 'run' && m.task === 'cccccccc'), 3000);
+  // A light command does not wait; a shell inside the heavy command (TD_HEAVY_HELD) does not take a second slot.
+  const light = await sh('echo light', engineEnv('dddddddd'));
+  assert.ok(light.ms < 1000, `light waited ${light.ms} ms`);
+  const second = sh('tsc() { echo second; return 4; }; tsc --noEmit', engineEnv('eeeeeeee'));
+  await until('the second waits', () => heavyWaits(heavyMarks(), 1).get('eeeeeeee')?.inUse === 1, 3000);
+  const [a, b] = await Promise.all([first, second]);
+  assert.equal(a.out.trim(), 'first');
+  assert.equal(b.out.trim(), 'second');
+  assert.equal(b.code, 4);
+  assert.match(b.err, /got a heavy-job slot/);
+  const nested = await sh("vitest() { bash -c 'jest() { echo inner; }; jest'; }; vitest run", engineEnv('ffffffff'));
+  assert.equal(nested.out.trim(), 'inner');
+  assert.deepEqual(heavyMarks(), [], 'markers are gone afterwards');
+});
+
+test("heavy-env: Codex's shell snapshot and the wrapper around each command take no slot; slots 0 is off", { skip: !hasFlock }, async () => {
+  const hold = sh('vitest() { sleep 1.5; }; vitest run', engineEnv('gggggggg'));
+  await until('the slot is held', () => heavyMarks().some((m) => m.task === 'gggggggg'), 3000);
+  for (const cmd of ['__CODEX_SNAPSHOT_OVERRIDE_0=x; : vitest run', '. "/home/x/.codex/shell_snapshots/a.tmp"; : tsc']) {
+    const r = await sh(cmd, engineEnv('hhhhhhhh'));
+    assert.ok(r.ms < 1000, `${cmd} waited ${r.ms} ms`);
+  }
+  const off = await sh(': vitest run', engineEnv('iiiiiiii', '0'));
+  assert.ok(off.ms < 1000);
+  await hold;
+});
+
+test('shared Codex: a Node script running bash -c takes the heavy-job slot', { skip: process.platform !== 'linux' || !hasFlock }, async () => {
+  const { heavyEngineEnv } = await import('./heavy.ts');
+  const cwd = fs.mkdtempSync(path.join(dir, 'codex-'));
+  // Bash can exec the last command directly. Leave the inner shell's stdin at Node's default (a socket).
+  const command = 'tsc() { test -f "$TASKDESK_HEAVY_DIR/run.$$"; }; tsc --noEmit';
+  fs.writeFileSync(path.join(cwd, 'run.cjs'), `require('node:child_process').execFileSync('bash', ['-c', ${JSON.stringify(command)}]);`);
+  const env = heavyEngineEnv('abababab', { sharedCodex: true });
+  const r = spawnSync('bash', ['-c', 'node run.cjs'], {
+    cwd, encoding: 'utf8', timeout: 5000, stdio: ['ignore', 'pipe', 'pipe'],
+    env: { PATH: process.env.PATH, HOME: cwd, ...env, BASH_ENV: ENVFILE, TASKDESK_HEAVY_SLOTS: '1', TASKDESK_HEAVY_DIR: process.env.TASKDESK_HEAVY_DIR },
+  });
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(heavyMarks(), []);
+});
+
+test('heavyEngineEnv: BASH_ENV, the slots and the task on Linux, nothing when off', async () => {
+  const { heavyEngineEnv } = await import('./heavy.ts');
+  const old = process.env.TASKDESK_HEAVY_SLOTS;
+  try {
+    process.env.TASKDESK_HEAVY_SLOTS = '3';
+    const env = heavyEngineEnv('t1');
+    if (process.platform === 'linux') {
+      assert.equal(env.TASKDESK_HEAVY_SLOTS, '3');
+      assert.equal(env.TASKDESK_TASK, 't1');
+      assert.match(env.BASH_ENV, /kit\/bin\/heavy-env$/);
+      assert.equal(env.SHLVL, undefined);
+    } else assert.deepEqual(env, {});
+    process.env.TASKDESK_HEAVY_SLOTS = 'off';
+    assert.deepEqual(heavyEngineEnv('t1'), {});
+    assert.deepEqual(heavyEngineEnv('t1', { sharedCodex: true }), {});
+  } finally {
+    if (old === undefined) delete process.env.TASKDESK_HEAVY_SLOTS;
+    else process.env.TASKDESK_HEAVY_SLOTS = old;
+  }
+});
+
+test('the heavy-job label is cut at 80: a whole emoji, never half of one', () => {
+  const wrapped = wrapHeavy(`${'a'.repeat(79)}📅tail`, 1, 10, SCRIPT);
+  assert.ok(!/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(wrapped), 'no half of a surrogate pair');
 });

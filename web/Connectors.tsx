@@ -1,19 +1,19 @@
-// ⇧M: which connectors (MCP servers) the sessions in a folder get. Each session starts its own copy of every local
+// ⇧M: which connectors (MCP servers) the chats in a folder get. Each session starts its own copy of every local
 // connector, so a folder that gets only what it needs saves memory.
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { api, type ConnectorSettings, type McpRule } from './api.ts';
 import { I } from './icons.tsx';
 import { here } from './mode.ts';
 import { isMultiplayer } from './team.ts';
 import { CloseButton, Surface, keyAway } from './surface.tsx';
-import { ConnectorCatalog } from './ConnectorCatalog.tsx';
-import type { CatalogEntry } from './connectorCatalog.ts';
-import { Notice, Chip, Button, IconButton, Kbd, SkeletonRows, Dot } from "./ui.tsx";
+import { ConnectorCatalog, type RowNote } from './ConnectorCatalog.tsx';
+import type { BriefEntry } from './connectorBrowse.ts';
+import { Notice, Chip, Button, IconButton, Kbd, Skeleton, SkeletonRows, Dot } from "./ui.tsx";
 import { useGithubLogin } from "./GithubSettings.tsx";
 import { Input } from "./components/ui/input.tsx";
 import { Checkbox } from "./components/ui/checkbox.tsx";
 import { Label } from "./components/ui/label.tsx";
-import { inOverlay } from "./typing.ts";
+import { inOverlay, isTyping } from "./typing.ts";
 import { useT, useTN } from './i18n.ts';
 
 function Chips({ all, on, onToggle }: { all: ConnectorSettings['servers']; on: string[]; onToggle: (name: string) => void }) {
@@ -24,7 +24,7 @@ function Chips({ all, on, onToggle }: { all: ConnectorSettings['servers']; on: s
       {all.map((s) => (
         <Chip on={on.includes(s.name)}
           key={s.name}
-          title={s.local ? tr('{name}: runs on {where}, one process per session', { name: s.name, where: tr(here()) }) : tr('{name}: remote, no process on {where}', { name: s.name, where: tr(here()) })}
+          title={s.local ? tr('{name}: runs on {where}, one process per chat', { name: s.name, where: tr(here()) }) : tr('{name}: remote, no process on {where}', { name: s.name, where: tr(here()) })}
           onClick={() => onToggle(s.name)}>
           {on.includes(s.name) && <I.check />}
           {s.name}
@@ -32,7 +32,7 @@ function Chips({ all, on, onToggle }: { all: ConnectorSettings['servers']; on: s
         </Chip>
       ))}
       {missing.map((n) => (
-        <Chip on className="missing" key={n} title={tr('{name} is not in Claude Code any more', { name: n })} onClick={() => onToggle(n)}>
+        <Chip on className="missing" key={n} title={tr('{name} is no longer set up', { name: n })} onClick={() => onToggle(n)}>
           {n} <span className="mcp-local">{tr('gone')}</span>
         </Chip>
       ))}
@@ -42,7 +42,7 @@ function Chips({ all, on, onToggle }: { all: ConnectorSettings['servers']; on: s
 
 const toggle = (list: string[], name: string) => (list.includes(name) ? list.filter((n) => n !== name) : [...list, name]);
 
-/** Server mode: connectors that need a browser sign-in. The Connectors page (⇧L) signs in with one click; else
+/** Server mode: connectors that need a browser sign-in. The Connectors page (⇧M) signs in with one click; else
  * `taskdesk login <name>` runs in a terminal on the server, the browser (on the person's computer or phone) ends on a
  * localhost page that does not load there, and its address finishes the sign-in here. */
 function ServerSignIn({ onTerminal }: { onTerminal: (terminalId: string, label: string) => void }) {
@@ -51,6 +51,7 @@ function ServerSignIn({ onTerminal }: { onTerminal: (terminalId: string, label: 
   const [url, setUrl] = useState('');
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
+  const [opening, setOpening] = useState(false);
   const finish = () => {
     if (!url.trim() || busy) return;
     setBusy(true);
@@ -70,13 +71,26 @@ function ServerSignIn({ onTerminal }: { onTerminal: (terminalId: string, label: 
       </div>
       {isMultiplayer() && (
         <p className="acct-note">
-          {tn('Easiest: the Connectors page ({key}), then Sign in or Sign in again on the connector. Or in a terminal:', { key: <Kbd>⇧L</Kbd> })}
+          {tn('Easiest: the Connectors page ({key}), then Sign in or Sign in again on the connector. Or in a terminal:', { key: <Kbd>⇧M</Kbd> })}
         </p>
       )}
       <ol className="mcp-steps">
         <li>
           <span className="mcp-step-row">
-            <Button size="sm" className="mcp-open" onClick={() => api.openTerminal('~').then((r) => onTerminal(r.terminalId, tr('taskdesk login <name>. Keep it open; ⇧M again to paste the address')))}>
+            <Button
+              size="sm"
+              className="mcp-open"
+              busy={opening}
+              onClick={() => {
+                // Starting a terminal on the server takes a moment: the button shimmers until it opens; a failure shows.
+                setOpening(true);
+                api
+                  .openTerminal('~')
+                  .then((r) => onTerminal(r.terminalId, tr('dreamshift login <name>. Keep it open; ⇧M again to paste the address')))
+                  .catch((e) => setNote({ ok: false, text: (e as Error).message }))
+                  .finally(() => setOpening(false));
+              }}
+            >
               <I.terminal /> {tr('Open a terminal on this server')}
             </Button>
             <span>
@@ -125,8 +139,8 @@ export function Connectors({
   onSaved: (message: string) => void;
   server?: boolean;
   onTerminal?: (terminalId: string, label: string) => void;
-  /** Connect a service from the list: here a short agent task does it (a Mac or a server for one person). */
-  onConnect?: (e: CatalogEntry) => Promise<void>;
+  /** The catalog's "Do it for me": a short agent task connects the service (a computer or a server for one person). */
+  onConnect?: (e: BriefEntry, failed?: string) => Promise<void>;
   /** The GitHub row's detail page (the GitHub App, the repositories) and GitHub's own sign-in (a device code). */
   onGithub?: () => void;
   onGithubSignIn?: () => void;
@@ -134,7 +148,9 @@ export function Connectors({
   const tr = useT();
   const github = useGithubLogin(10000);
   const tn = useTN();
-  const [connecting, setConnecting] = useState<string | null>(null);
+  const [note, setNote] = useState<RowNote | null>(null);
+  const [catalogV, setCatalogV] = useState(0);
+  const searchRef = useRef<HTMLInputElement>(null);
   const [data, setData] = useState<ConnectorSettings | null>(null);
   const [rules, setRules] = useState<McpRule[]>([]);
   const [def, setDef] = useState<string[] | null>(null);
@@ -150,10 +166,18 @@ export function Connectors({
       })
       .catch((e) => setError((e as Error).message));
   }, []);
+  // A connector added from the catalog: the folder chips get it too (the rules stay as edited).
+  const reloadServers = () => {
+    setCatalogV((v) => v + 1);
+    api
+      .connectors()
+      .then((d) => setData((x) => (x ? { ...x, servers: d.servers } : d)))
+      .catch(() => {});
+  };
 
   // Instant: closes and says so at once; the save runs in the background, a failure is flashed.
   const save = () => {
-    onSaved(tr('Connectors saved. Sessions use them from their next turn.'));
+    onSaved(tr('Connectors saved. Chats use them from their next turn.'));
     api
       .saveConnectors({ rules: rules.filter((r) => r.folder.trim()), default: def })
       .catch((e) => onSaved(tr('Could not save the connectors: {error}', { error: (e as Error).message })));
@@ -161,6 +185,9 @@ export function Connectors({
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (keyAway() || inOverlay(e)) return;
+      // The catalog's detail sheet takes its own keys (ConnectorCatalog.tsx).
+      if (document.querySelector('.cc-sheet')) return;
+      if (e.key === '/' && onConnect && !isTyping(e)) return void (e.preventDefault(), searchRef.current?.focus());
       if (e.key === 'Escape') onClose();
       if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) save();
     };
@@ -195,7 +222,7 @@ export function Connectors({
                     {tr("Sign-in, repositories")} ›
                   </Button>
                   <span className="mrow-fill" />
-                  <span className="mrow-usage">{github === undefined ? "" : github ? tr("Signed in as {login}", { login: github }) : tr("Not signed in")}</span>
+                  <span className="mrow-usage">{github === undefined ? <Skeleton className="sk-val" /> : github ? tr("Signed in as {login}", { login: github }) : tr("Not signed in")}</span>
                   {github === null && onGithubSignIn && (
                     <Button size="sm" icon={<I.github />} onClick={onGithubSignIn} tip={tr("A one-time code in a terminal here, typed on github.com")}>
                       {tr("Sign in to GitHub")}
@@ -208,13 +235,25 @@ export function Connectors({
         )}
         {onConnect && (
           <ConnectorCatalog
-            connected={(data?.servers ?? []).map((s) => s.name)}
-            busy={connecting}
-            onConnect={(e) => {
-              // GitHub is its sign-in (the row above), never a key.
-              if (e.id === "github" && onGithubSignIn) return onGithubSignIn();
-              setConnecting(e.id);
-              void onConnect(e).finally(() => setConnecting(null));
+            approval={false}
+            version={catalogV}
+            searchRef={searchRef}
+            note={note}
+            onNote={setNote}
+            onAgent={(e, failed) => void onConnect(e, failed)}
+            onConnected={reloadServers}
+            onSignin={(name, a, popup, entry) => {
+              popup?.close();
+              // GitHub signs in with its own device code; every other sign-in is the kit's command on this computer.
+              if (a.device === "github" && onGithubSignIn) return onGithubSignIn();
+              const brief: BriefEntry = { id: entry.id, title: entry.title };
+              setNote({
+                entry: entry.id,
+                ok: true,
+                text: a.command ? tr("{name} is added. Sign it in: run this in a terminal on {where}.", { name: entry.title, where: tr(here()) }) : tr("{name} is added; sign it in from its row.", { name: entry.title }),
+                ...(a.command ? { command: a.command } : {}),
+                agent: () => (setNote(null), void onConnect(brief)),
+              });
             }}
           />
         )}
@@ -222,7 +261,7 @@ export function Connectors({
         <div className="mgroup">
           {!data && !error && (
             <div className="mrow">
-              <SkeletonRows rows={2} label={tr("Loading…")} />
+              <SkeletonRows variant="settings" rows={2} label={tr("Loading…")} leading="icon" trailing="button" />
             </div>
           )}
           {rules.map((r, i) => (
@@ -247,17 +286,20 @@ export function Connectors({
               <Chips all={all} on={r.servers} onToggle={(n) => setRule(i, { servers: toggle(r.servers, n) })} />
             </div>
           ))}
-          <div className="mrow">
-            <div className="mrow-main">
-              <span className="set-label">{tr("Every other folder")}</span>
-              <span className="mrow-usage">{def ? tr("{n} on · {local} local", { n: def.length, local: local(def) }) : tr("all {n} · {local} local", { n: all.length, local: local(null) })}</span>
-              <span className="mcp-all">
-                <Checkbox id={allId} checked={!def} onCheckedChange={(c) => setDef(c === true ? null : all.map((s) => s.name))} />
-                <Label htmlFor={allId}>{tr("All")}</Label>
-              </span>
+          {/* Not before the connectors are known: "all 0 · 0 local" would read as none at all. */}
+          {data && (
+            <div className="mrow">
+              <div className="mrow-main">
+                <span className="set-label">{tr("Every other folder")}</span>
+                <span className="mrow-usage">{def ? tr("{n} on · {local} local", { n: def.length, local: local(def) }) : tr("all {n} · {local} local", { n: all.length, local: local(null) })}</span>
+                <span className="mcp-all">
+                  <Checkbox id={allId} checked={!def} onCheckedChange={(c) => setDef(c === true ? null : all.map((s) => s.name))} />
+                  <Label htmlFor={allId}>{tr("All")}</Label>
+                </span>
+              </div>
+              {def && <Chips all={all} on={def} onToggle={(n) => setDef(toggle(def, n))} />}
             </div>
-            {def && <Chips all={all} on={def} onToggle={(n) => setDef(toggle(def, n))} />}
-          </div>
+          )}
         </div>
         {server && data && all.length === 0 && (
           <p className="acct-note">

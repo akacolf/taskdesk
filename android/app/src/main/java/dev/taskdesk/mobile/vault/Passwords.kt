@@ -16,6 +16,10 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import java.io.File
@@ -27,8 +31,8 @@ import javax.crypto.KeyAgreement
 import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
 
-// Taskdesk's own password manager on the phone (docs/passwords.md, "On the phone"): the person's vaults on their
-// Taskdesk server (server/pwstore.ts), read over the phone listener (GET /api/vault/passwords, server/mobile.ts). Every
+// Dreamshift's own password manager on the phone (docs/passwords.md, "On the phone"): the person's vaults on their
+// Dreamshift server (server/pwstore.ts), read over the phone listener (GET /api/vault/passwords, server/mobile.ts). Every
 // secret field comes still sealed to its vault's key; the phone holds its own `keep` copy of each vault's key, sealed
 // to this phone's website-logins key in the Keystore (secure/Keys.kt LoginsKey). Opening a vault = the person's
 // fingerprint, face or screen lock, then that copy opens; the key stays in memory only (the Passwords page while it is
@@ -46,6 +50,7 @@ data class PwVault(
     val level: String = "free",
     val logins: Int = 0,
     val cards: Int = 0,
+    val passkeys: Int = 0,
     val notes: Int = 0,
     val archived: Int = 0,
     val onPhone: Boolean = false,
@@ -94,6 +99,12 @@ data class PwItem(
 @Serializable data class PwItems(val vault: PwVaultHead, val items: List<PwItem> = emptyList())
 @Serializable data class PwCard(val name: String? = null, val number: String = "", val expMonth: String? = null, val expYear: String? = null, val cvc: String? = null, val zip: String? = null)
 
+/** A free vault's item that looks like banking, shopping or cards (pwsplit.ts SplitSuggestion). */
+@Serializable data class PwSplit(val id: String, val title: String = "", val host: String? = null, val category: String = "")
+@Serializable data class PwSplits(val suggestions: List<PwSplit> = emptyList())
+/** POST /api/passwords/move-many's answer. */
+@Serializable data class PwMoved(val moved: Int = 0, val missing: Int = 0, val to: String = "", val vault: PwVaultHead? = null)
+
 /** An item's opened fields (only in memory). */
 data class PwSecrets(val username: String? = null, val password: String? = null, val otp: String? = null, val notes: String? = null, val card: PwCard? = null)
 
@@ -104,7 +115,7 @@ object PwLevel {
     fun label(l: String) = when (l) { "free" -> tr("Fills at once"); "approval" -> tr("Asks you"); else -> tr("Never for agents") }
     fun about(l: String) = when (l) {
         "free" -> tr("Agents fill these logins without asking. The server keeps the vault's key.")
-        "approval" -> tr("Agents get a login only after your approval here (or on your computer), for that task and site.")
+        "approval" -> tr("Agents get a login only after your approval here (or on your computer), for that chat and site.")
         else -> tr("Agents never get these logins. Only your own devices open the vault; agents can still save new logins into it.")
     }
 }
@@ -119,14 +130,14 @@ object PwKeys {
 
     fun parse(token: String): VaultKey {
         val t = token.trim()
-        require(t.startsWith("tdv_")) { tr("Not a Taskdesk vault key.") }
+        require(t.startsWith("tdv_")) { tr("Not a Dreamshift vault key.") }
         val o = json.parseToJsonElement(String(Base64.getUrlDecoder().decode(t.removePrefix("tdv_")))).jsonObject
-        val p = o["p"]?.jsonPrimitive?.content ?: error("Not a Taskdesk vault key.")
-        val v = o["v"]?.jsonPrimitive?.content ?: error("Not a Taskdesk vault key.")
-        var k = Base64.getUrlDecoder().decode(o["k"]?.jsonPrimitive?.content ?: error("Not a Taskdesk vault key."))
+        val p = o["p"]?.jsonPrimitive?.content ?: error("Not a Dreamshift vault key.")
+        val v = o["v"]?.jsonPrimitive?.content ?: error("Not a Dreamshift vault key.")
+        var k = Base64.getUrlDecoder().decode(o["k"]?.jsonPrimitive?.content ?: error("Not a Dreamshift vault key."))
         // Keys made before pwstore.ts padded them may have lost a leading zero byte.
         if (k.size in 28..31) k = ByteArray(32 - k.size) + k
-        require(k.size == 32) { tr("Not a Taskdesk vault key.") }
+        require(k.size == 32) { tr("Not a Dreamshift vault key.") }
         return VaultKey(p, v, t, k)
     }
 
@@ -247,6 +258,30 @@ object PwMatch {
         return 0
     }
 
+    private fun certKey(c: String) = c.replace(":", "").trim().uppercase()
+
+    /** The privileged browsers list (res/raw/privileged_browsers.json, as Credential Manager reads it): each package's
+     *  signing certificates (SHA-256). */
+    fun browserCerts(allowlist: String): Map<String, Set<String>> {
+        val apps = runCatching { kotlinx.serialization.json.Json.parseToJsonElement(allowlist).jsonObject["apps"]?.jsonArray }.getOrNull() ?: return emptyMap()
+        return apps.mapNotNull { a ->
+            val info = (a as? JsonObject)?.get("info") as? JsonObject ?: return@mapNotNull null
+            val pkg = (info["package_name"] as? JsonPrimitive)?.content ?: return@mapNotNull null
+            pkg to (info["signatures"] as? JsonArray).orEmpty().mapNotNull { s -> ((s as? JsonObject)?.get("cert_fingerprint_sha256") as? JsonPrimitive)?.content?.let(::certKey) }.toSet()
+        }.groupBy({ it.first }, { it.second }).mapValues { (_, v) -> v.flatten().toSet() }
+    }
+
+    /**
+     * A known browser that really is that browser: its package is in BROWSERS and it is signed with a key the
+     * privileged browsers list names for it. A package name alone proves nothing (any app can take the name of a
+     * browser that is not installed); without this the page's address is not trusted (TaskdeskAutofill).
+     */
+    fun signedBrowser(pkg: String?, certs: Collection<String>, allowlist: Map<String, Set<String>>): Boolean {
+        if (pkg == null || pkg !in BROWSERS) return false
+        val known = allowlist[pkg].orEmpty()
+        return certs.any { certKey(it) in known }
+    }
+
     /** The page's host when it can be trusted (a known browser), else null. */
     fun trustedDomain(pkg: String?, webDomain: String?): String? = if (pkg != null && pkg in BROWSERS) webDomain?.let(::cleanHost)?.takeIf { it.isNotEmpty() } else null
 }
@@ -263,12 +298,17 @@ object Passwords {
 
     val list = MutableStateFlow<PwList?>(null)
     val items = MutableStateFlow<Map<String, PwItems>>(emptyMap())
+    /** Each vault's archive (slug → its archived items), for the vault page's Archive: from the last refresh, in memory
+     *  only (autofill and the cache never see archived items). */
+    val archive = MutableStateFlow<Map<String, List<PwItem>>>(emptyMap())
     val error = MutableStateFlow<String?>(null)
     /** The vaults open now (their keys in memory), for the page to show. */
     val open = MutableStateFlow<Set<String>>(emptySet())
     private val keys = mutableMapOf<String, Pair<PwKeys.VaultKey, Long>>()
     private val lock = Mutex()
     private var loaded = false
+    /** Counts server switches ([reset]): a refresh that started for the server before drops its answer. */
+    @Volatile private var switches = 0
     private var users: Map<String, String> = emptyMap()
     private var appCtx: Context? = null
 
@@ -329,7 +369,7 @@ object Passwords {
             val live = v.items.filter { !it.archived }
             PwVault(
                 slug = v.slug, name = v.name, level = v.level,
-                logins = live.count { it.kind == "login" }, cards = live.count { it.kind == "card" }, notes = live.count { it.kind == "note" },
+                logins = live.count { it.kind == "login" }, cards = live.count { it.kind == "card" }, passkeys = live.count { it.kind == "passkey" }, notes = live.count { it.kind == "note" },
                 archived = v.items.size - live.size, from = v.from, publicKey = v.publicKey,
                 keep = v.keep?.takeIf { mine != null && it.kid == mine },
             )
@@ -343,17 +383,26 @@ object Passwords {
         return PwList(available = true, person = page.person, vaults = vaults) to items
     }
 
+    /** The archived items of each vault (the web's Archive (n)), sorted like the items. */
+    fun archivedOf(page: PwPage): Map<String, List<PwItem>> = page.vaults.associate { v ->
+        v.slug to v.items.filter { it.archived }.map { it.copy(has = it.fields.keys.sorted()) }.sortedBy { it.title.lowercase() }
+    }
+
     private fun mine(): String? = if (LoginsKey.supported) LoginsKey.existing()?.let { LoginsKey.code(it) } else null
 
     /** The vaults and all their items from the server; the cache follows. Vaults the server no longer has go. */
     suspend fun refresh(ctx: Context, api: Api) = lock.withLock {
+        val started = switches
         load(ctx)
         // Logins saved from other apps while the server was out of reach go first (sealed, see PwSave).
         runCatching { flushPending(ctx, api) }
         try {
-            val (l, got) = parse(json.decodeFromString(PwPage.serializer(), api.call("/api/vault/passwords")), mine())
+            val page = json.decodeFromString(PwPage.serializer(), api.call("/api/vault/passwords"))
+            if (started != switches) return@withLock // another server is current now: its list and cache stay
+            val (l, got) = parse(page, mine())
             list.value = l
             items.value = withUsers(got)
+            archive.value = archivedOf(page)
             error.value = null
             withContext(Dispatchers.IO) { save(ctx) }
         } catch (e: Exception) {
@@ -500,9 +549,11 @@ object Passwords {
 
     /** Another server is current: the copy in memory goes (its file moved with the server, ServerFiles) and loads again. */
     fun reset() {
+        switches++
         lock()
         list.value = null
         items.value = emptyMap()
+        archive.value = emptyMap()
         users = emptyMap()
         loaded = false
     }
@@ -512,6 +563,7 @@ object Passwords {
         lock()
         list.value = null
         items.value = emptyMap()
+        archive.value = emptyMap()
         runCatching { File(ctx.noBackupFilesDir, "passwords").deleteRecursively() }
     }
 
@@ -554,18 +606,95 @@ object PwEdit {
      * POST /api/vault/passwords/item's body. `was`: the item's values before (empty for a new one); `values`: the
      * editor's; `seal(field, plain)` seals one field for item `id`.
      */
-    fun body(vault: String, id: String, item: PwItem?, title: String, url: String, was: Map<String, String>, values: Map<String, String>, seal: (field: String, plain: String) -> Map<String, Any?>): Map<String, Any?> {
+    fun body(
+        vault: String, id: String, item: PwItem?, title: String, url: String, was: Map<String, String>, values: Map<String, String>,
+        seal: (field: String, plain: String) -> Map<String, Any?>,
+        /** A new item's kind (login, card, note); a change keeps the item's own. */
+        kind: String = "login",
+        /** The folder as typed; null leaves it as it is, empty takes it away. */
+        folder: String? = null,
+        /** A card's values (cardOf); sealed as the `card` field when they differ from `wasCard`. */
+        card: PwCard? = null,
+        wasCard: PwCard? = null,
+    ): Map<String, Any?> {
         val fields = LinkedHashMap<String, Any?>()
         for ((f, v) in values) {
             if (v == (was[f] ?: "")) continue
             fields[f] = if (v.isEmpty()) null else seal(f, v)
         }
+        if (card != null && card != wasCard) fields["card"] = seal("card", cardJson(card))
         return buildMap {
             put("vault", vault); put("id", id); put("title", title.trim()); put("fields", fields)
             val u = url.trim()
-            if ((item?.urls?.firstOrNull() ?: "") != u) put("urls", if (u.isEmpty()) emptyList<String>() else listOf(u))
-            if (item == null) put("kind", "login")
+            // A passkey keeps its site (the relying party): only its title, notes and folder change here.
+            if ((item?.kind ?: kind) != "passkey" && (item?.urls?.firstOrNull() ?: "") != u) {
+                val rest = item?.urls?.drop(1)?.filter { it != u }.orEmpty()
+                put("urls", if (u.isEmpty()) rest else listOf(u) + rest)
+            }
+            if (item == null) put("kind", kind)
+            folder?.trim()?.let { f -> if (f != (item?.folder ?: "")) put("folder", f) }
+            // The list shows a card by its last four digits and expiry without opening it (pwstore.ts putSealedItem).
+            if (card != null && card != wasCard) {
+                put("last4", card.number.takeLast(4))
+                expOf(card)?.let { put("exp", it) }
+            }
         }
+    }
+
+    /**
+     * A card from the editor's fields, as the server keeps one (pwstore.ts cleanCard): the number's digits (12 to 19),
+     * month MM, year YYYY, the code's digits (up to 4). Null when no number was typed; throws on a number of the
+     * wrong length.
+     */
+    fun cardOf(number: String, name: String, exp: String, cvc: String, zip: String): PwCard? {
+        val n = number.filter { it.isDigit() }
+        if (n.isEmpty()) return null
+        require(n.length in 12..19) { tr("A card number has 12 to 19 digits.") }
+        val parts = exp.split('/', '-', ' ').map { p -> p.filter { it.isDigit() } }.filter { it.isNotEmpty() }
+        val m = parts.getOrNull(0)?.padStart(2, '0')?.takeIf { it.length == 2 && it.toInt() in 1..12 }
+        val y = parts.getOrNull(1)?.let { if (it.length == 2) "20$it" else it }?.takeIf { it.length == 4 }
+        return PwCard(
+            name = name.trim().take(100).ifEmpty { null }, number = n, expMonth = m, expYear = y,
+            cvc = cvc.filter { it.isDigit() }.take(4).ifEmpty { null }, zip = zip.trim().take(20).ifEmpty { null },
+        )
+    }
+
+    /** The card field's JSON in the server's own key order, without empty keys. */
+    fun cardJson(c: PwCard): String = kotlinx.serialization.json.buildJsonObject {
+        put("number", kotlinx.serialization.json.JsonPrimitive(c.number))
+        c.name?.let { put("name", kotlinx.serialization.json.JsonPrimitive(it)) }
+        c.expMonth?.let { put("expMonth", kotlinx.serialization.json.JsonPrimitive(it)) }
+        c.expYear?.let { put("expYear", kotlinx.serialization.json.JsonPrimitive(it)) }
+        c.cvc?.let { put("cvc", kotlinx.serialization.json.JsonPrimitive(it)) }
+        c.zip?.let { put("zip", kotlinx.serialization.json.JsonPrimitive(it)) }
+    }.toString()
+
+    /** "MM/YYYY" (the list's expiry), null without both. */
+    fun expOf(c: PwCard): String? = if (c.expMonth != null && c.expYear != null) "${c.expMonth}/${c.expYear}" else null
+
+    /** The editor's expiry field: "MM/YY". */
+    fun expText(c: PwCard?): String = if (c?.expMonth != null && c.expYear != null) "${c.expMonth}/${c.expYear.takeLast(2)}" else ""
+
+    /**
+     * Move to another vault, done on this phone (the vault's key opened it): every field the item has, sealed again
+     * to the target vault for a new item id (the id and the vault are in each field's AAD). POST /api/vault/passwords/item's
+     * body for the target; the source item then goes to its vault's archive, as the web's move does (pwstore.ts moveItem).
+     * `plain`: the item's opened fields.
+     */
+    fun moveBody(to: String, newId: String, item: PwItem, plain: Map<String, String>, seal: (field: String, plain: String) -> Map<String, Any?>): Map<String, Any?> = buildMap {
+        put("vault", to); put("id", newId); put("kind", item.kind); put("title", item.title)
+        put("urls", item.urls)
+        item.folder?.let { put("folder", it) }
+        item.last4?.let { put("last4", it) }
+        item.exp?.let { put("exp", it) }
+        put("fields", plain.filterValues { it.isNotEmpty() }.mapValues { (f, v) -> seal(f, v) })
+    }
+
+    /** A title when the person left it empty: a card's last four digits, a note's first line, a login's site or username. */
+    fun titleFor(kind: String, title: String, url: String, username: String, card: PwCard?, notes: String): String = when (kind) {
+        "card" -> title.trim().ifEmpty { card?.let { "•••• " + it.number.takeLast(4) } ?: "" }
+        "note" -> title.trim().ifEmpty { notes.trim().lineSequence().firstOrNull().orEmpty().take(60) }
+        else -> title(title, url, username)
     }
 
     /** A title when the person left it empty: the website's host, else the username. */
@@ -628,7 +757,7 @@ object PwSave {
 
 /**
  * A verification code to keep (docs/passwords.md "Verification codes"): an otpauth://totp/<issuer>:<account>?secret=…
- * link from a site's QR code or a tapped link. Taskdesk keeps the whole link as the login's `otp` field, sealed here to
+ * link from a site's QR code or a tapped link. Dreamshift keeps the whole link as the login's `otp` field, sealed here to
  * the vault's key, and fills the code like a password (FillActivity). Plain rules, tested in PasswordsTest; the
  * iPhone's are PwOtpLink in PasswordShared.swift.
  */

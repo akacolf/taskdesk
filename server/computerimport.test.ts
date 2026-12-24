@@ -21,6 +21,10 @@ fs.mkdirSync(path.join(data, 'events'), { recursive: true });
 fs.mkdirSync(home, { recursive: true });
 process.env.TASKDESK_DATA = data;
 process.env.HOME = home;
+delete process.env.XDG_CONFIG_HOME;
+delete process.env.GIT_CONFIG_GLOBAL;
+delete process.env.GIT_CONFIG_COUNT;
+delete process.env.GIT_CONFIG_PARAMETERS;
 process.env.TASKDESK_MODE = 'server';
 process.env.TASKDESK_MOBILE = '0';
 process.env.TASKDESK_CLAUDE = path.join(dir, 'no-claude');
@@ -28,10 +32,13 @@ process.env.TASKDESK_RUNAS_SUDO = path.join(dir, 'no-sudo');
 process.env.TASKDESK_VERSION_CHECK = 'off';
 process.env.TASKDESK_KIT_SECRETS = 'file';
 process.env.GIT_CONFIG_NOSYSTEM = '1';
-process.env.SHELL = '/bin/sh';
+// The agent runs `$SHELL -lc …`, and a login shell reads the system's profile, which can put an installed Claude Code
+// ahead of the fake `claude` (a Linux /etc/profile.d entry, macOS's path_helper): this SHELL drops the login flag.
+process.env.SHELL = path.join(dir, 'sh');
+fs.writeFileSync(process.env.SHELL, '#!/bin/sh\ncase $1 in -l) shift ;; -l?*) f=-${1#-l}; shift; set -- "$f" "$@" ;; esac\nexec /bin/sh "$@"\n', { mode: 0o755 });
 delete process.env.TASKDESK_KIT_HOME;
 delete process.env.TASKDESK_MEMORY_DIR;
-// The computer's Taskdesk command line: the kit of this checkout.
+// The computer's Dreamshift command line: the kit of this checkout.
 const KIT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'kit', 'bin', 'taskdesk');
 // In ~/.local/bin, which the desktop app's agent puts first on the PATH (before a kit in /usr/local/bin).
 const bin = path.join(home, '.local', 'bin');
@@ -73,7 +80,7 @@ const mc = await import('./macchannel.ts');
 const { callApi } = await import('./tools.ts');
 const computer = createRequire(import.meta.url)('../electron/computeragent.cjs');
 const sock = path.join(dir, 'serve.sock');
-mc.setWhois(async (ip) => (ip === '100.64.0.212' ? { node: { id: 'nLinux', name: 'anns-linux' }, os: 'linux', login: 'ann@example.com' } : null));
+mc.setWhois(async (ip) => (ip === '100.64.0.212' ? { node: { id: 'nLinux', name: 'anns-linux' }, os: 'linux', login: 'ann@taskdesk.invalid' } : null));
 mc.setSelfNode(async () => 'nBox');
 const { markSocketConn } = await import('./routes/router.ts');
 const server = http.createServer((_q, r) => r.end());
@@ -139,6 +146,10 @@ test('the list: Claude and GitHub are guides, never copied; parts without the co
   // Ready here: the guides say so instead.
   const ready = partsOf(base, here({ github: 'alex' }));
   assert.equal(ready.find((x) => x.id === 'claude')?.here, true);
+  // Any ready provider counts, not only Claude: the row is "AI account" and names the ready ones.
+  const router = partsOf(base, here({ model: { ready: true, which: ['OpenRouter'] } })).find((x) => x.id === 'claude')!;
+  assert.equal(router.title, 'AI account');
+  assert.equal(router.detail, 'Ready here: OpenRouter');
   assert.equal(ready.find((x) => x.id === 'github')?.guide, undefined);
   // Windows: no command line there; the scan's `winkit` line names Claude's servers and memory notes instead
   // (server/ps, kit/lib/wincomputer.mjs). A password file goes through Settings › Passwords and keys.
@@ -158,7 +169,7 @@ test('the list: Claude and GitHub are guides, never copied; parts without the co
   assert.equal(partsOf(pw, here({ vaults: null })).find((x) => x.id === 'passwords'), undefined);
   assert.equal(partsOf(base, here({ memory: false })).find((x) => x.id === 'memory')?.importable, false);
   // A command line from before `_export-bundle`.
-  assert.match(partsOf(parseScan('kit\tUsage\n'), here()).find((x) => x.id === 'memory')?.why ?? '', /Update Taskdesk/);
+  assert.match(partsOf(parseScan('kit\tUsage\n'), here()).find((x) => x.id === 'memory')?.why ?? '', /Update Dreamshift/);
 });
 
 test('the read and what the kit gets: only the ticked parts; one result per part', () => {
@@ -280,7 +291,7 @@ test('a password export: a Mac looks only after the click and says first that ma
   assert.equal(denied.look, 'again');
   // Some allowed, nothing there.
   const some = pwOf('pwlook\t1\npwread\tDownloads\npwdenied\tDesktop\n');
-  assert.equal(some.detail, 'No export file in the folders Taskdesk was allowed to look in');
+  assert.equal(some.detail, 'No export file in the folders Dreamshift was allowed to look in');
   // All allowed, nothing there: the old line, with Look again on a Mac only.
   const none = pwOf('pwlook\t1\npwread\tDownloads\npwread\tDesktop\npwread\tDocuments\n');
   assert.match(none.detail, /^No export file of a password manager/);
@@ -309,6 +320,17 @@ test('the look tells a folder it may not read from an empty one', { skip: proces
   }
 });
 
+// The sign-in tests also need the desktop when the import test is skipped or filtered out.
+async function pairDesktop(asked: unknown[] = []) {
+  if (agents.length) return;
+  const a = computer.createAgent({ server: `ws+unix://${sock}:`, platform: 'linux', host: 'anns-linux', home, WebSocketImpl: WebSocket, confirm: async (q: unknown) => (asked.push(q), true) });
+  agents.push(a);
+  a.start();
+  await until('pending', () => a.status().state === 'waiting-for-ok');
+  mc.answerPairing('ann', true, 'nLinux');
+  await until('connected', () => a.status().state === 'connected');
+}
+
 // The computer here is a Linux desktop. On a Mac its kit would look for keys in the Keychain instead of the file.
 const notLinuxLike = process.platform === 'darwin' && 'plays a Linux desktop; a Mac keeps keys in the Keychain';
 
@@ -331,12 +353,7 @@ test('a person imports from their Linux desktop; an agent cannot; no key in an a
   fs.writeFileSync(path.join(home, '.claude', 'CLAUDE.md'), '# Ann\n\nShort answers.\n');
   fs.writeFileSync(path.join(home, '.gitconfig'), '[user]\n\tname = Ann Example\n\temail = ann@example.com\n');
   const asked: unknown[] = [];
-  const a = computer.createAgent({ server: `ws+unix://${sock}:`, platform: 'linux', host: 'anns-linux', home, WebSocketImpl: WebSocket, confirm: async (q: unknown) => (asked.push(q), true) });
-  agents.push(a);
-  a.start();
-  await until('pending', () => a.status().state === 'waiting-for-ok');
-  mc.answerPairing('ann', true, 'nLinux');
-  await until('connected', () => a.status().state === 'connected');
+  await pairDesktop(asked);
 
   const st = await call(ann, 'GET', '/api/import-computer');
   assert.equal(st.status, 200);
@@ -407,6 +424,7 @@ test('the list shows what a local connector that is not a tested recipe would st
     kept: ['python3', 'x.py'],
   };
   assert.deepEqual(ci.newCommands(run, ['kept']), ['mine: node /home/a/mcp/server.js --token …', 'odd: sh -c "curl x | sh"']);
+  assert.equal(ci.newCommands({ long: [`${'.'.repeat(293)}📅`] })[0], `long: ${'.'.repeat(293)}`, 'cut at 300: never half an emoji');
   const raw = { ...parseScan('kit\tnone\n'), kit: { connectors: { names: ['mine'], keys: [], missing: [], signIn: [], stay: [], run: { mine: run.mine } } } };
   assert.deepEqual(partsOf(raw, here()).find((x) => x.id === 'connectors')?.runs, ['mine: node /home/a/mcp/server.js --token …']);
 });
@@ -439,6 +457,7 @@ test('the Windows scan runs in PowerShell (pwsh here) to its last line and finds
 });
 
 test('Use Claude from your computer: offered by the hello, the person’s click only, a key made there becomes their account; never the key in an answer', async () => {
+  await pairDesktop();
   const ann = { person: 'ann', actor: { kind: 'person', person: 'ann' } };
   const agent = { person: 'ann', actor: { kind: 'agent', taskId: 't1', person: 'ann' } };
   const call = async (ctx: unknown, method: string, p: string, body?: Record<string, unknown>) => (await callApi(ctx as never, method as never, p, body)) as { status: number; body: Record<string, unknown> };
@@ -460,11 +479,13 @@ test('Use Claude from your computer: offered by the hello, the person’s click 
   const mine = reg.accounts.find((a) => a.email === 'ann@example.com');
   assert.equal(mine?.owner, 'ann', 'the person’s own account');
   assert.equal(fs.readFileSync(path.join(dir, 'secrets', 'claude', `${mine!.id}.token`), 'utf8').trim(), KEY);
+  await until('the computer logged the sign-in process exit', () => mc.macLog('ann').some((e) => e.taskId === 'claude-from-computer'));
   const all = JSON.stringify([st.body, started.body, coded.body, await flow()]) + fs.readFileSync(path.join(data, 'mac-log.jsonl'), 'utf8');
   assert.doesNotMatch(all, /sk-ant-/);
 });
 
 test('Sign in on your computer: the page of the server’s own Codex sign-in opens in the computer’s browser (xdg-open), with its code; agents get 403, foreign pages never open', async () => {
+  await pairDesktop();
   const ann = { person: 'ann', actor: { kind: 'person', person: 'ann' } };
   const agent = { person: 'ann', actor: { kind: 'agent', taskId: 't1', person: 'ann' } };
   const call = async (ctx: unknown, method: string, p: string, body?: Record<string, unknown>) => (await callApi(ctx as never, method as never, p, body)) as { status: number; body: Record<string, unknown> };
@@ -492,4 +513,12 @@ test('Sign in on your computer: the page of the server’s own Codex sign-in ope
   assert.equal((await call(ann, 'POST', '/api/import-computer/signin', { provider: 'claude' })).status, 400);
   assert.doesNotMatch(fs.readFileSync(opened, 'utf8'), /evil/);
   routes._test.setTerminalReader(() => null);
+});
+
+test('localKit: large stdin when the kit process exits immediately rejects cleanly instead of crashing on EPIPE', async () => {
+  ci.setKitRunner(null);
+  await assert.rejects(
+    ci.runKitAs(null, ['__not_a_real_subcommand__'], 'x'.repeat(2 * 1024 * 1024)),
+    Error,
+  );
 });

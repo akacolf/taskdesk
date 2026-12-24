@@ -6,6 +6,8 @@
 // A day without a time is due at DAY_TIME that day: its "due" reminder fires then, the others count back from it.
 // `remind`: minutes before the due time; the reminder at the due time itself always fires (0 need not be listed).
 
+import { clip } from './imagerefs.ts';
+
 export const DAY_TIME = '09:00';
 const MIN = 60_000;
 const DAY = 24 * 60 * MIN;
@@ -153,6 +155,10 @@ export function byDue<T extends { due?: string | null; at: number }>(a: T, b: T)
   return b.at - a.at;
 }
 
+/** The group filter after the groups loaded: a group that is gone (removed here or on another device) shows All (#4844). */
+export const cleanTodoFilter = (filter: string, groups: { id: string }[]) =>
+  filter === 'all' || filter === 'none' || groups.some((g) => g.id === filter) ? filter : 'all';
+
 /** How the list groups open to-dos (this device, `todos:by`): by due date (the default) or by priority. */
 export type TodoGrouping = 'due' | 'priority';
 export const cleanGrouping = (v: string | null | undefined): TodoGrouping => (v === 'priority' ? 'priority' : 'due');
@@ -164,10 +170,10 @@ export function prioBucketOf(priority: number | null | undefined): PrioBucket {
   return priority && priority >= 1 && priority <= 4 ? PRIO_BUCKETS[priority - 1] : 'No priority';
 }
 
-/** A group's name: trimmed, one line, at most 40 characters. */
+/** A group's name: trimmed, one line, at most 40 characters, never half an emoji (clip). */
 export function cleanGroupName(v: unknown): string | null {
   if (typeof v !== 'string') return null;
-  const s = v.replace(/\s+/g, ' ').trim().slice(0, 40);
+  const s = clip(v.replace(/\s+/g, ' ').trim(), 40);
   return s || null;
 }
 

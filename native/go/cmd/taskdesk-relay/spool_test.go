@@ -25,7 +25,7 @@ func TestSpoolLinesAndOffsets(t *testing.T) {
 		t.Fatal("the end is fine")
 	}
 	s.Write([]byte("tail"))
-	if f := s.Flush(); len(f) != 1 || string(f[0].buf) != "tail" {
+	if f := s.Flush(); len(f) != 1 || string(f[0].buf) != "tail\n" || f[0].end != 11 {
 		t.Fatalf("flush: %+v", f)
 	}
 }

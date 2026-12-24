@@ -3,10 +3,10 @@
 // install only hears of a new version (its package manager installs it).
 //
 // Windows (Squirrel.Windows):
-// Setup.exe installs Taskdesk per person into %LOCALAPPDATA%\taskdesk (no admin): Update.exe there and the app in
-// app-<version>\. New versions come from GitHub Releases: every release `desktop-v<version>` of the repository carries
-// RELEASES and the full .nupkg (.github/workflows/desktop-release.yml makes one when the app changed). The app asks
-// GitHub's API for the newest such release, points Electron's autoUpdater (Squirrel) at that release's download folder
+// Setup.exe installs Dreamshift per person into %LOCALAPPDATA%\taskdesk (no admin): Update.exe there and the app in
+// app-<version>\. New versions come from GitHub Releases: every release with a desktop build (the rolling desktop-edge,
+// the betas and releases vX.Y.Z; below) carries RELEASES and the full .nupkg. The app asks GitHub's API for the newest
+// such release of its channel, points Electron's autoUpdater (Squirrel) at that release's download folder
 // and lets it download in the background; the new version starts at the next start of the app, or at once with
 // Update Now (File › Update Now, ⇧U, ⌘K). Pure parts are tested in updater.test.cjs.
 
@@ -14,8 +14,9 @@ const path = require('node:path');
 const fs = require('node:fs');
 const crypto = require('node:crypto');
 const { spawn } = require('node:child_process');
+const { homeDataDir } = require('./dreamshift-paths.cjs');
 
-const REPO = 'taskdeskdev/taskdesk';
+const REPO = 'dreamshiftdev/dreamshift';
 const TAG = /^desktop-v(\d+)\.(\d+)\.(\d+)$/;
 const EVERY = 5 * 60 * 1000; // a check every 5 min, like the Mac app's update job (scripts/install.sh StartInterval 300)
 // net.fetch waits forever for a connection that is open but never answers (a dropped VPN, a dead proxy), and the
@@ -23,12 +24,17 @@ const EVERY = 5 * 60 * 1000; // a check every 5 min, like the Mac app's update j
 // the app says it retries in 5 min. Every request below is bounded (main.cjs bounds its fetches the same way).
 const API_TIMEOUT = 30_000;
 
-// Update channels, the same three as the service's (docs/RELEASING.md, "Update channels"): every build
-// desktop-v<version> is on edge; promote.yml points the pointer releases desktop-beta and desktop-stable at the build
-// that belongs to a beta or a release. The app follows the person's channel, the file the service and Settings › Maintenance
-// use (~/.taskdesk/update-channel, TASKDESK_UPDATE_CHANNEL first): edge every build, beta the beta or the release
-// (whichever is newer), stable the release. An app without a channel file is on stable and writes that file, so
-// Settings › Maintenance can switch it. No channel goes back: only a newer build than the running one is taken.
+// Update channels, the same three as the service's (docs/RELEASING.md, "Update channels"). Every build of
+// desktop-release.yml is on edge: its files replace those of the one rolling pre-release `desktop-edge` (no release per
+// build; the build keeps only its git tag desktop-v<version>). A promotion puts the build of its commit on the
+// service's own release: the beta vX.Y.Z-beta.N and the release vX.Y.Z carry the desktop files (desktop-channel.yml).
+// Each release with desktop files names its build in its body (<!-- desktop: desktop-v<version> -->). The app follows
+// the person's channel, the file the service and Settings › Maintenance use (~/.taskdesk/update-channel,
+// TASKDESK_UPDATE_CHANNEL first): edge the desktop-edge build, beta the newest beta or release, stable the newest
+// release. An app without a channel file starts on the channel of its own build and writes that file, so Settings ›
+// Maintenance can switch it. No channel goes back: only a newer build than the running one is taken.
+// Apps from before this (until 0.5.0-beta.1) read the releases desktop-v<version> and the pointer releases
+// desktop-beta/desktop-stable instead: desktop-channel.yml keeps a bridge for them until LEGACY_UNTIL (below).
 const CHANNELS = ['stable', 'beta', 'edge'];
 
 /** A channel word as the service reads it: stable, beta or edge (`trunk` is edge's old name), else null. */
@@ -38,9 +44,10 @@ function channelOf(text) {
   return CHANNELS.includes(c) ? c : null;
 }
 
-/** The channel file of this person: <TASKDESK_DATA or ~/.taskdesk>/update-channel (server/serverupdate.ts). */
+/** The channel file of this person: <TASKDESK_DATA or ~/.dreamshift (~/.taskdesk before the move)>/update-channel
+ *  (server/serverupdate.ts). */
 function channelFile(env = process.env, home = require('node:os').homedir()) {
-  return env.TASKDESK_UPDATE_CHANNEL_FILE || path.join(env.TASKDESK_DATA || path.join(home, '.taskdesk'), 'update-channel');
+  return env.TASKDESK_UPDATE_CHANNEL_FILE || path.join(env.TASKDESK_DATA || homeDataDir(home), 'update-channel');
 }
 
 /**
@@ -156,6 +163,29 @@ function pointerTag(release) {
   return m ? m[1] : null;
 }
 
+// The releases the channels read (docs/RELEASING.md, "Channels and promotion").
+const EDGE_TAG = 'desktop-edge';
+const STABLE_TAG = /^v\d+\.\d+\.\d+$/;
+const BETA_TAG = /^v\d+\.\d+\.\d+-beta\.\d+$/;
+// Until this date desktop-channel.yml keeps the bridge for apps from before the v… releases carried the desktop files
+// (they read desktop-v<version> releases and the pointer releases desktop-beta / desktop-stable; LEGACY_UNTIL in
+// scripts/desktop-files.mjs, the same date). After it: delete the bridge step there and these lines.
+const LEGACY_UNTIL = '2027-03-31';
+// How many pages of 100 releases a channel reads at most before it gives up (releaseSource).
+const PAGES = 3;
+
+/**
+ * The desktop build a release carries, { version, tag }, else null: the build its body names (a v… release, the
+ * rolling desktop-edge, a pointer), else a build release of its own (desktop-v<version>, published, not a pre-release:
+ * the releases from before and the bridge).
+ */
+function buildOf(release) {
+  if (!release || release.draft) return null;
+  const named = pointerTag(release);
+  const tag = named || (!release.prerelease && TAG.test(String(release.tag_name || '')) ? release.tag_name : null);
+  return tag ? { version: versionOfTag(tag), tag } : null;
+}
+
 /** Whether a desktop release was built from a hotfix release/X.Y branch (not for the edge channel). */
 function isHotfixRelease(release) {
   return /<!--\s*release-branch:\s*release\/\d+\.\d+\s*-->/.test(String(release?.body || ''));
@@ -164,15 +194,20 @@ function isHotfixRelease(release) {
 const versionOfTag = (tag) => (TAG.exec(String(tag || '')) || []).slice(1).join('.');
 
 /**
- * Where the releases come from for a channel: `fetch` (net.fetch), `list` the URL of the releases list (edge; a test
- * points it at its own). Returns async (channel) => [release, …] for the pick functions below. Each URL keeps its
- * ETag: GitHub answers 304 to an unchanged one, which does not count against its rate limit.
+ * Where the releases come from for a channel: `fetch` (net.fetch), `list` the URL of the releases list (a test points
+ * it at its own list, which then also holds desktop-edge). Returns async (channel) => [release, …] for the pick
+ * functions below: edge the rolling release desktop-edge, beta the beta and service releases (vX.Y.Z-beta.N, vX.Y.Z)
+ * that carry a desktop build, stable only vX.Y.Z. Each URL keeps its ETag: GitHub answers 304 to an unchanged one,
+ * which does not count against its rate limit.
  */
-function releaseSource({ fetch, repo = REPO, list = `https://api.github.com/repos/${repo}/releases?per_page=30`, timeout = API_TIMEOUT }) {
+function releaseSource({ fetch, repo = REPO, list = null, timeout = API_TIMEOUT }) {
+  const own = !list;
+  const base = `https://api.github.com/repos/${repo}/releases`;
+  list = list || `${base}?per_page=100`;
   const cache = new Map();
   const get = async (url) => {
     const c = cache.get(url);
-    const res = await fetch(url, { headers: { accept: 'application/vnd.github+json', 'user-agent': 'Taskdesk', ...(c?.etag ? { 'if-none-match': c.etag } : {}) }, signal: AbortSignal.timeout(timeout) });
+    const res = await fetch(url, { headers: { accept: 'application/vnd.github+json', 'user-agent': 'Dreamshift', ...(c?.etag ? { 'if-none-match': c.etag } : {}) }, signal: AbortSignal.timeout(timeout) });
     if (res.status === 304 && c) return c.data;
     if (res.status === 404) return null;
     if (!res.ok) throw new Error(`GitHub answered ${res.status}`);
@@ -180,20 +215,42 @@ function releaseSource({ fetch, repo = REPO, list = `https://api.github.com/repo
     cache.set(url, { etag: res.headers.get('etag'), data });
     return data;
   };
-  const source = async (channel) => {
-    if (channel === 'edge') return ((await get(list)) || []).filter((r) => !isHotfixRelease(r));
-    const tags = [];
-    for (const name of channel === 'beta' ? ['beta', 'stable'] : ['stable']) {
-      const t = pointerTag(await get(`https://api.github.com/repos/${repo}/releases/tags/desktop-${name}`));
-      if (t) tags.push(t);
-    }
-    const best = tags.reduce((a, t) => (!a || newer(versionOfTag(t), versionOfTag(a)) ? t : a), null);
-    if (!best) return [];
-    const r = await get(`https://api.github.com/repos/${repo}/releases/tags/${best}`);
-    return r ? [r] : [];
+  // GitHub orders the list by the date of each release's commit, so a stable promoted from an older commit can sit
+  // below newer betas, builds from before and pointers: further pages are read until the channel finds a release.
+  const page = async (n) => {
+    const l = await get(n === 1 || !own ? list : `${list}&page=${n}`);
+    return Array.isArray(l) ? l : [];
   };
-  // The build a pointer release names (firstChannel): desktop-stable or desktop-beta.
-  source.pointer = async (name) => pointerTag(await get(`https://api.github.com/repos/${repo}/releases/tags/desktop-${name}`));
+  const source = async (channel) => {
+    if (channel === 'edge') {
+      // The rolling release is old by date, so it is asked for by its tag (a test's own list holds it).
+      if (!own) return (await all()).filter((r) => r?.tag_name === EDGE_TAG && buildOf(r));
+      const r = await get(`https://api.github.com/repos/${repo}/releases/tags/${EDGE_TAG}`);
+      return r && buildOf(r) ? [r] : [];
+    }
+    const fits = (t) => STABLE_TAG.test(t) || (channel === 'beta' && BETA_TAG.test(t));
+    for (let n = 1; n <= (own ? PAGES : 1); n++) {
+      const l = await page(n);
+      const found = l.filter((r) => fits(String(r?.tag_name || '')) && buildOf(r));
+      if (found.length || l.length < 100) return found;
+    }
+    return [];
+  };
+  const all = () => page(1);
+  // The build a channel has now (firstChannel, ownChannel): the newest build of stable or beta, as desktop-v<version>.
+  source.pointer = async (name) => {
+    let best = null;
+    for (const r of await source(name)) {
+      const b = buildOf(r);
+      if (b && (!best || newer(b.version, best.version))) best = b;
+    }
+    if (best) return best.tag;
+    // Until a beta or stable carries the desktop files (and until LEGACY_UNTIL), the pointer releases of before name
+    // the channel's build, so a new install from the Beta links still starts on beta.
+    if (new Date().toISOString().slice(0, 10) > LEGACY_UNTIL) return null;
+    const p = own ? await get(`${base}/tags/desktop-${name}`) : (await all()).find((r) => r?.tag_name === `desktop-${name}`);
+    return pointerTag(p) || null;
+  };
   return source;
 }
 
@@ -201,6 +258,123 @@ function releaseSource({ fetch, repo = REPO, list = `https://api.github.com/repo
 function squirrelEvent(argv) {
   const a = (argv || []).find((x) => /^--squirrel-(install|updated|uninstall|obsolete)$/.test(String(x)));
   return a ? String(a).slice('--squirrel-'.length) : null;
+}
+
+/**
+ * Whether `dir` (or one folder in it) holds a Dreamshift shortcut; symlinks are not followed. A "Taskdesk.lnk" from
+ * before the rename does not count: an install that only has those gets the Dreamshift ones (repairMissingShortcuts).
+ */
+function hasDreamshiftShortcut(dir, fsx = fs, depth = 1) {
+  let entries;
+  try {
+    entries = fsx.readdirSync(dir, { withFileTypes: true });
+  } catch {
+    return false;
+  }
+  return entries.some((e) => /^Dreamshift.*\.lnk$/i.test(e.name) || (depth > 0 && e.isDirectory() && !e.isSymbolicLink() && hasDreamshiftShortcut(path.join(dir, e.name), fsx, depth - 1)));
+}
+
+/**
+ * The shortcuts Squirrel made before the rename to Dreamshift: their name came from the exe's ProductName and
+ * CompanyName, "Taskdesk" (Desktop\Taskdesk.lnk, Start Menu\Programs\Taskdesk\Taskdesk.lnk). The first update to a
+ * Dreamshift build makes "Dreamshift.lnk" next to them (--createShortcut), then these go, so nobody has the app twice.
+ * Squirrel ends that hook after 15 seconds, sometimes before they went: a normal start finishes it
+ * (repairMissingShortcuts, replaceLegacyShortcuts). Only those exact files; the Start menu folder only when it is empty then. A taskbar pin stays (it still starts the
+ * app). Remove this after 2027-06-30, once every install has updated past the rename.
+ */
+function legacyShortcuts(env = process.env, desktop = null) {
+  const files = [];
+  if (desktop) files.push(path.join(desktop, 'Taskdesk.lnk'));
+  const folder = env.APPDATA ? path.join(env.APPDATA, 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Taskdesk') : null;
+  if (folder) files.push(path.join(folder, 'Taskdesk.lnk'));
+  return { files, folder };
+}
+
+/** Removes legacyShortcuts; never throws. */
+function removeLegacyShortcuts(app, env = process.env, fsx = fs) {
+  let desktop = null;
+  try {
+    desktop = app.getPath('desktop');
+  } catch {}
+  const { files, folder } = legacyShortcuts(env, desktop);
+  for (const f of files) {
+    try {
+      fsx.rmSync(f, { force: true });
+    } catch {}
+  }
+  try {
+    if (folder && fsx.readdirSync(folder).length === 0) fsx.rmdirSync(folder);
+  } catch {}
+}
+
+/**
+ * An install from before the rename whose update hook ended before it was done still has Taskdesk.lnk: in the Start
+ * menu and on the desktop, each one without a Dreamshift shortcut next to it gets one, and once Update.exe made them
+ * the Taskdesk ones go (removeLegacyShortcuts). Nothing happens when no Taskdesk.lnk is left, so it runs at every start
+ * (two file checks). Returns true when it started Update.exe. Never touches a taskbar pin. Remove with legacyShortcuts.
+ */
+function replaceLegacyShortcuts(app, { update, exe, env, fsx, spawnFn }) {
+  let desktop = null;
+  try {
+    desktop = app.getPath('desktop');
+  } catch {}
+  const programs = path.join(env.APPDATA, 'Microsoft', 'Windows', 'Start Menu', 'Programs');
+  const has = (f) => {
+    try {
+      return fsx.existsSync(f);
+    } catch {
+      return false;
+    }
+  };
+  const oldStart = has(path.join(programs, 'Taskdesk', 'Taskdesk.lnk'));
+  const oldDesktop = !!desktop && has(path.join(desktop, 'Taskdesk.lnk'));
+  if (!oldStart && !oldDesktop) return false;
+  const locations = [];
+  if (oldStart && !hasDreamshiftShortcut(programs, fsx)) locations.push('StartMenu');
+  if (oldDesktop && !hasDreamshiftShortcut(desktop, fsx, 0)) locations.push('Desktop');
+  if (!locations.length) {
+    removeLegacyShortcuts(app, env, fsx);
+    return false;
+  }
+  const child = spawnFn(update, [`--createShortcut=${exe}`, `--shortcut-locations=${locations.join(',')}`], { detached: true, stdio: 'ignore', windowsHide: true });
+  child.on('error', () => {});
+  child.on('close', (code) => {
+    if (code === 0) removeLegacyShortcuts(app, env, fsx);
+  });
+  return true;
+}
+
+/**
+ * Squirrel cancels `--squirrel-install` after 15 seconds, sometimes before `--createShortcut` finished (#1474).
+ * The first start after an install creates missing shortcuts; a later start a missing Start menu shortcut once
+ * per version (one the person deleted stays deleted). Shortcuts from before the rename are replaced first
+ * (replaceLegacyShortcuts). Never throws.
+ */
+function repairMissingShortcuts(app, { argv = process.argv, execPath = process.execPath, env = process.env, fsx = fs, exists = fs.existsSync, spawnFn = spawn } = {}) {
+  try {
+    const update = updateExe(execPath);
+    const exe = path.basename(execPath);
+    if (!windowsIdentity(execPath, exists).installed || path.basename(path.dirname(update)).toLowerCase() !== 'taskdesk') return false;
+    if (!/^[A-Za-z0-9._-]+\.exe$/i.test(exe) || !env.APPDATA) return false;
+    const version = app.getVersion();
+    const marker = path.join(app.getPath('userData'), 'shortcut-repair');
+    let seen = null;
+    try {
+      seen = fsx.readFileSync(marker, 'utf8').trim();
+    } catch {}
+    const replaced = replaceLegacyShortcuts(app, { update, exe, env, fsx, spawnFn });
+    const startMenu = hasDreamshiftShortcut(path.join(env.APPDATA, 'Microsoft', 'Windows', 'Start Menu', 'Programs'), fsx);
+    const first = argv.includes('--squirrel-firstrun');
+    const repair = !replaced && (first ? !startMenu || !hasDreamshiftShortcut(app.getPath('desktop'), fsx) : seen !== version && !startMenu);
+    if (seen !== version) {
+      fsx.mkdirSync(path.dirname(marker), { recursive: true });
+      fsx.writeFileSync(marker, `${version}\n`);
+    }
+    if (repair) spawnFn(update, [`--createShortcut=${exe}`, '--shortcut-locations=StartMenu,Desktop'], { detached: true, stdio: 'ignore', windowsHide: true }).on('error', () => {});
+    return replaced || repair;
+  } catch {
+    return false;
+  }
 }
 
 /** "1.2.3" → [1, 2, 3], else null. */
@@ -223,21 +397,24 @@ function newer(a, b) {
  * version, which then shows. The technical `version` stays what the updaters compare.
  */
 function shownOf(release, version) {
-  const m = /^Taskdesk desktop (\d+\.\d+\.\d+(?: \(build \d+\))?)$/.exec(String(release?.name || '').trim());
+  // A beta or a release: its own version and the build (the technical version's last number).
+  const tag = String(release?.tag_name || '');
+  if ((STABLE_TAG.test(tag) || BETA_TAG.test(tag)) && parse(version)) return `${tag.slice(1)} (build ${parse(version)[2]})`;
+  const m = /^(?:Dreamshift|Taskdesk) (?:desktop|edge) (\d+\.\d+\.\d+(?: \(build \d+\))?)$/.exec(String(release?.name || '').trim());
   return m ? m[1] : version;
 }
 
 /**
  * The newest desktop release of GitHub's release list that is newer than `current`, as {version, shown, feed, size}, else null.
- * Only published releases tagged desktop-vX.Y.Z that carry a RELEASES file count (a release still uploading does not).
+ * Only releases with a desktop build (buildOf) that carry a RELEASES file count (a release still uploading does not).
  */
 function pickRelease(releases, current, repo = REPO) {
   let best = null;
   for (const r of Array.isArray(releases) ? releases : []) {
-    const m = TAG.exec(String(r?.tag_name || ''));
-    if (!m || r.draft || r.prerelease) continue;
+    const b = buildOf(r);
+    if (!b) continue;
     if (!(r.assets || []).some((a) => a?.name === 'RELEASES')) continue;
-    const version = `${m[1]}.${m[2]}.${m[3]}`;
+    const version = b.version;
     if (!newer(version, current)) continue;
     // The full package Squirrel downloads: its size is the download's 100 % (Update Now's progress bar).
     const full = (r.assets || []).find((a) => /-full\.nupkg$/i.test(String(a?.name || '')));
@@ -246,7 +423,7 @@ function pickRelease(releases, current, repo = REPO) {
   return best;
 }
 
-// macOS (Squirrel.Mac, Electron's autoUpdater): each release desktop-v<version> carries the signed and notarized app of
+// macOS (Squirrel.Mac, Electron's autoUpdater): each release with a desktop build carries the signed and notarized app of
 // each architecture as a zip and its JSON feed (scripts/mac-sign.mjs makes them: Taskdesk-darwin-arm64.zip with
 // RELEASES-darwin-arm64.json, and the same for x64). The app picks the newest release like on Windows and points
 // autoUpdater at the feed of its own architecture (serverType 'json'); Squirrel.Mac downloads the zip, checks that it is
@@ -269,15 +446,24 @@ function pickMacRelease(releases, current, repo = REPO, arch = process.arch) {
   let best = null;
   const names = macAssets(arch);
   for (const r of Array.isArray(releases) ? releases : []) {
-    const m = TAG.exec(String(r?.tag_name || ''));
-    if (!m || r.draft || r.prerelease) continue;
+    const b = buildOf(r);
+    if (!b) continue;
     const zip = (r.assets || []).find((a) => a?.name === names.zip);
     if (!zip || !(r.assets || []).some((a) => a?.name === names.feed)) continue;
-    const version = `${m[1]}.${m[2]}.${m[3]}`;
+    const version = b.version;
     if (!newer(version, current)) continue;
     if (!best || newer(version, best.version)) best = { version, shown: shownOf(r, version), feed: `https://github.com/${repo}/releases/download/${r.tag_name}/${names.feed}`, size: Number(zip.size) || 0 };
   }
   return best;
+}
+
+/**
+ * The channel an Intel Mac app reads when its own has no newer Intel app, else null. Edge builds carry only the Apple
+ * silicon app (desktop-release.yml); the Intel app is built when a promotion puts a build on beta or stable
+ * (desktop-channel.yml). So an Intel app on edge takes the newest beta (or release) instead of standing still.
+ */
+function macFallbackChannel(channel, arch = process.arch) {
+  return channel === 'edge' && arch !== 'arm64' ? 'beta' : null;
 }
 
 /**
@@ -294,7 +480,7 @@ function downloadedBytes(entries, version) {
   return most;
 }
 
-/** Started with --update-now (TaskdeskSetup.exe run over an installed Taskdesk): Update Now at once. */
+/** Started with --update-now (TaskdeskSetup.exe run over an installed Dreamshift): Update Now at once. */
 function wantsUpdateNow(argv) {
   return (argv || []).some((a) => String(a) === '--update-now');
 }
@@ -305,10 +491,59 @@ function updateExe(execPath = process.execPath) {
 }
 
 /**
+ * Windows › Installed apps shows the Uninstall key's DisplayIcon, %LOCALAPPDATA%\taskdesk\app.ico. Squirrel writes that
+ * file only at install, so an install from before the rename kept the Taskdesk ring there after every update (#5202),
+ * while its shortcuts and taskbar pin already showed Dreamshift. Like every icon Windows itself shows, it does not wait
+ * for the in-app reveal: every start (main.cjs, after repairMissingShortcuts) puts `iconFile` (assets/Dreamshift.ico)
+ * there when the file there differs. Only in a Squirrel install; returns true when it wrote the file; never throws.
+ * Remove after 2027-06-30 with legacyShortcuts.
+ */
+function refreshInstalledIcon(iconFile, { execPath = process.execPath, exists = fs.existsSync, fsx = fs, reg = regDisplayIcon } = {}) {
+  try {
+    if (!windowsIdentity(execPath, exists).installed) return false;
+    const target = path.join(path.dirname(updateExe(execPath)), 'app.ico');
+    // Squirrel names the icon in the Uninstall key only when it downloads app.ico itself, and it skips that when the
+    // file is already there. A fresh install's first start (--squirrel-firstrun, before Squirrel writes the key) put
+    // the file there first, so Installed apps showed a blank icon: the key gets its DisplayIcon from here too.
+    try {
+      reg(target);
+    } catch {}
+    const want = fsx.readFileSync(iconFile);
+    let have = null;
+    try {
+      have = fsx.readFileSync(target);
+    } catch {}
+    if (have && Buffer.compare(have, want) === 0) return false;
+    // Through a temp file and a rename, so a crash mid-write never leaves Installed apps a broken icon.
+    const tmp = `${target}.tmp-${process.pid}`;
+    fsx.writeFileSync(tmp, want);
+    fsx.renameSync(tmp, target);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Squirrel's Uninstall key (its id `taskdesk`, never renamed: build-desktop.mjs). */
+const UNINSTALL_KEY = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\taskdesk';
+
+/**
+ * Names `icon` as the Uninstall key's DisplayIcon when the key has none (refreshInstalledIcon). In the background,
+ * through reg.exe: a start never waits for it, and a failure only leaves the icon as it was.
+ */
+function regDisplayIcon(icon, run = require('node:child_process').execFile) {
+  const opts = { windowsHide: true, timeout: 10_000 };
+  run('reg', ['query', UNINSTALL_KEY, '/v', 'DisplayIcon'], opts, (err) => {
+    if (!err) return;
+    run('reg', ['add', UNINSTALL_KEY, '/v', 'DisplayIcon', '/t', 'REG_SZ', '/d', icon, '/f'], opts, () => {});
+  });
+}
+
+/**
  * The sign-in entry of a Squirrel install (app.setLoginItemSettings): Update.exe --processStart Taskdesk.exe, which
  * starts the newest app-<version>\ folder. The args go in bare: Electron quotes each one itself when it writes the
  * Run key (AddQuoteForArg), so a name quoted here reached Update.exe as "Taskdesk.exe", quotes included, and Squirrel
- * failed with "Illegal characters in path": Taskdesk never started at sign-in.
+ * failed with "Illegal characters in path": Dreamshift never started at sign-in.
  */
 function loginItem(openAtLogin, execPath = process.execPath) {
   return { openAtLogin, path: updateExe(execPath), args: ['--processStart', path.basename(execPath)] };
@@ -353,7 +588,7 @@ const SQUIRREL_ID = 'com.squirrel.taskdesk.Taskdesk';
 function windowsIdentity(execPath = process.execPath, exists = fs.existsSync) {
   const exe = path.basename(execPath);
   const update = updateExe(execPath);
-  const name = 'Taskdesk';
+  const name = 'Dreamshift';
   if (/^app-\d/i.test(path.basename(path.dirname(execPath))) && exists(update)) {
     const root = path.dirname(update);
     return {
@@ -377,7 +612,7 @@ function windowsIdentity(execPath = process.execPath, exists = fs.existsSync) {
  *
  * - The install folder `%LOCALAPPDATA%\taskdesk` goes completely. Squirrel's Update.exe cannot delete itself (it runs
  *   the uninstall) and left it, sometimes with an app folder and a .dead mark, behind; a later TaskdeskSetup.exe then
- *   found "Taskdesk" there. Only that folder with its Update.exe, never anything else.
+ *   found "Dreamshift" there. Only that folder with its Update.exe, never anything else.
  * - One question: delete the settings too (the server connection and sign-ins in `settings`, Electron's userData
  *   `%APPDATA%\Taskdesk`, and the app's own files in `%USERPROFILE%\.taskdesk`, `homeFiles`)? No is the default:
  *   a new install is set up again at once. A silent uninstall (`-s`/`--silent`, winget) asks nothing and keeps them.
@@ -385,13 +620,13 @@ function windowsIdentity(execPath = process.execPath, exists = fs.existsSync) {
  * Squirrel ends an uninstall hook after a few seconds, so a hidden PowerShell of its own asks and cleans up: it waits
  * for that Update.exe (`parentPid`, at most 2 min) before it deletes anything. Null when the folder is not Squirrel's.
  */
-function uninstallCleanup({ execPath = process.execPath, exists = fs.existsSync, settings = null, homeFiles = [], homeDir = null, parentPid = process.ppid, tmp = require('node:os').tmpdir() } = {}) {
+function uninstallCleanup({ execPath = process.execPath, exists = fs.existsSync, settings = null, homeFiles = [], homeDir = null, homeLink = null, parentPid = process.ppid, tmp = require('node:os').tmpdir() } = {}) {
   const update = updateExe(execPath);
   const root = path.dirname(update);
   if (path.basename(root).toLowerCase() !== 'taskdesk' || !exists(update)) return null;
   const q = (x) => `'${String(x).replace(/'/g, "''")}'`;
-  const de = 'Taskdesk wird deinstalliert. Sollen auch deine Einstellungen gelöscht werden?\n\nDazu gehören die Verbindung zu deinem Server und deine Anmeldungen. Behältst du sie, ist Taskdesk nach einer neuen Installation gleich wieder eingerichtet.';
-  const en = 'Taskdesk is being uninstalled. Delete your settings too?\n\nThey hold the connection to your server and your sign-ins. Keep them, and Taskdesk is set up again right after a new install.';
+  const de = 'Dreamshift wird deinstalliert. Sollen auch deine Einstellungen gelöscht werden?\n\nDazu gehören die Verbindung zu deinem Server und deine Anmeldungen. Behältst du sie, ist Dreamshift nach einer neuen Installation gleich wieder eingerichtet.';
+  const en = 'Dreamshift is being uninstalled. Delete your settings too?\n\nThey hold the connection to your server and your sign-ins. Keep them, and Dreamshift is set up again right after a new install.';
   const lines = [
     // Out of the install folder first: Windows never deletes a folder a process works in, and the app (so this
     // script) started in app-<version>\. A log of the run in %TEMP% for when something stays behind.
@@ -410,7 +645,7 @@ function uninstallCleanup({ execPath = process.execPath, exists = fs.existsSync,
       // The person's language; a hidden topmost window as the owner, so the question is not behind other windows.
       `  $t = if ((Get-UICulture).TwoLetterISOLanguageName -eq 'de') { ${q(de)} } else { ${q(en)} }`,
       '  $o = New-Object System.Windows.Forms.Form -Property @{ TopMost = $true; ShowInTaskbar = $false }',
-      "  $a = [System.Windows.Forms.MessageBox]::Show($o, $t, 'Taskdesk', 'YesNo', 'Question', 'Button2')",
+      "  $a = [System.Windows.Forms.MessageBox]::Show($o, $t, 'Dreamshift', 'YesNo', 'Question', 'Button2')",
       "  $wipe = ($a -eq 'Yes')",
       '}',
     );
@@ -426,6 +661,8 @@ function uninstallCleanup({ execPath = process.execPath, exists = fs.existsSync,
       `  Remove-Item -LiteralPath ${q(settings)} -Recurse -Force -ErrorAction SilentlyContinue`,
       ...homeFiles.map((f) => `  Remove-Item -LiteralPath ${q(f)} -Recurse -Force -ErrorAction SilentlyContinue`),
       ...(homeDir ? [`  if ((Test-Path -LiteralPath ${q(homeDir)}) -and -not (Get-ChildItem -LiteralPath ${q(homeDir)} -Force)) { Remove-Item -LiteralPath ${q(homeDir)} -Force -ErrorAction SilentlyContinue }`] : []),
+      // The old name's junction once its folder is gone: only the junction itself, never what it leads to.
+      ...(homeLink ? [`  $l = Get-Item -LiteralPath ${q(homeLink)} -Force -ErrorAction SilentlyContinue; if ($l -and $l.LinkType -eq 'Junction' -and -not (Test-Path -LiteralPath ${q(homeDir || homeLink)})) { [IO.Directory]::Delete(${q(homeLink)}) }`] : []),
       '}',
     );
   }
@@ -452,10 +689,12 @@ function uninstallCleanup({ execPath = process.execPath, exists = fs.existsSync,
   return { file: 'powershell.exe', args: ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command', launcher], root, script, scriptPath, launcher };
 }
 
-/** The app's own files in `%USERPROFILE%\.taskdesk` on Windows (no service runs there), for "delete my settings". */
-function windowsHomeFiles(home = require('node:os').homedir()) {
-  const dir = path.join(home, '.taskdesk');
-  return { dir, files: ['update-channel', 'dictation.json', 'chrome-extension'].map((f) => path.join(dir, f)) };
+/** The app's own files in `%USERPROFILE%\.dreamshift` (`.taskdesk` before the move) on Windows (no service runs there),
+ *  for "delete my settings". `link`: the old name, a junction to `dir` once moved (electron/dreamshift-paths.cjs). */
+function windowsHomeFiles(home = require('node:os').homedir(), fsx = fs) {
+  const dir = homeDataDir(home, fsx);
+  const old = path.join(home, '.taskdesk');
+  return { dir, link: dir === old ? null : old, files: ['update-channel', 'dictation.json', 'chrome-extension'].map((f) => path.join(dir, f)) };
 }
 
 /**
@@ -473,9 +712,20 @@ function handleSquirrelEvent(app, argv = process.argv) {
       app.quit();
     }
   };
-  if (event === 'install' || event === 'updated') run([`--createShortcut=${exe}`, '--shortcut-locations=StartMenu,Desktop']);
+  if (event === 'install') run([`--createShortcut=${exe}`, '--shortcut-locations=StartMenu,Desktop']);
+  else if (event === 'updated') {
+    // The Dreamshift shortcuts first, then the ones named Taskdesk from before the rename go (legacyShortcuts).
+    try {
+      spawn(updateExe(), [`--createShortcut=${exe}`, '--shortcut-locations=StartMenu,Desktop'], { detached: true }).on('close', () => {
+        removeLegacyShortcuts(app);
+        app.quit();
+      });
+    } catch {
+      app.quit();
+    }
+  }
   else if (event === 'uninstall') {
-    // Taskdesk no longer starts at sign-in, then the shortcuts go (and below, the taskdesk:// handler).
+    // Dreamshift no longer starts at sign-in, then the shortcuts go (and below, the taskdesk:// handler).
     try {
       app.setLoginItemSettings(loginItem(false));
     } catch {}
@@ -484,6 +734,7 @@ function handleSquirrelEvent(app, argv = process.argv) {
     const done = () => {
       if (--open === 0) app.quit();
     };
+    removeLegacyShortcuts(app);
     try {
       spawn(updateExe(), [`--removeShortcut=${exe}`, '--shortcut-locations=StartMenu,Desktop'], { detached: true }).on('close', done);
     } catch {
@@ -501,14 +752,17 @@ function handleSquirrelEvent(app, argv = process.argv) {
     // taskdesk:// links: every start names its own exe in HKCU\Software\Classes\taskdesk (main.cjs). Left behind, the
     // entry names a deleted exe, and Windows answers an invite link with "Application not found" instead of offering
     // the browser or the next install. Electron removes the entry only while it names this exe.
-    try {
-      note(`taskdesk:// handler removed: ${app.removeAsDefaultProtocolClient('taskdesk')}`);
-    } catch (err) {
-      note(`taskdesk:// handler not removed: ${err && err.message}`);
+    // The same for dreamshift://, the scheme's new name (deeplink.cjs SCHEMES).
+    for (const scheme of ['taskdesk', 'dreamshift']) {
+      try {
+        note(`${scheme}:// handler removed: ${app.removeAsDefaultProtocolClient(scheme)}`);
+      } catch (err) {
+        note(`${scheme}:// handler not removed: ${err && err.message}`);
+      }
     }
     try {
       const h = windowsHomeFiles();
-      const c = uninstallCleanup({ settings: app.getPath('userData'), homeFiles: h.files, homeDir: h.dir });
+      const c = uninstallCleanup({ settings: app.getPath('userData'), homeFiles: h.files, homeDir: h.dir, homeLink: h.link });
       if (!c) {
         note(`no cleanup: ${updateExe()} is not Squirrel's taskdesk folder or missing`);
         done();
@@ -544,7 +798,7 @@ function handleSquirrelEvent(app, argv = process.argv) {
  * The updater of the installed Windows app. `state()`: idle | checking | downloading | ready | latest | error | off.
  * `now()` checks at once and, once the new version is downloaded, restarts into it.
  */
-function setup({ app, autoUpdater, net, log = () => {}, onChange = () => {}, onProgress = () => {}, repo = REPO, mac = false, channel = null, beforeInstall = () => {}, installFailed = () => {}, isInstalled = null, every = EVERY, firstAfter = 60_000 }) {
+function setup({ app, autoUpdater, net, log = () => {}, onChange = () => {}, onProgress = () => {}, repo = REPO, mac = false, arch = process.arch, channel = null, beforeInstall = () => {}, installFailed = () => {}, isInstalled = null, every = EVERY, firstAfter = 60_000 }) {
   // beforeInstall: called right before the app quits to install (Electron closes the windows before before-quit, and
   // nothing may start the app again from then on: main.cjs quitGuard, mesh.portPlan). installFailed: the updater
   // reported an error after that, so no quit follows and the app goes on (quitguard.cjs cancel).
@@ -627,9 +881,15 @@ function setup({ app, autoUpdater, net, log = () => {}, onChange = () => {}, onP
     busy = true;
     set('checking');
     try {
-      const pick = (mac ? pickMacRelease : pickRelease)(await releases(await channel()), app.getVersion(), repo);
+      const pickOn = async (c) => (mac ? pickMacRelease(await releases(c), app.getVersion(), repo, arch) : pickRelease(await releases(c), app.getVersion(), repo));
+      const ch = await channel();
+      let pick = await pickOn(ch);
+      // An Intel Mac app on edge, which has only the Apple silicon app: the newest beta (macFallbackChannel).
+      const fallback = mac ? macFallbackChannel(ch, arch) : null;
+      if (!pick && fallback) pick = await pickOn(fallback);
       if (!pick) {
         busy = false;
+        installWhenReady = false; // an Update Now pressed while this check ran ends here too
         set('latest');
         return false;
       }
@@ -642,6 +902,7 @@ function setup({ app, autoUpdater, net, log = () => {}, onChange = () => {}, onP
       return true;
     } catch (err) {
       busy = false;
+      installWhenReady = false;
       log('check failed', err?.message || err);
       set('error');
       return false;
@@ -672,7 +933,7 @@ function setup({ app, autoUpdater, net, log = () => {}, onChange = () => {}, onP
 }
 
 // ---- Linux ----------------------------------------------------------------------------------------------------------
-// Electron's autoUpdater has no Linux. Each release desktop-v<version> carries, next to the Windows files, the Linux
+// Electron's autoUpdater has no Linux. Each release with a desktop build (desktop-edge, vX.Y.Z-beta.N, vX.Y.Z) carries, next to the Windows files, the Linux
 // packages under fixed names (linuxAsset) and SHA256SUMS. The AppImage checks every 5 min like Windows: it downloads
 // the new AppImage next to the running one, checks its SHA-256 (SHA256SUMS of the release, and GitHub's own digest of
 // the asset when the API gives one), and swaps it in with one rename. The running app keeps its old file open (the
@@ -695,13 +956,13 @@ function linuxAsset(kind, arch = process.arch) {
 function pickLinuxRelease(releases, current, asset, repo = REPO) {
   let best = null;
   for (const r of Array.isArray(releases) ? releases : []) {
-    const m = TAG.exec(String(r?.tag_name || ''));
-    if (!m || r.draft || r.prerelease) continue;
+    const b = buildOf(r);
+    if (!b) continue;
     const assets = r.assets || [];
     const file = assets.find((a) => a?.name === asset);
     const sums = assets.find((a) => a?.name === 'SHA256SUMS');
     if (!file || !sums) continue;
-    const version = `${m[1]}.${m[2]}.${m[3]}`;
+    const version = b.version;
     if (!newer(version, current)) continue;
     if (best && !newer(version, best.version)) continue;
     const dl = `https://github.com/${repo}/releases/download/${r.tag_name}`;
@@ -736,7 +997,7 @@ async function swapAppImage({ fetch, url, want, digest, appImage, fsx = fs, onPr
   } catch {
     throw new Error(`cannot write to ${path.dirname(appImage)}`);
   }
-  const res = await fetch(url, { headers: { 'user-agent': 'Taskdesk' } });
+  const res = await fetch(url, { headers: { 'user-agent': 'Dreamshift' } });
   if (!res.ok || !res.body) throw new Error(`download answered ${res.status}`);
   const hash = crypto.createHash('sha256');
   const total = Number(res.headers?.get?.('content-length')) || 0;
@@ -778,9 +1039,9 @@ async function swapAppImage({ fetch, url, want, digest, appImage, fsx = fs, onPr
  * The Linux updater. `kind`: 'appimage' (updates itself), 'deb' / 'rpm' (says a new version is out), anything else
  * off. States: idle | checking | downloading | ready | latest | available | error | off. `now()` answers
  * 'restarting', 'downloading', 'notice' (a .deb/.rpm: the download page opened), 'latest', 'error' or 'off'.
- * `api`: the releases list (GitHub's by default; the install check of CI points it at a local one).
+ * `api`: a releases list to read instead of GitHub's (the install check of CI points it at a local one, which holds desktop-edge too).
  */
-function setupLinux({ app, net, shell, kind, appImage = process.env.APPIMAGE, restart: restartApp = null, log = () => {}, onChange = () => {}, onProgress = () => {}, notify = () => {}, repo = REPO, api = `https://api.github.com/repos/${repo}/releases?per_page=30`, every = EVERY, firstAfter = 60_000, channel = null }) {
+function setupLinux({ app, net, shell, kind, appImage = process.env.APPIMAGE, restart: restartApp = null, log = () => {}, onChange = () => {}, onProgress = () => {}, notify = () => {}, repo = REPO, api = null, every = EVERY, firstAfter = 60_000, channel = null }) {
   const asset = linuxAsset(kind);
   const on = !!asset && (kind !== 'appimage' || (!!appImage && fs.existsSync(appImage)));
   let state = on ? 'idle' : 'off';
@@ -828,7 +1089,7 @@ function setupLinux({ app, net, shell, kind, appImage = process.env.APPIMAGE, re
         }
         log('new version', version, 'from', pick.url);
         set('downloading');
-        const sums = await fetch(pick.sums, { headers: { 'user-agent': 'Taskdesk' }, signal: AbortSignal.timeout(API_TIMEOUT) });
+        const sums = await fetch(pick.sums, { headers: { 'user-agent': 'Dreamshift' }, signal: AbortSignal.timeout(API_TIMEOUT) });
         if (!sums.ok) throw new Error(`SHA256SUMS answered ${sums.status}`);
         await swapAppImage({ fetch, url: pick.url, want: parseSums(await sums.text(), asset), digest: pick.digest, appImage, onProgress });
         log('ready', version);
@@ -878,4 +1139,4 @@ function setupLinux({ app, net, shell, kind, appImage = process.env.APPIMAGE, re
   };
 }
 
-module.exports = { uninstallCleanup, windowsHomeFiles, wantsUpdateNow, shownOf, channelOf, channelFile, updateChannel, setUpdateChannel, startChannel, firstChannel, ownChannel, pointerTag, isHotfixRelease, releaseSource, squirrelEvent, pickRelease, pickMacRelease, macAssets, MAC_ZIP, MAC_FEED, newer, downloadedBytes, updateExe, loginItem, startupItem, windowsIdentity, handleSquirrelEvent, setup, linuxAsset, pickLinuxRelease, parseSums, swapAppImage, setupLinux, REPO, SQUIRREL_ID };
+module.exports = { buildOf, EDGE_TAG, LEGACY_UNTIL, uninstallCleanup, windowsHomeFiles, wantsUpdateNow, shownOf, channelOf, channelFile, updateChannel, setUpdateChannel, startChannel, firstChannel, ownChannel, pointerTag, isHotfixRelease, releaseSource, squirrelEvent, repairMissingShortcuts, refreshInstalledIcon, regDisplayIcon, UNINSTALL_KEY, legacyShortcuts, removeLegacyShortcuts, pickRelease, pickMacRelease, macAssets, macFallbackChannel, MAC_ZIP, MAC_FEED, newer, downloadedBytes, updateExe, loginItem, startupItem, windowsIdentity, handleSquirrelEvent, setup, linuxAsset, pickLinuxRelease, parseSums, swapAppImage, setupLinux, REPO, SQUIRREL_ID };

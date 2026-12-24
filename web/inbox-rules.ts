@@ -1,5 +1,10 @@
+// EXPERIMENTAL BETA — NOT READY TO USE:
+// The Inbox is an experimental beta feature and is NOT ready for general use. It is hidden by default for new users
+// and gated behind an explicit opt-in setting in Settings › App › Advanced (web/features.ts).
+//
 // The Inbox's pure rules (docs/inbox.md), shared by the service (server/inbox.ts) and the page (web/InboxPage.tsx).
 // Not web/inbox.ts: that one is the "Up next" rule of the task list.
+import { emojify } from "./slackview.ts";
 
 export type ThreadState = "needs" | "draft" | "handled" | "fyi" | "done";
 export const THREAD_STATES: ThreadState[] = ["needs", "draft", "handled", "fyi", "done"];
@@ -19,11 +24,19 @@ export type InboxMessage = {
   at: number;
   text: string;
   to?: string;
+  /** Mail: the Cc header, when the mail has one (the search's cc: and New mail's suggestions). */
+  cc?: string;
   /** In a channel with sub-threads (Slack): the id of the message this one answers in its thread. */
   reply?: string;
   url?: string;
   files?: string[];
 };
+
+/** Each edit is a fresh object, including when someone types the same text again. */
+export type ReplyEdit = { text: string; dirty: boolean };
+export function replyAfterSave(current: ReplyEdit, submitted: ReplyEdit, saved: string): ReplyEdit {
+  return current === submitted ? { text: saved, dirty: false } : current;
+}
 
 export type InboxDraft = {
   text: string;
@@ -48,12 +61,18 @@ export type InboxThread = {
   url?: string;
   summary?: string;
   messages: InboxMessage[];
+  /** List responses only. Full threads have the messages themselves. */
+  searchParticipants?: { from: string; to: string; sent: boolean; received: boolean; hasAttachment?: boolean };
   state: ThreadState;
   draft?: InboxDraft;
+  /** A held non-code send kept apart from a newer ready draft until the agent reports it sent or failed. */
+  pendingSend?: { text: string; at: number };
   unread?: boolean;
   snoozeUntil?: number;
-  /** When Taskdesk last changed it in the real mailbox (server/inbox.ts markMirrored). */
+  /** When Dreamshift last changed it in the real mailbox (server/inbox.ts markMirrored). */
   mirroredAt?: number;
+  /** When the conversation was last brought back into the Inbox on purpose. */
+  backAt?: number;
   updatedAt: number;
   /** The newest message's time (the list's order). */
   lastAt?: number;
@@ -113,7 +132,7 @@ export const AUTO_DEFAULT: AutoDraft = { on: false };
 
 /** `agent`: from before the sync in code (an agent task filled the Inbox); read nowhere any more. `manager`: the Inbox
  *  manager's task; `managerBatch`: the conversations its current round works on. */
-export type InboxData = { /** 2: conversations from before the Inbox manager are marked looked at (server/inbox.ts). */ v?: number; agent?: string; manager?: string; managerBatch?: string[]; sources: InboxSource[]; threads: InboxThread[]; auto?: AutoDraft; /** The person's sorting rules (Channels and style). */ rules?: string; /** The person's split inbox tabs (inboxsplits.ts); none: the defaults. */ splits?: import("./inboxsplits.ts").InboxSplit[] };
+export type InboxData = { /** 2: conversations from before the Inbox manager are marked looked at (server/inbox.ts). */ v?: number; agent?: string; manager?: string; managerBatch?: string[]; sources: InboxSource[]; threads: InboxThread[]; auto?: AutoDraft; /** The person's sorting rules (Channels and style). */ rules?: string };
 
 /** The cheaper model of a provider for drafts: Sonnet on Claude, a mini/flash/haiku-class model elsewhere, else the
  *  provider's first model. `cheapOpen` is OpenRouter's current cheap open model (openmodels.ts). */
@@ -177,11 +196,12 @@ export const sortThreads = <T extends Pick<InboxThread, "lastAt" | "updatedAt" |
  *  (not Done) go first, then by when they were last touched: their newest message or the last change (`updatedAt`).
  *  An older mail the person opens from the mailbox's search is read in as Done with an old newest message; ranked by
  *  that message alone it was cut again in the same save once the Inbox was full, and the page said "This conversation
- *  is gone". */
-export function keptThreads<T extends Pick<InboxThread, "lastAt" | "updatedAt" | "messages" | "state">>(ts: T[], max: number): T[] {
+ *  is gone". Conversations a waiting send or reminder of the outbox needs (`needed`) are kept like open ones. */
+export function keptThreads<T extends Pick<InboxThread, "id" | "lastAt" | "updatedAt" | "messages" | "state">>(ts: T[], max: number, needed: Set<string> = new Set()): T[] {
   if (ts.length <= max) return sortThreads(ts);
   const touched = (t: T) => Math.max(lastAt(t), t.updatedAt ?? 0);
-  const ranked = [...ts].sort((a, b) => Number(a.state === "done") - Number(b.state === "done") || touched(b) - touched(a));
+  const done = (t: T) => Number(t.state === "done" && !needed.has(t.id));
+  const ranked = [...ts].sort((a, b) => done(a) - done(b) || touched(b) - touched(a));
   return sortThreads(ranked.slice(0, max));
 }
 
@@ -249,10 +269,12 @@ export function channelLogo(channel: string, connector?: string, account?: strin
 
 /** Up to two initials of a name or address ("Jane Weber" → JW, "support@example.com" → SU). */
 export function initials(name: string): string {
-  const n = name.replace(/<.*?>/g, "").replace(/@.*/, "").replace(/[^\p{L}\p{N}\s._-]/gu, " ").trim();
-  const words = n.split(/[\s._-]+/).filter(Boolean);
+  // An accent joins its letter (NFC); a vowel sign left over or an invisible joiner is no initial and never splits a word.
+  const n = name.normalize("NFC").replace(/[\p{M}\u200c\u200d]/gu, "").replace(/<.*?>/g, "").replace(/@.*/, "").replace(/[^\p{L}\p{N}\s._-]/gu, " ").trim();
+  // By characters, not UTF-16 units: a letter outside the basic plane (Deseret, Adlam, an astral CJK one) stays whole.
+  const words = n.split(/[\s._-]+/).filter(Boolean).map((w) => [...w]);
   if (!words.length) return "?";
-  if (words.length === 1) return words[0].slice(0, 2).toUpperCase();
+  if (words.length === 1) return words[0].slice(0, 2).join("").toUpperCase();
   return (words[0][0] + words[words.length - 1][0]).toUpperCase();
 }
 
@@ -322,22 +344,36 @@ export function focusDm(shown: ShownMessage[], all = false): FoldItem[] {
 /** A Slack conversation that is a whole DM or group DM (its `ext` is the channel alone), not one sub-thread. */
 export const isSlackDm = (channel: string | undefined, ext: string) => channel === "slack" && !String(ext).includes(":");
 
-/** The message a reply in a Slack DM answers: the newest top-level message from the other side (the one the DM view
- *  shows open and marks, `focusDm`), else the newest top-level message. A reply in one of the DM's sub-threads is not
- *  a target: the Send would land in that older thread, folded away out of sight. Pure, tested. */
-export function slackDmTarget<M extends InboxMessage>(messages: M[]): (M & { depth: number }) | undefined {
-  const top = threadOrder(messages).filter((m) => !m.depth) as (M & { depth: number })[];
-  return [...top].reverse().find((m) => !m.fromMe) ?? top.at(-1);
+/** The mail a reply or forward answers: the one named (`msg`), else the newest from someone else, else the newest. To and
+ *  Cc come from it, and the page sends its id, so both name the same message. Pure, tested. */
+export function answeredMessage<M extends InboxMessage>(messages: M[], msg?: string): M | undefined {
+  return messages.find((m) => m.id === msg) ?? [...messages].reverse().find((m) => !m.fromMe) ?? messages.at(-1);
+}
+
+/** What a mail reply sends besides its text: always the id of the message it answers (`of`), since the server would take a
+ *  newer one when the reply goes out; To and Cc only when the person changed them. Pure, tested. */
+export function mailReplyFields(compose: { mode: "reply" | "all" | "forward"; msg?: string; to?: string; cc?: string; edited?: boolean }, of: InboxMessage | undefined) {
+  return { mode: compose.mode, msg: of?.id, ...(compose.edited ? { to: compose.to, cc: compose.cc } : {}) };
+}
+
+/** The message a reply in a Slack DM answers: the one named (`msg`: the one the page showed at Send), else the newest
+ *  top-level message from the other side (the one the DM view shows open and marks, `focusDm`), else the newest
+ *  top-level message. A reply in one of the DM's sub-threads is not a target by itself: the Send would land in that
+ *  older thread, folded away out of sight. Pure, tested. */
+export function slackDmTarget<M extends InboxMessage>(messages: M[], msg?: string): (M & { depth: number }) | undefined {
+  const all = threadOrder(messages) as (M & { depth: number })[];
+  const top = all.filter((m) => !m.depth);
+  return all.find((m) => m.id === msg) ?? [...top].reverse().find((m) => !m.fromMe) ?? top.at(-1);
 }
 
 /** Where an Inbox reply goes in Slack: always a thread reply (Tim, 2026-12-08), never a top-level message. The channel is
  * the first part of the thread's `ext` ("<channel>" or "<channel>:<thread ts>"). A sub-thread or channel conversation
  * (`ext` with a ts) answers in that thread; a whole DM in the thread of the message `slackDmTarget` picks, which is the
  * one the page names ("Reply in the thread of …"). */
-export function slackReplyTarget(t: Pick<InboxThread, "ext" | "messages">): { channel: string; threadTs: string | null } {
+export function slackReplyTarget(t: Pick<InboxThread, "ext" | "messages">, msg?: string): { channel: string; threadTs: string | null } {
   const [channel, extTs] = String(t.ext).split(":");
   if (extTs) return { channel, threadTs: extTs };
-  const m = slackDmTarget(t.messages ?? []);
+  const m = slackDmTarget(t.messages ?? [], msg);
   const threadTs = (m && (m.reply && m.reply !== m.id ? m.reply : m.id)) || null;
   return { channel, threadTs };
 }
@@ -360,7 +396,7 @@ export const STYLE_SECTIONS = [
 /** What the agent is told when a channel is added or its style is studied again (also shown to the person). */
 export function styleStudyPrompt(s: Pick<InboxSource, "id" | "channel" | "account" | "connector">, name: string): string {
   return [
-    `[Taskdesk Inbox: study ${name}'s writing style in ${channelName(s.channel)} (${s.account}${s.connector ? `, connector ${s.connector}` : ""}), channel id ${s.id}.]`,
+    `[Dreamshift Inbox: study ${name}'s writing style in ${channelName(s.channel)} (${s.account}${s.connector ? `, connector ${s.connector}` : ""}), channel id ${s.id}.]`,
     `Read ${name}'s own sent messages in exactly this channel and account: about 40 recent ones, to different people, written by ${name} (not forwarded, not automatic). Leave out messages written by an agent for ${name} where you can tell.`,
     `Then write the style profile in English, with these sections (short bullet points each, concrete, quote ${name}'s real words):`,
     ...STYLE_SECTIONS.map((x, i) => `${i + 1}. ${x}`),
@@ -369,25 +405,40 @@ export function styleStudyPrompt(s: Pick<InboxSource, "id" | "channel" | "accoun
   ].join("\n");
 }
 
-/** Text as a person reads it: character references decoded, invisible filler (mail preheaders, zero-width joiners) gone,
+/** One line of a message for a list row. `emoji` (a Slack channel): its :shortcodes: as emoji, before the cut, so no name
+ *  is left in half. Pure. */
+export const previewText = (text: string, emoji: Record<string, string> | null = null, max = 200): string => emojify(readable(text), emoji).replace(/\s+/g, " ").slice(0, max);
+
+/** Text as a person reads it: character references decoded, invisible filler (mail preheaders) gone,
  * no runs of blank lines or layout indentation. The sync stores mail this way (kit/lib/inboxsync.mjs `tidyText`); this
- * also cleans what was stored before and what other sources post. */
+ * also cleans what was stored before and what other sources post. A ZWNJ/ZWJ between two real characters is part of
+ * the text (emoji sequences, Persian words), as in `tidyText`; between spaces, filler or the edges it is padding. */
 export function readable(t: string): string {
-  const named: Record<string, string> = { nbsp: " ", amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", zwnj: "", zwj: "", shy: "" };
+  const named: Record<string, string> = { nbsp: " ", amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", zwnj: "\u200c", zwj: "\u200d", shy: "" };
+  const real = (c: string | undefined) => c !== undefined && !/\s/.test(c) && !/[\u200b-\u200f\u00ad\ufeff\u034f\u2060-\u2064\u180e]/.test(c);
   return t
     .replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (m, e: string) => {
       if (e[0] === "#") {
         const n = e[1] === "x" || e[1] === "X" ? parseInt(e.slice(2), 16) : Number(e.slice(1));
-        return n > 0 && n <= 0x10ffff ? String.fromCodePoint(n) : m;
+        return n > 0 && n <= 0x10ffff && !(n >= 0xd800 && n <= 0xdfff) ? String.fromCodePoint(n) : m;
       }
       const key = e.toLowerCase();
       return Object.hasOwn(named, key) ? named[key] : m;
     })
-    .replace(/[\u200b-\u200f\u00ad\ufeff\u034f\u2060-\u2064\u180e]/g, "")
+    .replace(/[\u200b-\u200f\u00ad\ufeff\u034f\u2060-\u2064\u180e]/g, (m, off: number, s: string) => ((m === "\u200c" || m === "\u200d") && real(s[off - 1]) && real(s[off + 1]) ? m : ""))
     .replace(/[\u00a0\t ]+/g, " ")
     .split(/\r?\n/)
     .map((l) => l.trim())
     .join("\n")
     .replace(/\n{3,}/g, "\n\n")
     .trim();
+}
+
+/** A first message can fail while a different conversation's composer is open. */
+export type FirstMessage = { draft: string; sent: string | null };
+export function firstMessages(state: Map<string, FirstMessage>, action: { id: string; value: FirstMessage | null }) {
+  const next = new Map(state);
+  if (action.value && (action.value.draft || action.value.sent)) next.set(action.id, action.value);
+  else next.delete(action.id);
+  return next;
 }

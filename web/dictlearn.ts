@@ -30,19 +30,19 @@ function termLike(w: string, sentenceStart: boolean): boolean {
 
 /** Pairs of tokens that differ between `before` and `after`: runs replaced one for one, or several old tokens joined
  *  into one new one ("Acme Corp" → "AcmeCorp"). */
-function replaced(a: string[], b: string[]): { old: string; now: string; at: number }[] {
+function replaced(a: string[], b: string[]): { old: string; now: string; at: number; joined?: boolean }[] {
   // Longest common subsequence of the tokens (texts are short: one dictation).
   const n = a.length;
   const m = b.length;
   const L: number[][] = Array.from({ length: n + 1 }, () => Array(m + 1).fill(0));
   for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) L[i][j] = a[i] === b[j] ? L[i + 1][j + 1] + 1 : Math.max(L[i + 1][j], L[i][j + 1]);
-  const out: { old: string; now: string; at: number }[] = [];
+  const out: { old: string; now: string; at: number; joined?: boolean }[] = [];
   let i = 0;
   let j = 0;
   const flush = (ra: string[], rb: string[], at: number) => {
     if (!ra.length || !rb.length) return;
     if (ra.length === rb.length) ra.forEach((o, k) => out.push({ old: o, now: rb[k], at: at + k }));
-    else if (rb.length === 1 && ra.length <= 3) out.push({ old: ra.join(''), now: rb[0], at });
+    else if (rb.length === 1 && ra.length <= 3) out.push({ old: ra.join(''), now: rb[0], at, joined: true });
   };
   while (i < n || j < m) {
     if (i < n && j < m && a[i] === b[j]) {
@@ -77,7 +77,8 @@ export function learnWords(said: string, now: string): string[] {
   }
   const out: string[] = [];
   for (const r of replaced(a, b)) {
-    if (r.old === r.now) continue;
+    // Words joined with nothing else changed ("Open AI" → "OpenAI") are a fix too: speech to text split the name.
+    if (r.old === r.now && !r.joined) continue;
     const d = distance(r.old, r.now);
     const close = d <= Math.max(1, Math.ceil(Math.max(r.old.length, r.now.length) * 0.4));
     if (!close || !termLike(r.now, starts.has(r.at))) continue;

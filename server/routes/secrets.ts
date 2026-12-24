@@ -1,4 +1,4 @@
-// Settings › Keys (server/secrets.ts, docs/secrets.md): the keys programs and agents use, in the person's vaults.
+// Settings › Passwords and keys › Keys (server/secrets.ts, docs/secrets.md): the keys programs and agents use, in the person's vaults.
 //   GET  /api/secrets                 { secrets, vaults, devices, move }: every secret (never a value) with its level,
 //                                     check, last use and "Used by", and the keys a connector needs that are not
 //                                     stored yet (`missing: true`, "No value yet")
@@ -16,7 +16,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Router } from './router.ts';
 import { json, readBody, route } from './router.ts';
-import type { Ctx } from '../ctx.ts';
+import { personOf } from '../requestperson.ts';
+import { byAgent } from '../ctx.ts';
 import { getPerson, isMultiplayer } from '../people.ts';
 import { fromThisMachine } from '../identity.ts';
 import { broadcast } from '../store.ts';
@@ -30,13 +31,6 @@ import { kitText } from '../kit.ts';
 const AGENT_OK = new Set(['set']);
 const ROOT = path.dirname(path.dirname(path.dirname(fileURLToPath(import.meta.url))));
 
-function personOf(ctx: Ctx): string | null {
-  if (!isMultiplayer()) return '';
-  if (!ctx.person) return null;
-  if (ctx.actor.kind === 'person' && ctx.actor.person === ctx.person) return ctx.person;
-  return ctx.actor.kind === 'agent' && ctx.actor.person === ctx.person ? ctx.person : null;
-}
-const byAgent = (ctx: Ctx) => ctx.actor.kind === 'agent' || !!ctx.via;
 /** A key changed: the connectors' state reads its keys too (the shared count), so it is read again first. */
 const changed = (p: string) => {
   const tell = () => broadcast({ type: 'secrets', ...(p ? { person: p } : {}) });
@@ -60,7 +54,7 @@ export type SecretRow = {
   lastUse?: { at: number; by: string; task?: string; taskTitle?: string };
   usedBy: { kind: string; label: string; to: string; id?: string }[];
   checkable: boolean;
-  /** Taskdesk itself uses it (a provider, voice, a messenger) and cannot open it at this level. */
+  /** Dreamshift itself uses it (a provider, voice, a messenger) and cannot open it at this level. */
   serverCannot?: true;
   from?: string;
   /** The move found another value for it in an older store (`from`): the person picks one (a new value settles it). */
@@ -110,7 +104,7 @@ export async function rowsOf(person: string): Promise<SecretRow[]> {
 
 /** The shared count of what needs the person (Passwords, Secrets, Connectors), each thing once: a connector that broke
  *  (also for a key it misses) counts under Connectors; a secret counts when it needs the person itself (its check
- *  failed, Taskdesk uses it at a level it cannot open, or the move found another value for it) and no broken connector counts it already. */
+ *  failed, Dreamshift uses it at a level it cannot open, or the move found another value for it) and no broken connector counts it already. */
 export async function needsOf(person: string): Promise<{ secrets: number; connectors: number; total: number }> {
   const rows = await rowsOf(person).catch(() => [] as SecretRow[]);
   const broken = new Set((lastLogins(person)?.broken ?? []).filter((b) => b.kind === 'connector').map((b) => b.name));
@@ -127,7 +121,7 @@ function applyKit(person: string) {
     if (p) void kitText(p, ['apply']).catch(() => '');
     return;
   }
-  execFile(process.execPath, [path.join(ROOT, 'kit/bin/taskdesk'), 'apply'], { timeout: 60_000 }, () => {});
+  execFile(process.execPath, [path.join(ROOT, 'kit/bin/dreamshift'), 'apply'], { timeout: 60_000 }, () => {});
 }
 
 export function register(router: Router) {
@@ -148,7 +142,7 @@ export function register(router: Router) {
       }
       if (method === 'GET' && what === 'needs') return json(res, 200, await needsOf(p));
       if (method !== 'POST' || !what) return json(res, 404, { error: 'Not found' });
-      if (byAgent(ctx) && !AGENT_OK.has(what)) return json(res, 403, { error: 'Only the person does that, in Settings › Keys. Agents store keys with `taskdesk secret set`.' });
+      if (byAgent(ctx) && !AGENT_OK.has(what)) return json(res, 403, { error: 'Only the person does that, in Settings › Passwords and keys › Keys. Agents store keys with `taskdesk secret set`.' });
       if (what === 'reveal' && isMultiplayer() && fromThisMachine(req)) return json(res, 403, { error: 'Secrets are shown in the app only.' });
       const body = await readBody(req);
       const { name, service } = checkName(body.name, body.service);

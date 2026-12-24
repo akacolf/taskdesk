@@ -212,6 +212,7 @@ test('the computer\'s share request: only well-formed boxes; keep boxes never op
   // An approval request (logins-ask) has no purpose field: the helper opens release boxes only (loginsmac.ts run).
   const computer = key();
   const seen: { purpose?: string }[] = [];
+  mac._setNotify(() => {});
   mac._setHelper(async (_args, input) => (seen.push(JSON.parse(input!)), { ok: false }));
   const answered = new Promise((resolve) => mac.loginsAskHere({ id: 'login_aaaaaaaaaaaa', rev: 1, person: 'x', taskTitle: 't', reason: 'r', sites: ['a.example.com'], items: [], minutes: 60, sealed: { v1: sealed.seal(computer.pub, 'tok', sealed.aadFor('keep', 'x', 'v1')) }, vaultNames: { v1: 'v1' } }, resolve));
   await answered;
@@ -236,6 +237,10 @@ test('set up again binds the key: the computer is asked to rebind, and a bound k
   assert.deepEqual(msgs.map((x) => x.rebind), [false, true]);
   assert.equal(m.publicKey, bound.pub);
   assert.equal(sl.macKeyOf(P)!.bound, true);
+  // The phone apps ask by themselves to link it again (relink), only once a phone holds the vaults' key.
+  assert.equal(sl.overview(P).relink, null, 'no phone: nothing to link');
+  sl.setPhoneKey(P, key().pub, undefined);
+  assert.deepEqual(sl.overview(P).relink, { host: 'hanas-mac', label: 'hanas-mac', mac: null });
 });
 
 test('POST /api/site-logins/computer/share reaches the shareToPhone handler instead of returning 404', async () => {

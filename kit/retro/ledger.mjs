@@ -25,7 +25,8 @@ labels.forEach((l, n) => {
     remedy_layer: l.remedy_layer, remedy: l.remedy, examples: [] };
   p.count++; p.lastSeen = day;
   if (l.avoidable !== 'no') p.avoidable = (p.avoidable ?? 0) + 1;
-  if (p.examples.length < 5) p.examples.push({ day, task: ep.task, q: (ep.question ?? ep.reply ?? '').slice(0, 160), reply: (ep.reply ?? '').slice(0, 120) });
+  // A cut never ends on the first half of an emoji (as extract.mjs `short` does).
+  if (p.examples.length < 5) p.examples.push({ day, task: ep.task, q: (ep.question ?? ep.reply ?? '').slice(0, 160).replace(/[\uD800-\uDBFF]$/, ''), reply: (ep.reply ?? '').slice(0, 120).replace(/[\uD800-\uDBFF]$/, '') });
   today[l.pattern] = (today[l.pattern] ?? 0) + 1;
   // A fixed pattern that comes back is open again: the fix did not hold.
   if (p.status === 'fixed' && p.fixedOn && day > p.fixedOn) { p.status = 'regressed'; }
@@ -34,7 +35,7 @@ ledger.days[day] = { metrics, categories: cats, patterns: today };
 fs.writeFileSync(ledgerFile, JSON.stringify(ledger, null, 2));
 
 const avoid = labels.filter((l) => l.avoidable === 'yes').length;
-const out = [`# Retro ${day}`, '', metrics ? `Tasks ${metrics.tasks} · cards ${metrics.asks} · done ${metrics.dones} · cards per done ${metrics.asksPerDone} · corrections after done ${metrics.corrections} · service restarts in turns ${metrics.restarts}` : '',
+const out = [`# Retro ${day}`, '', metrics ? `Chats ${metrics.tasks} · cards ${metrics.asks} · done ${metrics.dones} · cards per done ${metrics.asksPerDone} · corrections after done ${metrics.corrections} · service restarts in turns ${metrics.restarts}` : '',
   `Interruptions labeled: ${labels.length}, avoidable: ${avoid}`, '', '## Categories',
   ...Object.entries(cats).sort((a, b) => b[1] - a[1]).map(([k, v]) => `- ${k}: ${v}`), '', '## Top patterns (all time, open or regressed)',
   ...Object.entries(ledger.patterns).filter(([, p]) => p.status !== 'fixed' && p.status !== 'wontfix')

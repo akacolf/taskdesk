@@ -66,8 +66,13 @@ test('the whole way: provider, token, defaults, the exact price, create, hand-ov
   assert.deepEqual(plan.tiers.map((t) => [t.id, t.available, t.price]), [['small', true, '$24.00'], ['rec', true, '$48.00'], ['team', false, '']]);
   await flow.act('tier', q('id=small'));
   assert.equal(last().price, '$24.00');
+  assert.equal(plan.tiers.find((t) => t.id === 'small').instead, '', 'the usual size, sold here: nothing to explain');
   await flow.act('region', q('id=nyc3'));
   assert.equal(last().size, 's-4vcpu-8gb'); // no 2/4 in nyc3: the next bigger one
+  // ... and S4 says why it costs more: the size it stands in for, the place and its own name.
+  const small = last().tiers.find((t) => t.id === 'small');
+  assert.deepEqual([small.instead, small.place, small.sizeLabel, small.price], ['s-2vcpu-4gb', 'New York 3', 's-4vcpu-8gb', '$48.00']);
+  assert.equal(last().tiers.find((t) => t.id === 'rec').instead, '');
   await flow.act('tier', q('id=team'));
   assert.equal(last().price, ''); // no 8/16 at all
   await flow.act('create');
@@ -77,7 +82,7 @@ test('the whole way: provider, token, defaults, the exact price, create, hand-ov
   await flow.act('create');
   assert.equal(created.length, 1);
   assert.equal(created[0].claim, 'tdc1_CLAIM');
-  assert.deepEqual({ ...created[0].server }, { provider: 'digitalocean', id: '42', name: 'taskdesk', ip: '192.0.2.7', consoleUrl: 'https://cloud.digitalocean.com/droplets/42', price: '$48.00', region: 'nyc3', size: 's-4vcpu-8gb' });
+  assert.deepEqual({ ...created[0].server }, { provider: 'digitalocean', id: '42', name: 'dreamshift', ip: '192.0.2.7', consoleUrl: 'https://cloud.digitalocean.com/droplets/42', price: '$48.00', region: 'nyc3', size: 's-4vcpu-8gb' });
   assert.equal(prov.calls.find((c) => c.path === '/droplets').body.user_data, 'cloud:tdc1_CLAIM');
   assert.equal(flow.hasToken(), false);
   assert.equal(last().step, 'done');
@@ -158,6 +163,24 @@ test('a failed creation stays on the plan with the reason; Back and Cancel forge
   assert.equal(await flow.act('cancel'), 'leave');
 });
 
+test('Create again after a failed try: the old error goes first, so the screens read the next answer as new', async () => {
+  const fake = fakeDO({ fail: { path: '/droplets', error: cc.plainError('digitalocean', 422, { id: 'unprocessable_entity', message: 'You have reached the droplet limit' }) } });
+  const { flow, models, last } = setup({ fake });
+  flow.start();
+  await flow.act('provider', q('id=digitalocean'));
+  await flow.act('next');
+  await flow.act('token', q(''), async () => TOKEN);
+  await flow.act('create');
+  const old = last().error;
+  assert.match(old, /limit/);
+  const from = models.length;
+  await flow.act('create');
+  const after = models.slice(from);
+  assert.equal(after[0].error, '', 'the first view after the second Create has no error');
+  assert.equal(after[0].step, 'plan');
+  assert.equal(last().error, old); // the same refusal again, after the cleared view
+});
+
 test('the SSH key: offered when ~/.ssh has one, on by default, can be turned off', async () => {
   const pub = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl demo@example.com';
   const fake = fakeDO();
@@ -229,7 +252,7 @@ test('a preset from the app: the provider opens at its token step, the size is p
   flow.leave();
   flow.start();
   assert.equal(last().step, 'provider');
-  assert.equal(last().soon[0].name, 'Taskdesk Cloud');
+  assert.equal(last().soon[0].name, 'Dreamshift Cloud');
 });
 
 // ---------- one server per Create (PR #650 review: overlapping Creates made two billable servers) ----------
@@ -625,7 +648,7 @@ test('Hostinger: the script with the setup token goes at the first report or aft
 
 // The tour drives the flow over IPC (main.cjs create:*): Create is not awaited there, so `creating` must be true in the
 // view right after the call; the soon list and an unknown action change nothing (moved here when the separate create page was removed).
-test('IPC caller: creating is true at once after Create, Taskdesk Cloud stays coming soon, no token in a view', async () => {
+test('IPC caller: creating is true at once after Create, Dreamshift Cloud stays coming soon, no token in a view', async () => {
   const { flow, models, last } = setup();
   flow.start({ provider: 'digitalocean' });
   assert.equal(last().step, 'token');
@@ -673,4 +696,36 @@ test('create:token contract: a good key ends at plan, a bad or out-of-turn key e
   assert.notEqual(early.step, 'plan');
   assert.match(early.error, /hosting company again/);
   assert.deepEqual(off.tokens, [], 'the key is not used out of turn');
+});
+
+test('a retry lookup 4xx keeps the pending record so the next retry finds the server instead of making a second one', async () => {
+  const account = doAccount({ drop: 1, hideFor: 99 });
+  const baseHttp = account.http;
+  let denyLookup = false;
+  account.http = async (method, p, body) => {
+    if (denyLookup && method === 'GET' && p.startsWith('/droplets?tag_name=')) throw cc.plainError('digitalocean', 403, { id: 'forbidden', message: 'Forbidden' });
+    return baseHttp(method, p, body);
+  };
+  const store = memoryStore();
+  const { flow, created, last } = flowWith(account, { store });
+  await toPlan(flow);
+  // First try creates the droplet, drops the answer, and cannot see it yet: record stays with sent: true.
+  await flow.act('create');
+  assert.equal(account.droplets.length, 1);
+  assert.equal(store.read().sent, true);
+
+  // Retry fails on the lookup with 403 (e.g. token revoked / missing read scope): pending record must not be cleared.
+  denyLookup = true;
+  await flow.act('create');
+  assert.equal(last().step, 'plan');
+  assert.equal(store.read()?.sent, true, 'pending record kept after lookup 403');
+
+  // Once the token works again, the next retry finds the existing droplet instead of creating a second one.
+  denyLookup = false;
+  account.reveal();
+  await flow.act('create');
+  assert.equal(last().step, 'done');
+  assert.equal(account.posts(), 1, 'no second POST /droplets');
+  assert.equal(account.droplets.length, 1);
+  assert.equal(created.length, 1);
 });

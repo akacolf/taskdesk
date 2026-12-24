@@ -43,3 +43,56 @@ test('a sign-in while a probe is on its way: the next check starts a fresh one',
   await Promise.all([first, second]);
   assert.equal(started(), before + 2);
 });
+
+test('a slow pre-sign-in probe finishing after forgetProbe() does not poison the cache', async () => {
+  const slowFailBin = path.join(dir, 'slow-fail-agent');
+  fs.writeFileSync(slowFailBin, `#!/bin/bash\necho start >> '${starts}'\nsleep 0.25\nexit 1\n`, { mode: 0o755 });
+  const fastOkBin = path.join(dir, 'fast-ok-agent');
+  fs.writeFileSync(
+    fastOkBin,
+    `#!${process.execPath}
+const fs = require('node:fs');
+const readline = require('node:readline');
+fs.appendFileSync(${JSON.stringify(starts)}, 'start\\n');
+const rl = readline.createInterface({ input: process.stdin });
+rl.on('line', (line) => {
+  let m;
+  try { m = JSON.parse(line); } catch { return; }
+  if (m.method === 'initialize') process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: m.id, result: { protocolVersion: 1 } }) + '\\n');
+  else if (m.method === 'session/new') process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: m.id, result: { sessionId: 's1' } }) + '\\n');
+  else if (m.method === 'session/close') {
+    process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: m.id, result: {} }) + '\\n');
+    process.exit(0);
+  }
+});
+`,
+    { mode: 0o755 },
+  );
+
+  try {
+    // Case 1: slow pre-sign-in failure resolves after a fast post-sign-in success.
+    forgetProbe('opencode');
+    process.env.TASKDESK_ACP_OPENCODE_BIN = slowFailBin;
+    const stale = probe(spec, null, 5_000);
+    forgetProbe('opencode');
+    process.env.TASKDESK_ACP_OPENCODE_BIN = fastOkBin;
+    const fresh = await probe(spec, null, 5_000);
+    assert.equal(fresh.ok, true);
+    const staleResult = await stale;
+    assert.equal(staleResult.ok, false);
+    const cached = await probe(spec, null, 5_000);
+    assert.equal(cached.ok, true, 'stale pre-sign-in failure must not overwrite newer cached success');
+
+    // Case 2: slow pre-sign-in failure resolves after forgetProbe() with no newer probe yet started.
+    forgetProbe('opencode');
+    process.env.TASKDESK_ACP_OPENCODE_BIN = slowFailBin;
+    const onlyStale = probe(spec, null, 5_000);
+    forgetProbe('opencode');
+    await onlyStale;
+    process.env.TASKDESK_ACP_OPENCODE_BIN = fastOkBin;
+    const afterForget = await probe(spec, null, 5_000);
+    assert.equal(afterForget.ok, true, 'forgotten probe must not populate cache and block the next check');
+  } finally {
+    process.env.TASKDESK_ACP_OPENCODE_BIN = bin;
+  }
+});

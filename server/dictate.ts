@@ -6,20 +6,23 @@ import os from 'node:os';
 import path from 'node:path';
 import { caps, isServer } from './mode.ts';
 import { getSettings } from './settings.ts';
+import { clip } from '../web/imagerefs.ts';
+import { textWindow } from '../web/textwindow.ts';
 import { listProviders, readKeyFor } from './providers.ts';
 import { isMultiplayer } from './people.ts';
 import { SPEECH_MODELS, effectiveLanguage, setupModel, speechModel, type SpeechModel } from './speech/catalog.ts';
 import { cloudReady, cloudTranscribe, CLOUD_LABELS, DEFAULT_MODELS } from './speech/cloud.ts';
 import { BENCH_SECONDS, WHISPER_CPP, benchOf, benchWav, isSlow, measure, recordBench, tooSlow } from './speech/bench.ts';
 import { abortError, engineSupported, localTranscribe as modelTranscribe, speechTier } from './speech/engine.ts';
-import { mainCleanupModel, providerCleanup } from './speech/llm.ts';
-import { DEFAULT_CLEANUP_PROMPT, allWords, languagesOf, speechPrefs, spokenLanguage, type SpeechPrefs } from './speech/prefs.ts';
+import { autoCleanupModels, providerCleanup } from './speech/llm.ts';
+import { DEFAULT_CLEANUP_PROMPT, allWords, automaticEngines, languagesOf, speechPrefs, spokenLanguage, type SpeechPrefs } from './speech/prefs.ts';
 import { download, ensureSilero, installedPath, isReady, sileroPath } from './speech/store.ts';
 import { openaiUrl } from './speech/openaibase.ts';
 import { makeSpeechTextCorrector, removeSpeechFillerWords } from './speech/words.ts';
 import { AMBIGUOUS_MARKS, applySnippets, spokenMarks } from './dictformat.ts';
+import { homeData } from './datahome.ts';
 
-const MODELS = path.join(os.homedir(), '.taskdesk', 'models');
+const MODELS = path.join(homeData(), 'models');
 const MODEL = path.join(MODELS, 'ggml-large-v3-turbo-q5_0.bin');
 const VAD = path.join(MODELS, 'ggml-silero-v5.1.2.bin');
 const PORT = Number(process.env.TASKDESK_WHISPER_PORT) || 5279;
@@ -39,10 +42,10 @@ export function whisperThreads(cores = os.availableParallelism()): number {
 // Words Whisper gets wrong without a hint. The prompt also sets the style: punctuation, German and English mixed.
 // Add your own names and terms as "words": ["…"] in ~/.taskdesk/dictation.json (read at each service start).
 const BASE_VOCAB =
-  'Taskdesk, Linear, Claude, Claude Code, Opus, Sonnet, Haiku, OpenAI, Whisper, PR, Pull Request, Merge, Staging, Deploy, Sentry, Slack, Electron, TypeScript, API, MCP, CLI, Repo, Branch, Commit, Preview, Bug, Default';
+  'Dreamshift, Linear, Claude, Claude Code, Opus, Sonnet, Haiku, OpenAI, Whisper, PR, Pull Request, Merge, Staging, Deploy, Sentry, Slack, Electron, TypeScript, API, MCP, CLI, Repo, Branch, Commit, Preview, Bug, Default';
 function ownWords(): string[] {
   try {
-    const w = (JSON.parse(fs.readFileSync(path.join(os.homedir(), '.taskdesk', 'dictation.json'), 'utf8')) as { words?: unknown }).words;
+    const w = (JSON.parse(fs.readFileSync(path.join(homeData(), 'dictation.json'), 'utf8')) as { words?: unknown }).words;
     return Array.isArray(w) ? w.filter((x): x is string => typeof x === 'string' && !!x.trim()).map((x) => x.trim()) : [];
   } catch {
     return [];
@@ -120,7 +123,7 @@ function localWhisperUsable(): boolean {
 
 /** What a person reads when local speech to text is here but far too slow for this machine (#1238). */
 export const tooSlowText = () =>
-  `Local speech to text is too slow on ${isServer() ? 'this server' : 'this computer'}. Add a cloud key in Settings › Dictation, or pick a faster model there`;
+  `Local speech to text is too slow on ${isServer() ? 'this server' : 'this computer'}. Add a cloud key in Settings › Voice, or pick a faster model there`;
 
 /** The legacy engines (whisper.cpp on this machine, or the server's / person's OpenAI and OpenRouter keys). */
 function legacyReady(person?: string | null): boolean {
@@ -153,22 +156,34 @@ async function refreshApple() {
 }
 void refreshApple();
 
-/** Which engine runs for `person` now, in words, and whether one can run. */
-export function speechRoute(person?: string | null): { engine: 'off' | 'local' | 'apple' | 'cloud' | 'legacy' | 'none'; label: string; model?: SpeechModel; /** too slow here (speech/bench.ts) */ slow?: boolean } {
+const APPLE_LABEL = 'Apple Speech (on this computer)';
+
+/** Which engine runs for `person` now, in words, and whether one can run. Automatic (the default) tries this
+ *  platform's engines in order (`automaticEngines`: Apple's on-device speech first where it runs). `noApple`: Automatic
+ *  without Apple (it has no model for the person's language). */
+export function speechRoute(person?: string | null, opts: { noApple?: boolean } = {}): { engine: 'off' | 'local' | 'apple' | 'cloud' | 'legacy' | 'none'; label: string; model?: SpeechModel; /** too slow here (speech/bench.ts) */ slow?: boolean } {
   const p = speechPrefs(person);
   if (p.engine === 'off') return { engine: 'off', label: 'Off' };
-  if (p.engine === 'apple') return appleHere ? { engine: 'apple', label: 'Apple (on this computer)' } : { engine: 'none', label: 'Apple speech is not available here' };
+  if (p.engine === 'apple') return appleHere ? { engine: 'apple', label: APPLE_LABEL } : { engine: 'none', label: 'Apple speech is not available here' };
   if (p.engine === 'cloud') return p.cloud && cloudReady(p.cloud, person) ? { engine: 'cloud', label: `${CLOUD_LABELS[p.cloud.provider]} ${p.cloud.model || DEFAULT_MODELS[p.cloud.provider]}` } : { engine: 'none', label: 'The cloud service needs a key' };
-  const m = localModelFor(p);
-  if (m) return { engine: 'local', label: m.name, model: m };
-  if (p.engine === 'local') return { engine: 'none', label: 'Download the model in Settings › Dictation' };
-  if (legacyReady(person)) return { engine: 'legacy', label: !cloudFirst() && localWhisperUsable() ? 'whisper.cpp large-v3-turbo' : CLOUD_KEY() ? `OpenAI ${CLOUD_STT}` : `OpenRouter ${VOICE_STT}` };
+  if (p.engine === 'local') {
+    const m = localModelFor(p);
+    return m ? { engine: 'local', label: m.name, model: m } : { engine: 'none', label: 'Download the model in Settings › Voice' };
+  }
+  for (const e of automaticEngines({ apple: appleHere && !opts.noApple })) {
+    if (e === 'apple') return { engine: 'apple', label: APPLE_LABEL };
+    if (e === 'local') {
+      const m = localModelFor(p);
+      if (m) return { engine: 'local', label: m.name, model: m };
+    }
+    if (e === 'legacy' && legacyReady(person)) return { engine: 'legacy', label: !cloudFirst() && localWhisperUsable() ? 'whisper.cpp large-v3-turbo' : CLOUD_KEY() ? `OpenAI ${CLOUD_STT}` : `OpenRouter ${VOICE_STT}` };
+  }
   // Local speech is here but measured as far too slow: say so instead of letting every message time out.
   if (localDictation() || SPEECH_MODELS.some((m) => isReady(m))) return { engine: 'none', label: tooSlowText(), slow: true };
   return { engine: 'none', label: 'Not set up' };
 }
 
-/** Whether speech to text works for `person`: their choice in Settings › Dictation (a local model, Apple's speech, a cloud
+/** Whether speech to text works for `person`: their choice in Settings › Voice (a local model, Apple's speech, a cloud
  *  service), or Automatic: a downloaded local model, whisper.cpp here, or a cloud key (the server's OpenAI or OpenRouter
  *  key, or the person's own OpenRouter key). When it is false every app hides its mic (caps.dictation, GET /api/dictate). */
 export function dictationStatus(person?: string | null) {
@@ -254,10 +269,11 @@ function engines(person: string | null | undefined, voice: boolean): Engine[] {
   return out;
 }
 
-async function cloudCall(wav: Buffer, language: string, e: Engine, signal?: AbortSignal): Promise<string> {
+async function cloudCall(wav: Buffer, language: string, e: Engine, signal?: AbortSignal, german = true): Promise<string> {
   // The prompt sets style and vocabulary; German and English are often mixed in one sentence. Another fixed language
-  // gets the vocabulary only: the German sentence would name the wrong languages for it.
-  const mixed = language === 'auto' || language === 'de' || language === 'en';
+  // gets the vocabulary only: the German sentence would name the wrong languages for it. So does a detected language
+  // ("auto") for a person who speaks no German (`german`): French and English, say.
+  const mixed = language === 'de' || language === 'en' || (language === 'auto' && german);
   const send = (withLanguage: boolean) => {
     const form = new FormData();
     form.append('file', new Blob([new Uint8Array(wav)], { type: 'audio/wav' }), 'audio.wav');
@@ -277,10 +293,11 @@ async function cloudCall(wav: Buffer, language: string, e: Engine, signal?: Abor
   // 422. The same engine then detects the language, as before the code was sent.
   if ((res.status === 400 || res.status === 422) && language !== 'auto') {
     const why = await res.text();
-    if (!/language/i.test(why)) throw new Error(`${e.name} ${res.status}: ${why.slice(0, 200)}`);
+    if (!/language/i.test(why)) throw new Error(`${e.name} ${res.status}: ${clip(why, 200)}`);
     res = await send(false);
   }
-  if (!res.ok) throw new Error(`${e.name} ${res.status}: ${(await res.text()).slice(0, 200)}`);
+  // clip, not slice: the engine's words never end in half an emoji.
+  if (!res.ok) throw new Error(`${e.name} ${res.status}: ${clip(await res.text(), 200)}`);
   const text = (((await res.json()) as { text?: string }).text ?? '').replace(/\s+/g, ' ').trim();
   return HALLUCINATIONS.test(text) || text.startsWith('Deutsch und Englisch, oft gemischt') ? '' : text;
 }
@@ -290,14 +307,14 @@ const wordCount = (t: string) => t.split(/\s+/).filter(Boolean).length;
 /** Cloud transcript: the first engine that answers. A transcript far too short for the speech goes once more through
  *  the next engine, and the longer one wins: a skipped sentence costs more than a second call. `parallel`: the next
  *  engine starts at once as a backup (voice messages: Voxtral sometimes takes 20 s or more, then the backup is there). */
-async function keyCloudTranscribe(wav: Buffer, language: string, list: Engine[], parallel = false, signal?: AbortSignal): Promise<string> {
+async function keyCloudTranscribe(wav: Buffer, language: string, list: Engine[], parallel = false, signal?: AbortSignal, german = true): Promise<string> {
   const speech = speechSeconds(wav);
   if (speech !== null && speech < 0.3) return '';
   const started = new Map<number, Promise<string>>();
   const run = (i: number) => {
     let p = started.get(i);
     if (!p) {
-      p = cloudCall(wav, language, list[i], signal);
+      p = cloudCall(wav, language, list[i], signal, german);
       p.catch(() => {}); // a backup nobody reads must not end the service
       started.set(i, p);
     }
@@ -334,7 +351,8 @@ async function keyCloudTranscribe(wav: Buffer, language: string, list: Engine[],
 
 const MERGE_WAIT_MS = Number(process.env.TASKDESK_VOICE_MERGE_WAIT_MS) || 5000;
 const MERGE_PROMPT = `You get two speech-recognition transcripts of the same short voice message. The speaker may mix languages, often in one sentence (English tech words stay English). Write the one most likely exact transcript: where they differ, take the reading that makes sense in context; fix obviously misheard names using this list: ${VOCAB} Keep every sentence that either transcript has, unless it is clearly noise. Keep the speaker's words; do not summarize, translate or answer. Reply with JSON only, exactly {"text": "<the transcript>"}.`;
-const words = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, '').split(/\s+/).filter(Boolean).join(' ');
+// Vowel signs (\p{M}: Hindi, Lao, Thai) count: "दिन" and "दान" are different words.
+const words = (s: string) => s.normalize('NFC').toLowerCase().replace(/[^\p{L}\p{M}\p{N}\s]/gu, '').split(/\s+/).filter(Boolean).join(' ');
 
 /** One transcript from two of the same recording (OpenAI's small model). Falls back to the first one. */
 export async function merge(first: string, second: string): Promise<string> {
@@ -410,22 +428,29 @@ export function stopDictation() {
 // Whisper says these on silence or noise. Drop them when they are the whole result.
 const HALLUCINATIONS = /^(\[[^\]]*\]|\([^)]*\)|untertitel.*|vielen dank\.?|danke\.?|thank you\.?|thanks for watching.*|bye\.?|tschüss\.?|you|\.+|…)$/i;
 
-/** Transcribes a WAV with the person's engine (Settings › Dictation). `language` is "auto" or a code; "auto" takes the
+/** Transcribes a WAV with the person's engine (Settings › Voice). `language` is "auto" or a code; "auto" takes the
  *  person's own language setting. `voice`: a voice message (Automatic then takes the most accurate cloud engine). */
 export async function transcribe(wav: Buffer, language = 'auto', opts: { person?: string | null; voice?: boolean; /** Cancel: the engine stops (voice.ts cancelVoice) */ signal?: AbortSignal } = {}): Promise<string> {
   const p = speechPrefs(opts.person);
   const app = getSettings(opts.person ?? null).language;
   const lang = language !== 'auto' ? language : spokenLanguage(p, app);
-  const r = speechRoute(opts.person);
+  let r = speechRoute(opts.person);
+  // Automatic on a Mac takes Apple's speech first; when Apple has no model for the person's language(s), the next engine.
+  if (r.engine === 'apple' && p.engine === 'auto') {
+    const a = await apple();
+    const avail = await a.appleSpeechLocales();
+    const wanted = lang === 'auto' ? languagesOf(p, app) : [lang];
+    if (!wanted.some((l) => a.appleLocaleFor(avail, l, []))) r = speechRoute(opts.person, { noApple: true });
+  }
   const words = allWords(p).map((w) => w.term);
   let text: string;
-  if (r.engine === 'off') throw new Error('Speech to text is off (Settings › Dictation).');
+  if (r.engine === 'off') throw new Error('Speech to text is off (Settings › Voice).');
   if (r.engine === 'none') throw new Error(r.slow ? `${r.label}.` : `Speech to text is not set up: ${r.label}.`);
   if (opts.signal?.aborted) throw abortError(opts.signal);
   if (r.engine === 'local' && r.model) {
     if (p.filterSilence && !hasSpeech(wav)) return '';
     const file = installedPath(r.model);
-    if (!file) throw new Error('Download the model in Settings › Dictation.');
+    if (!file) throw new Error('Download the model in Settings › Voice.');
     if (p.filterSilence && !sileroPath()) void ensureSilero();
     text = (await modelTranscribe(wav, { model: file, vad: sileroPath(), filterSilence: p.filterSilence, language: localLanguage(r.model, lang, p, opts.person), translate: p.translate, vocabulary: words }, opts.signal)).text;
   } else if (r.engine === 'apple') {
@@ -471,7 +496,7 @@ function untilAborted<T>(p: Promise<T>, signal?: AbortSignal): Promise<T> {
 }
 
 /** The language to ask a local model for. "auto" on a model that cannot detect the language: the first of the person's
- *  languages (Settings › Dictation, else the app's language) the model speaks; without this a German speaker got an English
+ *  languages (Settings › Voice, else the app's language) the model speaks; without this a German speaker got an English
  *  translation from an English default. */
 export function localLanguage(m: SpeechModel, lang: string, p: Pick<SpeechPrefs, 'languages'>, person?: string | null): string {
   if (lang !== 'auto' || m.supportsLanguageDetection || m.languages.length === 1) return effectiveLanguage(m, lang);
@@ -496,7 +521,8 @@ async function legacyTranscribe(wav: Buffer, language: string, opts: { person?: 
   const list = engines(opts.person, !!opts.voice);
   if (list.length && (cloudFirst() || !local)) {
     try {
-      return await keyCloudTranscribe(wav, language, list, !!opts.voice && list[0].url.includes('openrouter'), opts.signal);
+      const german = languagesOf(speechPrefs(opts.person), getSettings(opts.person ?? null).language).some((l) => /^de(-|$)/i.test(l));
+      return await keyCloudTranscribe(wav, language, list, !!opts.voice && list[0].url.includes('openrouter'), opts.signal, german);
     } catch (e) {
       if (!local || opts.signal?.aborted) throw e;
       console.error(`[dictate] cloud failed, using whisper.cpp: ${(e as Error).message}`);
@@ -509,12 +535,12 @@ async function legacyTranscribe(wav: Buffer, language: string, opts: { person?: 
 
 /** Local speech to text on a server without a cloud key:
  *  - no downloaded model: nothing is downloaded by default (a download nobody chose can fill a small machine; speech to
- *    text runs on each person's device with Apple Speech, a cloud key, or a model that fits from Settings › Dictation).
+ *    text runs on each person's device with Apple Speech, a cloud key, or a model that fits from Settings › Voice).
  *    With TASKDESK_SPEECH_AUTO=on an admin lets it download the recommended English+German one once. whisper.cpp
  *    large-v3-turbo (install-server.sh) counts only on a server with a GPU: on a CPU-only one it needed 118 s for a
  *    1.8 s clip (#1238), while the CPU pick (Parakeet class) needs about 2 s for 30 s;
  *  - every downloaded model is then timed once on a short clip (speech/bench.ts). One too slow here is skipped by
- *    Automatic; when all are, whisper.cpp (heavier still) is marked too, and Settings › Dictation says local speech is too
+ *    Automatic; when all are, whisper.cpp (heavier still) is marked too, and Settings › Voice says local speech is too
  *    slow here instead of every voice message running into a timeout. */
 export async function speechFirstRun(deps: { tier?: () => Promise<'cpu' | 'accelerated'>; get?: (m: SpeechModel) => Promise<unknown>; time?: (m: SpeechModel) => Promise<void> } = {}): Promise<void> {
   if (!isServer() || process.env.TASKDESK_SPEECH_AUTO === 'off' || !engineSupported()) return;
@@ -688,6 +714,15 @@ export function guessLanguage(text: string): 'de' | 'en' | null {
   return null;
 }
 
+/** What /api/dictate says a dictation's first words are in; the desktop app asks for that language for the rest of the
+ *  recording. guessLanguage tells German from English and knows no other language: a French "On a un problème …" or a
+ *  Spanish "Voy a revisar …" reads as English to it ("on" and "a" are among its English words). So it answers only for
+ *  a person whose dictation languages are German, English or both; anyone else keeps the languages of Settings › Voice. */
+export function heardLanguage(text: string, person?: string | null): 'de' | 'en' | null {
+  const mine = languagesOf(speechPrefs(person), getSettings(person ?? null).language);
+  return mine.every((l) => /^(de|en)(-|$)/i.test(l)) ? guessLanguage(text) : null;
+}
+
 async function llmUp(): Promise<boolean> {
   try {
     const r = await fetch(`http://127.0.0.1:${LLM_PORT}/health`, { signal: AbortSignal.timeout(500) });
@@ -765,7 +800,7 @@ function keepCleaned(text: string, out: string, context = ''): string {
   return out;
 }
 
-/** Polishes dictated text with the person's clean-up (Settings › Dictation): off, a model of their providers with the
+/** Polishes dictated text with the person's clean-up (Settings › Voice): off, a model of their providers with the
  *  default or their own instructions, or Automatic (the local model on a Mac, else OpenAI's small model with a key).
  *  Falls back to the raw text when the model is missing, slow or answers something else. */
 const SHARED_CLEANUP_MAX = 6000; // about 5 minutes of speech
@@ -778,8 +813,7 @@ export const BOX_CONTEXT_MAX = 1500;
 /** The box's text for a clean-up: it tells the topic, names and terms, so misheard words are fixed the way the box
  *  writes them. Empty when the box is empty. */
 export function boxContext(draft?: BoxDraft | null): string {
-  const before = (draft?.before ?? '').slice(-BOX_CONTEXT_MAX);
-  const after = (draft?.after ?? '').slice(0, BOX_CONTEXT_MAX);
+  const { before, after } = textWindow(draft?.before ?? '', draft?.after ?? '', BOX_CONTEXT_MAX);
   if (!before.trim() && !after.trim()) return '';
   return `The transcript will be inserted at the cursor between box_before and box_after. Use the box's text and the insertion point to resolve ambiguity and correct likely recognition errors in the transcript: it can clarify the topic, references, terminology and how the new speech fits with nearby text. Prefer an interpretation supported by the box when the speech plausibly matches it. Do not invent content, change clear speech, or include the box's text in the result.
 <box_before>
@@ -792,8 +826,7 @@ ${after}
 
 /** A box draft from a request (query or JSON body); null when it carries none. */
 export function boxDraftOf(before: unknown, after: unknown): BoxDraft | null {
-  const b = typeof before === 'string' ? before.slice(-BOX_CONTEXT_MAX) : '';
-  const a = typeof after === 'string' ? after.slice(0, BOX_CONTEXT_MAX) : '';
+  const { before: b, after: a } = textWindow(typeof before === 'string' ? before : '', typeof after === 'string' ? after : '', BOX_CONTEXT_MAX);
   return b.trim() || a.trim() ? { before: b, after: a } : null;
 }
 
@@ -804,10 +837,12 @@ export async function cleanup(raw: string, person?: string | null, draft?: BoxDr
   if (!p.cleanup.on) return done(text);
   if (text.split(/\s+/).length < 4) return done(text); // a few words: nothing to clean, no wait
   const names = [...p.words.map((w) => w.term), VOCAB].join(', ');
-  // The person's pick, else a cheap model of their main provider (Haiku on Claude); the older automatic path (the
-  // local Qwen on a Mac, OpenAI with the server's key) only when the main provider has no quick call or it failed.
-  const choice = p.cleanup.model ?? mainCleanupModel(person);
-  if (choice) {
+  // The person's pick, else Automatic: a cheap model of their main provider (Haiku on Claude, the fast model of Codex or
+  // Antigravity), and when that fails (out of quota, signed out) the next subscription's in their fallback order
+  // (`autoCleanupModels`, at most two more tries); the older automatic path (the local Qwen on a Mac, OpenAI with the
+  // server's key) only when none of them answered.
+  const choices = p.cleanup.model ? [p.cleanup.model] : await autoCleanupModels(person);
+  for (const choice of choices) {
     // On a shared server a Claude clean-up runs on the server's shared login (no task, no account of the person's own):
     // there it only ever cleans up, with the default instructions and a dictation's length, so it is no free model call.
     const shared = isMultiplayer() && listProviders().find((x) => x.id === choice.provider)?.kind === 'claude';

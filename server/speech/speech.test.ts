@@ -1,6 +1,5 @@
 // The pure rules of server/speech (catalog, prefs, cloud requests, words) and the model store's download (resume,
 // checksum) against a fake fetch.
-import '../testkeychain.ts'; // first: this test keeps its keys in its own files, never in the Keychain (#1883)
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
@@ -14,7 +13,7 @@ process.env.TASKDESK_SPEECH_MODELS = path.join(tmp, 'models');
 process.env.HF_HOME = path.join(tmp, 'hf');
 
 const { SPEECH_MODELS, effectiveLanguage, recommend, setupModel, speechModel } = await import('./catalog.ts');
-const { prefsOf } = await import('./prefs.ts');
+const { prefsOf, automaticEngines } = await import('./prefs.ts');
 const { cloudRequest, customUrl } = await import('./cloud.ts');
 const { removeSpeechFillerWords, makeSpeechTextCorrector } = await import('./words.ts');
 const store = await import('./store.ts');
@@ -52,6 +51,11 @@ test('effectiveLanguage: the only language, the pick, auto when it detects, else
   assert.equal(effectiveLanguage({ languages: ['de', 'en'], supportsLanguageDetection: false }, 'auto'), 'en');
 });
 
+test('automaticEngines: Apple Speech first where it runs (a Mac on macOS 26), else the local model, then the old path', () => {
+  assert.deepEqual(automaticEngines({ apple: true }), ['apple', 'local', 'legacy']);
+  assert.deepEqual(automaticEngines({ apple: false }), ['local', 'legacy']);
+});
+
 test('prefsOf: defaults, unknown values dropped, a custom address only with http(s)', () => {
   const d = prefsOf(undefined);
   assert.equal(d.engine, 'auto');
@@ -66,20 +70,20 @@ test('prefsOf: defaults, unknown values dropped, a custom address only with http
 
 test('cloud: each provider gets its own address, key header and fields', () => {
   const wav = Buffer.from('RIFF');
-  const oa = cloudRequest({ provider: 'openai' }, 'k', wav, 'de', ['Taskdesk']);
+  const oa = cloudRequest({ provider: 'openai' }, 'k', wav, 'de', ['Dreamshift']);
   assert.equal(oa.url, 'https://api.openai.com/v1/audio/transcriptions');
   assert.equal((oa.init.headers as Record<string, string>).authorization, 'Bearer k');
   assert.equal((oa.init.body as FormData).get('model'), 'gpt-transcribe');
   assert.equal((oa.init.body as FormData).get('language'), 'de');
   // xAI: language with format, keyterms, its own filler and silence switches, and the file as the last part.
-  const xa = cloudRequest({ provider: 'xai' }, 'k', wav, 'de', ['Taskdesk'], { removeFillers: true, filterSilence: false });
+  const xa = cloudRequest({ provider: 'xai' }, 'k', wav, 'de', ['Dreamshift'], { removeFillers: true, filterSilence: false });
   const xf = xa.init.body as FormData;
   assert.equal(xa.url, 'https://api.x.ai/v1/stt');
   assert.equal((xa.init.headers as Record<string, string>).authorization, 'Bearer k');
   assert.equal(xf.get('model'), 'grok-voice-transcribe-2.0');
   assert.equal(xf.get('language'), 'de');
   assert.equal(xf.get('format'), 'true');
-  assert.deepEqual(xf.getAll('keyterm'), ['Taskdesk']);
+  assert.deepEqual(xf.getAll('keyterm'), ['Dreamshift']);
   assert.equal(xf.get('filler_words'), 'false');
   assert.equal(xf.get('vad_threshold'), '0');
   assert.equal([...xf.keys()].at(-1), 'file');
@@ -87,18 +91,50 @@ test('cloud: each provider gets its own address, key header and fields', () => {
   assert.equal((xa2.init.body as FormData).get('format'), null);
   assert.equal((xa2.init.body as FormData).get('filler_words'), 'true');
   assert.equal((xa2.init.body as FormData).get('vad_threshold'), null);
-  const el = cloudRequest({ provider: 'elevenlabs' }, 'k', wav, 'auto', ['Taskdesk', 'a very long phrase with far too many words in it']);
+  const el = cloudRequest({ provider: 'elevenlabs' }, 'k', wav, 'auto', ['Dreamshift', 'a very long phrase with far too many words in it']);
   assert.equal((el.init.headers as Record<string, string>)['xi-api-key'], 'k');
-  assert.deepEqual((el.init.body as FormData).getAll('keyterms'), ['Taskdesk']);
+  assert.deepEqual((el.init.body as FormData).getAll('keyterms'), ['Dreamshift']);
   assert.equal(customUrl('http://localhost:8000'), 'http://localhost:8000/v1/audio/transcriptions');
   assert.equal(customUrl('http://x/v1/audio/transcriptions'), 'http://x/v1/audio/transcriptions');
 });
 
+test('a custom speech address keeps a version inside its path (DeepInfra: …/v1/openai), a whole path and a query as typed', () => {
+  assert.equal(customUrl('https://api.deepinfra.com/v1/openai'), 'https://api.deepinfra.com/v1/openai/audio/transcriptions');
+  assert.equal(customUrl('https://api.deepinfra.com/v1/openai/audio/transcriptions'), 'https://api.deepinfra.com/v1/openai/audio/transcriptions');
+  assert.equal(customUrl('https://example.com/openai/deployments/whisper/audio/transcriptions?api-version=2024-06-01'), 'https://example.com/openai/deployments/whisper/audio/transcriptions?api-version=2024-06-01');
+  assert.equal(customUrl('https://api.groq.com/openai'), 'https://api.groq.com/openai/v1/audio/transcriptions');
+});
+
+test('words: a name in capitals and a unit after a number are not filler words', () => {
+  for (const [s, lang] of [['Send it to HM Revenue and Customs', 'en'], ['I go to UM in Michigan', 'en'], ['Die Tour hat 800 hm und 12 km', 'de'], ['A 100 Ah battery', 'en']]) assert.equal(removeSpeechFillerWords(s, lang), s);
+  assert.equal(removeSpeechFillerWords('Take 3, hm, or uh 4', 'en'), 'Take 3, or 4');
+});
+
+test('words: a filler joined to a word by a hyphen is part of it (Uh-huh, Mm-hmm, uh-oh)', () => {
+  for (const [s, lang] of [["Uh-huh, that's right.", 'en'], ['Mm-hmm, send it.', 'en'], ['Uh-oh, the build failed.', 'en'], ['Er sagte ähm-ja.', 'de']]) assert.equal(removeSpeechFillerWords(s, lang), s);
+  assert.equal(removeSpeechFillerWords('Well - um, ok', 'en'), 'Well - ok');
+});
+
+test('words: a filler at the end of a sentence leaves the sentence its mark', () => {
+  for (const [said, want] of [
+    ['I think we should go, um. Then we eat.', 'I think we should go. Then we eat.'],
+    ['Is it ready, um? Yes, uh!', 'Is it ready? Yes!'],
+    ['Um. So we go.', 'So we go.'], // a filler that is a sentence of its own goes with its mark
+  ]) assert.equal(removeSpeechFillerWords(said!, 'en'), want);
+});
+
 test('words: filler words out, the dictionary spells names', () => {
   assert.equal(removeSpeechFillerWords('Um, I think, uh, we should go.', 'en'), 'I think, we should go.');
-  assert.equal(removeSpeechFillerWords('Hm, ähm, ich wollte öhm kurz fragen, ähem.', 'de'), 'ich wollte kurz fragen,');
-  const fix = makeSpeechTextCorrector(['Taskdesk'], [{ term: 'Taskdesk', aliases: ['task desk'] }]);
-  assert.equal(fix('Open task desk now'), 'Open Taskdesk now');
+  assert.equal(removeSpeechFillerWords('Hm, ähm, ich wollte öhm kurz fragen, ähem.', 'de'), 'ich wollte kurz fragen.');
+  const fix = makeSpeechTextCorrector(['Dreamshift'], [{ term: 'Dreamshift', aliases: ['task desk'] }]);
+  assert.equal(fix('Open task desk now'), 'Open Dreamshift now');
+});
+
+test('words: a dictionary term does not replace the same words with another number', () => {
+  const terms = ['iPhone 16', 'Q4 2026', 'ABC-1234', 'Microsoft Office'];
+  const fix = makeSpeechTextCorrector(terms, terms.map((term) => ({ term, aliases: [] })));
+  for (const s of ['My iPhone 15 is broken', 'Send the Q3 2026 report', 'Close ABC-1235', 'Microsoft Office 3 is out']) assert.equal(fix(s), s);
+  assert.equal(fix('My iPhon 16 and abc 1234'), 'My iPhone 16 and ABC-1234');
 });
 
 test('store: downloads with resume, checks the hash, refuses a wrong file', async () => {
@@ -154,17 +190,85 @@ test('store: fetchInto rejects cleanly when opening the output file fails instea
 test('clean-up without a pick: a cheap model of the main provider', async () => {
   const { mainCleanupModel } = await import('./llm.ts');
   const prov = (id: string, kind: string, models: string[] = []) => ({ id, name: id, kind, models }) as never;
-  assert.deepEqual(mainCleanupModel(null, [prov('claude', 'claude')]), { provider: 'claude', model: 'haiku' });
-  assert.deepEqual(mainCleanupModel(null, [prov('or', 'openrouter')], () => 'cheap/model'), { provider: 'or', model: 'cheap/model' });
-  assert.deepEqual(mainCleanupModel(null, [prov('ol', 'ollama', ['qwen3'])]), { provider: 'ol', model: 'qwen3' });
-  assert.equal(mainCleanupModel(null, [prov('cx', 'codex')]), null);
+  const tiers = async (p: { kind: string }) => (p.kind === 'codex' ? { strong: 'gpt-big', fast: 'gpt-mini' } : p.kind === 'antigravity' ? { strong: 'gemini-pro', fast: 'gemini-flash' } : { strong: '', fast: '' });
+  const none = async () => ({ strong: '', fast: '' });
+  assert.deepEqual(await mainCleanupModel(null, [prov('claude', 'claude')]), { provider: 'claude', model: 'haiku' });
+  assert.deepEqual(await mainCleanupModel(null, [prov('or', 'openrouter')], () => 'cheap/model'), { provider: 'or', model: 'cheap/model' });
+  assert.deepEqual(await mainCleanupModel(null, [prov('ol', 'ollama', ['qwen3'])]), { provider: 'ol', model: 'qwen3' });
+  // Every subscription gets its own cheap model: ChatGPT (Codex) and Gemini (Antigravity) too.
+  assert.deepEqual(await mainCleanupModel(null, [prov('cx', 'codex')], undefined, tiers), { provider: 'cx', model: 'gpt-mini' });
+  assert.deepEqual(await mainCleanupModel(null, [prov('ag', 'antigravity')], undefined, tiers), { provider: 'ag', model: 'gemini-flash' });
+  assert.equal(await mainCleanupModel(null, [prov('cx', 'codex')], undefined, none), null);
 });
 
-test('Taskdesk is always in the dictionary but never listed', async () => {
+test('clean-up choices: every subscription offers its fast and strong model', async () => {
+  const { cleanupChoices } = await import('./llm.ts');
+  const prov = (id: string, kind: string, models: string[] = []) => ({ id, name: id, kind, models }) as never;
+  const tiers = async (p: { kind: string }) => (p.kind === 'codex' ? { strong: 'gpt-big', fast: 'gpt-mini' } : { strong: '', fast: '' });
+  const yes = () => true;
+  const noNames = async () => ({});
+  const out = await cleanupChoices(null, [prov('claude', 'claude'), prov('cx', 'codex'), prov('codex-2', 'codex'), prov('ag', 'antigravity'), prov('kiro', 'acp')], tiers, yes, noNames);
+  assert.deepEqual(
+    out.map((c) => [c.provider, c.models]),
+    [
+      ['claude', ['haiku', 'sonnet']],
+      ['cx', ['gpt-mini', 'gpt-big']],
+    ],
+  );
+});
+
+test('clean-up choices: only ready providers, in vendor order, with display names', async () => {
+  const { cleanupChoices } = await import('./llm.ts');
+  const { learnNames, resetNames } = await import('../modelnames.ts');
+  resetNames({});
+  learnNames([{ id: 'moonshotai/kimi-k3.1-pro', name: 'MoonshotAI: Kimi K3.1 Pro' }]);
+  const prov = (id: string, kind: string, models: string[] = []) => ({ id, name: id, kind, models }) as never;
+  const tiers = async (p: { kind: string }) => (p.kind === 'codex' ? { strong: 'gpt-big', fast: 'gpt-mini' } : p.kind === 'antigravity' ? { strong: 'gemini-pro', fast: 'gemini-flash' } : { strong: '', fast: '' });
+  const names = async (p: { kind: string }): Promise<Record<string, string>> => (p.kind === 'codex' ? { 'gpt-mini': 'GPT Mini' } : {});
+  // Added in this order; the custom endpoint has no key.
+  const providers = [prov('claude', 'claude'), prov('or', 'openrouter', ['moonshotai/kimi-k3.1-pro', 'z-ai/glm-5.4']), prov('ag', 'antigravity'), prov('custom', 'anthropic', ['big']), prov('cx', 'codex')];
+  const out = await cleanupChoices(null, providers, tiers, (p) => (p as { id: string }).id !== 'custom', names);
+  assert.deepEqual(out.map((c) => c.provider), ['claude', 'cx', 'ag', 'or']);
+  assert.deepEqual(out[0].labels, { haiku: 'Haiku 5.5', sonnet: 'Sonnet 5.5' });
+  assert.deepEqual(out[1].labels, { 'gpt-mini': 'GPT Mini', 'gpt-big': 'gpt-big' });
+  // A name OpenRouter gave, else the id without its maker.
+  assert.deepEqual(out[3].labels, { 'moonshotai/kimi-k3.1-pro': 'Kimi K3.1 Pro', 'z-ai/glm-5.4': 'glm-5.4' });
+  resetNames(null);
+});
+
+test('clean-up Automatic: the main provider first, then the other subscriptions in order', async () => {
+  const { autoCleanupModels, mainCleanupModel } = await import('./llm.ts');
+  const prov = (id: string, kind: string, models: string[] = []) => ({ id, name: id, kind, models }) as never;
+  const tiers = async (p: { kind: string }) => (p.kind === 'codex' ? { strong: 'gpt-big', fast: 'gpt-mini' } : p.kind === 'antigravity' ? { strong: 'gemini-pro', fast: 'gemini-flash' } : { strong: '', fast: '' });
+  const claude = prov('claude', 'claude');
+  const cx = prov('cx', 'codex');
+  const ag = prov('ag', 'antigravity');
+  const or = prov('or', 'openrouter');
+  const all = [claude, or, cx, ag];
+  const cheap = { claude: 'haiku', ag: 'gemini-flash', cx: 'gpt-mini' } as Record<string, string>;
+  // The main provider (whatever this machine's default is) first, then the subscriptions in their order, each once.
+  const main = await mainCleanupModel(null, all, () => 'cheap/open', tiers);
+  assert.ok(main);
+  const expect = (order: string[], max = 3) => [main, ...order.filter((id) => id !== main.provider).map((id) => ({ provider: id, model: cheap[id] }))].slice(0, max);
+  assert.deepEqual(await autoCleanupModels(null, all, () => 'cheap/open', tiers, () => true, () => [claude, ag, cx]), expect(['claude', 'ag', 'cx']));
+  // A subscription that is not ready is skipped; at most `max`.
+  const notAg = (p: unknown) => (p as { id: string }).id !== 'ag' || main.provider === 'ag';
+  assert.deepEqual(await autoCleanupModels(null, all, () => 'cheap/open', tiers, notAg, () => [claude, ag, cx], 2), expect(['claude', 'cx'], 2));
+});
+
+test('model names: OpenRouter names without their maker prefix', async () => {
+  const { cleanName } = await import('../modelnames.ts');
+  assert.equal(cleanName('Z.ai: GLM 5.4'), 'GLM 5.4');
+  assert.equal(cleanName('DeepSeek: DeepSeek V4.1 Flash'), 'DeepSeek V4.1 Flash');
+  assert.equal(cleanName('Amazon Ergo'), 'Amazon Ergo');
+  assert.equal(cleanName('  Qwen: Qwen4 35B A3B (TEE) '), 'Qwen4 35B A3B (TEE)');
+});
+
+test('Dreamshift (and Taskdesk, its former name) is always in the dictionary but never listed', async () => {
   const { prefsOf, allWords } = await import('./prefs.ts');
-  const p = prefsOf({ words: [{ term: 'Taskdesk', aliases: [] }, { term: 'Linedesk', aliases: [] }] });
+  const p = prefsOf({ words: [{ term: 'Dreamshift', aliases: [] }, { term: 'Linedesk', aliases: [] }] });
   assert.deepEqual(p.words.map((w) => w.term), ['Linedesk']);
-  assert.deepEqual(allWords(p).map((w) => w.term), ['Linedesk', 'Taskdesk']);
+  assert.deepEqual(allWords(p).map((w) => w.term), ['Linedesk', 'Dreamshift', 'Taskdesk']);
   const { finishText } = await import('../dictate.ts');
   assert.equal(finishText('open task desk please', prefsOf({ removeFillers: false }), 'en'), 'open Taskdesk please');
 });
@@ -191,6 +295,35 @@ test('a custom speech address on a shared server: public only', async () => {
     await assert.rejects(checkCustomHost('https://stt.example.com/v1/audio/transcriptions', true, at(ip)), /public address/);
   }
   await assert.rejects(checkCustomHost('https://nowhere.invalid/v1', true, async () => []), /not found/);
+});
+
+test('a custom speech address on a shared server connects only where its checked lookup says (no DNS rebinding)', async () => {
+  const { pinnedFetch } = await import('./cloud.ts');
+  const http = await import('node:http');
+  const got: string[] = [];
+  const srv = http.createServer((q, r) => {
+    let b = '';
+    q.on('data', (c) => (b += c)).on('end', () => (got.push(b), r.end('{"text":"hi"}')));
+  });
+  await new Promise<void>((r) => srv.listen(0, '127.0.0.1', r));
+  const url = `http://localhost:${(srv.address() as { port: number }).port}/v1/audio/transcriptions`;
+  const form = () => {
+    const body = new FormData();
+    body.set('model', 'whisper-1');
+    return { method: 'POST', body };
+  };
+  try {
+    // The name now answers an internal address: refused before any byte goes there.
+    await assert.rejects(pinnedFetch(url, form(), AbortSignal.timeout(5000)), /internal address/);
+    assert.equal(got.length, 0);
+    // A lookup that allows it: the form arrives whole.
+    const pass = ((_h: string, o: { all?: boolean }, cb: (...a: unknown[]) => void) => (o.all ? cb(null, [{ address: '127.0.0.1', family: 4 }]) : cb(null, '127.0.0.1', 4))) as never;
+    const res = await pinnedFetch(url, form(), AbortSignal.timeout(5000), pass);
+    assert.deepEqual(await res.json(), { text: 'hi' });
+    assert.match(got[0], /whisper-1/);
+  } finally {
+    srv.close();
+  }
 });
 
 test('languagesOf / spokenLanguage: none picked = the app language; one = fixed; several = detect', async () => {
@@ -243,12 +376,12 @@ test('fitsMachine: large models are not offered on a computer without a GPU', as
 });
 
 test('prefsOf: snippets and learned words are normalized and deduplicated', async () => {
-  const { prefsOf } = await import('./prefs.ts');
+  const { prefsOf, automaticEngines } = await import('./prefs.ts');
   const p = prefsOf({
     words: [
       { term: 'AcmeCorp', aliases: [], learned: true },
       { term: 'acmecorp', aliases: [] },
-      { term: 'Taskdesk', aliases: [], learned: true },
+      { term: 'Dreamshift', aliases: [], learned: true },
     ],
     snippets: [
       { cue: 'my link', text: 'https://example.com' },
@@ -264,7 +397,7 @@ test('prefsOf: snippets and learned words are normalized and deduplicated', asyn
 test('learnSpeechWords: adds cleaned words, skips builtins, keeps hand-added casing', async () => {
   const { learnSpeechWords, setSpeechPrefs, speechPrefs } = await import('./prefs.ts');
   setSpeechPrefs(null, { words: [{ term: 'MyBrand', aliases: [] }] });
-  const r1 = learnSpeechWords(null, ['AcmeCorp.', 'mybrand', 'Taskdesk', 'a', 'one two three four five']);
+  const r1 = learnSpeechWords(null, ['AcmeCorp.', 'mybrand', 'Dreamshift', 'a', 'one two three four five']);
   assert.deepEqual(r1.added, ['AcmeCorp']);
   assert.deepEqual(speechPrefs(null).words, [
     { term: 'MyBrand', aliases: [] },
@@ -274,3 +407,19 @@ test('learnSpeechWords: adds cleaned words, skips builtins, keeps hand-added cas
   assert.deepEqual(r2.added, []);
   assert.equal(speechPrefs(null).words[1]?.term, 'acmecorp');
 });
+
+test('a cloud error cut at 200 keeps a whole emoji', async () => {
+  const { cloudTranscribe } = await import('./cloud.ts')
+  const real = globalThis.fetch
+  process.env.TASKDESK_SECRET_OPENAI_API_KEY = 'test-key'
+  globalThis.fetch = (async () => new Response(`${'a'.repeat(199)}📅tail`, { status: 500 })) as typeof fetch
+  try {
+    await assert.rejects(cloudTranscribe({ provider: 'openai' }, null, Buffer.from('RIFF'), 'en', []), (e: Error) => {
+      assert.ok(!/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(e.message), 'no half of a surrogate pair')
+      return true
+    })
+  } finally {
+    globalThis.fetch = real
+    delete process.env.TASKDESK_SECRET_OPENAI_API_KEY
+  }
+})

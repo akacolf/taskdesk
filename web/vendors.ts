@@ -46,18 +46,40 @@ export type Section = { id: 'claude' | Vendor; label: string; ready: boolean };
 /** The name a section sorts by: lower case, no spaces, so every platform sorts the same ("OpenAI" before "Open source"). */
 export const nameKey = (label: string) => label.toLowerCase().replace(/\s+/g, '');
 
+/** The fixed order of the big vendors, everywhere (Settings, the model picker, the phone apps): Claude, OpenAI, Google,
+ * Grok (xAI), then the rest by name. */
+export const VENDOR_FIRST: string[] = ['claude', 'openai', 'google', 'xai'];
+const firstRank = (id: string) => {
+  const i = VENDOR_FIRST.indexOf(id);
+  return i < 0 ? VENDOR_FIRST.length : i;
+};
+
+/** The vendor rank of a provider (Claude's own kind counts as `claude`), for ordering the model picker's rail. */
+export const providerRank = (p: { kind: ProviderKind; agent?: string }): number => firstRank(p.kind === 'claude' ? 'claude' : vendorOf(p.kind, p.agent));
+
 /** The order of the sections: Claude always first (ready or not), then sections with something ready to use, then
- * the rest, each part by name. A section with nothing in it is not shown at all (the caller leaves it out). */
+ * the rest; inside each part Claude, OpenAI, Google and Grok (xAI) come first, the others by name. A section with
+ * nothing in it is not shown at all (the caller leaves it out). */
 export function vendorOrder<S extends Section>(sections: S[]): S[] {
   const rank = (s: S) => (s.id === 'claude' ? 0 : s.ready ? 1 : 2);
-  return [...sections].sort((a, b) => rank(a) - rank(b) || (nameKey(a.label) < nameKey(b.label) ? -1 : nameKey(a.label) > nameKey(b.label) ? 1 : 0));
+  return [...sections].sort(
+    (a, b) => rank(a) - rank(b) || firstRank(a.id) - firstRank(b.id) || (nameKey(a.label) < nameKey(b.label) ? -1 : nameKey(a.label) > nameKey(b.label) ? 1 : 0),
+  );
 }
 
 /** The text a list shows while no AI provider is set up: every provider named, none first. */
 export const NO_PROVIDER = 'No AI provider yet. Add one: Claude, Google Antigravity, OpenAI Codex, OpenRouter, Ollama, LM Studio or any endpoint.';
 
-/** A plan window as the usage bar shows it: `name` "5 h", "day", "week" or "month", with the model group when flattened. */
-export type Win = { name: string; pct: number; resetsAt: number | null };
+/** Minutes until a reset as a bar shows it: "2h 10m", "2h", "45m". */
+export const minutesText = (mins: number) => {
+  const h = Math.floor(mins / 60);
+  const m = mins % 60;
+  return `${h ? `${h}h` : ''}${h && m ? ' ' : ''}${m || !h ? `${m}m` : ''}`;
+};
+
+/** A plan window as the usage bar shows it: `name` "5 h", "day", "week" or "month", with the model group when flattened;
+ *  `long` for a week or month window (the second bar of LimitBars), short ones (5 h, day) are the first. */
+export type Win = { name: string; pct: number; resetsAt: number | null; long?: boolean };
 
 /** One model group's usage windows (e.g. Antigravity's Gemini vs Claude and GPT), with whether it is at its limit. */
 export type UsageGroup = { group: string; wins: Win[]; limited: boolean; limitedUntil: number | null };
@@ -70,7 +92,7 @@ export const windowLabel = (w: ProviderUsageWindow['window']) => WINDOW_LABELS[w
 export function providerWins(usage: ProviderStatus['usage']): Win[] {
   if (!usage?.length) return [];
   const groups = new Set(usage.map((u) => u.group)).size;
-  return usage.map((u) => ({ name: `${groups > 1 ? `${u.group} ` : ''}${windowLabel(u.window)}`, pct: u.pct, resetsAt: u.resetsAt }));
+  return usage.map((u) => ({ name: `${groups > 1 ? `${u.group} ` : ''}${windowLabel(u.window)}`, pct: u.pct, resetsAt: u.resetsAt, long: u.window === 'week' || u.window === 'month' }));
 }
 
 /** The provider's usage grouped by model group (preserving order), each with its limit state and reset time. */

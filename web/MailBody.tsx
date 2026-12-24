@@ -1,12 +1,13 @@
 // One mail's body in the Inbox's thread view, like Superhuman and Gmail (docs/inbox.md, "Reading"). HTML mail shows as
 // the sender made it, in a sandboxed frame (no scripts, no forms, links open in a new tab; a Content-Security-Policy
-// allows only images through Taskdesk's proxy (server/mailimg.ts), inline styles and inline fonts), cleaned first:
+// allows only images through Dreamshift's proxy (server/mailimg.ts), inline styles and inline fonts), cleaned first:
 // scripts, frames, forms, event handlers, remote stylesheets, tracking pixels.
 // Quoted earlier mail, the signature and the footer after the sign-off fold behind "···" (rules in mailview.ts).
 // Plain-text mail (and Slack) shows with links and the same fold.
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
-import { isSignoff, linkify, proxyCss, styledHtml, trimText } from "./mailview.ts";
+import { isProse, isSignoff, linkify, proxyCss, styledHtml, trimText } from "./mailview.ts";
 import { useT } from "./i18n.ts";
+import { useIsDark } from "./theme.ts";
 import { Button } from "./ui.tsx";
 
 // Containers of quoted earlier mail and signatures that mail apps mark (Gmail, Apple Mail, Outlook, Thunderbird, Yahoo).
@@ -30,6 +31,9 @@ const DROP = "script, iframe, frame, frameset, object, embed, applet, form, inpu
 /** Links keep only these schemes: a click on anything else (taskdesk://, file:, an app's own scheme) would reach the app. */
 const SAFE_LINK = /^(https?:|mailto:|tel:|#)/i;
 
+/** A remote image address, with its scheme or without (`//cdn…`). */
+const REMOTE = /^(https?:|\/\/)/i;
+
 /** The mail's HTML made safe to show and split into what shows and what folds. Runs in the page (DOMParser).
  *  `images`: the server's proxied path for each remote image address (server/mailimg.ts); an address not in it does
  *  not load (the frame's Content-Security-Policy blocks every other remote address too). */
@@ -43,7 +47,7 @@ export function prepareHtml(html: string, images: Record<string, string> = {}, o
       continue;
     }
     const src = el.getAttribute("src");
-    if (src && /^https?:/i.test(src.trim())) {
+    if (src && REMOTE.test(src.trim())) {
       const p = via(src);
       if (p) el.setAttribute("src", p);
       else el.removeAttribute("src");
@@ -51,7 +55,7 @@ export function prepareHtml(html: string, images: Record<string, string> = {}, o
     if (el.hasAttribute("srcset")) el.removeAttribute("srcset"); // src is enough; each candidate would be one more fetch
     for (const a of ["background", "poster"]) {
       const v = el.getAttribute(a);
-      if (v && /^https?:/i.test(v.trim())) {
+      if (v && REMOTE.test(v.trim())) {
         const p = via(v);
         if (p) el.setAttribute(a, p);
         else el.removeAttribute(a);
@@ -116,11 +120,14 @@ export function prepareHtml(html: string, images: Record<string, string> = {}, o
     range.setEnd(body, body.childNodes.length);
     const tail = range.cloneContents();
     const tailText = (tail.textContent ?? "").trim();
+    // Its first line as the person sees it: up to the next block or <br> (a line break in the HTML's source is a space).
+    tail.querySelectorAll("br, div, p, table, tr, td, th, ul, ol, li, hr, h1, h2, h3, h4, h5, h6").forEach((e) => (e.before("\u2028"), e.after("\u2028")));
+    const next = (tail.textContent ?? "").split("\u2028").find((l) => l.trim()) ?? "";
     const beforeRange = doc.createRange();
     beforeRange.setStart(body, 0);
     beforeRange.setEndBefore(sign);
     const beforeText = (beforeRange.toString() ?? "").trim();
-    if (tailText && tailText.length < 1500 && beforeText.length >= 2) {
+    if (tailText && tailText.length < 1500 && beforeText.length >= 2 && !isProse(next)) {
       const frag = range.extractContents();
       const box = doc.createElement("div");
       box.appendChild(frag);
@@ -147,18 +154,6 @@ html.td-open .td-trimmed{display:block;margin-top:8px;opacity:.75;}
 pre{white-space:pre-wrap;}
 `;
 
-function useDark() {
-  const q = typeof window !== "undefined" ? window.matchMedia?.("(prefers-color-scheme: dark)") : undefined;
-  const [dark, setDark] = useState(!!q?.matches);
-  useEffect(() => {
-    if (!q) return;
-    const on = () => setDark(q.matches);
-    q.addEventListener("change", on);
-    return () => q.removeEventListener("change", on);
-  }, [q]);
-  return dark;
-}
-
 /** The "···" under a mail that shows or hides its folded tail. */
 export function TrimToggle({ open, onToggle }: { open: boolean; onToggle: () => void }) {
   const tr = useT();
@@ -170,8 +165,12 @@ export function TrimToggle({ open, onToggle }: { open: boolean; onToggle: () => 
 }
 
 export function HtmlMail({ html, images }: { html: string; images?: Record<string, string> }) {
-  const dark = useDark();
-  const prepared = useMemo(() => prepareHtml(html, images), [html, images]);
+  const dark = useIsDark();
+  const base = useMemo(() => prepareHtml(html, images), [html, images]);
+  // Mail whose own CSS paints a background (a card, a table) that styledHtml's text check missed: found after it loaded.
+  const [painted, setPainted] = useState(false);
+  useEffect(() => setPainted(false), [html]);
+  const prepared = useMemo(() => (painted ? { ...base, styled: true } : base), [base, painted]);
   const [open, setOpen] = useState(false);
   const frame = useRef<HTMLIFrameElement>(null);
   const [height, setHeight] = useState(60);
@@ -193,6 +192,16 @@ export function HtmlMail({ html, images }: { html: string; images?: Record<strin
     const onLoad = () => {
       measure();
       const d = f.contentDocument;
+      if (d?.body && !prepared.styled && dark) {
+        const w = d.defaultView;
+        const els = [...d.body.querySelectorAll("*")].slice(0, 800);
+        const paints = (e: Element) => {
+          const m = w?.getComputedStyle(e).backgroundColor.match(/rgba?\(([^)]+)\)/);
+          const p = m?.[1].split(/[ ,/]+/).map(Number);
+          return !!p && p.length >= 3 && (p.length < 4 || Number.isNaN(p[3]) || p[3] > 0.5);
+        };
+        if (els.some(paints)) setPainted(true);
+      }
       if (d?.documentElement && "ResizeObserver" in window) {
         ro = new ResizeObserver(measure);
         ro.observe(d.documentElement);
@@ -204,7 +213,7 @@ export function HtmlMail({ html, images }: { html: string; images?: Record<strin
       f.removeEventListener("load", onLoad);
       ro?.disconnect();
     };
-  }, [doc]);
+  }, [doc, prepared.styled, dark]);
   return (
     <div className={`ib-html ${prepared.styled ? "styled" : ""}`}>
       <iframe

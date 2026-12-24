@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { aboutFolder, defaultFolderOf, facts, freePath, homeRelative, makeRepo, projectsRoot, readChoice, recentFolders, rules, slug, subfolders, within, type Candidate } from './folderpick.ts';
+import { aboutFolder, defaultFolderOf, facts, freePath, homeRelative, makeRepo, mergeFolderCandidates, projectsRoot, promptFolders, readChoice, recentFolders, rules, slug, subfolders, within, type Candidate } from './folderpick.ts';
 
 const root = '/home/p/Source';
 const cands: Candidate[] = [
@@ -14,9 +14,9 @@ const cands: Candidate[] = [
 const none = () => false;
 
 test('an existing folder from the list', () => {
-  assert.deepEqual(readChoice('{"folder": "/home/p/Source/taskdesk", "reason": "the task is about Taskdesk."}', cands, root, none), {
+  assert.deepEqual(readChoice('{"folder": "/home/p/Source/taskdesk", "reason": "the task is about Dreamshift."}', cands, root, none), {
     cwd: '/home/p/Source/taskdesk',
-    reason: 'the task is about Taskdesk',
+    reason: 'the task is about Dreamshift',
   });
 });
 
@@ -104,6 +104,9 @@ test('aboutFolder reads package.json, else the README', () => {
   assert.equal(aboutFolder(dir), 'A tool that does a useful thing for people.');
   fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ description: 'From package.json' }));
   assert.equal(aboutFolder(dir), 'From package.json');
+  // Cut at 160: a whole emoji, never half of one.
+  fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ description: `${'d'.repeat(159)}📅tail` }));
+  assert.equal(aboutFolder(dir), 'd'.repeat(159));
 });
 
 test('aboutFolder never follows a README link out of the folder', () => {
@@ -146,4 +149,48 @@ test('subfolders: shallow first, relative, no hidden or build folders, capped', 
   assert.deepEqual(subfolders(root, 4, 2), ['docs', 'server']);
   assert.deepEqual(subfolders(path.join(root, 'missing')), []);
   fs.rmSync(root, { recursive: true, force: true });
+});
+
+test('promptFolders extracts existing directories inside home, ignores outside/missing/files', () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'td-home-'));
+  const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'td-out-'));
+  const unlisted = path.join(home, 'open-source', 'td-test-zeta');
+  const absListed = path.join(home, 'work', 'alpha');
+  const filePath = path.join(home, 'notes.txt');
+  fs.mkdirSync(unlisted, { recursive: true });
+  fs.mkdirSync(absListed, { recursive: true });
+  fs.writeFileSync(filePath, 'hi');
+
+  const prompt = `Use ~/open-source/td-test-zeta, ${absListed}. Also ignore ~/missing, ${filePath}, ${outside}, and ${home}. Repeat \`~/open-source/td-test-zeta\`.`;
+  assert.deepEqual(promptFolders(prompt, home), [unlisted, absListed]);
+
+  fs.rmSync(home, { recursive: true, force: true });
+  fs.rmSync(outside, { recursive: true, force: true });
+});
+
+test('mergeFolderCandidates prioritizes explicit paths, deduplicates, and readChoice accepts them', () => {
+  const discovered = [
+    { path: '/home/p/Source/a', recent: true },
+    { path: '/home/p/Source/b', recent: false },
+  ];
+  const merged = mergeFolderCandidates(discovered, ['/home/p/open-source/td-test-zeta', '/home/p/Source/a'], 2);
+  assert.deepEqual(merged, [
+    { path: '/home/p/open-source/td-test-zeta', recent: false },
+    { path: '/home/p/Source/a', recent: true },
+  ]);
+  const choice = readChoice('{"folder":"/home/p/open-source/td-test-zeta","reason":"named in prompt"}', merged, root, none);
+  assert.deepEqual(choice, { cwd: '/home/p/open-source/td-test-zeta', reason: 'named in prompt' });
+});
+
+test('a brace in prose after the JSON still reads the choice', () => {
+  assert.equal(readChoice('{"folder": "/home/p/Source/taskdesk", "reason": "about Taskdesk"} It is not {app-private}.', cands, root, none)?.cwd, '/home/p/Source/taskdesk');
+});
+
+test('a reason that is not text falls back to "best fit"', () => {
+  assert.equal(readChoice('{"folder": "/home/p/Source/taskdesk", "reason": {"why": "x"}}', cands, root, none)?.reason, 'best fit');
+});
+
+test('readChoice keeps a long reason whole at 120 characters', () => {
+  const out = readChoice(JSON.stringify({ folder: '/home/p/Source/taskdesk', reason: `${'r'.repeat(119)}\u{1F600}tail` }), cands, root, none);
+  assert.equal(out?.reason, 'r'.repeat(119));
 });

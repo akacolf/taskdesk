@@ -129,6 +129,13 @@ test('the flow fails with a plain line: no Claude Code, refused, ended without a
   assert.equal(keyFlowOf('ann')?.state, 'failed');
   assert.equal(keyFlowOf('ann')?.line, 'refused');
 
+  // The reason is cut at 300: a whole emoji, never half of one.
+  f = fakeProc();
+  startKeyFlow('ann', c, null, { start: () => f.proc, save });
+  f.exit(`${'r'.repeat(299)}📅tail`);
+  assert.equal(keyFlowOf('ann')?.line, 'refused');
+  assert.ok(!/[\uD800-\uDBFF]/.test(keyFlowOf('ann')?.detail ?? ''), 'no half of a surrogate pair');
+
   f = fakeProc();
   const w = startKeyFlow('ann', c, null, { start: () => f.proc, save });
   assert.throws(() => keyCode('ann', w.id, 'code-123456789'), /no code to paste/, 'Windows: only the click in the browser');
@@ -163,7 +170,8 @@ test('the flow fails with a plain line: no Claude Code, refused, ended without a
   assert.ok(b.killed());
 });
 
-test('the real script under a pseudo-terminal: the account, the paste link, the code through stdin, the key', { skip: process.platform !== 'linux' || spawnSync('script', ['--version']).status !== 0 ? 'needs Linux with script' : false }, async () => {
+const hasScript = process.platform === 'darwin' || (process.platform === 'linux' && spawnSync('script', ['--version']).status === 0);
+test('the real script under a pseudo-terminal: the account, the paste link, the code through stdin, the key', { skip: hasScript ? false : 'needs macOS or Linux with script' }, async () => {
   _test.reset();
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'td-keysh-'));
   dirs.push(home);
@@ -188,7 +196,7 @@ process.stdin.on('data', (d) => { b += d; if (/\\r|\\n/.test(b)) { console.log(b
   fs.mkdirSync(tmp);
   let child: ReturnType<typeof spawn> | null = null;
   const saved: string[] = [];
-  const v = startKeyFlow('ann', { id: 'n1', name: 'anns-linux', platform: 'linux' }, null, {
+  const v = startKeyFlow('ann', { id: 'n1', name: 'anns-computer', platform: process.platform === 'darwin' ? 'mac' : 'linux' }, null, {
     start: (run) => {
       if (run.via !== 'spawn') throw new Error('spawn expected');
       const p = spawn('/bin/sh', ['-c', run.script], { env: { HOME: home, PATH: `/usr/bin:/bin`, TERM: 'xterm-256color', TMPDIR: tmp }, stdio: ['pipe', 'pipe', 'pipe'], detached: true });

@@ -1,4 +1,4 @@
-// Work streams: each task is one work stream of its person. Taskdesk keeps them few and clear without an overview
+// Work streams: each task is one work stream of its person. Dreamshift keeps them few and clear without an overview
 // session. Two tasks of a person that are really one work stream (both change files on the same feature branch of a
 // repository, around the same time) get one "Merge?" card; a task that holds meaningfully different work can propose
 // a split ("Split?" card, the `propose_split` tool). Nothing happens without the person's click: Merge hands one
@@ -16,14 +16,17 @@ import { type ChatEvent, type Proposal, type Task, DATA_DIR, addEvent, askEvents
 import { isMultiplayer, listPeople } from './people.ts';
 import { getSettings } from './settings.ts';
 import { computerWord } from './macchannel.ts';
+import { standingBot } from './bots.ts';
+import { clip } from '../web/imagerefs.ts';
 
-/** One line of text (markdown marks and line breaks out), at most `max` characters. */
+/** One line of text (markdown marks and line breaks out; underscores stay, they belong to names and links), at most `max` characters. */
 export function oneLine(text: string | undefined, max = 160): string {
   const line = (text ?? '')
     .split('\n')
-    .map((l) => l.replace(/^[#>*\-\s]+/, '').replace(/[*_`]/g, '').trim())
+    .map((l) => l.replace(/^[#>*\-\s]+/, '').replace(/[*`]/g, '').trim())
     .find(Boolean) ?? '';
-  return line.length > max ? `${line.slice(0, max - 1)}…` : line;
+  // clip, not slice: the cut never leaves half an emoji before the "…".
+  return line.length > max ? `${clip(line, max - 1)}…` : line;
 }
 
 // ---- Where a task works (pure, tested) ----
@@ -103,6 +106,34 @@ export function findConflicts(list: WorkInfo[]): Conflict[] {
   return out;
 }
 
+/**
+ * The conflicts between main tasks. A side chat is a chat of its main task (a tab, in the same folder, on the same
+ * branch), so it is one work stream with it: `mainOf` names the main task of each task (a side chat whose main task is
+ * not among the person's open tasks stands for itself). A task and its own side chats, or two side chats of one task,
+ * are never a pair. One conflict per pair, the first.
+ */
+export function onMainTasks(conflicts: Conflict[], mainOf: (id: string) => string): Conflict[] {
+  const out: Conflict[] = [];
+  const seen = new Set<string>();
+  for (const c of conflicts) {
+    const a = mainOf(c.a);
+    const b = mainOf(c.b);
+    if (a === b || seen.has(pairKey(a, b))) continue;
+    seen.add(pairKey(a, b));
+    out.push({ ...c, a, b });
+  }
+  return out;
+}
+
+/** `mainOf` for a person's open tasks: a side chat's main task while that one is open too, else the task itself. */
+export function mainsOf(open: Pick<Task, 'id' | 'sideOf'>[]): (id: string) => string {
+  const byId = new Map(open.map((t) => [t.id, t]));
+  return (id) => {
+    const main = byId.get(id)?.sideOf;
+    return main && byId.has(main) ? main : id;
+  };
+}
+
 // ---- What the person decided (data/streams.json) ----
 
 type State = {
@@ -165,7 +196,7 @@ const INFO_KEEP = 3600_000;
  *  gets its card a minute later. */
 const FRESH_PER_CHECK = 40;
 const infoKey = (t: Pick<Task, 'id' | 'title' | 'cwd'>) => `${eventsRev(t.id)}|${t.cwd}|${t.title}`;
-const hasWorkInfo = (t: Pick<Task, 'id' | 'title' | 'cwd'>, now: number) => {
+export const hasWorkInfo = (t: Pick<Task, 'id' | 'title' | 'cwd'>, now: number) => {
   const have = infoCache.get(t.id);
   return !!have && have.key === infoKey(t) && now - have.at < INFO_KEEP;
 };
@@ -179,7 +210,11 @@ export function cachedWorkInfo(t: Pick<Task, 'id' | 'title' | 'cwd'>, now: numbe
 }
 
 export function candidates(mine: Task[], info: (t: Task, must: boolean) => WorkInfo | null, last: (id: string) => number, proposals: (id: string) => AskEv[]): WorkInfo[] {
-  const infos = new Map<string, WorkInfo | null>(mine.filter((t) => t.busy || t.status === 'working').map((t) => [t.id, info(t, true)]));
+  const mainOf = mainsOf(mine);
+  // A task works while it or one of its side chats works: every task of a working stream is read.
+  const working = new Set(mine.filter((t) => t.busy || t.status === 'working').map((t) => mainOf(t.id)));
+  const works = (t: Task) => working.has(mainOf(t.id));
+  const infos = new Map<string, WorkInfo | null>(mine.filter(works).map((t) => [t.id, info(t, true)]));
   let first = Infinity;
   for (const w of infos.values()) for (const e of w?.edits ?? []) if (e.branch && !e.trunk) first = Math.min(first, e.at);
   const ids = new Set(mine.map((t) => t.id));
@@ -205,7 +240,7 @@ export function proposeMerge(newer: Task, older: Task, reason: string, now = Dat
   addEvent(newer.id, {
     kind: 'ask',
     question: `Merge with “${older.title}”?`,
-    context: `This task and “${older.title}” look like one work stream: ${reason}. **Merge**: this task hands its state (goal, what is done, what is open, branch) over to “${older.title}” and is archived; nothing is lost. **Keep separate**: Taskdesk does not ask again for these two.`,
+    context: `This chat and “${older.title}” look like one work stream: ${reason}. **Merge**: this chat hands its state (goal, what is done, what is open, branch) over to “${older.title}” and is archived; nothing is lost. **Keep separate**: Dreamshift does not ask again for these two.`,
     options: [
       { label: 'Merge', reply: 'merge' },
       { label: 'Keep separate', reply: 'keep' },
@@ -214,14 +249,14 @@ export function proposeMerge(newer: Task, older: Task, reason: string, now = Dat
     commands: [],
     proposal,
   });
-  addEvent(older.id, { kind: 'status', text: `Same work stream as “${newer.title}”? ${reason[0].toUpperCase()}${reason.slice(1)}. Taskdesk asks there whether to merge the two.` });
+  addEvent(older.id, { kind: 'status', text: `Same work stream as “${newer.title}”? ${reason[0].toUpperCase()}${reason.slice(1)}. Dreamshift asks there whether to merge the two.` });
   const s = load();
   s.proposed[pairKey(newer.id, older.id)] = now;
   save();
 }
 
 /** Why a merge card closes by itself when its pair no longer meets the rule. */
-export const STALE_MERGE = 'Taskdesk no longer sees these two as one work stream';
+export const STALE_MERGE = 'Dreamshift no longer sees these two as one work stream';
 
 /** Collisions among each person's tasks that are not archived, while at least one of the two works. Open merge cards
  *  whose pair is no longer one work stream (an older rule made them, the other task is gone) close. */
@@ -247,7 +282,9 @@ export function checkCollisions(now = Date.now()): number {
     const mine = listTasks().filter((t) => t.status !== 'archived' && !t.incognito && !isHiddenTask(t) && (person ? t.owner === person : true));
     let fresh = FRESH_PER_CHECK;
     const info = (t: Task, must: boolean) => (must || hasWorkInfo(t, now) || fresh-- > 0 ? cachedWorkInfo(t, now, () => workInfo(t, undefined, git, trunk)) : null);
-    const conflicts = mine.length < 2 ? [] : findConflicts(candidates(mine, info, lastEventAt, openProposals));
+    // A side chat counts for its main task (onMainTasks): never a card for a task and its own side chat.
+    const mainOf = mainsOf(mine);
+    const conflicts = mine.length < 2 ? [] : onMainTasks(findConflicts(candidates(mine, info, lastEventAt, openProposals)), mainOf);
     const live = new Set(conflicts.map((c) => pairKey(c.a, c.b)));
     for (const t of mine) {
       for (const p of openProposals(t.id)) {
@@ -256,15 +293,19 @@ export function checkCollisions(now = Date.now()): number {
     }
     if (now - (lastCard.get(person ?? '') ?? -Infinity) < PERSON_GAP) continue;
     const byId = new Map(mine.map((t) => [t.id, t]));
+    // A task works while it or one of its side chats works.
+    const works = (id: string) => mine.some((t) => mainOf(t.id) === id && (t.busy || t.status === 'working'));
     for (const c of conflicts) {
       const a = byId.get(c.a)!;
       const b = byId.get(c.b)!;
-      if (!(a.busy || a.status === 'working' || b.busy || b.status === 'working')) continue;
+      if (!works(a.id) && !works(b.id)) continue;
       const key = pairKey(a.id, b.id);
       if (s.kept.includes(key)) continue;
       if (now - (s.proposed[key] ?? -Infinity) < PAIR_AGAIN) continue;
       if ([a, b].some((t) => openProposals(t.id).some((p) => p.proposal?.kind === 'merge'))) continue;
       const [older, newer] = a.createdAt <= b.createdAt ? [a, b] : [b, a];
+      // Merge archives the chat it is answered in: in a Bot's chat that would end the Bot (only End Bot does, #5791).
+      if (standingBot(newer)) continue;
       proposeMerge(newer, older, c.reason, now);
       lastCard.set(person ?? '', now);
       made++;
@@ -299,9 +340,10 @@ export function handover(t: Task, events: ChatEvent[] = getEvents(t.id)): string
   return lines.map((l) => `- ${l}`).join('\n');
 }
 
-/** The message the surviving task gets. */
-export function mergeMessage(gone: Task, survivor: Task, events?: ChatEvent[]): string {
-  return `[Taskdesk: the person merged the task “${gone.title}” (${gone.id}) into this one; that task is archived. Its state:\n${handover(gone, events)}\nYou own both work streams now. Check the branch and files above before you go on, finish its open work as part of yours, and ask the person if the two goals conflict.]`;
+/** The message the surviving task gets. `unread`: the messages the other task's agent had not read yet. */
+export function mergeMessage(gone: Task, survivor: Task, events?: ChatEvent[], unread: string[] = []): string {
+  const waiting = unread.length ? `\n\nThese messages were still waiting there; no agent has read them yet:\n\n${unread.join('\n\n')}` : '';
+  return `[Dreamshift: the person merged the chat “${gone.title}” (${gone.id}) into this one; that chat is archived. Its state:\n${handover(gone, events)}\nYou own both work streams now. Check the branch and files above before you go on, finish its open work as part of yours, and ask the person if the two goals conflict.]${waiting}`;
 }
 
 // ---- Split proposals ----
@@ -311,13 +353,13 @@ export function mergeMessage(gone: Task, survivor: Task, events?: ChatEvent[]): 
 export function proposeSplit(task: Task, p: { title: string; brief: string; reason: string }): { ok: boolean; text: string } {
   const title = p.title.trim();
   const key = title.toLowerCase();
-  if (getSettings(task.owner ?? null).sameTask) return { ok: false, text: `Not shown: the person keeps follow-ups in the same task (their setting). Do “${title}” here.` };
-  if ((load().together[task.id] ?? []).includes(key)) return { ok: false, text: `Not shown: the person keeps “${title}” in this task. Do it here.` };
+  if (getSettings(task.owner ?? null).sameTask) return { ok: false, text: `Not shown: the person keeps follow-ups in the same chat (their setting). Do “${title}” here.` };
+  if ((load().together[task.id] ?? []).includes(key)) return { ok: false, text: `Not shown: the person keeps “${title}” in this chat. Do it here.` };
   if (openProposals(task.id).some((x) => x.proposal?.kind === 'split' && x.proposal.title.toLowerCase() === key)) return { ok: false, text: `Not shown: the card for “${title}” is still open. Wait for the person, do not ask again.` };
   addEvent(task.id, {
     kind: 'ask',
-    question: `Split “${title}” into its own task?`,
-    context: `${p.reason.trim()}\n\nThe new task's brief: ${p.brief.trim()}\n\n**Split**: Taskdesk starts that task in the same folder; this task leaves that part to it. **Keep together**: it stays here.`,
+    question: `Split “${title}” into its own chat?`,
+    context: `${p.reason.trim()}\n\nThe new chat's brief: ${p.brief.trim()}\n\n**Split**: Dreamshift starts that chat in the same folder; this chat leaves that part to it. **Keep together**: it stays here.`,
     options: [
       { label: 'Split', reply: 'split' },
       { label: 'Keep together', reply: 'together' },
@@ -333,12 +375,12 @@ export function proposeSplit(task: Task, p: { title: string; brief: string; reas
 
 /** An agent asked to move its task to the person's Mac (use_place): a card with Move / Stay; only the owner answers. */
 export function proposeMacMove(task: Task, macName: string): { ok: boolean; text: string } {
-  if (openProposals(task.id).some((x) => x.proposal?.kind === 'move')) return { ok: false, text: 'Not shown: a card to move this task to the Mac is still open. Wait for the person, do not ask again.' };
+  if (openProposals(task.id).some((x) => x.proposal?.kind === 'move')) return { ok: false, text: 'Not shown: a card to move this chat to the Mac is still open. Wait for the person, do not ask again.' };
   const cw = computerWord(task.owner ?? null);
   addEvent(task.id, {
     kind: 'ask',
-    question: `Move this task to your ${cw} ${macName}?`,
-    context: `The agent wants to go on on ${macName}: its session then runs there, with that ${cw}'s files, apps, Chrome and your Claude setup. Uncommitted work on the server stays behind.\n\n**Move**: from the next step on it runs on your ${cw} (while Taskdesk there is connected). **Stay here**: it goes on on the server.`,
+    question: `Move this chat to your ${cw} ${macName}?`,
+    context: `The agent wants to go on on ${macName}: its session then runs there, with that ${cw}'s files, apps, Chrome and your Claude setup. Uncommitted work on the server stays behind.\n\n**Move**: from the next step on it runs on your ${cw} (while Dreamshift there is connected). **Stay here**: it goes on on the server.`,
     options: [
       { label: `Move to my ${cw}`, reply: 'move' },
       { label: `Always run on my ${cw}`, reply: 'move-always', description: `Move it, and from now on your agents' commands for your ${cw} and moves to it run without asking (⇧D to switch off)` },
@@ -348,7 +390,7 @@ export function proposeMacMove(task: Task, macName: string): { ok: boolean; text
     commands: [],
     proposal: { kind: 'move', place: 'my-mac' },
   });
-  return { ok: true, text: `Asked the person on a card whether this task may move to ${macName}. End your turn now without ask_user or report_done: when they allow it, Taskdesk goes on there with this chat. Commit and push what the next session needs first.` };
+  return { ok: true, text: `Asked the person on a card whether this chat may move to ${macName}. End your turn now without ask_user or report_done: when they allow it, Dreamshift goes on there with this chat. Commit and push what the next session needs first.` };
 }
 
 /** "Keep together": the card is answered and the part is remembered for this task. */
@@ -360,7 +402,7 @@ export function keepTogether(task: Task, ask: AskEv) {
   if (!list.includes(key)) list.push(key);
   save();
   patchEvent(task.id, ask.id, { answered: true });
-  activity(task.id, 'kept', `Kept “${ask.proposal.title}” in this task (no split)`);
+  activity(task.id, 'kept', `Kept “${ask.proposal.title}” in this chat (no split)`);
 }
 
 /** "Keep separate": the card is answered and the pair never gets a merge card again. */

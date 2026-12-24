@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Website logins from 1Password (docs/logins.md): the setup, run on the person's Mac (Node 22.18+, the 1Password
 // app with "Integrate with 1Password CLI" on, `op` ≥ 2.18). For each vault it makes a read-only service account with
-// the 1Password CLI and hands its token straight to the Taskdesk server, never printing it:
+// the 1Password CLI and hands its token straight to the Dreamshift server, never printing it:
 //   --free    "<account>:<vault>"   the token goes to the server's service-only store (fills at once)
 //   --request "<account>:<vault>"   the token is sealed to the person's iPhone key first (sealed.ts); only the
 //                                   ciphertext goes to the server (each fill then needs Face ID on the phone)
@@ -30,13 +30,13 @@
 //     --request "my.1password.eu:Private (on request)"
 //
 // Options: --expires-in 89d (service-account lifetime, 1Password allows less than 90 days; default: no expiry), --server https://… (default: the
-// Taskdesk app's saved server), --name-prefix "Taskdesk" (service-account names), --dry-run (checks only),
+// Dreamshift app's saved server), --name-prefix "Taskdesk" (service-account names), --dry-run (checks only),
 // --reindex (only read the vaults' lists again and send them: new logins and credit cards show up for agents; no new
 // service account, no token; use the same --free/--request names as at the setup), --trust-code (a key the Mac-guard
 // iPhone did not sign: compare the code by hand instead), --no-mac (seal only to
 // the iPhone, even when the Mac is paired).
 //
-// This Mac (docs/logins.md, "On the Mac"): once the iPhone is paired with it (iPhone → Settings → Your Mac → Pair:
+// This Mac (docs/logins.md, "On the Mac"): once the iPhone is paired with it (phone app › Settings › Your computer › Paired computers:
 // one code, which also covers this Mac's logins key), each on-request token is sealed to the Mac's Secure Enclave key
 // too, so a request can also be approved here with Touch ID. The script uses that key only when it is this Mac's own
 // key (~/.taskdesk/bin/taskdesk-logins pubkey) and the iPhone this Mac trusts for the Mac guard signed it. Pairing
@@ -44,7 +44,7 @@
 //
 // The iPhone key: the script checks it with the phone key this Mac trusts for the Mac guard (~/.taskdesk/mac-guard.json:
 // the phone signed its logins key with it). Without a paired Mac guard it shows the key's code: compare it with the
-// iPhone (Settings → Protected → Website logins) and type it to go on.
+// iPhone (Settings › Passwords and keys › Your devices › Website logins) and type it to go on.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -53,7 +53,7 @@ import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { aadFor, isMacKeyText, keyCode, seal } from '../server/sealed.ts';
 import { checkSigned } from '../server/macguardsig.ts';
-import { parseCard, parseCardList, parseList, slugOf, type CardMeta, type ItemMeta } from '../server/onepass.ts';
+import { parseCard, parseCardList, parseList, sameVaultName, slugOf, type CardMeta, type ItemMeta } from '../server/onepass.ts';
 import { type ManagerId, decodeToken, encodeToken, isManagerId, labelOf, managerFor } from '../server/pwmanagers.ts';
 
 type Want = { tier: 'free' | 'request' | 'item'; account: string; vault: string; manager: ManagerId };
@@ -141,7 +141,7 @@ async function hidden(question: string): Promise<string> {
 async function otherToken(w: Want): Promise<string> {
   if (w.manager === 'bitwarden') {
     const host = w.account.replace(/^https:\/\//, '').replace(/\/+$/, '');
-    console.log('  Bitwarden › Settings › Security › Keys › View API key. Give agents an account (or an organization member) of their own when the scope matters: an API key reads the whole account, the vault is a filter Taskdesk applies.');
+    console.log('  Bitwarden › Settings › Security › Keys › View API key. Give agents an account (or an organization member) of their own when the scope matters: an API key reads the whole account, the vault is a filter Dreamshift applies.');
     const clientId = (await hidden('  client_id: ')).trim();
     const clientSecret = (await hidden('  client_secret: ')).trim();
     const password = await hidden('  master password: ');
@@ -155,7 +155,7 @@ if (!server) {
   try {
     server = JSON.parse(fs.readFileSync(path.join(os.homedir(), 'Library/Application Support/Taskdesk/server.json'), 'utf8')).url as string;
   } catch {
-    fail('No Taskdesk server saved in the app: pass --server https://<your server>.');
+    fail('No Dreamshift server saved in the app: pass --server https://<your server>.');
   }
 }
 server = server.replace(/\/+$/, '');
@@ -186,7 +186,7 @@ function op(args: string[]): Promise<string> {
 }
 
 const status = await api('GET', '/api/site-logins');
-if (!status.available) fail('This Taskdesk has no website logins (server mode only).');
+if (!status.available) fail('This Dreamshift has no website logins (server mode only).');
 const person: string = status.person ?? '';
 let phoneKey: string | null = null;
 // On-request vaults need the iPhone key; item vaults work on this Mac alone (no iPhone at all). A paired iPhone gets
@@ -194,7 +194,7 @@ let phoneKey: string | null = null;
 const k0 = status.key as { publicKey: string } | null;
 if ((wants.some((w) => w.tier === 'request') || (k0 && wants.some((w) => w.tier === 'item'))) && !reindex) {
   const k = status.key as { publicKey: string; text: string | null; signature: string | null; code: string } | null;
-  if (!k) fail('No iPhone key on the server yet: on the iPhone, Settings → Protected → Website logins → Set up. Then run this again.');
+  if (!k) fail('No iPhone key on the server yet: on the iPhone, Settings › Passwords and keys › Your devices › Website logins › Set up. Then run this again.');
   let trusted: string | undefined;
   try {
     trusted = JSON.parse(fs.readFileSync(path.join(os.homedir(), '.taskdesk', 'mac-guard.json'), 'utf8')).key;
@@ -210,7 +210,7 @@ if ((wants.some((w) => w.tier === 'request') || (k0 && wants.some((w) => w.tier 
   else {
     // This Mac trusts a paired iPhone: a key it did not sign is refused unless the person insists (a new iPhone).
     if (trusted && !trustCode) fail('The iPhone key on the server is not signed by the iPhone this Mac trusts (Mac guard). Nothing was sealed. If you set up a new iPhone, pair it with the Mac first, or run again with --trust-code and compare the code by hand.');
-    console.log(`iPhone key code: ${keyCode(k.publicKey)}. Compare it with the iPhone (Settings → Protected → Website logins).`);
+    console.log(`iPhone key code: ${keyCode(k.publicKey)}. Compare it with the iPhone (Settings › Passwords and keys › Your devices › Website logins).`);
     const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
     const typed = (await rl.question('Type the code the iPhone shows (XXXX-XXXX-XXXX-XXXX): ')).trim().toUpperCase();
     rl.close();
@@ -244,7 +244,7 @@ if (wants.some((w) => w.tier === 'request') && mac && !noMac && !reindex) {
     // no Mac guard
   }
   const signed = !!(trusted && mac.text && mac.signature && checkSigned(trusted, mac.text, mac.signature) && isMacKeyText(mac.text, mac.publicKey));
-  if (local !== mac.publicKey) console.log(`Mac key ${mac.code} on the server is not this Mac's own key: sealing to the iPhone only (run this on the paired Mac, or pair the iPhone with this Mac again: iPhone → Settings → Your Mac).`);
+  if (local !== mac.publicKey) console.log(`Mac key ${mac.code} on the server is not this Mac's own key: sealing to the iPhone only (run this on the paired Mac, or pair the iPhone with this Mac again: phone app › Settings › Your computer).`);
   else if (!signed && !trustCode) console.log(`Mac key ${mac.code}: not signed by the iPhone this Mac trusts (Mac guard): sealing to the iPhone only (--trust-code to use it anyway).`);
   else {
     macKey = mac.publicKey;
@@ -263,13 +263,16 @@ for (const w of wants.filter((x) => x.tier === 'item')) {
     if (!t) fail(`  this Mac has no token for ${w.vault}: run the setup without --phone for it.`);
     token = t;
   } else {
-    // A vault of the same name in another tier goes first (its token on the server, or its sealed token).
+    // A vault of the same name in another tier is replaced (its token on the server, or its sealed token).
     const had = (status.vaults as { slug: string; name: string; tier: string }[] | undefined)?.find((v) => v.slug === slugOf(w.vault) && v.tier !== 'item');
-    if (had) (await api('POST', '/api/site-logins/remove', { slug: had.slug, keepOnComputer: true }), console.log(`  removed the ${had.tier} vault of the same name on the server`));
+    // Another vault whose name only gives the same id (every name in Cyrillic, Japanese, … gives "vault"): never removed.
+    if (had && !sameVaultName(had.name, w.vault)) fail(`  "${had.name}" is set up already with the same id as "${w.vault}" (${had.slug}). Rename one of them in 1Password, or remove "${had.name}" first, then run this again.`);
     const name = `${prefix} ${person || os.userInfo().username} ${w.vault}`.slice(0, 60);
     token = (await op(['service-account', 'create', name, '--vault', `${w.vault}:read_items,write_items`, '--raw', '--account', w.account, ...(expires ? ['--expires-in', expires] : [])])).trim();
     if (!token.startsWith('ops_')) fail('  op did not return a service-account token: nothing was kept.');
     await putToken({ name: w.vault, account: w.account, token, role: 'item' });
+    // Only now, with the new token kept: a step above that fails leaves the vault of the same name as it was.
+    if (had) (await api('POST', '/api/site-logins/remove', { slug: had.slug, keepOnComputer: true }), console.log(`  removed the ${had.tier} vault of the same name on the server`));
     console.log(`  service account "${name}" made (read + write, this vault only${expires ? `, expires in ${expires}` : ''}); its token is in this Mac's Keychain. The Mac lists the vault for agents within 3 minutes.`);
   }
   // The same token for the iPhone, sealed to its Secure Enclave key: the phone reads and writes on its own then.

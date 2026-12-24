@@ -1,4 +1,4 @@
-// What mesh.sh says and does when Let's Encrypt gave no certificate for the Taskdesk network's name (scripts/server/lib.sh:
+// What mesh.sh says and does when Let's Encrypt gave no certificate for the Dreamshift network's name (scripts/server/lib.sh:
 // le_kind, le_problem, le_fallback; #1198). Its limit of 5 certificates per name in 7 days (reached by reinstalls on one
 // IP, as the default <ip>.sslip.io name stays the same) is named, with another name and the date Let's Encrypt gives;
 // connection errors and unclear failures point to the firewall; too many failed tries report the retry delay.
@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url'
 const LIB = path.join(path.dirname(fileURLToPath(import.meta.url)), 'server', 'lib.sh')
 
 function sh(call, env) {
-  const r = spawnSync('bash', ['-c', `set -euo pipefail; . "${LIB}"; ${call}`], {
+  const r = spawnSync('bash', ['--norc', '-c', `set -euo pipefail; . "${LIB}"; ${call}`], {
     env: { PATH: process.env.PATH, TASKDESK_PROVIDER: 'hetzner', ...env },
     encoding: 'utf8',
   })
@@ -137,7 +137,7 @@ test('a limit still wins over a passing error in the same lines', () => {
 
 // le_wait with stubs: cert_ok is there after CERT_AFTER tries, acme_log prints LOG, sleep and setup_report are counted.
 function wait(env) {
-  const r = spawnSync('bash', ['-c', `set -euo pipefail; . "${LIB}"
+  const r = spawnSync('bash', ['--norc', '-c', `set -euo pipefail; . "${LIB}"
 tries=0; slept=0; reports=0
 cert_ok() { tries=$((tries + 1)); [ "$tries" -gt "$CERT_AFTER" ]; }
 acme_log() { printf '%s\\n' "$LOG"; }

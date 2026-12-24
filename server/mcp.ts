@@ -1,6 +1,8 @@
 // Connectors (MCP servers) per folder. Every Claude session starts its own copy of every local (stdio) server, so
 // a rule "this folder gets only these servers" saves memory in sessions that never use the others.
-// The server definitions come from ~/.claude.json: read only, taskdesk owns that file.
+// The server definitions come from ~/.claude.json: read only, taskdesk owns that file. A folder's .mcp.json servers
+// count once approved, in ~/.claude.json or in Claude Code's settings files (mcpjsonApproval).
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -9,12 +11,17 @@ import { cleanMcp, getSettings, type McpRule, type McpSettings } from './setting
 import { isMultiplayer, type Person } from './people.ts';
 import { DATA_DIR } from './store.ts';
 import { kitHome, listConnectors, type KitPerson } from './kit.ts';
+import { kitBin } from './kitcmd.ts';
+import { isInside } from './safefile.ts';
 
 const CLAUDE_JSON = path.join(os.homedir(), '.claude.json');
+const USER_SETTINGS = path.join(os.homedir(), '.claude', 'settings.json');
 
+type McpjsonApproval = { enabledMcpjsonServers?: string[]; disabledMcpjsonServers?: string[]; enableAllProjectMcpServers?: boolean };
+type ProjectEntry = McpjsonApproval & { mcpServers?: Record<string, McpServerConfig>; hasTrustDialogAccepted?: boolean };
 type ClaudeJson = {
   mcpServers?: Record<string, McpServerConfig>;
-  projects?: Record<string, { mcpServers?: Record<string, McpServerConfig>; enabledMcpjsonServers?: string[]; disabledMcpjsonServers?: string[]; enableAllProjectMcpServers?: boolean }>;
+  projects?: Record<string, ProjectEntry>;
 };
 
 function readClaudeJson(): ClaudeJson {
@@ -35,7 +42,6 @@ export function userServers(): { name: string; local: boolean }[] {
 }
 
 const expand = (p: string, home = os.homedir()) => path.resolve(p.trim().replace(/^~(?=$|\/)/, home));
-const inside = (cwd: string, folder: string) => cwd === folder || cwd.startsWith(folder.endsWith('/') ? folder : `${folder}/`);
 
 /** The rule for a folder: the one with the longest matching folder; null = the default. `~` is `home`. */
 export function ruleFor(cwd: string, rules: McpRule[] = getSettings().mcp.rules, home = os.homedir()): McpRule | null {
@@ -44,21 +50,65 @@ export function ruleFor(cwd: string, rules: McpRule[] = getSettings().mcp.rules,
   for (const r of rules) {
     if (!r.folder.trim()) continue;
     const f = expand(r.folder, home);
-    if (inside(dir, f) && (!best || f.length > expand(best.folder, home).length)) best = r;
+    if (isInside(f, dir) && (!best || f.length > expand(best.folder, home).length)) best = r;
   }
   return best;
+}
+
+/** Claude Code's trust rule for a folder's .mcp.json approvals, so a repository cannot approve its own servers:
+ *  ~/.claude.json's entry and ~/.claude/settings.json always count, .claude/settings.local.json only when git does not
+ *  track it (the person's own file), and the checked-in .claude/settings.json only in a folder the person trusted
+ *  (hasTrustDialogAccepted on it or a folder above). A disabled server stays out whichever file says so. */
+function mcpjsonApproval(cwd: string, j: ClaudeJson): McpjsonApproval {
+  const proj = j.projects?.[cwd] ?? {};
+  const out = { enabledMcpjsonServers: [...(proj.enabledMcpjsonServers ?? [])], disabledMcpjsonServers: [...(proj.disabledMcpjsonServers ?? [])], enableAllProjectMcpServers: proj.enableAllProjectMcpServers };
+  const shared = path.join(cwd, '.claude', 'settings.json');
+  const local = path.join(cwd, '.claude', 'settings.local.json');
+  for (const f of [USER_SETTINGS, shared, local]) {
+    let s: McpjsonApproval;
+    try {
+      s = JSON.parse(fs.readFileSync(f, 'utf8')) as McpjsonApproval;
+    } catch {
+      continue; // no such settings file, or not JSON
+    }
+    if (Array.isArray(s.disabledMcpjsonServers)) out.disabledMcpjsonServers.push(...s.disabledMcpjsonServers);
+    if (f === shared && !trusted(cwd, j)) continue;
+    if (f === local && tracked(cwd, f)) continue;
+    if (Array.isArray(s.enabledMcpjsonServers)) out.enabledMcpjsonServers.push(...s.enabledMcpjsonServers);
+    if (typeof s.enableAllProjectMcpServers === 'boolean') out.enableAllProjectMcpServers = s.enableAllProjectMcpServers;
+  }
+  return out;
+}
+
+/** The person accepted Claude Code's trust dialog for this folder or a folder above it. */
+function trusted(cwd: string, j: ClaudeJson): boolean {
+  for (let d = cwd; ; d = path.dirname(d)) {
+    if (j.projects?.[d]?.hasTrustDialogAccepted === true) return true;
+    if (path.dirname(d) === d) return false;
+  }
+}
+
+/** git tracks the file (it came with the repository). Outside a repository, or when git fails, it is the person's own. */
+function tracked(cwd: string, file: string): boolean {
+  try {
+    execFileSync('git', ['-C', cwd, 'ls-files', '--error-unmatch', '--', file], { stdio: 'ignore', timeout: 5000 });
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /** Servers that belong to this folder only (local scope in ~/.claude.json, approved .mcp.json): a rule never removes them. */
 function folderServers(cwd: string, j: ClaudeJson): Record<string, McpServerConfig> {
   const proj = j.projects?.[cwd] ?? {};
+  const approved = mcpjsonApproval(cwd, j);
   const out: Record<string, McpServerConfig> = {};
   // .mcp.json in the folder or above it; the nearest one wins.
   for (let d = cwd; ; d = path.dirname(d)) {
     try {
       const file = JSON.parse(fs.readFileSync(path.join(d, '.mcp.json'), 'utf8')) as { mcpServers?: Record<string, McpServerConfig> };
       for (const [name, s] of Object.entries(file.mcpServers ?? {})) {
-        const ok = !proj.disabledMcpjsonServers?.includes(name) && (proj.enableAllProjectMcpServers || proj.enabledMcpjsonServers?.includes(name));
+        const ok = !approved.disabledMcpjsonServers?.includes(name) && (approved.enableAllProjectMcpServers || approved.enabledMcpjsonServers?.includes(name));
         if (ok && !(name in out)) out[name] = s;
       }
     } catch {
@@ -126,9 +176,9 @@ export function sessionServers<T>(cwd: string, pick: McpPick, remote: boolean, s
 //
 // A person's Claude session runs as their Linux user and reads their own ~/.claude.json, where their taskdesk
 // registers their connectors (local ones as `taskdesk run <name>`, or every one as http to their gateway). When
-// Taskdesk names the connectors itself (a folder limit, a fresh scheduled run) it points them at the gateway with
+// Dreamshift names the connectors itself (a folder limit, a fresh scheduled run) it points them at the gateway with
 // `taskdesk headers <name> --gateway` as the headersHelper (run as them), which prints the gateway's key for every
-// kind of connector. Taskdesk adds no connector of its own there (only its task tools and the server browser). The person's folder rules live in
+// kind of connector. Dreamshift adds no connector of its own there (only its task tools and the server browser). The person's folder rules live in
 // <DATA_DIR>/people/<id>/mcp.json; a folder with a limit gets exactly those connectors of the person's gateway.
 
 const rulesFile = (person: string) => path.join(DATA_DIR, 'people', person, 'mcp.json');
@@ -148,6 +198,12 @@ export function personRules(person: string): McpSettings {
   }
 }
 
+/** A renamed connector keeps its place in every folder rule and in the default (kit rename, routes/connectors.ts). */
+export function renameInRules(r: McpSettings, from: string, to: string): McpSettings {
+  const swap = (list: string[]) => [...new Set(list.map((n) => (n === from ? to : n)))];
+  return { rules: r.rules.map((x) => ({ ...x, servers: swap(x.servers) })), default: r.default === null ? null : swap(r.default) };
+}
+
 export function savePersonRules(person: string, v: unknown): McpSettings {
   const clean = cleanMcp(v);
   const file = rulesFile(person);
@@ -165,14 +221,15 @@ export function gatewayServer(person: Pick<Person, 'id' | 'linuxUser' | 'gateway
     url: `http://127.0.0.1:${person.gateway.port}/u/${encodeURIComponent(person.id)}/mcp/${encodeURIComponent(name)}`,
     // --gateway: the gateway's bearer key also for a connector the person's kit runs itself (stdio in ~/.claude.json),
     // whose own headers would be empty and get a 403 from the gateway.
-    headersHelper: `${kitHome(person)}/.local/bin/taskdesk headers ${name} --gateway`,
+    // The server's kit itself (the same file the person's ~/.local/bin links lead to), under the command's new name.
+    headersHelper: `${kitBin()} headers ${name} --gateway`,
   } as McpServerConfig;
 }
 
 const NAME = /^[a-z0-9][a-z0-9._-]{0,79}$/i;
 const known = new Map<string, { at: number; names: Promise<string[]> }>();
 /** The person's registered connectors, from their kit (cached for a minute; null when the kit cannot be asked). */
-async function personServerNames(person: KitPerson): Promise<string[] | null> {
+export async function personServerNames(person: KitPerson): Promise<string[] | null> {
   const hit = known.get(person.id);
   if (hit && Date.now() - hit.at < 60_000) return hit.names.catch(() => null);
   const names = listConnectors(person, false).then((l) => l.filter((c) => c.state === 'registered').map((c) => c.name));

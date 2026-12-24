@@ -1,12 +1,13 @@
-// Settings › Chat apps › Telegram (and the other messengers besides WhatsApp): talk to your Taskdesk agent from a messenger
+// Settings › Messenger apps › Telegram (and the other messengers besides WhatsApp): talk to your Dreamshift agent from a messenger
 // (server/channels.ts, one adapter per messenger). Three steps on one page: connect the bot (its key), link your own
 // account (a one-time code you send to the bot once), and who may write. docs/channels.md.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, type ChannelId, type ChannelStatus } from "./api.ts";
 import { SetAdvanced, SetFoot, SetGroup, SetRow, SetTitle } from "./Settings.tsx";
-import { Notice, Button, Badge, SkeletonRows } from "./ui.tsx";
+import { Notice, Button, Badge, Shimmer, SkeletonRows } from "./ui.tsx";
 import { Input } from "./components/ui/input.tsx";
 import { t, tNodes, useT, useTN } from "./i18n.ts";
+import { useConfirm } from "./ConfirmDialog.tsx";
 
 /** What differs per messenger: the words, the key field and the steps to get it. */
 type Spec = {
@@ -20,7 +21,7 @@ type Spec = {
   linkTaps: boolean;
   /** The commands as the person types them in this messenger (a function: translated when shown). */
   commands: () => React.ReactNode;
-  /** The account Taskdesk writes as, for the "Connected as" row. */
+  /** The account Dreamshift writes as, for the "Connected as" row. */
   botWord: (bot: string) => string;
   /** One allowed sender as shown, and the hint for adding one by hand. */
   idWord: string;
@@ -44,7 +45,7 @@ export const MESSENGERS: Partial<Record<ChannelId, Spec>> = {
   // The English words stay here; MessengerPage translates them as it shows them (tr), so a language change shows at once.
   telegram: {
     label: "Telegram",
-    intro: "Talk to your personal assistant from Telegram. You make a Telegram bot of your own (free, one minute with @BotFather), connect it here, and link your Telegram account to it. The assistant answers there, with the same access as your tasks.",
+    intro: "Talk to your personal assistant from Telegram. You make a Telegram bot of your own (free, one minute with @BotFather), connect it here, and link your Telegram account to it. The assistant answers there, with the same access as your chats.",
     keys: [{ name: "token", label: "Bot token", placeholder: "123456789:AA…" }], // i18n-ignore: tr() at render
     linkTaps: true,
     commands: () => tNodes("{new} starts a fresh chat, {stop} stops the agent, {help} lists them", { new: <b>/new</b>, stop: <b>/stop</b>, help: <b>/help</b> }),
@@ -68,7 +69,7 @@ export const MESSENGERS: Partial<Record<ChannelId, Spec>> = {
   },
   slack: {
     label: "Slack",
-    intro: "Talk to your personal assistant in a direct message in Slack. You add a small Slack app of your own to your workspace (two minutes, from the link below), connect it here, and link your Slack account to it. The assistant answers there, with the same access as your tasks.",
+    intro: "Talk to your personal assistant in a direct message in Slack. You add a small Slack app of your own to your workspace (two minutes, from the link below), connect it here, and link your Slack account to it. The assistant answers there, with the same access as your chats.",
     keys: [
       { name: "app", label: "App-level token", placeholder: "xapp-1-…" }, // i18n-ignore: tr() at render
       { name: "bot", label: "Bot token", placeholder: "xoxb-…" }, // i18n-ignore: tr() at render
@@ -80,7 +81,7 @@ export const MESSENGERS: Partial<Record<ChannelId, Spec>> = {
       tNodes("{link} in Slack: pick your workspace, then Next and Create.", {
         link: (
           <a href={st.manifest} target="_blank" rel="noreferrer" data-testid="ch-manifest">
-            {t("Create the Taskdesk app")}
+            {t("Create the Dreamshift app")}
           </a>
         ),
       }),
@@ -102,12 +103,12 @@ export const MESSENGERS: Partial<Record<ChannelId, Spec>> = {
   },
   discord: {
     label: "Discord",
-    intro: "Talk to your personal assistant in a direct message in Discord. You make a Discord bot of your own (free, two minutes in Discord's developer portal), connect it here, add it to one of your servers and link your Discord account to it. The assistant answers there, with the same access as your tasks.",
+    intro: "Talk to your personal assistant in a direct message in Discord. You make a Discord bot of your own (free, two minutes in Discord's developer portal), connect it here, add it to one of your servers and link your Discord account to it. The assistant answers there, with the same access as your chats.",
     keys: [{ name: "token", label: "Bot token", placeholder: "MTA…" }], // i18n-ignore: tr() at render
     linkTaps: false,
     commands: () => tNodes("{new} starts a fresh chat, {stop} stops the agent, {help} lists them", { new: <b>/new</b>, stop: <b>/stop</b>, help: <b>/help</b> }),
     keySteps: () => [
-      tNodes("Open the {portal} and make a {app} (any name, e.g. Taskdesk).", {
+      tNodes("Open the {portal} and make a {app} (any name, e.g. Dreamshift).", {
         portal: (
           <a href="https://discord.com/developers/applications?new_application=true" target="_blank" rel="noreferrer">
             {t("Discord developer portal")}
@@ -135,10 +136,10 @@ export const MESSENGERS: Partial<Record<ChannelId, Spec>> = {
   },
   email: {
     label: "Email",
-    intro: "Talk to your personal assistant by email. You give it a new mailbox of its own (at Gmail, iCloud, Fastmail, GMX, …), connect it here with an app password, and link your own address. The assistant answers your mails in the same thread, with the same access as your tasks.",
+    intro: "Talk to your personal assistant by email. You give it a new mailbox of its own (at Gmail, iCloud, Fastmail, GMX, …), connect it here with an app password, and link your own address. The assistant answers your mails in the same thread, with the same access as your chats.",
     keys: [
       { name: "address", label: "Mailbox address", placeholder: "agent@example.com", text: true }, // i18n-ignore: tr() at render
-      { name: "password", label: "App password", placeholder: "abcd efgh ijkl mnop", tip: "It stays on this server, readable only by Taskdesk" }, // i18n-ignore: tr() at render
+      { name: "password", label: "App password", placeholder: "abcd efgh ijkl mnop", tip: "It stays on this server, readable only by Dreamshift" }, // i18n-ignore: tr() at render
       { name: "imapHost", label: "IMAP server", placeholder: "Optional: imap.example.com", text: true, optional: true, tip: "Only for other providers (Gmail, iCloud, Fastmail, Yahoo, GMX and web.de need none); host or host:port" }, // i18n-ignore: tr() at render
       { name: "smtpHost", label: "SMTP server", placeholder: "Optional: smtp.example.com", text: true, optional: true, tip: "Only for other providers; host or host:port (465 by default)" }, // i18n-ignore: tr() at render
     ],
@@ -191,25 +192,30 @@ export function channelStateText(s: Pick<ChannelStatus, "state" | "bot" | "linke
 
 /** The line on top of every personal assistant channel page: this is the assistant's own channel, not one of the
  * person's accounts. Agents that read the person's own mail or Slack and write drafts live in the Inbox. */
-export function AssistantNote({ mail }: { mail?: boolean }) {
+export function AssistantNote({ mail, inboxOn }: { mail?: boolean; inboxOn?: boolean }) {
   const tr = useT();
   const tn = useTN();
   const marks = { title: <b>{tr("Personal assistant channel.")}</b>, inbox: <a href="#/inbox">{tr("Inbox")}</a> };
   return (
     <Notice tone="info" as="p" className="pa-note">
-      {mail
-        ? tn("{title} The assistant has this mailbox for itself and writes here only with you and the people you allow. Not your own mailbox: agents that read your own mail and Slack and write drafts for you are set up in the {inbox} › Channels and style.", marks)
-        : tn("{title} The assistant has this account for itself and writes here only with you and the people you allow. Not your own accounts: agents that read your own mail and Slack and write drafts for you are set up in the {inbox} › Channels and style.", marks)}
+      {inboxOn
+        ? mail
+          ? tn("{title} The assistant has this mailbox for itself and writes here only with you and the people you allow. Not your own mailbox: agents that read your own mail and Slack and write drafts for you are set up in the {inbox} › Channels and style.", marks)
+          : tn("{title} The assistant has this account for itself and writes here only with you and the people you allow. Not your own accounts: agents that read your own mail and Slack and write drafts for you are set up in the {inbox} › Channels and style.", marks)
+        : mail
+          ? tn("{title} The assistant has this mailbox for itself and writes here only with you and the people you allow.", marks)
+          : tn("{title} The assistant has this account for itself and writes here only with you and the people you allow.", marks)}
     </Notice>
   );
 }
 
-export function MessengerPage({ id, onChanged, flash }: { id: ChannelId; onChanged: () => void; flash: (m: string) => void }) {
+export function MessengerPage({ id, onChanged, flash, inboxOn }: { id: ChannelId; onChanged: () => void; flash: (m: string) => void; inboxOn?: boolean }) {
   const tr = useT();
+  const [confirmUi, ask] = useConfirm();
   const tn = useTN();
   const spec = MESSENGERS[id]!;
   const name = tr(spec.label);
-  // What the person links: an address (Email) or an account; what Taskdesk writes as: a bot, an app (Slack) or a mailbox.
+  // What the person links: an address (Email) or an account; what Dreamshift writes as: a bot, an app (Slack) or a mailbox.
   const kind = spec.email ? "mailbox" : spec.botTitle === "App" ? "app" : "bot";
   const [st, setSt] = useState<ChannelStatus | null>(null);
   const [error, setError] = useState("");
@@ -284,9 +290,9 @@ export function MessengerPage({ id, onChanged, flash }: { id: ChannelId; onChang
   const connect = async () => {
     if (await run(api.channelSetup(id, Object.fromEntries(spec.keys.map((k) => [k.name, (keys[k.name] ?? "").trim()]))), tr("{name} connected.", { name }))) setKeys({});
   };
-  const unlink = () => {
+  const unlink = async () => {
     const what = kind === "mailbox" ? tr("the mailbox's app password") : kind === "app" ? tr("the app's token") : tr("the bot's token");
-    if (!window.confirm(tr("Disconnect {name}? Taskdesk forgets {what} and who may write. Connect it again any time.", { name, what }))) return;
+    if (!(await ask({ title: tr("Disconnect {name}?", { name }), body: tr("Dreamshift forgets {what} and who may write. Connect it again any time.", { what }), action: tr("Disconnect") }))) return;
     void run(api.channelUnlink(id), tr("{name} disconnected.", { name }));
   };
   const saveAllow = (list: string[]) => run(api.channelAllow(id, list), tr("Saved who may write to the assistant."));
@@ -299,7 +305,7 @@ export function MessengerPage({ id, onChanged, flash }: { id: ChannelId; onChang
           <Notice tone="danger" inline as="p" className="mrow">{error}</Notice>
         ) : (
           <SetGroup>
-            <SkeletonRows rows={3} label={tr("Loading…")} className="set-skel" />
+            <SkeletonRows variant="settings" rows={3} label={tr("Loading…")} trailing="switch" />
           </SetGroup>
         )}
       </>
@@ -328,17 +334,17 @@ export function MessengerPage({ id, onChanged, flash }: { id: ChannelId; onChang
             <p>{tr(spec.intro)}</p>
             <ul className="wa-points">
               <li>{spec.email ? tr("Only the addresses you link or allow below reach the assistant. Every other mail is ignored.") : tr("Only the accounts you link or allow below reach the assistant. Every other chat is ignored.")}</li>
-              <li>{tr(spec.points ?? "Voice notes work (Taskdesk writes them down), and so do photos and files. Questions come with buttons.")}</li>
+              <li>{tr(spec.points ?? "Voice notes work (Dreamshift writes them down), and so do photos and files. Questions come with buttons.")}</li>
               <li>{tn("Commands: {list}.", { list: spec.commands() })}</li>
             </ul>
           </>
         }
       >
         <span data-testid="ch-state">
-          <Badge tone={state.tone || "neutral"}>{state.text}</Badge>
+          <Badge tone={state.tone || "neutral"}>{state.text.endsWith("…") ? <Shimmer>{state.text}</Shimmer> : state.text}</Badge>
         </span>
       </SetTitle>
-      <AssistantNote mail={spec.email} />
+      <AssistantNote mail={spec.email} inboxOn={inboxOn} />
 
       {!st.bot ? (
         <SetGroup title={tr(spec.connectTitle)}>
@@ -350,7 +356,7 @@ export function MessengerPage({ id, onChanged, flash }: { id: ChannelId; onChang
             </ol>
           </div>
           {spec.keys.map((k, i) => (
-            <SetRow key={k.name} label={tr(k.label)} tip={tr(k.tip ?? "It stays on this server, readable only by Taskdesk")}>
+            <SetRow key={k.name} label={tr(k.label)} tip={tr(k.tip ?? "It stays on this server, readable only by Dreamshift")}>
               <Input
                 className="set-input mono"
                 type={k.text ? "text" : "password"}
@@ -376,10 +382,11 @@ export function MessengerPage({ id, onChanged, flash }: { id: ChannelId; onChang
           <SetRow
             label={<span className="mono">{spec.botWord(st.bot)}{st.team ? <span className="ch-id"> · {st.team}</span> : null}</span>}
           >
-            <Badge tone={st.state === "connected" ? "ok" : st.state === "error" ? "bad" : "neutral"}>{st.state === "connected" ? tr("Connected") : st.state === "error" ? tr("Problem") : tr("Connecting…")}</Badge>
-            <Button size="sm" onClick={unlink} disabled={busy} tip={tr("Forget the bot's token and who may write")}>
+            <Badge tone={st.state === "connected" ? "ok" : st.state === "error" ? "bad" : "neutral"}>{st.state === "connected" ? tr("Connected") : st.state === "error" ? tr("Problem") : <Shimmer>{tr("Connecting…")}</Shimmer>}</Badge>
+            <Button size="sm" onClick={() => void unlink()} disabled={busy} tip={tr("Forget the bot's token and who may write")}>
               {tr("Disconnect")}
             </Button>
+            {confirmUi}
           </SetRow>
           {st.error && <Notice tone="danger" inline as="p" className="mrow">{st.error}</Notice>}
         </SetGroup>
@@ -394,10 +401,6 @@ export function MessengerPage({ id, onChanged, flash }: { id: ChannelId; onChang
                 <li>
                   {spec.linkStep
                     ? spec.linkStep(st)
-                    : st.link && spec.linkTaps
-                    ? tn("Open {bot} in {name} and tap Start, or send it this code:", { bot: botLink, name })
-                    : spec.linkTaps
-                    ? tn("Open {bot} in {name} or send it this code:", { bot: botLink, name })
                     : tn("Open {bot} in {name} and send it this code in a direct message:", { bot: botLink, name })}
                 </li>
                 <li>{tr("This page shows “Linked” by itself. The code works for {n} min.", { n: minutes })}</li>
@@ -462,10 +465,10 @@ export function MessengerPage({ id, onChanged, flash }: { id: ChannelId; onChang
         <b>{tr("Privacy")}</b>{" "}
         {tn(
           kind === "mailbox"
-            ? "Messages go through your mail provider's servers to your mailbox, and from there to this server; its app password and the chat log stay in Taskdesk's data folder here. Use one chat: the messengers share one assistant chat, which answers where you wrote last. An admin turns {name} off for the whole server with {env}."
+            ? "Messages go through your mail provider's servers to your mailbox, and from there to this server; its app password and the chat log stay in Dreamshift's data folder here. Use one chat: the messengers share one assistant chat, which answers where you wrote last. An admin turns {name} off for the whole server with {env}."
             : kind === "app"
-            ? "Messages go through {name}'s servers to your app, and from there to this server; its tokens and the chat log stay in Taskdesk's data folder here. Use one chat: the messengers share one assistant chat, which answers where you wrote last. An admin turns {name} off for the whole server with {env}."
-            : "Messages go through {name}'s servers to your bot, and from there to this server; its token and the chat log stay in Taskdesk's data folder here. Use one chat: the messengers share one assistant chat, which answers where you wrote last. An admin turns {name} off for the whole server with {env}.",
+            ? "Messages go through {name}'s servers to your app, and from there to this server; its tokens and the chat log stay in Dreamshift's data folder here. Use one chat: the messengers share one assistant chat, which answers where you wrote last. An admin turns {name} off for the whole server with {env}."
+            : "Messages go through {name}'s servers to your bot, and from there to this server; its token and the chat log stay in Dreamshift's data folder here. Use one chat: the messengers share one assistant chat, which answers where you wrote last. An admin turns {name} off for the whole server with {env}.",
           { name, env: <span className="mono">TASKDESK_{id.toUpperCase()}=off</span> },
         )}
       </SetFoot>

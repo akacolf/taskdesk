@@ -1,0 +1,2 @@
+/* An <svg> in a message draws inside its own box (mdclean.ts): CSS wins over its overflow and transform attributes. */
+.md svg { overflow: hidden; transform: none; }

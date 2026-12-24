@@ -1,20 +1,20 @@
 // Server mode: the channel to the person's Mac, so server agents can run a command there when it really concerns
 // that machine (run_on_mac, or a question card with commands[].where "mac"). Everything else runs on the server.
 //
-// The Mac opens it itself (macagent.ts): a WebSocket to /macchannel through `tailscale serve`, like "Send login to
-// server". Nothing connects into the Mac (no Remote Login, no SSH to it). Who is on the other end:
-//   - the Tailscale login (serve's header) is a person of people.json, and the request came over serve's socket;
-//   - the device: `tailscale whois` on the address serve forwarded (X-Forwarded-For) is a macOS node of that login,
-//     never this server (agents here have the same Tailscale login as the server's owner);
+// The Mac opens it itself (macagent.ts): a WebSocket to /macchannel through the Dreamshift network's node (its `serve`),
+// like "Send login to server". Nothing connects into the Mac (no Remote Login, no SSH to it). Who is on the other end:
+//   - the Dreamshift network login (serve's header) is a person of people.json, and the request came over serve's socket;
+//   - the device: whois on the network's node (TASKDESK_TAILSCALE_BIN, the mesh shim) for the address serve forwarded
+//     (X-Forwarded-For) is a computer node of that login, never this server;
 //   - that node is the person's paired Mac: the first connection only asks, the person allows it once in the app
 //     (mac.json), and from then on only that node counts as their Mac.
-//     A computer that joined the Taskdesk network with a desktop code the person made is paired at once: the code was
+//     A computer that joined the Dreamshift network with a desktop code the person made is paired at once: the code was
 //     their OK (mesh.ts joinedWithOwnCode).
 // Only the person's own tasks run on their Mac. A command of their agents asks first on a card (Run on my Mac / Always
 // run on my Mac / Don't run), unless the person switched on "Run on my Mac without asking" (settings macAuto): then it
 // runs at once (file writes and shell syntax too). Every run is logged (mac-log.jsonl: task, command, who approved, exit code, time; never
 // the output). A command while the Mac is away waits on its card and runs when the Mac comes back.
-import { type ComputerPlatform, computerName, normPlatform } from '../web/device.ts';
+import { type ComputerPlatform, cleanLabel, computerLabel, computerName, normPlatform } from '../web/device.ts';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -27,20 +27,23 @@ import type { Duplex } from 'node:stream';
 import { WebSocketServer, type WebSocket } from 'ws';
 import type { Ctx } from './ctx.ts';
 import { isMultiplayer, personByLogin } from './people.ts';
+import { agentPeer } from './localcaller.ts';
 import { viaSocket as viaServe } from './routes/router.ts';
 import { DATA_DIR, addEvent, broadcast, getEvents, getTask, listTasks, patchEvent, type Command } from './store.ts';
 import { turnMcpTokenOk } from './authz.ts';
 import { mcpDispatch } from './mcpdispatch.ts';
 import { afterCardCommand } from './asks.ts';
-import { type MacAction, actionLabel } from './macactions.ts';
+import { type MacAction, OUTPUT_MAX, actionLabel, outputMaxOf } from './macactions.ts';
 import type { RelayRequest } from './passkey.ts';
-import { type GuardScope, scopeOf } from './macguardsig.ts';
+import { type GuardScope, jobReason, scopeOf } from './macguardsig.ts';
 import { type CuaConnector, cuaConnector, spawnAllowed } from './computercua.ts';
 import { type ClaudeThere, claudeThereOf } from './claudethere.ts';
+import { type AgentsThere, agentsThereOf, computerBins } from './agentready.ts';
 import { getSettings, saveSettings, userName } from './settings.ts';
 import { computerUseOn } from '../web/features.ts';
-import { accountsForMac, loginForMac, macAccountReport } from './accounts.ts';
-import { noteDevice } from './devices.ts';
+import { clip, clipEnd } from '../web/imagerefs.ts';
+import { noteDevice, seenDevices } from './devices.ts';
+import { type ComputerFeed, type UpdateAnswer, answerOf, cleanFeed, shownFeed } from './computerupdate.ts';
 
 const FILE = path.join(DATA_DIR, 'mac.json');
 const LOG = path.join(DATA_DIR, 'mac-log.jsonl');
@@ -50,17 +53,19 @@ const LOG = path.join(DATA_DIR, 'mac-log.jsonl');
 export const ITEMS_EVENTS = ['items-hello', 'items-sync', 'items-local', 'items-share', 'items-cannot'];
 
 export const MAX_MS = 10 * 60_000;
-const OUTPUT_MAX = 20_000;
 
 /** The person's key in mac.json and the connection map: their id, or "" in single-user mode. */
 const keyOf = (person: string | null) => person ?? '';
 
-/** A paired computer. `platform`: from `tailscale whois` and its hello (missing = a Mac: every computer paired before was a Mac). */
-/** `hostName`: the name the computer's own hello gives (the network's `name` may carry a "-2"). */
-export type MacNode = { id: string; name: string; platform?: ComputerPlatform; hostName?: string };
-/** `sameAs`: the paired computer this one is under another name (it joined the Taskdesk network with the person's own
- *  code and was that computer by host name): whichever of the two is online is the default. */
-export type PairedMac = MacNode & { pairedAt: number; sameAs?: string };
+/** A paired computer. `platform`: from the network's whois and its hello (missing = a Mac: every computer paired before was a Mac). */
+/** `hostName`: the name the computer's own hello gives (the network's `name` may carry a "-2"); for matching only.
+ *  `label`: its display name (macOS's Computer Name, Linux's pretty hostname), the only name people see
+ *  (`computerLabel` in web/device.ts; CLAUDE.md "Rules"). Never used to tell computers apart. */
+export type MacNode = { id: string; name: string; platform?: ComputerPlatform; hostName?: string; label?: string };
+/** `sameAs`: the paired computer this one is under another name (it joined the Dreamshift network with the person's own
+ *  code and was that computer by host name): whichever of the two is online is the default.
+ *  `customName`: a name the person gave this computer in Settings › Environments; shown ahead of its reported label. */
+export type PairedMac = MacNode & { pairedAt: number; sameAs?: string; customName?: string };
 export type PendingMac = MacNode & { at: number };
 type Saved = {
   /** Legacy single paired Mac per person (kept in sync with the primary Mac). */
@@ -82,7 +87,7 @@ type Saved = {
   multi?: boolean;
 };
 /** The Mac guard as the Mac last reported it, kept across disconnects and restarts so the apps can show it while the Mac is offline. */
-export type LastGuard = { on: boolean; paired: boolean; phone?: string; mac: string; at: number };
+export type LastGuard = { on: boolean; paired: boolean; phone?: string; mac: string; at: number; window?: number };
 
 const guardKey = (key: string, macId: string) => `${key}:${macId}`;
 
@@ -246,10 +251,16 @@ export function macLog(person: string | null, limit = 50): (LogEntry & { taskTit
 
 type Whois = (ip: string) => Promise<{ node: MacNode; os: string; login: string } | null>;
 
-/** `tailscale whois` for a tailnet address: the node, its OS and the owner's login. */
-const tailscaleWhois: Whois = (ip) =>
+/** The network node's binary (TASKDESK_TAILSCALE_BIN: the Dreamshift network's shim, scripts/server/taskdesk-tailscale),
+ *  or null when this server has none (no Dreamshift network: no computer connects). */
+const meshBin = () => process.env.TASKDESK_TAILSCALE_BIN?.trim() || null;
+
+/** whois on the Dreamshift network for an address on it: the node, its OS and the owner's login. */
+const meshWhois: Whois = (ip) =>
   new Promise((resolve) => {
-    execFile(process.env.TASKDESK_TAILSCALE_BIN || 'tailscale', ['whois', '--json', ip], { timeout: 5_000 }, (err, out) => {
+    const bin = meshBin();
+    if (!bin) return resolve(null);
+    execFile(bin, ['whois', '--json', ip], { timeout: 5_000 }, (err, out) => {
       if (err) return resolve(null);
       try {
         const d = JSON.parse(out) as { Node?: { StableID?: string; ComputedName?: string; Hostinfo?: { OS?: string } }; UserProfile?: { LoginName?: string } };
@@ -261,23 +272,25 @@ const tailscaleWhois: Whois = (ip) =>
     });
   });
 
-let whois: Whois = tailscaleWhois;
+let whois: Whois = meshWhois;
 /** Tests: a fake whois. */
 export function setWhois(fn: Whois | null) {
-  whois = fn ?? tailscaleWhois;
+  whois = fn ?? meshWhois;
 }
 
-/** The computer kind of a Tailscale node's OS ("macOS", "windows", "linux"), or null (a phone, a TV, …). */
+/** The computer kind of a network node's OS ("macOS", "windows", "linux"), or null (a phone, a TV, …). */
 export function computerOs(name: string): 'mac' | 'windows' | 'linux' | null {
   const v = name.trim().toLowerCase();
   return v === 'macos' ? 'mac' : v === 'windows' ? 'windows' : v === 'linux' ? 'linux' : null;
 }
 
-/** This machine's own Tailscale node id (`tailscale status`), cached. */
+/** This server's own node id on the network (`status` of its node), cached. */
 let selfNode: Promise<string | null> | null = null;
-const tailscaleSelf = () =>
+const meshSelf = () =>
   (selfNode ??= new Promise((resolve) => {
-    execFile(process.env.TASKDESK_TAILSCALE_BIN || 'tailscale', ['status', '--json', '--peers=false'], { timeout: 5_000 }, (err, out) => {
+    const bin = meshBin();
+    if (!bin) return resolve((selfNode = null));
+    execFile(bin, ['status', '--json', '--peers=false'], { timeout: 5_000 }, (err, out) => {
       if (err) return resolve((selfNode = null));
       try {
         resolve((JSON.parse(out) as { Self?: { ID?: string } }).Self?.ID ?? null);
@@ -286,12 +299,12 @@ const tailscaleSelf = () =>
       }
     });
   }));
-let selfId: () => Promise<string | null> = tailscaleSelf;
+let selfId: () => Promise<string | null> = meshSelf;
 /** Tests: this server's own node id. */
 export function setSelfNode(fn: (() => Promise<string | null>) | null) {
-  selfId = fn ?? tailscaleSelf;
+  selfId = fn ?? meshSelf;
 }
-/** The connection comes from this machine: one of its own addresses, or its own Tailscale node. */
+/** The connection comes from this machine: one of its own addresses, or its own network node. */
 async function isSelf(ip: string, nodeId: string): Promise<boolean> {
   const own = Object.values(os.networkInterfaces()).flat().map((a) => a?.address);
   if (own.includes(ip)) return true;
@@ -299,7 +312,7 @@ async function isSelf(ip: string, nodeId: string): Promise<boolean> {
   return !!self && self === nodeId;
 }
 
-/** The client address `tailscale serve` put into X-Forwarded-For (the last entry: serve appends the real one). */
+/** The client address the network node's serve put into X-Forwarded-For (the last entry: serve appends the real one). */
 export function forwardedFor(req: http.IncomingMessage): string | null {
   const v = req.headers['x-forwarded-for'];
   const s = (Array.isArray(v) ? v.join(',') : (v ?? '')).split(',').map((x) => x.trim()).filter(Boolean).pop();
@@ -316,22 +329,44 @@ export async function identify(req: http.IncomingMessage, ctx: Ctx): Promise<Mac
     return { id: 'test-mac', name: process.env.TASKDESK_DEMO_MAC_NAME || 'test-mac' };
   }
   // Only serve's socket (TASKDESK_SOCKET): there X-Forwarded-For is serve's. Not the TCP port, not the admin socket.
-  if (!viaServe(req)) return 'Connect through the server’s private network (the Taskdesk network or its Tailscale address).';
+  if (!viaServe(req) || agentPeer(req.socket)) return 'Connect through the server’s Dreamshift network.';
   const ip = forwardedFor(req);
   if (!ip) return 'No client address.';
   const w = await whois(ip);
   if (!w) return 'Unknown device.';
-  // A Mac (its own Taskdesk service), or a Windows PC or Linux desktop (the desktop app, electron/computeragent.cjs).
+  // A Mac (its own Dreamshift service), or a Windows PC or Linux desktop (the desktop app, electron/computeragent.cjs).
   const kind = computerOs(w.os);
   if (!kind) return 'Only a computer (Mac, Windows, Linux) can connect here.';
-  // Never this server itself, nor another server: agents here have the same Tailscale login as the server's owner,
-  // and servers are tagged nodes (a person's computer never is).
-  if (kind !== 'mac' && (w.login === 'tagged-devices' || (await isSelf(ip, w.node.id)))) return 'This server cannot be its own computer.';
+  // Never this server itself, nor another server: servers are tagged nodes (a person's computer never is).
+  if (w.login === 'tagged-devices' || (await isSelf(ip, w.node.id))) return 'This server cannot be its own computer.';
   if (isMultiplayer()) {
     const p = personByLogin(w.login);
     if (!p || p.id !== ctx.person) return 'This computer belongs to another login.';
   }
   return kind === 'mac' ? w.node : { ...w.node, platform: kind };
+}
+
+/**
+ * Which of the person's paired computers a request of the web UI comes from (its channel ids), or none: the desktop app or
+ * a browser on that computer reaches the server over the Dreamshift network, so the network's whois names its node, the
+ * same node the computer's channel connected from (or its other name, `sameAs`). `known`: the caller's device could be
+ * told at all (a request over serve's socket); a loopback request of a test instance (TASKDESK_DEMO=1) is "test-mac".
+ * Only for what the person sees first (Passwords' one-time switch on that computer), never to allow anything.
+ */
+export async function callerComputer(req: http.IncomingMessage, person: string | null): Promise<{ known: boolean; ids: string[] }> {
+  // The caller's node and the paired entries that are the same computer under another name.
+  const same = (id: string) => {
+    const list = pairedList(load(), keyOf(person));
+    return [...new Set([id, ...list.filter((m) => m.sameAs === id).map((m) => m.id), ...list.filter((m) => m.id === id && m.sameAs).map((m) => m.sameAs!)])];
+  };
+  // A request made in process (an agent's `api` call) has no socket: no device.
+  if (!req.socket) return { known: false, ids: [] };
+  if (process.env.TASKDESK_DEMO === '1' && !viaServe(req) && ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress ?? '')) return { known: true, ids: same('test-mac') };
+  if (!viaServe(req) || agentPeer(req.socket)) return { known: false, ids: [] };
+  const ip = forwardedFor(req);
+  const w = ip ? await whois(ip) : null;
+  if (!w) return { known: false, ids: [] };
+  return { known: true, ids: same(w.node.id) };
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -372,9 +407,14 @@ export function setAwayMs(ms: number) {
 const BEAT_MS = 25_000;
 const SILENT_MS = 75_000;
 /** What the Mac told about itself (hello, then every minute): what it can do, its home folder, memory and load. */
-export type MacInfo = { caps: string[]; home: string | null; /** Its service's port and Node (an agent's tool bridges there, cap mcp-relay). */ port?: number; node?: string; guard?: { on: boolean; paired: boolean; phone?: string; mac: string; grants?: string[] }; memTotalMb?: number; memAvailableMb?: number; cpus?: number; load?: number; cpuPct?: number; diskFree?: number; diskTotal?: number; /** Claude Code there (claudefromcomputer.ts `claudeOfConfig`): installed, signed in
- *  with a Claude account (its config names one; no secret is read), and that account's email. Sent with hello and stats. */ claude?: ClaudeThere };
-type Conn = { ws: WebSocket; person: string | null; node: MacNode; host: string; version: string; agent: string | null; ready: boolean; procs: Map<string, MacProc>; since: number; info: MacInfo };
+export type MacInfo = { caps: string[]; home: string | null; /** A failed first install of Cua Driver on a Windows desktop app (electron/cuadriver.cjs `installStatus`): GitHub's rate limit or another failure, and when it tries again by itself. Sent with hello and stats while it lasts. */ cuaFailed?: CuaFailed; /** Cua Driver installed on that Mac, with its two macOS switches (macagent.ts `cuaHere`); missing when it is not there. */ cua?: { accessibility: boolean; screenRecording: boolean }; /** Keep awake on that computer (macagent.ts `awakeHere`): its switches hold it awake for the server's sessions (`on`), and it may (`ready`: the sudoers rule on macOS). Missing: a Windows or Linux desktop app (it holds itself awake while it works, no setup) or an older service. */ awake?: { on: boolean; ready: boolean }; /** Apple's on-device speech to text is there (macagent.ts `speechHere`, macOS 26): the Mac app dictates with it. */ appleSpeech?: boolean; /** When its CPU, memory and disk numbers last came (hello, stats): the apps say how old they are. */ statsAt?: number; /** Its own install's update channel (hello, stats): a Mac's service, or the Windows and Linux desktop app. */ channel?: 'stable' | 'beta' | 'edge'; /** The step of an update of its own install that runs or just ended (computerupdate.ts; hello, stats, update-progress). */ update?: ComputerFeed | null; /** A newer version of its channel is out (true), or it is up to date (false); missing when it cannot say. */ available?: boolean; /** Its service's port and Node (an agent's tool bridges there, cap mcp-relay). */ port?: number; node?: string; guard?: { on: boolean; paired: boolean; phone?: string; mac: string; grants?: string[]; /** minutes one approval there lasts (0: one step) */ window?: number }; memTotalMb?: number; memAvailableMb?: number; cpus?: number; load?: number; cpuPct?: number; diskFree?: number; diskTotal?: number; /** Claude Code there (claudefromcomputer.ts `claudeOfConfig`): installed, signed in
+ *  with a Claude account (its config names one; no secret is read), and that account's email. Sent with hello and stats. */ claude?: ClaudeThere; /** The agent commands
+ *  installed there (and signed in, where a file tells it), of those the server named in `ready` (agentready.ts). */ agents?: AgentsThere; /** The loopback port of the desktop app's
+ *  Chrome relay there on the Dreamshift network (electron/chromerelay.cjs), so the phone app can make a connect code
+ *  for that computer's Chrome (chromebridge.ts phoneBridgeUrl). Sent with hello and stats. */ chromePort?: number };
+type Conn = { ws: WebSocket; person: string | null; node: MacNode; host: string; label?: string; version: string; agent: string | null; ready: boolean; procs: Map<string, MacProc>; since: number; info: MacInfo };
+/** A connection's computer as people see it (its display name, CLAUDE.md "Rules"): results, the command log, texts. */
+const shownOf = (c: Conn) => computerLabel({ label: c.label, hostName: c.host, name: c.node.name });
 /** Live connections per person (person key → mac node id → Conn). */
 const conns = new Map<string, Map<string, Conn>>();
 const connsOf = (key: string) => {
@@ -406,6 +446,9 @@ function connByGuard(person: string | null, guardMac: string): Conn | undefined 
   return undefined;
 }
 
+const macShownLabel = (m: PairedMac, c?: Conn | null) =>
+  m.customName || computerLabel({ label: (c?.ready ? c.label : null) ?? m.label, hostName: (c?.ready ? c.host : null) ?? m.hostName, name: m.name });
+
 export type ResolvedMac =
   | { ok: true; id: string; name: string; primary: boolean; online: boolean; conn?: Conn }
   | { ok: false; error: string };
@@ -424,7 +467,7 @@ export function resolveMac(person: string | null, target?: string | null): Resol
   const view = (m: PairedMac) => {
     const c = map?.get(m.id);
     const online = !!c?.ready;
-    return { ok: true as const, id: m.id, name: (online ? c?.host : undefined) ?? m.name, primary: m.id === pid, online, conn: online ? c : undefined };
+    return { ok: true as const, id: m.id, name: macShownLabel(m, c), primary: m.id === pid, online, conn: online ? c : undefined };
   };
   const raw = target?.trim();
   if (!raw || raw === 'my-mac') {
@@ -435,17 +478,21 @@ export function resolveMac(person: string | null, target?: string | null): Resol
   const byId = list.find((m) => m.id === needle);
   if (byId) return view(byId);
   const low = needle.toLowerCase();
-  const label = (m: PairedMac) => (map?.get(m.id)?.host ?? m.name).toLowerCase();
-  const exact = list.filter((m) => label(m) === low || m.name.toLowerCase() === low);
+  // Every name a person or agent may use: the host, the network's name, the reported display name and the custom name.
+  const names = (m: PairedMac) =>
+    [map?.get(m.id)?.host ?? m.name, m.name, m.customName, computerLabel({ label: map?.get(m.id)?.label ?? m.label, hostName: m.hostName, name: m.name })]
+      .filter((x): x is string => typeof x === 'string' && x.length > 0)
+      .map((x) => x.toLowerCase());
+  const exact = list.filter((m) => names(m).includes(low));
   if (exact.length === 1) return view(exact[0]);
-  const sub = list.filter((m) => label(m).includes(low) || m.name.toLowerCase().includes(low));
+  const sub = list.filter((m) => names(m).some((x) => x.includes(low)));
   if (sub.length === 1) return view(sub[0]);
-  const names = list.map((m) => {
+  const all = list.map((m) => {
     const v = view(m);
     return `${v.name} (id: ${v.id}, ${v.online ? 'online' : 'offline'}${v.primary ? ', default' : ''})`;
   });
   if (sub.length > 1) return { ok: false, error: `"${target}" matches several computers: ${sub.map((m) => `${view(m).name} (${m.id})`).join(', ')}. Pass a more specific name or id.` };
-  return { ok: false, error: `No paired computer matches "${target}". Paired computers: ${names.join(', ')}.` };
+  return { ok: false, error: `No paired computer matches "${target}". Paired computers: ${all.join(', ')}.` };
 }
 
 const wss = new WebSocketServer({ noServer: true, maxPayload: 4 * 1024 * 1024 });
@@ -466,7 +513,7 @@ export function macGuardShown(person: string | null, macId?: string | null): (La
   const pid = primaryIdOf(d, key);
   const targetId = macId ?? pid;
   const g = macId ? macGuardOf(person, macId) : macGuardOf(person);
-  if (g) return { on: g.on, paired: g.paired, ...(g.phone ? { phone: g.phone } : {}), mac: g.mac, at: Date.now(), live: true };
+  if (g) return { on: g.on, paired: g.paired, ...(g.phone ? { phone: g.phone } : {}), mac: g.mac, ...(g.window !== undefined ? { window: g.window } : {}), at: Date.now(), live: true };
   const isPrimary = !targetId || targetId === pid;
   const last = isPrimary ? (d.lastGuard?.[key] ?? (targetId ? d.lastGuard?.[guardKey(key, targetId)] : undefined)) : (targetId ? d.lastGuard?.[guardKey(key, targetId)] : undefined);
   return last ? { ...last, live: false } : null;
@@ -485,18 +532,18 @@ function rememberGuard(key: string, conn: Conn) {
   const gk = guardKey(key, conn.node.id);
   const isPrimary = primaryIdOf(d, key) === conn.node.id;
   const old = d.lastGuard?.[gk] ?? (isPrimary ? d.lastGuard?.[key] : undefined);
-  if (old && old.on === g.on && old.paired === g.paired && old.phone === g.phone && old.mac === g.mac && (!isPrimary || d.lastGuard?.[key])) return;
-  const next: LastGuard = { on: g.on, paired: g.paired, ...(g.phone ? { phone: g.phone } : {}), mac: g.mac, at: Date.now() };
+  if (old && old.on === g.on && old.paired === g.paired && old.phone === g.phone && old.mac === g.mac && old.window === g.window && (!isPrimary || d.lastGuard?.[key])) return;
+  const next: LastGuard = { on: g.on, paired: g.paired, ...(g.phone ? { phone: g.phone } : {}), mac: g.mac, ...(g.window !== undefined ? { window: g.window } : {}), at: Date.now() };
   d.lastGuard = { ...d.lastGuard, [gk]: next, ...(isPrimary ? { [key]: next } : {}) };
   save(d);
 }
-type GuardAnswer = { ok: boolean; error?: string; code?: string; publicKey?: string; host?: string; bound?: boolean; store?: string; presence?: string; loginsKey?: string | null; macNonce?: string; boxes?: Record<string, unknown> };
+type GuardAnswer = { ok: boolean; error?: string; channel?: string; awake?: { on: boolean; ready: boolean }; code?: string; publicKey?: string; host?: string; bound?: boolean; store?: string; presence?: string; loginsKey?: string | null; macNonce?: string; boxes?: Record<string, unknown> };
 const guardWaits = new Map<string, (r: GuardAnswer) => void>();
 /** Sends a guard message (pair, grant, revoke) to the Mac and waits for its answer. */
 export function guardCall(person: string | null, msg: Record<string, unknown>, timeoutMs = 30_000, cap = 'guard', macId?: string | null): Promise<GuardAnswer> {
   const conn = (macId && connByGuard(person, macId)) || connFor(person, macId);
   if (!conn?.ready) return Promise.resolve({ ok: false, error: 'The computer is not connected.' });
-  if (!conn.info.caps.includes(cap)) return Promise.resolve({ ok: false, error: `Taskdesk on the computer is too old for this (${cap}): update it there.` });
+  if (!conn.info.caps.includes(cap)) return Promise.resolve({ ok: false, error: `Dreamshift on the computer is too old for this (${cap}): update it there.` });
   const id = randomUUID();
   return new Promise((resolve) => {
     const t = setTimeout(() => {
@@ -516,10 +563,16 @@ let grantProvider: GrantProvider = async () => null;
 export const setGrantProvider = (fn: GrantProvider) => void (grantProvider = fn);
 /** A guard message to the Mac without an answer (guard-ask, guard-dismiss): only to a Mac that knows it. */
 export function guardNotify(person: string | null, msg: Record<string, unknown>, cap = 'guard-ask', macId?: string | null): boolean {
-  const conn = (macId && connByGuard(person, macId)) || connFor(person, macId);
-  if (!conn?.ready || !conn.info.caps.includes(cap) || conn.ws.readyState !== conn.ws.OPEN) return false;
+  const conn = reachable(person, cap, macId);
+  if (!conn) return false;
   conn.ws.send(JSON.stringify(msg));
   return true;
+}
+/** Whether `guardNotify` with this cap would reach the computer now (connected, its hello names the cap). */
+export const macReachable = (person: string | null, cap: string, macId?: string | null): boolean => !!reachable(person, cap, macId);
+function reachable(person: string | null, cap: string, macId?: string | null) {
+  const conn = (macId && connByGuard(person, macId)) || connFor(person, macId);
+  return conn?.ready && conn.info.caps.includes(cap) && conn.ws.readyState === conn.ws.OPEN ? conn : null;
 }
 /** What the Mac says by itself about the guard: an answer given there (Touch ID). */
 type GuardEvent = (person: string | null, m: Record<string, unknown>, macId?: string) => void;
@@ -553,6 +606,45 @@ export function itemsCall(person: string | null, msg: Record<string, unknown>, t
 /** Whether the person's Mac is connected and does item vaults. */
 export const macDoesItems = (person: string | null, macId?: string | null) => !!connFor(person, macId)?.ready;
 
+/**
+ * Settings › Maintenance › Update settings (the web, the phone apps): the update channel of a paired computer's own
+ * install, set by the person. The computer writes it itself (a Mac's service: its ~/.taskdesk/update-channel, which
+ * update-mac.sh follows; the Windows and Linux desktop app: the same file, its updater's channel) and answers with the
+ * channel it now follows. Not a job: nothing runs there, so no grant of the computer guard is asked.
+ */
+export async function setChannelOn(person: string | null, macId: string | null | undefined, channel: 'stable' | 'beta' | 'edge'): Promise<{ ok: true; channel: string } | { ok: false; error: string; status: number }> {
+  const conn = connFor(person, macId);
+  if (!conn?.ready) return { ok: false, error: 'The computer is not connected: open Dreamshift there and try again.', status: 409 };
+  if (!conn.info.caps.includes('update-channel')) return { ok: false, error: 'Dreamshift on that computer is too old to switch its channel from here: update it there first.', status: 409 };
+  const r = await guardCall(person, { t: 'update-channel', channel }, 15_000, 'update-channel', conn.node.id);
+  if (!r.ok) return { ok: false, error: r.error ?? 'The computer did not switch its channel.', status: 400 };
+  const now = r.channel === 'stable' || r.channel === 'beta' || r.channel === 'edge' ? r.channel : channel;
+  conn.info = { ...conn.info, channel: now };
+  if ((conn.node.platform ?? 'mac') === 'mac') {
+    const was = seenDevices(person).find((d) => d.kind === 'computer' && d.id === conn.node.id);
+    noteDevice(person, { ...was, kind: 'computer', id: conn.node.id, name: computerLabel({ label: conn.label, hostName: conn.host, name: conn.node.name }), version: conn.version || was?.version, channel: now });
+  }
+  return { ok: true, channel: now };
+}
+
+/**
+ * Settings › Your computer › Keep awake (the web, the phone apps): whether a paired computer stays awake while this
+ * server runs chats or tools on it. The computer writes its own setting (a Mac's service: settings.json; Windows and
+ * Linux desktop apps: prefs.json) and updates its sleep lock at once. Not a job: no command runs, so no grant of the
+ * computer guard is asked.
+ */
+export async function setAwakeOn(person: string | null, macId: string | null | undefined, on: boolean): Promise<{ ok: true; awake: { on: boolean; ready: boolean } } | { ok: false; error: string; status: number }> {
+  const conn = connFor(person, macId);
+  if (!conn?.ready) return { ok: false, error: 'The computer is not connected: open Dreamshift there and try again.', status: 409 };
+  if (!conn.info.caps.includes('awake')) return { ok: false, error: 'Dreamshift on that computer is too old to switch keep awake from here: update it there first.', status: 409 };
+  const r = await guardCall(person, { t: 'awake', on }, 15_000, 'awake', conn.node.id);
+  if (!r.ok) return { ok: false, error: r.error ?? 'The computer did not change keep awake.', status: 400 };
+  const awake = r.awake ?? { on, ready: conn.info.awake?.ready ?? (conn.node.platform ?? 'mac') !== 'mac' };
+  conn.info = { ...conn.info, awake };
+  changed(person);
+  return { ok: true, awake };
+}
+
 /** Whether the person's connected Mac knows this (e.g. "guard-pair2": the one pairing that also binds its logins key). */
 export const macHasCap = (person: string | null, cap: string, macId?: string | null) => {
   const conn = connFor(person, macId);
@@ -573,7 +665,7 @@ export const setGuardHello = (fn: GuardHello) => void (guardHello = fn);
 
 /** The upgrade to /macchannel (index.ts). */
 export async function handleMacUpgrade(req: http.IncomingMessage, socket: Duplex, head: Buffer, ctx: Ctx) {
-  // identify() takes a moment (tailscale whois): a computer that gave up meanwhile has closed the socket, and a write
+  // identify() takes a moment (the network's whois): a computer that gave up meanwhile has closed the socket, and a write
   // to it then fails with EPIPE. Without a listener that error ended the whole service.
   socket.on('error', () => {});
   const who = await identify(req, ctx).catch((e) => (e as Error).message);
@@ -596,29 +688,33 @@ export const setOwnJoinForTest = (fn: typeof ownJoin | null) => void (ownJoin = 
 
 /** A new computer waits for the person's OK: a push to their phones (a tap opens Your computer there). Tests swap it. */
 const pushPairing = (person: string | null, node: MacNode) => {
-  const name = node.hostName || node.name;
+  const name = computerLabel(node);
   void import('./push.ts')
-    .then((p) => p.notifyVault(person, `${name} wants to connect`, 'Allow it to run your tasks, or refuse it.', `pair-${node.id}`, 'mac'))
+    .then((p) => p.notifyVault(person, `${name} wants to connect`, 'Allow it to run your chats, or refuse it.', `pair-${node.id}`, 'mac'))
     .catch(() => {});
 };
 let pairingAsked = pushPairing;
 export const setPairingAskedForTest = (fn: typeof pairingAsked | null) => void (pairingAsked = fn ?? pushPairing);
 
-/** One computer under two names: the same host name, apart from case, ".local" and the "-2" a network adds to a
- *  second device of the same name (a computer that moved from Tailscale to the Taskdesk network). */
+/** One computer under two names: the same host name, apart from case, ".local", the "-2" a network adds to a
+ *  second device of the same name (a computer that joined again) and dots versus
+ *  dashes (the network's name for "host.example.box" is "host-example-box"). Two different numbers are two
+ *  computers ("office-1" and "office-2"). */
 export function sameComputer(a: { name: string; hostName?: string }, b: { name: string; hostName?: string }): boolean {
-  const norm = (s: string) => s.toLowerCase().replace(/\.local$/, '').replace(/-\d+$/, '');
-  const na = new Set([a.name, a.hostName].filter((x): x is string => !!x).map(norm));
-  return [b.name, b.hostName].filter((x): x is string => !!x).some((x) => na.has(norm(x)));
+  const norm = (s: string) => s.toLowerCase().replace(/\.local$/, '').replace(/[^\p{L}\p{M}\p{N}]+/gu, '-').replace(/^-|-$/g, '');
+  const bare = (s: string) => s.replace(/-\d+$/, '');
+  const same = (x: string, y: string) => !!x && (x === y || bare(x) === y || x === bare(y));
+  const names = (c: { name: string; hostName?: string }) => [c.name, c.hostName].filter((x): x is string => !!x).map(norm);
+  return names(a).some((x) => names(b).some((y) => same(x, y)));
 }
 
 /** Adds (or renews) a paired computer; the first one becomes the default. */
 function addPaired(d: Saved, key: string, node: MacNode) {
   const list = pairedList(d, key);
   if (d.quiet?.[key]) delete d.quiet[key][node.id];
-  const entry: PairedMac = { id: node.id, name: node.name, pairedAt: Date.now(), ...(node.hostName ? { hostName: node.hostName } : {}), ...(node.platform ? { platform: node.platform } : {}) };
+  const entry: PairedMac = { id: node.id, name: node.name, pairedAt: Date.now(), ...(node.hostName ? { hostName: node.hostName } : {}), ...(node.label ? { label: node.label } : {}), ...(node.platform ? { platform: node.platform } : {}) };
   const existing = list.findIndex((m) => m.id === node.id);
-  if (existing >= 0) list[existing] = { ...entry, ...(list[existing].sameAs ? { sameAs: list[existing].sameAs } : {}) };
+  if (existing >= 0) list[existing] = { ...entry, ...(list[existing].sameAs ? { sameAs: list[existing].sameAs } : {}), ...(list[existing].customName ? { customName: list[existing].customName } : {}) };
   else list.push(entry);
   (d.all ??= {})[key] = list;
   if (!d.primary?.[key]) (d.primary ??= {})[key] = node.id;
@@ -650,7 +746,9 @@ function markReady(conn: Conn) {
   const g = conn.info.guard;
   rememberGuard(key, conn);
   if (g?.on && g.grants) grantSync(person, g.mac, g.grants);
-  conn.ws.send(JSON.stringify({ t: 'ready', person }));
+  // `agents`: the commands a task's engine may start there; the computer says in its stats which it has (agentready.ts).
+  // `cuaAllowed`: only after the person's explicit yes to computer use may the Mac probe Cua Driver (#1046).
+  conn.ws.send(JSON.stringify({ t: 'ready', person, agents: computerBins(), cuaAllowed: getSettings(person).features.computerUse === true }));
   guardHello(person, node.id);
   console.log(`[mac] ${conn.host} is connected${person ? ` (${person})` : ''}`);
   macReady(person, node.id);
@@ -663,34 +761,55 @@ function attach(ws: WebSocket, person: string | null, node: MacNode) {
   const key = keyOf(person);
   const jk = jobKey(key, node.id);
   const conn: Conn = { ws, person, node, host: node.name, version: '', agent: null, ready: false, procs: new Map(), since: Date.now(), info: { caps: [], home: null } };
-  /** Claude accounts this connection was given for private sessions (claude-login): only reports about these count. */
-  const given = new Set<string>();
   const send = (m: unknown) => ws.readyState === ws.OPEN && ws.send(JSON.stringify(m));
   // Heartbeat: a Mac that went to sleep or lost its network leaves this socket open with nobody behind it (no close
   // ever comes). The Mac pings every 30 s (macagent.ts) and sends stats every minute; nothing from it for SILENT_MS
   // ends the connection, so a dead channel never swallows a command. (The server's own WebSocket pings get no pong
-  // back through `tailscale serve`, so they cannot be the signal; the app-level ping keeps the path warm.)
+  // back through the network node's serve, so they cannot be the signal; the app-level ping keeps the path warm.)
   let seen = Date.now();
   const heard = () => (seen = Date.now());
   ws.on('ping', heard);
   ws.on('pong', heard);
   const ping = setInterval(() => {
     if (Date.now() - seen > SILENT_MS) return ws.terminate();
-    send({ t: 'ping' });
+    send({ t: 'ping', cuaAllowed: getSettings(person).features.computerUse === true });
   }, BEAT_MS);
   ws.on('message', (raw) => {
     heard();
-    let m: { t?: string; host?: string; version?: string; commit?: string; channel?: string; agent?: string; id?: string; exitCode?: number | null; output?: string; ms?: number; error?: string; d?: string; code?: number | null; signal?: string | null; platform?: unknown } & Partial<Record<keyof MacInfo, unknown>>;
+    let m: { t?: string; host?: string; label?: unknown; version?: string; commit?: string; channel?: string; agent?: string; id?: string; exitCode?: number | null; output?: string; ms?: number; error?: string; d?: string; code?: number | null; signal?: string | null; platform?: unknown } & Partial<Record<keyof MacInfo, unknown>>;
     try {
       m = JSON.parse(String(raw));
     } catch {
       return;
     }
+    if (!m) return; // the JSON `null`: reading a field of it here would end the service
     if (m.t === 'hello' || m.t === 'stats') {
-      conn.info = { ...conn.info, ...macInfo(m) };
+      const before = conn.info.caps?.join(',');
+      conn.info = { ...conn.info, ...macInfo(m), ...(typeof (m as { memTotalMb?: unknown }).memTotalMb === 'number' ? { statsAt: Date.now() } : {}) };
+      if ('cua' in m && !cuaThereOf(m.cua)) delete conn.info.cua; // explicit null: Cua Driver gone or computer use off
+      if (!cuaFailedOf(m.cuaFailed)) delete conn.info.cuaFailed; // said with every hello and stats while it lasts
+      if (m.appleSpeech !== true) delete conn.info.appleSpeech; // said with every hello and stats while it is there
       if (m.t === 'stats') rememberGuard(key, conn);
+      // New caps on a live channel (a helper replaced without a service restart, macagent.ts capsHere): the apps read
+      // the computer again, and what waits for a cap it now has is asked again (`onMacCaps`; not the ready hooks, which
+      // also end "I'm closing my computer" and resume tasks).
+      if (m.t === 'stats' && conn.ready && before !== undefined && conn.info.caps?.join(',') !== before) {
+        changed(conn.person);
+        for (const fn of capsHooks) {
+          try {
+            fn(conn.person, node.id);
+          } catch {}
+        }
+      }
     }
     if (m.t === 'stats' || m.t === 'pong') return;
+    // A step of an update of the computer's own install (computerupdate.ts): the apps follow it in GET /api/mac.
+    if (m.t === 'update-progress') {
+      if (!conn.ready) return;
+      conn.info = { ...conn.info, update: cleanFeed(m.update), ...(typeof m.available === 'boolean' ? { available: m.available } : {}) };
+      changed(conn.person);
+      return;
+    }
     if (m.t === 'out' || m.t === 'err' || m.t === 'exit') {
       const p = typeof m.id === 'string' ? conn.procs.get(m.id) : undefined;
       if (!p) return;
@@ -704,6 +823,7 @@ function attach(ws: WebSocket, person: string | null, node: MacNode) {
     }
     if (m.t === 'hello') {
       conn.host = typeof m.host === 'string' ? m.host.slice(0, 80) : node.name;
+      conn.label = cleanLabel(m.label);
       conn.version = typeof m.version === 'string' ? m.version.slice(0, 40) : '';
       conn.agent = typeof m.agent === 'string' ? m.agent.slice(0, 80) : null;
       const platform = normPlatform(m.platform);
@@ -716,11 +836,12 @@ function attach(ws: WebSocket, person: string | null, node: MacNode) {
         save(d);
       }
       if (mine) {
-        // Settings › Updates and system › Versions (devices.ts): a Mac's own service says its version and channel. Windows and
+        // Settings › Maintenance › Versions (devices.ts): a Mac's own service says its version and channel. Windows and
         // Linux computers are the desktop app, which reports itself from its page.
-        if ((node.platform ?? 'mac') === 'mac') noteDevice(person, { kind: 'computer', id: node.id, name: conn.host || node.name, version: conn.version, commit: m.commit, channel: m.channel });
-        if (conn.host && mine.hostName !== conn.host) {
-          mine.hostName = conn.host;
+        if ((node.platform ?? 'mac') === 'mac') noteDevice(person, { kind: 'computer', id: node.id, name: computerLabel({ label: conn.label, hostName: conn.host, name: node.name }), version: conn.version, commit: m.commit, channel: m.channel });
+        if ((conn.host && mine.hostName !== conn.host) || (conn.label && mine.label !== conn.label)) {
+          if (conn.host) mine.hostName = conn.host;
+          if (conn.label) mine.label = conn.label;
           syncLegacy(d, key);
           save(d);
         }
@@ -730,13 +851,13 @@ function attach(ws: WebSocket, person: string | null, node: MacNode) {
         conn.ws.close(4403, 'not allowed');
       } else {
         void (async () => {
-          // Joined the Taskdesk network with a desktop code the person made: that code was their OK (mesh.ts).
+          // Joined the Dreamshift network with a desktop code the person made: that code was their OK (mesh.ts).
           const own = await ownJoin(person, node.id).catch(() => false);
           if (ws.readyState !== ws.OPEN) return;
           const d2 = load();
           if (own) {
-            addPaired(d2, key, { ...node, hostName: conn.host });
-            // The computer it was before the move (Tailscale): linked, so the default follows whichever is online.
+            addPaired(d2, key, { ...node, hostName: conn.host, ...(conn.label ? { label: conn.label } : {}) });
+            // The computer it was before it joined again: linked, so the default follows whichever is online.
             const prev = pairedList(d2, key).find((m) => m.id !== node.id && sameComputer(m, { name: node.name, hostName: conn.host }));
             const me = pairedList(d2, key).find((m) => m.id === node.id);
             if (prev && me) me.sameAs = prev.id;
@@ -751,7 +872,7 @@ function attach(ws: WebSocket, person: string | null, node: MacNode) {
           }
           const pmap = pendingMap(d2, key);
           const fresh = !pmap[node.id];
-          pmap[node.id] = { ...node, hostName: conn.host, at: Date.now() };
+          pmap[node.id] = { ...node, hostName: conn.host, ...(conn.label ? { label: conn.label } : {}), at: Date.now() };
           (d2.pendingAll ??= {})[key] = pmap;
           syncLegacy(d2, key);
           save(d2);
@@ -760,25 +881,12 @@ function attach(ws: WebSocket, person: string | null, node: MacNode) {
           send({ t: 'pending' });
           console.log(`[mac] ${node.name} asks to be paired${person ? ` (${person})` : ''}`);
           changed(person);
-          if (fresh) pairingAsked(person, { ...node, hostName: conn.host });
+          if (fresh) pairingAsked(person, { ...node, hostName: conn.host, ...(conn.label ? { label: conn.label } : {}) });
         })();
       }
       return;
     }
-    // Private sessions on this Mac (privatelogin.ts) run on the person's Claude accounts of this server: one login per
-    // turn, picked like for their tasks here. A limit or a problem comes back and keeps that account out of this
-    // person's private picks; only accounts given to this connection count (`given`), and nothing else changes.
-    if (m.t === 'claude-login' && typeof m.id === 'string' && conn.ready) {
-      const id = m.id;
-      void loginForMac(conn.person)
-        .catch(() => null)
-        .then((l) => {
-          if (l) given.add(l.account);
-          send({ t: 'answer', id, ...(l ?? {}) });
-        });
-      return;
-    }
-    // An agent of a task that runs on this computer (runner.ts acpTurn, the "my computer" place) calls its Taskdesk
+    // An agent of a task that runs on this computer (runner.ts acpTurn, the "my computer" place) calls its Dreamshift
     // tools: only for a task of this connection's person, with that turn's own token (authz.ts openTurnMcpToken).
     if (m.t === 'mcp' && typeof m.id === 'string' && conn.ready) {
       const r = m as { id: string; task?: unknown; connector?: unknown; token?: unknown; body?: unknown };
@@ -786,7 +894,7 @@ function attach(ws: WebSocket, person: string | null, node: MacNode) {
       const channelMcp = mcpDispatch();
       // Only while the task runs on this computer with this turn's token: an old token found there later is no key.
       if (!task || (task.owner ?? null) !== conn.person || task.place !== 'my-mac' || !task.busy || !channelMcp || !turnMcpTokenOk(task.id, r.token)) {
-        send({ t: 'answer', id: r.id, error: 'Forbidden: not a running task of this person on this computer, or a wrong token.', forbidden: true });
+        send({ t: 'answer', id: r.id, error: 'Forbidden: not a running chat of this person on this computer, or a wrong token.', forbidden: true });
         return;
       }
       const id = r.body && typeof r.body === 'object' && !Array.isArray(r.body) ? (r.body as { id?: unknown }).id : undefined;
@@ -796,26 +904,9 @@ function attach(ws: WebSocket, person: string | null, node: MacNode) {
           // call gets an error instead.
           const out = JSON.stringify({ t: 'answer', id: r.id, body });
           if (out.length <= MCP_ANSWER_MAX) return conn.ws.send(out);
-          send({ t: 'answer', id: r.id, body: { jsonrpc: '2.0', id: id ?? null, error: { code: -32000, message: `Taskdesk: the tool's answer (${Math.round(out.length / 2 ** 20)} MB) is too large for the connection to this computer. Ask for less at once.` } } });
+          send({ t: 'answer', id: r.id, body: { jsonrpc: '2.0', id: id ?? null, error: { code: -32000, message: `Dreamshift: the tool's answer (${Math.round(out.length / 2 ** 20)} MB) is too large for the connection to this computer. Ask for less at once.` } } });
         })
         .catch((e) => send({ t: 'answer', id: r.id, error: (e as Error).message }));
-      return;
-    }
-    if (m.t === 'claude-accounts' && typeof m.id === 'string' && conn.ready) {
-      let accounts: ReturnType<typeof accountsForMac> = [];
-      try {
-        accounts = accountsForMac(conn.person);
-      } catch {
-        // an unreadable registry: the private window shows none
-      }
-      send({ t: 'answer', id: m.id, accounts });
-      return;
-    }
-    if (m.t === 'claude-account' && conn.ready) {
-      const r = m as { account?: unknown; resetsAt?: unknown; kind?: unknown };
-      if (typeof r.account !== 'string' || !given.has(r.account)) return;
-      if (r.kind === 'limit') macAccountReport(conn.person, r.account, { limit: { resetsAt: typeof r.resetsAt === 'number' ? r.resetsAt : null } });
-      else if (r.kind === 'problem') macAccountReport(conn.person, r.account, { problem: true });
       return;
     }
     if (m.t === 'guard-local' && conn.ready) {
@@ -836,7 +927,8 @@ function attach(ws: WebSocket, person: string | null, node: MacNode) {
       w?.(m as Record<string, unknown>);
       return;
     }
-    if (m.t === 'logins-local' && conn.ready) {
+    // logins-claim, logins-minted, logins-mint-failed: a sealed connector's mint request (loginsonmac.ts).
+    if ((m.t === 'logins-local' || m.t === 'logins-claim' || m.t === 'logins-minted' || m.t === 'logins-mint-failed') && conn.ready) {
       if (!isDefault()) return;
       loginsEvent(conn.person, m as Record<string, unknown>, conn.node.id);
       return;
@@ -849,7 +941,9 @@ function attach(ws: WebSocket, person: string | null, node: MacNode) {
         conn.info = { ...conn.info, ...macInfo({ guard: r.guard }) };
         rememberGuard(key, conn);
       }
-      w?.({ ok: r.ok === true, ...(typeof r.error === 'string' ? { error: r.error.slice(0, 300) } : {}), ...(typeof r.code === 'string' ? { code: r.code.slice(0, 20) } : {}), ...(typeof r.publicKey === 'string' && r.publicKey.length < 200 ? { publicKey: r.publicKey, host: conn.host } : {}),
+      const awake = awakeThereOf((m as { awake?: unknown }).awake);
+      if (awake) conn.info = { ...conn.info, awake };
+      w?.({ ok: r.ok === true, ...(typeof r.error === 'string' ? { error: r.error.slice(0, 300) } : {}), ...(typeof (m as { channel?: unknown }).channel === 'string' ? { channel: String((m as { channel: string }).channel).slice(0, 20) } : {}), ...(awake ? { awake } : {}), ...(typeof r.code === 'string' ? { code: r.code.slice(0, 20) } : {}), ...(typeof r.publicKey === 'string' && r.publicKey.length < 200 ? { publicKey: r.publicKey, host: conn.host } : {}),
         // The computer's key (loginsmac.ts registerHere, devicekey.cjs register): bound to the Mac's signed helper, and on
         // Windows and Linux where it is kept and how the person says yes there.
         ...((m as { bound?: unknown }).bound === true ? { bound: true } : {}),
@@ -872,7 +966,7 @@ function attach(ws: WebSocket, person: string | null, node: MacNode) {
       jobs.get(jk)!.delete(m.id);
       clearTimeout(job.timer);
       if (job.away) clearTimeout(job.away);
-      job.resolve({ exitCode: typeof m.exitCode === 'number' ? m.exitCode : null, output: String(m.output ?? '').slice(-OUTPUT_MAX), ms: Number(m.ms) || 0, mac: conn.host, ...(m.error ? { error: String(m.error).slice(0, 500) } : {}) });
+      job.resolve({ exitCode: typeof m.exitCode === 'number' ? m.exitCode : null, output: String(m.output ?? '').slice(-(job.msg.t === 'action' ? outputMaxOf(job.msg.name) : OUTPUT_MAX)), ms: Number(m.ms) || 0, mac: shownOf(conn), ...(m.error ? { error: String(m.error).slice(0, 500) } : {}) });
     }
   });
   ws.on('close', () => {
@@ -902,15 +996,15 @@ function attach(ws: WebSocket, person: string | null, node: MacNode) {
 
 const offline = (j: Job, error: string): MacResult => ({ exitCode: null, output: '', ms: Date.now() - j.started, error });
 
-/** Does this command restart the Taskdesk service on the Mac (the service that carries the channel)? */
+/** Does this command restart the Dreamshift service on the Mac (the service that carries the channel)? */
 export function restartsMacService(msg: Record<string, unknown>): boolean {
   if (msg.t !== 'run' || typeof msg.command !== 'string') return false;
   return /\bscripts\/(install|update-mac)\.sh\b|\bpnpm\s+(run\s+)?restart\b|scripts\/restart(-service)?\.sh\b|dev\.taskdesk\.service/.test(msg.command);
 }
 /** Why the result of a command that restarted the Mac's service is lost (a Mac that does not wait for the result yet). */
 const RESTARTED =
-  'The command restarted the Taskdesk service on the computer, which carries this channel, so its result is lost (the command itself may have finished). ' +
-  'A Mac on a current Taskdesk restarts only after the result is sent: pull its checkout once.';
+  'The command restarted the Dreamshift service on the computer, which carries this channel, so its result is lost (the command itself may have finished). ' +
+  'A Mac on a current Dreamshift restarts only after the result is sent: pull its checkout once.';
 
 function endJob(jk: string, id: string, r: MacResult) {
   const j = jobs.get(jk)?.get(id);
@@ -959,7 +1053,7 @@ function resumeJobs(conn: Conn) {
   const jk = jobKey(keyOf(conn.person), conn.node.id);
   for (const [id, j] of jobs.get(jk) ?? []) {
     if (j.sentTo !== null && j.sentTo !== conn.agent) {
-      endJob(jk, id, offline(j, restartsMacService(j.msg) ? RESTARTED : 'The Taskdesk service on the computer restarted while it ran; its result is lost.'));
+      endJob(jk, id, offline(j, restartsMacService(j.msg) ? RESTARTED : 'The Dreamshift service on the computer restarted while it ran; its result is lost.'));
       continue;
     }
     if (j.away) clearTimeout(j.away);
@@ -984,6 +1078,12 @@ function changed(person: string | null) {
 
 /** Called whenever a person's Mac is connected and ready (again): tasks that waited for it go on (runner.ts). */
 const readyHooks = new Set<(person: string | null, macId?: string) => void>();
+const capsHooks = new Set<(person: string | null, macId: string) => void>();
+/** A connected computer's caps changed without a new hello (its stats say so). */
+export function onMacCaps(fn: (person: string | null, macId: string) => void) {
+  capsHooks.add(fn);
+  return () => void capsHooks.delete(fn);
+}
 export function onMacReady(fn: (person: string | null, macId?: string) => void) {
   readyHooks.add(fn);
   return () => void readyHooks.delete(fn);
@@ -996,6 +1096,14 @@ function macReady(person: string | null, macId?: string) {
       console.error(`[mac] ready hook: ${String(e)}`);
     }
   }
+}
+
+/** Every ready computer of every person, with its own install's channel (channelfollow.ts: one channel for the
+ *  server and every paired computer). */
+export function readyComputers(): { person: string | null; macId: string; channel?: 'stable' | 'beta' | 'edge'; caps: string[] }[] {
+  const out: { person: string | null; macId: string; channel?: 'stable' | 'beta' | 'edge'; caps: string[] }[] = [];
+  for (const map of conns.values()) for (const c of map.values()) if (c.ready) out.push({ person: c.person, macId: c.node.id, channel: c.info.channel, caps: c.info.caps ?? [] });
+  return out;
 }
 
 /** Is the person's Mac connected (a specific one, else the default Mac, where tasks on "my-mac" run)? `macStatus().online`: any of them. */
@@ -1015,7 +1123,7 @@ export function macAwayFor(person: string | null, macId?: string | null): number
   return Date.now() - (awaySince.get(jobKey(key, id)) ?? startedAt);
 }
 
-/** How long work for the person's computer waits for it to come back before Taskdesk acts on its absence: a task on it
+/** How long work for the person's computer waits for it to come back before Dreamshift acts on its absence: a task on it
  *  moves to the server (`macFailover` in runner.ts), a run_on_mac job puts up its "Waits for your computer" card
  *  (tools.ts). A service restart or a network blip is back well within it (TASKDESK_MAC_GRACE_MS overrides). */
 export const macGraceMs = () => Number(process.env.TASKDESK_MAC_GRACE_MS || 90_000);
@@ -1044,24 +1152,37 @@ export function untilComputerBack(person: string | null, macId: string | null | 
   });
 }
 
-export type PairedMacStatus = PairedMac & {
+export type PairedMacStatus = Omit<PairedMac, 'label'> & {
   primary: boolean;
   online: boolean;
   host: string | null;
+  /** The display name (`computerLabel`): the only name the apps show. */
+  label: string;
   since: number | null;
   info: MacInfo | null;
+  version?: string;
 };
+
+/** The person's own custom name for a paired computer (default: the primary one), or null if never renamed. */
+export function macCustomName(person: string | null, macId?: string | null): string | null {
+  const d = load();
+  const key = keyOf(person);
+  const list = pairedList(d, key);
+  const pid = primaryIdOf(d, key);
+  const target = macId ? list.find((m) => m.id === macId) : list.find((m) => m.id === pid) ?? list[0];
+  return target?.customName ?? null;
+}
 
 /** Every paired computer of `person` with what Settings › Passwords and keys › Your devices needs: its name, platform, whether it
  *  is connected and its caps (which can make a logins key, which can bind it). */
-export function pairedComputers(person: string | null): { id: string; name: string; platform: ComputerPlatform; online: boolean; primary: boolean; caps: string[] }[] {
+export function pairedComputers(person: string | null): { id: string; name: string; label: string; platform: ComputerPlatform; online: boolean; primary: boolean; caps: string[] }[] {
   const d = load();
   const key = keyOf(person);
   const pid = primaryIdOf(d, key);
   return pairedList(d, key).map((m) => {
     const c = conns.get(key)?.get(m.id);
     const online = !!c?.ready;
-    return { id: m.id, name: (online ? c?.host : null) ?? m.name, platform: m.platform ?? 'mac', online, primary: m.id === pid, caps: online ? [...c!.info.caps] : [] };
+    return { id: m.id, name: (online ? c?.host : null) ?? m.name, label: macShownLabel(m, c), platform: m.platform ?? 'mac', online, primary: m.id === pid, caps: online ? [...c!.info.caps] : [] };
   });
 }
 
@@ -1079,10 +1200,14 @@ export function macStatusOf(person: string | null, macId?: string | null) {
     paired: target,
     online,
     host: online ? c!.host : null,
+    label: macShownLabel(target, c),
     since: online ? c!.since : null,
     info: online ? c!.info : null,
   };
 }
+
+/** A computer's info as the apps get it: an update step that ended a while ago is left out (computerupdate.ts shownFeed). */
+const shownInfo = (info: MacInfo): MacInfo => (info.update && !shownFeed(info.update) ? { ...info, update: null } : info);
 
 /** Status for the app: all paired Macs, the primary/default Mac (legacy fields), whether online, and pending Macs. */
 export function macStatus(person: string | null) {
@@ -1101,8 +1226,11 @@ export function macStatus(person: string | null) {
         primary: m.id === pid,
         online,
         host: online ? c!.host : null,
+        label: macShownLabel(m, c),
         since: online ? c!.since : null,
-        info: online ? c!.info : null,
+        info: online ? shownInfo(c!.info) : null,
+        // Its Dreamshift version (Settings › Maintenance › Updates lists it per computer).
+        ...(online && c!.version ? { version: c!.version } : {}),
       };
     })
     .sort((a, b) => (a.primary === b.primary ? a.pairedAt - b.pairedAt : a.primary ? -1 : 1));
@@ -1110,9 +1238,10 @@ export function macStatus(person: string | null) {
   const active = (primary?.online ? primary : macs.find((m) => m.online)) ?? primary;
   const pendingList = Object.values(pendingMap(d, key)).sort((a, b) => b.at - a.at);
   return {
-    paired: primary ? { id: primary.id, name: primary.name, pairedAt: primary.pairedAt } : null,
+    paired: primary ? { id: primary.id, name: primary.name, label: primary.label, pairedAt: primary.pairedAt } : null,
     online: macs.some((m) => m.online),
     host: active?.host ?? null,
+    label: active?.label ?? null,
     since: active?.since ?? null,
     pending: pendingList[0] ?? null,
     info: active?.info ?? null,
@@ -1181,6 +1310,21 @@ export function setPrimaryMac(person: string | null, macId: string) {
   const g = d.lastGuard?.[guardKey(key, macId)];
   if (g) (d.lastGuard ??= {})[key] = g;
   else delete d.lastGuard?.[key];
+  syncLegacy(d, key);
+  save(d);
+  changed(person);
+}
+
+/** Give a paired computer a name of the person's own (shown in Environments, the sidebar and Your computer). */
+export function renameMac(person: string | null, macId: string, name: string) {
+  // clip, not slice: a limit inside an emoji drops one character, never half a surrogate pair.
+  const clean = clip(name.trim(), 80);
+  if (!clean) throw new Error('The name is empty.');
+  const d = load();
+  const key = keyOf(person);
+  const m = pairedList(d, key).find((x) => x.id === macId);
+  if (!m) throw new Error('That computer is not paired.');
+  m.customName = clean;
   syncLegacy(d, key);
   save(d);
   changed(person);
@@ -1256,10 +1400,13 @@ export function macAutoRuns(person: string | null, _cmd?: { command: string; act
  * The person switches "Run on my Mac without asking". Switched on, the Mac commands that wait on their open cards run
  * at once (or queue while the Mac is away).
  */
-export function setMacAuto(person: string | null, on: boolean): { on: boolean } {
+/** `waiting`: also run the person's run_on_mac cards that wait now. Only the person's own click on a card's "Always
+ *  run on my computer" does that; the switch in Settings only covers the next commands, so a switch flipped any other
+ *  way never runs a command the person has not seen. */
+export function setMacAuto(person: string | null, on: boolean, waiting = false): { on: boolean } {
   saveSettings({ macAuto: on }, person);
   changed(person);
-  if (on) {
+  if (on && waiting) {
     for (const t of listTasks()) {
       if ((t.owner ?? null) !== person || t.status === 'archived') continue;
       for (const e of getEvents(t.id)) {
@@ -1296,7 +1443,7 @@ export function askMacCard(taskId: string, why: string, cmd: Command, offline: b
 // ---------------------------------------------------------------------------------------------------------------
 // Running
 
-/** What Taskdesk's own step is for, so the computer's question names it in plain words instead of only the script
+/** What Dreamshift's own step is for, so the computer's question names it in plain words instead of only the script
  *  (electron/computeragent.cjs `confirmText`: a fixed list, the server sends no free text). */
 export type MacPurpose = 'import-scan' | 'import-copy' | 'claude-key' | 'signin-chatgpt' | 'signin-google' | 'signin-openrouter';
 export type MacCommand = { command: string; cwd?: string; action?: MacAction; secret?: boolean; timeoutMs?: number; mac?: string; purpose?: MacPurpose };
@@ -1324,11 +1471,14 @@ export async function runOnMac(person: string | null, taskId: string, cmd: MacCo
     const context = jobContext(person, taskId);
     // Mac guard: the grant of this task for this Mac (asked on the Mac / iPhone when there is none).
     const scope = scopeOf(base);
+    // What the person approves: the whole job (its folder, a fingerprint where the text cannot show all of it); the
+    // computer checks a one-job grant against the same text (macguardsig.ts jobReason).
+    const reason = jobReason(base);
     let grant: string | null = null;
     let refused: string | null = null;
     if (scope) {
       try {
-        grant = await grantProvider(person, taskId, scope, `run_on_mac: ${shown}`.slice(0, 1200), macId);
+        grant = await grantProvider(person, taskId, scope, reason, macId);
       } catch (e) {
         refused = (e as Error).message;
       }
@@ -1342,27 +1492,27 @@ export async function runOnMac(person: string | null, taskId: string, cmd: MacCo
         jobsOf(key, macId).delete(id);
         const j = job;
         if (j.away) clearTimeout(j.away);
-        resolve({ exitCode: null, output: '', ms: Date.now() - started, mac: conn.host, error: `No result after ${Math.round(timeoutMs / 1000)} s${j.away ? ' (the computer was offline)' : ''}.` });
+        resolve({ exitCode: null, output: '', ms: Date.now() - started, mac: shownOf(conn), error: `No result after ${Math.round(timeoutMs / 1000)} s${j.away ? ' (the computer was offline)' : ''}.` });
       }, timeoutMs + 15_000);
       const job: Job = { resolve, timer, away: null, msg, started, timeoutMs, sentTo: conn.agent };
       jobsOf(key, macId).set(id, job);
       conn.ws.send(JSON.stringify({ ...msg, timeoutMs }));
     });
-    r = refused ? { exitCode: null, output: '', ms: 0, mac: conn.host, error: refused } : await send(grant);
+    r = refused ? { exitCode: null, output: '', ms: 0, mac: shownOf(conn), error: refused } : await send(grant);
     // The Mac does not know the grant the server sent (it dropped its grants: a new pairing, a restart before it kept
     // them): that grant is over here too, and the person is asked again (push, the Mac's dialog), once.
     if (grant && scope && !refused && r.exitCode === null && /needs an approval for/.test(r.error ?? '')) {
       grantRefused(person, grant, macId);
       try {
-        const again = await grantProvider(person, taskId, scope, `run_on_mac: ${shown}`.slice(0, 1200), macId);
+        const again = await grantProvider(person, taskId, scope, reason, macId);
         jobsOf(key, macId).delete(id);
         r = await send(again, randomUUID());
       } catch (e) {
-        r = { exitCode: null, output: '', ms: 0, mac: conn.host, error: (e as Error).message };
+        r = { exitCode: null, output: '', ms: 0, mac: shownOf(conn), error: (e as Error).message };
       }
     }
   }
-  const macName = r.mac ?? conn?.host ?? (resolved?.ok ? resolved.name : undefined);
+  const macName = r.mac ?? (conn ? shownOf(conn) : undefined) ?? (resolved?.ok ? resolved.name : undefined);
   log({ at: started, person: keyOf(person), taskId, command: shown, ...(macName ? { mac: macName } : {}), approvedBy, exitCode: r.exitCode, ms: r.ms || Date.now() - started, ...(cmd.secret ? { secret: true } : {}), ...(r.error ? { error: r.error } : {}) });
   if (cmd.secret) r = { ...r, output: '' };
   return r;
@@ -1372,7 +1522,7 @@ export async function runOnMac(person: string | null, taskId: string, cmd: MacCo
 export const macPasskeys = (person: string | null, macId?: string | null) => !!connFor(person, macId)?.ready;
 
 /**
- * A passkey request of the server browser (passkeyrelay.ts), confirmed on the person's Mac in its Taskdesk Chrome.
+ * A passkey request of the server browser (passkeyrelay.ts), confirmed on the person's Mac in its Dreamshift Chrome.
  * The answer is JSON (passkey.ts parseAnswer). Logged with the site only, never the request or the answer.
  */
 export async function passkeyOnMac(person: string | null, req: RelayRequest, timeoutMs: number, macId?: string | null): Promise<MacResult> {
@@ -1388,14 +1538,14 @@ export async function passkeyOnMac(person: string | null, req: RelayRequest, tim
     r = await new Promise<MacResult>((resolve) => {
       const timer = setTimeout(() => {
         jobsOf(key, cid).delete(id);
-        resolve({ exitCode: null, output: '', ms: Date.now() - started, mac: conn.host, error: `No answer from the computer after ${Math.round(timeoutMs / 1000)} s.` });
+        resolve({ exitCode: null, output: '', ms: Date.now() - started, mac: shownOf(conn), error: `No answer from the computer after ${Math.round(timeoutMs / 1000)} s.` });
       }, timeoutMs + 10_000);
       const job: Job = { resolve, timer, away: null, msg, started, timeoutMs, sentTo: conn.agent };
       jobsOf(key, cid).set(id, job);
       conn.ws.send(JSON.stringify({ ...msg, timeoutMs }));
     });
   }
-  log({ at: started, person: keyOf(person), taskId: 'browser', command: `passkey ${req.op === 'create' ? 'creation' : 'sign-in'} for ${req.origin} (server browser)`, ...(conn?.host ? { mac: conn.host } : {}), approvedBy: 'the person, on the computer', exitCode: r.exitCode, ms: r.ms || Date.now() - started, ...(r.error ? { error: r.error } : {}) });
+  log({ at: started, person: keyOf(person), taskId: 'browser', command: `passkey ${req.op === 'create' ? 'creation' : 'sign-in'} for ${req.origin} (server browser)`, ...(conn?.host ? { mac: shownOf(conn) } : {}), approvedBy: 'the person, on the computer', exitCode: r.exitCode, ms: r.ms || Date.now() - started, ...(r.error ? { error: r.error } : {}) });
   return r;
 }
 
@@ -1409,7 +1559,7 @@ export function chromeExtraOk(platform: ComputerPlatform | undefined, caps: stri
 }
 
 /**
- * Installs or updates the Taskdesk Chrome Bridge extension on `person`'s paired computer (~/.taskdesk/chrome-extension).
+ * Installs or updates the Dreamshift Chrome Bridge extension on `person`'s paired computer (~/.taskdesk/chrome-extension).
  * Only called from the person's own click in Settings › Your computer (routes/browser.ts refuses agents).
  */
 export async function installChromeOnMac(
@@ -1425,13 +1575,116 @@ export async function installChromeOnMac(
   let r: MacResult;
   if (!conn?.ready) r = { exitCode: null, output: '', ms: 0, error: 'Your computer is not connected.', offline: true };
   else if (!chromeExtraOk(conn.node.platform, conn.info.caps)) {
-    r = { exitCode: null, output: '', ms: 0, mac: conn.host, error: 'Update the Taskdesk desktop app on your computer, then try again: this version writes only part of the Chrome extension. Or use Download extension (.zip, developer install).' };
+    r = { exitCode: null, output: '', ms: 0, mac: shownOf(conn), error: 'Update the Dreamshift desktop app on your computer, then try again: this version writes only part of the Chrome extension. Or use Download extension (.zip, developer install).' };
   } else {
     const id = randomUUID();
     const key = keyOf(person);
     const cid = conn.node.id;
     // `extra`: the popup, confirm page and icons (base64), for computers without their own copy (Windows, Linux).
     const msg = { t: 'chrome-install', id, files, extra, openChrome };
+    r = await new Promise<MacResult>((resolve) => {
+      const timer = setTimeout(() => {
+        jobsOf(key, cid).delete(id);
+        resolve({ exitCode: null, output: '', ms: Date.now() - started, mac: shownOf(conn), error: `No answer from the computer after ${Math.round(timeoutMs / 1000)} s.` });
+      }, timeoutMs);
+      const job: Job = { resolve, timer, away: null, msg, started, timeoutMs, sentTo: conn.agent };
+      jobsOf(key, cid).set(id, job);
+      conn.ws.send(JSON.stringify({ ...msg, timeoutMs }));
+    });
+  }
+  log({
+    at: started,
+    person: keyOf(person),
+    taskId: 'browser',
+    command: openChrome ? 'install Dreamshift Chrome extension (~/.taskdesk/chrome-extension)' : 'update Dreamshift Chrome extension (~/.taskdesk/chrome-extension)',
+    ...(conn?.host ? { mac: shownOf(conn) } : {}),
+    approvedBy: 'the person, in Settings',
+    exitCode: r.exitCode,
+    ms: r.ms || Date.now() - started,
+    ...(r.error ? { error: r.error } : {}),
+  });
+  return r;
+}
+
+/**
+ * Update now on a paired computer (Settings › Maintenance › Your computers on the web and the phone apps; the person's
+ * click only, routes/mac.ts refuses agents): the named action taskdesk.update, which the computer does itself (its own
+ * update script or updater, computerupdate.ts). With the Computer guard on it needs an approval like a command
+ * (scopeOf: an action that is not free); the Windows and Linux desktop app asks nothing on its side, since no command
+ * of the server runs there, only its own updater. Answers once the update started (or why not); its steps come in
+ * `info.update`.
+ */
+export async function updateComputerNow(person: string | null, macId?: string | null, timeoutMs = 90_000): Promise<{ ok: true; state: UpdateAnswer; mac: string } | { ok: false; error: string; status: number }> {
+  const conn = connFor(person, macId);
+  if (!conn?.ready) return { ok: false, error: 'The computer is not connected: open Dreamshift there and try again.', status: 409 };
+  if (!conn.info.caps?.includes('update-now')) {
+    return { ok: false, error: (conn.node.platform ?? 'mac') === 'mac' ? 'Dreamshift on that computer cannot update from here: it runs a checkout by hand, or a version too old for it (update it there once).' : 'The Dreamshift app on that computer is too old to update from here: update it there once.', status: 409 };
+  }
+  const started = Date.now();
+  const id = randomUUID();
+  const key = keyOf(person);
+  const cid = conn.node.id;
+  const msg = { t: 'action', id, name: 'taskdesk.update', args: {}, task: { id: 'update', title: 'Update Dreamshift' } };
+  const label = actionLabel({ name: 'taskdesk.update' });
+  const scope = macGuardOf(person, cid)?.on ? scopeOf(msg) : null;
+  let grant: string | null = null;
+  let r: MacResult;
+  try {
+    if (scope) grant = await grantProvider(person, 'update', scope, `Settings: ${label}`, cid);
+    if (!conn.ready || conn.ws.readyState !== conn.ws.OPEN) r = { exitCode: null, output: '', ms: Date.now() - started, mac: conn.host, error: 'The computer went offline.', offline: true };
+    else {
+      const sent = { ...msg, ...(grant ? { grant } : {}) };
+      // The update's first step shows at once, before the computer's own report.
+      conn.info = { ...conn.info, update: { where: (conn.node.platform ?? 'mac') === 'mac' ? 'mac' : 'windows', phase: 'starting', at: Date.now() } };
+      changed(person);
+      r = await new Promise<MacResult>((resolve) => {
+        const timer = setTimeout(() => {
+          jobsOf(key, cid).delete(id);
+          resolve({ exitCode: null, output: '', ms: Date.now() - started, mac: conn.host, error: `No answer from the computer after ${Math.round(timeoutMs / 1000)} s.` });
+        }, timeoutMs);
+        const job: Job = { resolve, timer, away: null, msg: sent, started, timeoutMs, sentTo: conn.agent };
+        jobsOf(key, cid).set(id, job);
+        conn.ws.send(JSON.stringify({ ...sent, timeoutMs }));
+      });
+    }
+  } catch (e) {
+    r = { exitCode: null, output: '', ms: Date.now() - started, mac: conn.host, error: (e as Error).message };
+  }
+  log({ at: started, person: key, taskId: 'update', command: label, mac: conn.host, approvedBy: 'the person, in Settings', exitCode: r.exitCode, ms: r.ms || Date.now() - started, ...(r.error ? { error: r.error } : {}) });
+  if (r.exitCode !== 0) {
+    const error = r.error ?? 'The update did not start on the computer.';
+    conn.info = { ...conn.info, update: { where: conn.info.update?.where ?? 'mac', phase: 'failed', message: error.slice(0, 300), at: Date.now() } };
+    changed(person);
+    return { ok: false, error, status: r.offline ? 409 : 400 };
+  }
+  const state = answerOf(r.output);
+  // Nothing to do, or the system's package manager does it: the step says so (the computer may not report one).
+  if (state === 'latest') conn.info = { ...conn.info, update: { where: conn.info.update?.where ?? 'windows', phase: 'latest', at: Date.now() }, available: false };
+  if (state === 'package') conn.info = { ...conn.info, update: null };
+  if (state !== 'started') changed(person);
+  return { ok: true, state, mac: conn.host };
+}
+
+/**
+ * Opens the Dreamshift extension's Chrome Web Store page in Chrome on `person`'s paired computer, for the phone app's
+ * "Open on my computer" (Settings › Agent browser › Your Chrome; the web's Add to Chrome opens the same page where it
+ * runs). Only the extension's id goes over the channel, never an address: the computer checks it (32 letters a-p) and
+ * builds the one Web Store address itself (macagent.ts and electron/computeragent.cjs `openChromeStore`), so a server
+ * cannot make it open anything else. Nothing is installed by it: Chrome's own Add to Chrome there does that. Only a
+ * computer that says it can (cap `chrome-store`). The person's click only: routes/browser.ts refuses agents.
+ */
+export async function openChromeStoreOnMac(person: string | null, ext: string, macId?: string | null, timeoutMs = 20_000): Promise<MacResult> {
+  const conn = connFor(person, macId);
+  const started = Date.now();
+  let r: MacResult;
+  if (!/^[a-p]{32}$/.test(ext)) r = { exitCode: null, output: '', ms: 0, error: 'This server names no Chrome Web Store item for the extension.' };
+  else if (!conn?.ready) r = { exitCode: null, output: '', ms: 0, error: 'Your computer is not connected.', offline: true };
+  else if (!conn.info.caps?.includes('chrome-store')) r = { exitCode: null, output: '', ms: 0, mac: conn.host, error: `Update Dreamshift on your ${computerName(conn.node.platform ?? 'mac')}, then try again: this version cannot open the Chrome Web Store page from the phone yet.` };
+  else {
+    const id = randomUUID();
+    const key = keyOf(person);
+    const cid = conn.node.id;
+    const msg = { t: 'chrome-store', id, ext };
     r = await new Promise<MacResult>((resolve) => {
       const timer = setTimeout(() => {
         jobsOf(key, cid).delete(id);
@@ -1446,13 +1699,82 @@ export async function installChromeOnMac(
     at: started,
     person: keyOf(person),
     taskId: 'browser',
-    command: openChrome ? 'install Taskdesk Chrome extension (~/.taskdesk/chrome-extension)' : 'update Taskdesk Chrome extension (~/.taskdesk/chrome-extension)',
+    command: 'open the Dreamshift extension in the Chrome Web Store',
     ...(conn?.host ? { mac: conn.host } : {}),
-    approvedBy: 'the person, in Settings',
+    approvedBy: 'the person, in the phone app',
     exitCode: r.exitCode,
     ms: r.ms || Date.now() - started,
     ...(r.error ? { error: r.error } : {}),
   });
+  return r;
+}
+
+/** The calls of the Dreamshift Chrome the phone app makes on the person's Mac (macagent.ts macBrowserOp). */
+export const MAC_BROWSER_OPS = ['status', 'sites', 'preview', 'open', 'send', 'share'] as const;
+export type MacBrowserOp = (typeof MAC_BROWSER_OPS)[number];
+const MAC_BROWSER_WORDS: Record<MacBrowserOp, string> = { status: 'read', sites: 'list the sites of', preview: 'read the cookie names of a site in', open: 'open', send: 'send a login from', share: 'share' };
+
+/**
+ * One call of the Dreamshift Chrome (a Chrome profile of its own on the person's Mac, server/macbrowser.ts) from the phone
+ * app, run on the person's own paired Mac over this channel: its state, its sites, open it, Send login to server, Share
+ * with the server's agents. Only a computer whose own Dreamshift service says it can (cap `macbrowser`). Sending a login and starting to share
+ * need the Computer guard's approval when it is on (scopeOf), as a command does; the rest runs at once. The person's
+ * click only: routes/browser.ts refuses agents. Resolves the Mac's answer (JSON) or an error.
+ */
+export async function macBrowserOnMac(person: string | null, op: MacBrowserOp, args: { site?: string; on?: boolean } = {}, macId?: string | null, timeoutMs = 60_000): Promise<MacResult> {
+  const conn = connFor(person, macId);
+  const started = Date.now();
+  let r: MacResult;
+  const site = typeof args.site === 'string' ? args.site.slice(0, 300) : undefined;
+  const label = `${op === 'share' && args.on === false ? 'stop sharing' : MAC_BROWSER_WORDS[op]} the Dreamshift Chrome${site && (op === 'send' || op === 'preview') ? ` (${site})` : ''}`;
+  if (!conn?.ready) r = { exitCode: null, output: '', ms: 0, error: 'Your computer is not connected.', offline: true };
+  // Cap `macbrowser`: the computer's own Dreamshift service says it can (macagent.ts); the desktop app on Windows and
+  // Linux has no Dreamshift Chrome, and an older service cannot do it yet.
+  else if (!conn.info.caps?.includes('macbrowser')) r = { exitCode: null, output: '', ms: 0, mac: shownOf(conn), error: (conn.node.platform ?? 'mac') === 'mac' ? 'Update Dreamshift on your Mac, then try again: this version cannot do it from the phone yet.' : 'The Dreamshift Chrome is on a Mac only.' };
+  else {
+    const id = randomUUID();
+    const key = keyOf(person);
+    const cid = conn.node.id;
+    const msg = { t: 'macbrowser', id, op, ...(site !== undefined ? { site } : {}), ...(op === 'share' ? { on: args.on === true } : {}) };
+    const scope = macGuardOf(person, cid)?.on ? scopeOf(msg) : null;
+    let grant: string | null = null;
+    let refused: string | null = null;
+    if (scope) {
+      try {
+        grant = await grantProvider(person, 'browser', scope, `Settings: ${label}`, cid);
+      } catch (e) {
+        refused = (e as Error).message;
+      }
+    }
+    if (refused) r = { exitCode: null, output: '', ms: Date.now() - started, mac: shownOf(conn), error: refused };
+    else if (!conn.ready || conn.ws.readyState !== conn.ws.OPEN) r = { exitCode: null, output: '', ms: Date.now() - started, mac: shownOf(conn), error: 'Your computer went offline.', offline: true };
+    else {
+      const sent = { ...msg, ...(grant ? { grant } : {}) };
+      r = await new Promise<MacResult>((resolve) => {
+        const timer = setTimeout(() => {
+          jobsOf(key, cid).delete(id);
+          resolve({ exitCode: null, output: '', ms: Date.now() - started, mac: shownOf(conn), error: `No answer from the computer after ${Math.round(timeoutMs / 1000)} s.` });
+        }, timeoutMs);
+        const job: Job = { resolve, timer, away: null, msg: sent, started, timeoutMs, sentTo: conn.agent };
+        jobsOf(key, cid).set(id, job);
+        conn.ws.send(JSON.stringify({ ...sent, timeoutMs }));
+      });
+    }
+  }
+  // Reads are not logged (the page asks for the state each time it opens); what changes something is.
+  if (op === 'open' || op === 'send' || op === 'share') {
+    log({
+      at: started,
+      person: keyOf(person),
+      taskId: 'browser',
+      command: label,
+      ...(conn?.host ? { mac: shownOf(conn) } : {}),
+      approvedBy: 'the person, in the phone app',
+      exitCode: r.exitCode,
+      ms: r.ms || Date.now() - started,
+      ...(r.error ? { error: r.error } : {}),
+    });
+  }
   return r;
 }
 
@@ -1512,18 +1834,30 @@ export function approveCardCommand(taskId: string, askId: string, index: number,
   return 'running';
 }
 
+/** Card commands this server process is running right now (`taskId:askId:index`). */
+const liveCards = new Set<string>();
+const cardKey = (taskId: string, askId: string, index: number) => `${taskId}:${askId}:${index}`;
+
 async function runCard(taskId: string, askId: string, index: number, approver: string) {
   const ask0 = findAsk(taskId, askId);
   const cmd = ask0?.commands[index];
   const task = getTask(taskId);
   if (!ask0 || !cmd || !task) return;
-  setState(taskId, ask0, index, { state: 'running', by: approver });
-  const r = await runOnMac(task.owner ?? null, taskId, cmd, approver);
-  const ask = findAsk(taskId, askId);
-  const isOffline = r.exitCode === null && (r.offline || r.error === 'The computer is not connected.');
-  if (ask) setState(taskId, ask, index, isOffline ? { state: 'queued', by: approver } : null);
-  if (isOffline) return;
-  cardDone(taskId, cmd, r, { askId, index }, approver);
+  const key = cardKey(taskId, askId, index);
+  liveCards.add(key);
+  try {
+    setState(taskId, ask0, index, { state: 'running', by: approver });
+    const owner = task.owner ?? null;
+    const r = await runOnMac(owner, taskId, cmd, approver);
+    const ask = findAsk(taskId, askId);
+    // Queued again only for the same owner: after a handover the approval was the old owner's (endTaskMacQueue).
+    const isOffline = r.exitCode === null && (r.offline || r.error === 'The computer is not connected.') && (getTask(taskId)?.owner ?? null) === owner;
+    if (ask) setState(taskId, ask, index, isOffline ? { state: 'queued', by: approver } : null);
+    if (isOffline) return;
+    cardDone(taskId, cmd, r, { askId, index }, approver);
+  } finally {
+    liveCards.delete(key);
+  }
 }
 
 /** The command event and what the agent hears, as for a terminal command of a card. */
@@ -1555,10 +1889,28 @@ function cardDone(taskId: string, cmd: Command, r: MacResult, card: { askId: str
   const next = afterCardCommand(getEvents(taskId), card.askId, code, `${userName(t.owner ?? null)}’s Mac`);
   if (next.action === 'answer') notify(taskId, next.text, 'continue', card.askId);
   else if (next.action === 'inform') notify(taskId, next.text, 'wait');
-  else if (code !== 0) notify(taskId, `The command \`${cmd.command}\` failed on the computer (exit code ${r.exitCode ?? 'none'}${r.error ? `: ${r.error}` : ''}).${cmd.secret ? '' : `\nOutput (last lines):\n\`\`\`\n${tailOf(r)}\n\`\`\``}\nThe card stays open; fix the cause or ask again.`, 'wait');
+  else if (code !== 0) notify(taskId, `The command \`${cmd.command}\` failed on the computer (exit code ${r.exitCode ?? 'none'}${r.error ? `: ${r.error}` : ''}).${cmd.secret ? '' : `\nOutput (last lines):\n\`\`\`\n${tailOf(r)}\n\`\`\``}\nThe card stays open for its other commands; once each ran, you get all results.`, 'wait');
 }
 
-const tailOf = (r: MacResult) => (r.error ? `${r.output ? `${r.output.slice(-1500)}\n` : ''}${r.error}` : r.output.slice(-1500));
+
+const tailOf = (r: MacResult) => (r.error ? `${r.output ? `${clipEnd(r.output, 1500)}\n` : ''}${r.error}` : clipEnd(r.output, 1500));
+
+/** The task is archived, deleted or handed over (taskapprovals.ts): the card commands approved for a computer that was
+ *  away do not run any more; a new owner's computer must never run what the old owner approved. */
+export function endTaskMacQueue(taskId: string): number {
+  let n = 0;
+  for (const e of getEvents(taskId)) {
+    if (e.kind !== 'ask') continue;
+    const state = (e as { mac?: MacState }).mac ?? {};
+    const keep = Object.fromEntries(Object.entries(state).filter(([, s]) => s.state !== 'queued'));
+    const dropped = Object.keys(state).length - Object.keys(keep).length;
+    // run_on_mac's card waits only for that run: it closes, so it does not wait for ever.
+    const ends = dropped && !e.answered && (e.macJob || e.proposal?.kind === 'mac');
+    if (dropped) patchEvent(taskId, e.id, { mac: keep, ...(ends ? { answered: true, closed: 'The approval ended with the handover or archive' } : {}) });
+    n += dropped;
+  }
+  return n;
+}
 
 /** After one of the person's Macs connects: run the commands approved for it while it was away (oldest first). */
 async function runQueued(person: string | null, macId?: string) {
@@ -1576,44 +1928,101 @@ async function runQueued(person: string | null, macId?: string) {
           if (target.ok && target.id !== macId) continue;
         }
         // Read again right before: a second runQueued (the Mac reconnected meanwhile) may have run it already.
-        const now = (findAsk(t.id, e.id) as { mac?: MacState } | undefined)?.mac?.[idx];
+        const fresh = findAsk(t.id, e.id);
+        const now = (fresh as { mac?: MacState } | undefined)?.mac?.[idx];
         if (s.state === 'queued' && now?.state === 'queued') await runCard(t.id, e.id, idx, s.by);
+        else if (s.state === 'running' && now?.state === 'running' && !liveCards.has(cardKey(t.id, e.id, idx)) && fresh && cmd) {
+          // Saved as running before a server restart; the job lived only in memory, so end it without running again.
+          setState(t.id, fresh, idx, null);
+          cardDone(t.id, cmd, { exitCode: null, output: '', ms: 0, error: 'Dreamshift restarted while it ran; its result is lost. It may still finish there.' }, { askId: e.id, index: idx }, s.by);
+        }
       }
     }
   }
 }
 
-/** For the agent's tool result and the log: the output (or error) of a run, cut to the end. */
-export function resultText(cmd: { command: string; secret?: boolean; mac?: string }, r: MacResult, why: string): string {
+/** What the agent reads of a run's output: a command's end (its result and errors are there), but a file's start
+ *  (file.read) with how much more there is, so the end of a file is never taken for the whole file. */
+function agentOutput(cmd: { action?: MacAction }, output: string, max = 8000): string {
+  if (cmd.action?.name !== 'file.read' || output.length <= max) return clipEnd(output, max);
+  const head = clip(output, max);
+  return `${head}\n… (${output.length - head.length} more characters not shown: read the rest with a command)`;
+}
+
+/** For the agent's tool result and the log: the output (or error) of a run, cut to the end (a file to its start). */
+export function resultText(cmd: { command: string; secret?: boolean; mac?: string; action?: MacAction }, r: MacResult, why: string): string {
   const on = cmd.mac && r.mac ? r.mac : 'the computer';
   if (r.exitCode === null) return `It did not run on ${on}: ${r.error ?? 'unknown error'}.`;
-  const out = cmd.secret ? '(Output not shown: secret.)' : `Output:\n\`\`\`\n${(r.output || '').slice(-8000)}\n\`\`\``;
+  const out = cmd.secret ? '(Output not shown: secret.)' : `Output:\n\`\`\`\n${agentOutput(cmd, r.output || '')}\n\`\`\``;
   return `Ran on ${on} (${why}), exit code ${r.exitCode}.\n${out}`;
 }
 
 // ---------------------------------------------------------------------------------------------------------------
 // Processes on the Mac: a whole Claude Code session of a task that runs on the Mac (macplace.ts), with its stdin and
-// stdout streamed over the channel. Only Taskdesk itself starts them, for a task its owner put on their Mac.
+// stdout streamed over the channel. Only Dreamshift itself starts them, for a task its owner put on their Mac.
 
 const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : undefined);
 function macInfo(m: Partial<Record<keyof MacInfo, unknown>>): Partial<MacInfo> {
   const out: Partial<MacInfo> = {};
-  if (Array.isArray(m.caps)) out.caps = m.caps.filter((c): c is string => typeof c === 'string').slice(0, 20);
+  if (Array.isArray(m.caps)) out.caps = m.caps.filter((c): c is string => typeof c === 'string' && c.length <= 40).slice(0, 64);
   // A Mac or Linux home (/…), or a Windows one (C:\\Users\\…).
   if (typeof m.home === 'string' && /^(\/|[A-Za-z]:\\)/.test(m.home) && m.home.length < 300) out.home = m.home;
-  const g = m.guard as { on?: unknown; paired?: unknown; phone?: unknown; mac?: unknown; grants?: unknown } | undefined;
+  const g = m.guard as { on?: unknown; paired?: unknown; phone?: unknown; mac?: unknown; grants?: unknown; window?: unknown } | undefined;
   if (g && typeof g === 'object' && typeof g.mac === 'string' && /^[a-f0-9]{16,64}$/.test(g.mac)) {
     out.guard = { on: g.on === true, paired: g.paired === true, mac: g.mac };
     if (typeof g.phone === 'string' && /^[A-Za-z0-9+/=]{80,100}$/.test(g.phone)) out.guard.phone = g.phone;
+    if (typeof g.window === 'number' && [0, 15, 60, 120, 240, 480, 1440].includes(g.window)) out.guard.window = g.window;
     if (Array.isArray(g.grants)) out.guard.grants = g.grants.filter((x): x is string => typeof x === 'string').slice(0, 200);
   }
+  const ch = m.channel === 'trunk' ? 'edge' : m.channel;
+  if (ch === 'stable' || ch === 'beta' || ch === 'edge') out.channel = ch;
+  if ('update' in m) out.update = cleanFeed(m.update);
+  if (typeof m.available === 'boolean') out.available = m.available;
   if (Number.isInteger(m.port) && (m.port as number) > 0 && (m.port as number) < 65536) out.port = m.port as number;
   if (typeof m.node === 'string' && /^(\/|[A-Za-z]:\\)/.test(m.node) && m.node.length < 300 && !/[\n\r]/.test(m.node)) out.node = m.node;
   for (const k of ['memTotalMb', 'memAvailableMb', 'cpus', 'load', 'cpuPct', 'diskFree', 'diskTotal'] as const) if (num(m[k]) !== undefined) out[k] = num(m[k]);
   const cl = claudeThereOf(m.claude);
   if (cl) out.claude = cl;
+  const ag = agentsThereOf(m.agents);
+  if (ag) out.agents = ag;
+  if (Number.isInteger(m.chromePort) && (m.chromePort as number) >= 1024 && (m.chromePort as number) <= 65535) out.chromePort = m.chromePort as number;
+  const cuaFailed = cuaFailedOf(m.cuaFailed);
+  if (cuaFailed) out.cuaFailed = cuaFailed;
+  const cua = cuaThereOf(m.cua);
+  if (cua) out.cua = cua;
+  const awake = awakeThereOf(m.awake);
+  if (awake) out.awake = awake;
+  if (m.appleSpeech === true) out.appleSpeech = true;
   return out;
 }
+
+export type CuaFailed = { rateLimit: boolean; retryAt: number };
+function cuaFailedOf(v: unknown): CuaFailed | undefined {
+  const f = v as Partial<CuaFailed> | null;
+  if (f && typeof f === 'object' && typeof f.rateLimit === 'boolean' && Number.isFinite(f.retryAt)) return { rateLimit: f.rateLimit, retryAt: Number(f.retryAt) };
+}
+
+/** Cua Driver on a Mac (macagent.ts `cuaHere`): installed, with its two macOS switches. Missing: not installed there, or a
+ *  Mac too old to say. */
+export function cuaThereOf(v: unknown): { accessibility: boolean; screenRecording: boolean } | undefined {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return undefined;
+  const o = v as { accessibility?: unknown; screenRecording?: unknown };
+  return { accessibility: o.accessibility === true, screenRecording: o.screenRecording === true };
+}
+
+/** Keep awake on a computer (macagent.ts `awakeHere`), or undefined when it did not say. */
+export function awakeThereOf(v: unknown): { on: boolean; ready: boolean } | undefined {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return undefined;
+  const o = v as { on?: unknown; ready?: unknown };
+  return { on: o.on === true, ready: o.ready === true };
+}
+
+/** The Chrome relay port the person's computer (`macId`, else the default one) said, or null: offline, no relay
+ *  (not on the Dreamshift network) or an app too old to say. */
+export const computerChromePort = (person: string | null, macId?: string | null): number | null => {
+  const c = connFor(person, macId ?? undefined);
+  return c?.ready ? (c.info.chromePort ?? null) : null;
+};
 
 /** What Claude Code is on a connected computer (its hello and stats), or null: offline, or an app too old to say. */
 export const computerClaude = (person: string | null, macId: string): ClaudeThere | null => {
@@ -1731,7 +2140,7 @@ export type MacSpawn = {
   /** 'tool': an MCP server (Cua Driver, …): keeps the Mac awake only while used (awakelease.ts). 'agent': another
    *  agent's session (Antigravity, an ACP agent), which gets its own key and settings (macagent.ts agentEnvOk). */
   kind?: 'session' | 'tool' | 'agent';
-  /** Taskdesk's own step: the computer's question says what it is for (MacPurpose). */
+  /** Dreamshift's own step: the computer's question says what it is for (MacPurpose). */
   purpose?: MacPurpose;
 };
 
@@ -1745,7 +2154,7 @@ export function spawnOnMac(person: string | null, o: MacSpawn): MacProc {
   // A Windows PC starts only Cua Driver's MCP server (cap `cua`); a Mac or a Linux desktop anything (`spawn`).
   if (!conn || !conn.ready || !spawnAllowed(conn.info.caps, o)) {
     const p = new MacProc(id, null);
-    const why = conn?.ready ? 'This computer runs commands only (run_on_mac), not task sessions or tools.' : 'The computer is not connected.';
+    const why = conn?.ready ? 'This computer runs commands only (run_on_mac), not chat sessions or tools.' : 'The computer is not connected.';
     // After the caller's listeners are on (like a child process that fails to start).
     setImmediate(() => p.finish(null, null, why));
     return p;
@@ -1754,7 +2163,7 @@ export function spawnOnMac(person: string | null, o: MacSpawn): MacProc {
   const p = new MacProc(id, conn.ws);
   conn.procs.set(id, p);
   const started = Date.now();
-  p.once('exit', (code: number | null) => log({ at: started, person: keyOf(person), taskId: o.taskId, command: o.label, mac: conn.host, approvedBy: 'task on the computer', exitCode: code, ms: Date.now() - started }));
+  p.once('exit', (code: number | null) => log({ at: started, person: keyOf(person), taskId: o.taskId, command: o.label, mac: shownOf(conn), approvedBy: 'task on the computer', exitCode: code, ms: Date.now() - started }));
   const msg = { t: 'spawn', id, argv: o.argv, ...(o.kind ? { kind: o.kind } : {}), ...(o.script ? { script: o.script } : {}), ...(o.purpose ? { purpose: o.purpose } : {}), cwd: o.cwd, env: o.env ?? {}, ...jobContext(person, o.taskId) };
   // Mac guard: the grant of this task for this Mac first (asked on the Mac / iPhone when there is none); stdin waits in the meantime.
   // Without a guard on that Mac it starts at once, as before.
@@ -1781,7 +2190,7 @@ export function spawnOnMac(person: string | null, o: MacSpawn): MacProc {
   return p;
 }
 
-/** Runs a short script on the Mac and collects its output (for Taskdesk's own steps: a folder, a file for a card). */
+/** Runs a short script on the Mac and collects its output (for Dreamshift's own steps: a folder, a file for a card). */
 export function execOnMac(person: string | null, o: Omit<MacSpawn, 'argv'> & { script: string; timeoutMs?: number; maxBytes?: number }): Promise<{ code: number | null; out: Buffer; err: string }> {
   return new Promise((resolve) => {
     const p = spawnOnMac(person, { ...o, argv: [] });

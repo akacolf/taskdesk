@@ -1,7 +1,6 @@
 // The Discord adapter against a fake Discord (REST API + a Gateway WebSocket): connecting the bot, linking a user with
 // a one-time code, strangers and servers ignored, buttons that carry their card, slash commands, Disconnect; plus the
 // text rules.
-import './testkeychain.ts'; // first: this test keeps its keys in its own files, never in the Keychain (#1883)
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { until } from './testuntil.ts';
@@ -29,6 +28,8 @@ const calls: { method: string; route: string; body: unknown }[] = [];
 const frames: { op: number; d?: unknown }[] = [];
 let sock: WebSocket | null = null;
 let seq = 0;
+/** The direct message as Discord keeps it, oldest first. */
+const history: { id: string; [k: string]: unknown }[] = [];
 const api = http.createServer((req, res) => {
   let raw = '';
   req.on('data', (d) => (raw += d));
@@ -46,12 +47,16 @@ const api = http.createServer((req, res) => {
       res.statusCode = status;
       res.end(j === undefined ? '' : JSON.stringify(j));
     };
+    if (req.url === '/gone') return send(404);
     if (auth !== `Bot ${TOKEN}`) return send(401, { message: '401: Unauthorized', code: 0 });
     if (route === '/users/@me') return send(200, { id: BOT_ID, username: 'taskdesk', bot: true });
     if (route === '/applications/@me') return send(200, { id: '500000000000000001' });
     if (req.method === 'PUT' && /\/commands$/.test(route)) return send(200, []);
     if (/\/callback$/.test(route)) return send(204);
     if (route === '/users/@me/channels') return send(200, { id: DM });
+    // Discord gives the messages right after the id, at most 100, newest first.
+    const after = new RegExp(`^/channels/${DM}/messages\\?after=(\\d+)&limit=100$`).exec(route)?.[1];
+    if (after) return send(200, history.filter((m) => BigInt(m.id) > BigInt(after)).slice(0, 100).reverse());
     return send(200, { id: '600000000000000001' });
   });
 });
@@ -101,13 +106,13 @@ test('connect, register commands, link with a code, then only the linked user is
   assert.match(st.invite ?? '', /client_id=500000000000000001&scope=bot\+applications\.commands/);
   const identify = frames.find((f) => f.op === 2) as { d: { intents: number } };
   assert.equal(identify.d.intents, (1 << 12) | (1 << 9) | (1 << 0), 'direct messages, servers and their messages without content');
-  const cmds = calls.find((c) => c.method === 'PUT')!.body as { name: string; contexts: number[] }[];
+  const cmds = calls.find((c) => c.method === 'PUT')!.body as { name: string; contexts: number[]; description_localizations: Record<string, string> }[];
   assert.deepEqual(
-    cmds.map((c) => [c.name, c.contexts]),
+    cmds.map((c) => [c.name, c.contexts, c.description_localizations]),
     [
-      ['new', [1]],
-      ['stop', [1]],
-      ['help', [1]],
+      ['new', [1], { de: 'Einen neuen Chat starten', 'es-ES': 'Iniciar un chat nuevo', 'es-419': 'Iniciar un chat nuevo', fr: 'Démarrer une nouvelle discussion' }],
+      ['stop', [1], { de: 'Stoppen, was der Agent gerade tut', 'es-ES': 'Detener lo que está haciendo el agente', 'es-419': 'Detener lo que está haciendo el agente', fr: 'Arrêter ce que l’agent est en train de faire' }],
+      ['help', [1], { de: 'Was du hier schreiben kannst', 'es-ES': 'Qué puedes escribir aquí', 'es-419': 'Qué puedes escribir aquí', fr: 'Ce que vous pouvez écrire ici' }],
     ],
   );
   assert.equal(dc.discordChannel.live(null), false, 'not live without a linked user');
@@ -151,6 +156,13 @@ test('buttons carry their card, five to a row; no mentions ever ping', async () 
   assert.deepEqual(body.components[0].components[0], { type: 2, style: 2, custom_id: 'abc123:1', label: '1. Option 1' });
 });
 
+test('button labels keep emoji whole at the 80-character limit', async () => {
+  calls.length = 0;
+  await dc.discordChannel.send(null, { parts: ['Pick one'], media: [], choices: [{ label: `${'a'.repeat(76)}😀` }], card: 'abc123' } as never);
+  const body = posted().at(-1)!.body as { components: { components: { label: string }[] }[] };
+  assert.equal(body.components[0].components[0].label, `1. ${'a'.repeat(76)}`);
+});
+
 test('a server message to the bot (a mention, or in a small private server) gets one DM pointer; others get nothing', async () => {
   calls.length = 0;
   const G = { guild_id: '800000000000000001', channel_id: '810000000000000001' };
@@ -189,6 +201,56 @@ test('a slash command from the owner shows as their line and runs', async () => 
   await until('new task reply posted', () => posted().some((c) => /new/.test((c.body as { content: string }).content)), 3000);
 });
 
+test('a file that does not load is said so, and the message still counts', async () => {
+  // Over the limit, refused, and a connection that breaks.
+  for (const a of [{ size: 150_000_000, url: 'http://127.0.0.1:1/big' }, { url: `http://127.0.0.1:${port}/gone` }, { url: 'http://127.0.0.1:1/broken' }]) {
+    calls.length = 0;
+    dm(ADA, 'new', { attachments: [{ id: '1', filename: 'shot.png', ...a }] });
+    const sent = (re: RegExp) => posted().some((c) => re.test((c.body as { content: string }).content));
+    await until('both replies sent', () => sent(/could not load a file/) && sent(/fresh chat/), 3000);
+  }
+});
+
+test('direct messages sent while Dreamshift was away run on the next session, in order and once', async () => {
+  calls.length = 0;
+  sock!.terminate();
+  const HOUR = 3_600_000;
+  const missed = (from: string, content: string, age: number) => {
+    const m = { id: String(800000000000000000n + BigInt(history.length)), channel_id: DM, author: { id: from, bot: from === BOT_ID }, content, type: 0, timestamp: new Date(Date.now() - age).toISOString() };
+    history.push(m);
+    return m;
+  };
+  missed(ADA, 'help', 25 * HOUR);
+  for (let i = 0; i < 100; i++) missed(BOT_ID, 'a report', 2 * HOUR);
+  missed(ADA, 'stop', HOUR);
+  const last = missed(ADA, 'new', 0);
+  await dc.setToken(null, TOKEN);
+  // The last one also comes live, while Dreamshift fetches the missed ones.
+  event('MESSAGE_CREATE', last);
+  const texts = () => posted().map((c) => (c.body as { content: string }).content);
+  await until('the last message answered', () => texts().some((t) => /fresh chat/.test(t)), 10_000);
+  dm(ADA, 'help', { id: '900000000000000000' });
+  await until('the next live message answered', () => texts().some((t) => /Numbers answer/.test(t)), 3000);
+  assert.deepEqual(texts().slice(0, -1), ['Dreamshift was away. Your messages from more than 24 hours ago did not run: send them again if you still need them.', 'Stopped.', 'OK, the next message starts a fresh chat.']);
+});
+
+test('a user taken off the list gets nothing more, even when they wrote last', async () => {
+  const { say } = await import('./channels.ts');
+  const DM2 = '400000000000000002';
+  const to = (channel: string) => calls.filter((c) => c.method === 'POST' && c.route === `/channels/${channel}/messages`);
+  dc.setDiscordAllow(null, [ADA, ZED]);
+  calls.length = 0;
+  event('MESSAGE_CREATE', { id: '950000000000000001', channel_id: DM2, author: { id: ZED, username: 'zed' }, content: 'help', type: 0 });
+  await until('the second user got the help', () => to(DM2).length > 0, 3000);
+  dc.setDiscordAllow(null, [ADA]);
+  calls.length = 0;
+  await say(null, 'Morning briefing', []);
+  assert.equal(to(DM2).length, 0, 'nothing goes to the removed user');
+  // The person writes again: the chat answers there.
+  dm(ADA, 'help', { id: '950000000000000002' });
+  await until('the person got the help', () => to(DM).length > 0, 3000);
+});
+
 test('the allowlist takes user ids only', () => {
   assert.throws(() => dc.setDiscordAllow(null, ['@ada']), /17 to 20 digits/);
   assert.deepEqual(dc.setDiscordAllow(null, [ADA, ` ${ADA} `]).allow, [ADA]);
@@ -210,9 +272,37 @@ test('Disconnect forgets the token, who may write and open link codes', async ()
 
 test('markdown out, readable text in', () => {
   assert.equal(dc.toDiscord('#### Deep\n**bold**'), '**Deep**\n**bold**');
+  assert.equal(dc.toDiscord('Write `![alt](https://example.com/a.png)` in Markdown'), 'Write `![alt](https://example.com/a.png)` in Markdown');
+  assert.equal(dc.toDiscord('![Mercury](https://upload.wikimedia.org/wiki/Mercury_(planet).png)'), 'https://upload.wikimedia.org/wiki/Mercury_(planet).png');
+  assert.equal(dc.toDiscord('#### **Summary**'), '**Summary**');
+  // A message carrying the mark of a part set aside keeps its own text.
+  assert.equal(dc.toDiscord('\u00000\u0000 and `secret`'), '0 and `secret`');
+  assert.equal(dc.toDiscord('x\u00009\u0000y'), 'x9y');
   assert.equal(dc.fromDiscord(`hi <@${ADA}> and <@!${ZED}>`, { [ADA]: 'Ada Lovelace' }), `hi @Ada Lovelace and @${ZED}`);
+  assert.equal(dc.fromDiscord('at <t:0:F>'), 'at 1970-01-01T00:00:00.000Z');
+  assert.equal(dc.fromDiscord('bad <t:99999999999999:F>'), 'bad <t:99999999999999:F>');
   assert.ok(dc.isBotToken(TOKEN));
   assert.ok(!dc.isBotToken('xoxb-1'));
+});
+
+test('markdown out: a table goes as a code block without marks, its columns lined up', () => {
+  assert.equal(
+    dc.toDiscord('Result:\n\n| Check | State |\n|---|:---:|\n| `pnpm test` | **green** |\n| [CI](https://example.com/1) | ~~red~~ a \\| b |\n\n**Done**'),
+    [
+      'Result:',
+      '',
+      '```',
+      '| Check                      | State     |',
+      '| -------------------------- | --------- |',
+      '| pnpm test                  | green     |',
+      '| CI (https://example.com/1) | red a | b |',
+      '```',
+      '',
+      '**Done**',
+    ].join('\n'),
+  );
+  // Stars and underscores that belong to code stay; a row with too few cells is no problem.
+  assert.equal(dc.toDiscord('| File | Note |\n|---|---|\n| `src/**/*.ts` |\n| `__init__` | a |'), '```\n| File        | Note |\n| ----------- | ---- |\n| src/**/*.ts |\n| __init__    | a    |\n```');
 });
 
 test('heartbeat interval starts after initial jitter so high jitter does not double-beat and drop', async () => {

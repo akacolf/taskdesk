@@ -87,7 +87,7 @@ test('levels: a higher level needs a device; Never is refused to every program; 
   assert.equal(never.vault.name, 'Keys (never for agents)');
   const r = await s.readSecretFor('ann', 'STRIPE_KEY', 'taskdesk', { by: 'kit' });
   assert.equal(!r.ok && r.why, 'never');
-  assert.equal(s.serverSecret('ann', 'STRIPE_KEY'), null, 'not for Taskdesk itself either');
+  assert.equal(s.serverSecret('ann', 'STRIPE_KEY'), null, 'not for Dreamshift itself either');
   assert.throws(() => s.setSecretLevel('ann', 'STRIPE_KEY', 'taskdesk', 'free'), /only your phone or computer/);
 
   // Asks you: the free vault's token, kept for the test, is what the phone hands back after Face ID.
@@ -164,7 +164,7 @@ test('the kit API: only the person\'s key, on loopback; get, set, list, rm, chec
     s.putSecret('bob', { name: 'ROTATE_ME', value: 'two' });
     assert.equal(((await kit(server, bobKey, 'secret/list')).body.items as { name: string; replaced?: boolean }[]).find((i) => i.name === 'ROTATE_ME')?.replaced, true);
     s.removeSecret('bob', 'ROTATE_ME');
-    // Every answer says it is the kit API (an older Taskdesk's does not: the kit then treats it as not linked).
+    // Every answer says it is the kit API (an older Dreamshift's does not: the kit then treats it as not linked).
     assert.equal((await kit(server, 'tdk_wrong', 'ping', {})).body.kitapi, 1);
     // A new key ends the old one.
     const newer = kl.newKitKey('bob');
@@ -260,6 +260,19 @@ test('messengers: a bot token moves into the vaults at its first read; new token
   assert.equal(s.serverSecret('ann', 'MESSENGER_TELEGRAM_TOKEN'), null);
 });
 
+test('messengers: withKeys returns null when a vault key is removed or missing while secret.json stays', () => {
+  const tg = channels.store<{ allow: string[] }, { token: string }>('telegram', () => ({ allow: [] }));
+  tg.setSecret('ann', { token: '123456:AAkept' });
+  s.removeSecret('ann', 'MESSENGER_TELEGRAM_TOKEN');
+  assert.equal(tg.secret('ann'), null, 'deleted key must not return {}');
+  const sl = channels.store<{ allow: string[] }, { bot: string; app: string }>('slack', () => ({ allow: [] }));
+  sl.setSecret('ann', { bot: 'xoxb-1', app: 'xapp-1' });
+  s.removeSecret('ann', 'MESSENGER_SLACK_APP_TOKEN');
+  assert.equal(sl.secret('ann'), null, 'partial slack keys must return null');
+  sl.setSecret('ann', null);
+  tg.setSecret('ann', null);
+});
+
 test('used by: connectors, model providers, voice, messengers and agents name their secret', () => {
   const map = usage.usedByMap({
     connectors: [{ name: 'linear', keys: ['taskdesk/LINEAR_API_KEY'] }],
@@ -298,7 +311,7 @@ test('the same name in an older store and the vaults: the server\'s copy goes fi
   assert.deepEqual(st.conflicts, ['OPENAI_API_KEY']);
   assert.equal(s.findSecret('bob', 'OPENAI_API_KEY')?.item.secret?.conflict?.from, 'kit');
   assert.equal(s.findSecret('bob', 'MISTRAL_API_KEY')?.item.secret?.conflict, undefined, 'the same value is no conflict');
-  // It needs the person (Settings › Keys), and a new value settles it.
+  // It needs the person (Settings › Passwords and keys › Keys), and a new value settles it.
   const routes = await import('./routes/secrets.ts');
   const rows = await routes.rowsOf('bob');
   assert.equal(rows.find((r) => r.name === 'OPENAI_API_KEY')?.conflict?.from, 'kit');
@@ -309,12 +322,16 @@ test('the same name in an older store and the vaults: the server\'s copy goes fi
   assert.deepEqual(kitsec.guardsOf([{ service: 'taskdesk', name: 'A', level: 'free', conflict: true }]), { 'taskdesk/A': 'conflict' });
 });
 
-test('Taskdesk\'s own services never become secrets; ones an earlier move put there are removed at the start', async () => {
-  assert.throws(() => s.putSecret('ann', { name: 'ann@example.com', service: 'taskdesk-claude-tokens', value: 'tok' }), /Taskdesk's own/);
+test('Dreamshift\'s own services never become secrets; ones an earlier move put there are removed at the start', async () => {
+  assert.throws(() => s.putSecret('ann', { name: 'ann@example.com', service: 'taskdesk-claude-tokens', value: 'tok' }), /Dreamshift's own/);
   assert.equal(kl.importSecrets('ann', [{ service: 'taskdesk-claude-tokens', name: 'ann@example.com', value: 'tok' }], 'kit')[0].status, 'error');
-  // An item an earlier version moved in.
+  // Nor an item from the Passwords API (pwstore.ts reservedSecret).
   const v = s.secretsVault('ann');
-  pw.putItem('ann', v.slug, { kind: 'secret', title: 'x', value: 'oauth-token', secret: { name: 'ann@example.com', service: 'taskdesk-claude-tokens' } });
+  assert.throws(() => pw.putItem('ann', v.slug, { kind: 'secret', title: 'x', value: 'oauth-token', secret: { name: 'ann@example.com', service: 'taskdesk-claude-tokens' } }), /Dreamshift's own/);
+  // An item an earlier version moved in (written into the vault file the way it did).
+  pw.putItem('ann', v.slug, { kind: 'secret', title: 'x', value: 'oauth-token', secret: { name: 'ann@example.com', service: 'earlier-move-placeholder' } });
+  const file = path.join(data, 'passwords', 'ann', `${v.slug}.json`);
+  fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace('earlier-move-placeholder', 'taskdesk-claude-tokens'));
   assert.ok(s.allSecrets('ann').some((f) => f.item.secret?.service === 'taskdesk-claude-tokens'));
   const mig = await import('./secretmigrate.ts');
   mig.startSecretMoves(5299);

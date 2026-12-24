@@ -1,14 +1,16 @@
 // Claude accounts, other providers and their models, the default for new tasks.
-import { isAdmin, personHome, trackTerminal } from '../authz.ts';
+import { canAttachTerminal, isAdmin, personHome, trackTerminal } from '../authz.ts';
 import { openModel, openState, refreshOpenModels } from '../openmodels.ts';
 import { AUTO_MODEL, AUTO_PROVIDER, isAuto } from '../modelroute.ts';
 import os from 'node:os';
 import type { Router } from './router.ts';
-import { serverAccountsHere } from '../privatelogin.ts';
-import { DEMO, DEMO_CONNECTIONS, DEMO_LOGIN, allowedOrigin, json, readBody, route } from './router.ts';
-import { providerLimitedUntil, resumeLimited, resumeOnServerAccount } from '../runner.ts';
+import { DEMO, DEMO_CONNECTIONS, DEMO_LOGIN, allowedOrigin, json, jsonGz, readBody, route } from './router.ts';
+import { checkProviderAgain, confirmGoogleVerification, googleVerificationAt, noteProviderStatus, providerLimitedUntil, resumeAfterSignIn, resumeLimited, resumeOnServerAccount } from '../runner.ts';
+import { GOOGLE_VERIFICATION } from '../antigravity.ts';
+import { plainText } from '../../web/termlinks.ts';
 import { agentSpec } from '../acpagents.ts';
-import { type Provider, type ProviderStatus, KINDS, accountOf as providerAccount, addProvider, allModels, catalogExisting, demoPending, demoSignIn, getProvider, providerCatalog, providerModels, keyCommand, listProviders, providerEmail, providerStatus, refreshSignInModels, removeProvider, updateProvider } from '../providers.ts';
+import { summarizeLimitOffers } from '../../web/limitOffers.ts';
+import { type Provider, type ProviderStatus, KINDS, accountsOf, orderedAccountsOf, shownProviders, baseIdOf, accountOf as providerAccount, addProvider, allModels, catalogExisting, clearDuplicateAccountLogin, demoPending, demoSignIn, duplicateAccountByEmail, forgetAccountEmail, getProvider, googleAccountEmail, invalidateProviderStatus, knownAccountEmails, mapLimit, providerCatalog, providerModels, keyCommand, listProviders, providerEmail, providerStatus, refreshSignInModels, removeProvider, updateProvider, takesCap, noteAccountEmail } from '../providers.ts';
 import { forgetProbe, openAgent } from '../acpprobe.ts';
 import {
   reloginNow,
@@ -31,6 +33,7 @@ import {
   addAccountCodeLocal,
   addAccountCancelLocal,
   removeAccountLocal,
+  selectedClaude,
   useAccountFirst,
   listAccounts,
   switchAccount,
@@ -38,25 +41,51 @@ import {
   chromeAccount,
   connections,
   hasKit,
+  claudeRoomFor,
+  accountReadyFor,
+  serverAccountReady,
 } from '../accounts.ts';
+import { listTasks } from '../store.ts';
 import { byAgent, type Ctx } from '../ctx.ts';
 import type http from 'node:http';
 /** Anthropic's installer for Claude Code (into ~/.local/bin), the command scripts/install.sh names. */
 export const CLAUDE_INSTALL = 'curl -fsSL https://claude.ai/install.sh | bash';
 import { providerLimit } from '../../web/vendors.ts';
-import { mayUse } from '../serveraccounts.ts';
+import { inUseFromStatuses, type InUse } from '../../web/inuse.ts';
+import { mayUse, normalizeCap } from '../serveraccounts.ts';
+import { overWindowCap } from '../fallback.ts';
 import { providerShares } from '../providersharing.ts';
 import { getPerson, isMultiplayer, listPeople } from '../people.ts';
 import { dropModels, setLocalKey, storeKeyFor } from '../providers.ts';
-import { openTerminal } from '../terminal.ts';
-import { autoStart, invalidateClaudeLogin, subscriptionsFor } from '../modelready.ts';
+import { openTerminal, terminalOutput, writeTerminal } from '../terminal.ts';
+import { PASTE_CODE, providerSignInOf } from '../providersignin.ts';
+import { forwardToAgyLoopback, parseGoogleAuthUrl, parseGoogleCallbackInput } from '../agylogin.ts';
+import { invalidateAgyFresh } from '../agyfresh.ts';
+import { linkFromTerminal } from '../signinoncomputer.ts';
+import { cancelCodexLogin, getCodexLogin, startCodexLogin, submitCodexCallback } from '../codexlogin.ts';
+import { autoStart, autoSwitchOf, defaultProvider, invalidateClaudeLogin, providersInOrder, subscriptionOf, subscriptionsFor, subscriptionsShown, switchModes } from '../modelready.ts';
 import { asPerson, getSettings, saveSettings } from '../settings.ts';
 import { caps, isServer } from '../mode.ts';
+import { MAC_PLACE, macAgentProblem } from '../macplace.ts';
 import { forwardedHost } from '../identity.ts';
+import { recordSignIn } from '../authevents.ts';
 import { exchangeOpenRouterCode, openRouterLogin, takeOpenRouterLogin } from '../openrouterlogin.ts';
 import { signinReturnOrigin, startLink } from '../signinreturn.ts';
 
 const mp = () => isServer() && isMultiplayer();
+/** True only when the browser is on the same computer as this local (non-server-mode) service, with no proxy hops. */
+const isLocalDirect = (req: http.IncomingMessage): boolean => {
+  if (isServer()) return false;
+  const addr = req.socket?.remoteAddress ?? '';
+  const host = String(req.headers.host ?? '');
+  return (
+    !req.headers['x-forwarded-for'] &&
+    !req.headers['x-forwarded-host'] &&
+    !req.headers['forwarded'] &&
+    (addr === '127.0.0.1' || addr === '::1' || addr === '::ffff:127.0.0.1') &&
+    /^(localhost|127\.0\.0\.1)(:\d+)?$/i.test(host)
+  );
+};
 /** The provider list is one file for everyone (providers.json): on a shared server only an admin, as a person (not
  * their agent), adds, edits or removes a provider, since its address and key name decide where every person's prompts
  * and keys go. Keys and sign-ins stay each person's own. */
@@ -75,13 +104,232 @@ const addsDefault = (body: Record<string, unknown>) => {
   return url === (info.baseUrl ?? '') && key === (info.key ?? '') && body.name === undefined && body.models === undefined && !listProviders().some((x) => x.kind === kind);
 };
 
+function saveAccountEmail(id: string, person: string | null | undefined, email: string) {
+  const providerEmails = { ...getSettings(person).providerEmails };
+  if (email) providerEmails[id] = email;
+  else delete providerEmails[id];
+  saveSettings({ providerEmails }, person);
+}
+
+const RECENT_LOGIN_MS = 10 * 60_000;
+const DUPLICATE_NOTICE_MS = 5 * 60_000;
+const loginKey = (person: string | null | undefined, id: string) => `${person ?? ''}\0${id}`;
+/** When `POST /api/providers/:id/login` started for a multi-account provider, so duplicate tie-breaking blames the new sign-in. */
+const recentLogins = new Map<string, number>();
+/** Kept briefly after `completedLogin` clears a duplicate OAuth token so status polls still show why sign-in failed. */
+const duplicateNotices = new Map<string, { email: string; otherName: string; at: number }>();
+
+const duplicateStatusText = (email: string, otherName: string) =>
+  `${email} is already added on ${otherName}. Sign in with a different account, or remove this duplicate.`;
+
+function recentLoginAt(person: string | null | undefined, id: string, now = Date.now()): number {
+  const at = recentLogins.get(loginKey(person, id));
+  if (!at) return 0;
+  if (now - at > RECENT_LOGIN_MS) {
+    recentLogins.delete(loginKey(person, id));
+    return 0;
+  }
+  return at;
+}
+
+function duplicateNoticeFor(person: string | null | undefined, id: string, now = Date.now()): { email: string; otherName: string } | null {
+  const n = duplicateNotices.get(loginKey(person, id));
+  if (!n) return null;
+  if (now - n.at > DUPLICATE_NOTICE_MS) {
+    duplicateNotices.delete(loginKey(person, id));
+    return null;
+  }
+  return n;
+}
+
+function clearProviderTracking(id: string) {
+  for (const m of [recentLogins, duplicateNotices]) {
+    for (const k of m.keys()) if (k.endsWith(`\0${id}`)) m.delete(k);
+  }
+}
+
+/** Whether `id` should yield to `otherId` when both report the same email: a newer sign-in yields; otherwise later canonical slot yields. */
+function yieldsToOther(kind: 'codex' | 'antigravity', id: string, otherId: string, person: string | null | undefined): boolean {
+  const myLogin = recentLoginAt(person, id);
+  const otherLogin = recentLoginAt(person, otherId);
+  if (myLogin !== otherLogin) return myLogin > otherLogin;
+  const canonical = accountsOf(kind);
+  return canonical.findIndex((a) => a.id === id) > canonical.findIndex((a) => a.id === otherId);
+}
+
+function duplicateOfAccount(st: ProviderStatus, person: string | null | undefined): Provider | null {
+  if (!st.ready || !st.email || (st.kind !== 'codex' && st.kind !== 'antigravity')) return null;
+  const other = duplicateAccountByEmail(st.kind, st.email, person, st.id, { includeManual: false });
+  if (!other) return null;
+  return yieldsToOther(st.kind, st.id, other.id, person) ? other : null;
+}
+
+/** Finds an existing account of `kind` that already holds `email` (also reading Antigravity's token on cold start). */
+async function findExistingEmailAccount(
+  kind: 'codex' | 'antigravity',
+  email: string,
+  person: string | null | undefined,
+  excludeId?: string,
+  opts: { includeManual?: boolean } = {},
+): Promise<Provider | null> {
+  const direct = duplicateAccountByEmail(kind, email, person, excludeId, opts);
+  if (direct) return direct;
+  const target = email.trim().toLowerCase();
+  for (const a of accountsOf(kind)) {
+    if (a.id === excludeId) continue;
+    if (knownAccountEmails(a.id, person, { includeManual: false }).length) continue;
+    if (kind === 'antigravity') {
+      const found = await googleAccountEmail(person, providerAccount(a)).catch(() => undefined);
+      if (found) {
+        noteAccountEmail(person, a.id, found);
+        if (found.toLowerCase() === target) return a;
+      }
+    } else if (opts.includeManual === false) {
+      const otherSt = await providerStatus(a, person, { cached: true }).catch(() => null);
+      if (otherSt?.ready && otherSt.email) {
+        noteAccountEmail(person, a.id, otherSt.email);
+        if (otherSt.email.toLowerCase() === target) return a;
+      }
+    }
+  }
+  return null;
+}
+
+/** Sign-ins of these kinds go into the sign-in log (authevents.ts); a key of an open-model provider does not. */
+const LOGGED_KINDS = new Set(['claude', 'codex', 'antigravity', 'acp']);
+
+function completedLogin(p: Provider, person: string | null | undefined, how: string, verifiedThrough = 0) {
+  // Logged once the duplicate check below passed: a sign-in it undoes (an email of another account) is no sign-in.
+  let dropped = false;
+  let logged = false;
+  const logSignIn = () => {
+    if (dropped || logged) return;
+    logged = true;
+    if (LOGGED_KINDS.has(p.kind)) recordSignIn(p.kind as 'claude' | 'codex' | 'antigravity' | 'acp', p.id, person ?? null, how);
+  };
+  if (verifiedThrough > 0) confirmGoogleVerification(p, person ?? null, verifiedThrough);
+  if (p.kind === 'antigravity') invalidateAgyFresh(person, p.id);
+  refreshSignInModels(p, person);
+  if (p.kind === 'acp' && p.agent) forgetProbe(p.agent);
+  void providerStatus(p, person).then(async (st) => {
+    if (st.ready && st.email && (p.kind === 'codex' || p.kind === 'antigravity')) {
+      const other = await findExistingEmailAccount(p.kind, st.email, person, p.id, { includeManual: false });
+      if (other) {
+        dropped = true;
+        duplicateNotices.set(loginKey(person, p.id), { email: st.email, otherName: other.name, at: Date.now() });
+        forgetAccountEmail(person, p.id);
+        if (mp() && person) providerShares.forget(p.id, person);
+        await clearDuplicateAccountLogin(p, person, st.email).catch(() => false);
+        return;
+      }
+    }
+    logSignIn();
+    if (st.ready) duplicateNotices.delete(loginKey(person, p.id));
+    if (st.ready && !st.sharedFrom) asPerson(person, () => resumeAfterSignIn(p, person ?? null, st.usage, verifiedThrough));
+  }).catch((e) => {
+    // The status check failed, not the sign-in: it still counts (unless the duplicate check had dropped it).
+    logSignIn();
+    console.warn('Provider sign-in status check failed', p.id, (e as Error).message);
+  });
+}
+
+function antigravityVerifiedOutput(output: string): boolean {
+  const body = plainText(output).split('\n').filter((l) => !/^\$ /.test(l)).join('\n');
+  return !GOOGLE_VERIFICATION.test(body) && /^Signed in to Antigravity\.\s*$/m.test(body);
+}
+
 const withLimit = (st: ProviderStatus, person: string | null | undefined): ProviderStatus => {
-  const limitedUntil = providerLimitedUntil(person, st.id);
-  const email = st.email ?? providerEmail(getSettings(person).providerEmails?.[st.id]);
+  if (st.ready && googleVerificationAt(st, person ?? null)) st = { ...st, ready: false, status: 'Verify your Google account to continue.' };
   const viewer = person && mp() && st.kind !== 'claude' ? getPerson(person) : undefined;
-  if (viewer && st.ready && !st.sharedFrom) providerShares.observe(st.id, viewer.id, email);
-  return { ...st, ...(viewer ? { accountGrants: providerShares.list(st.id, viewer, listPeople()), accountOrder: getSettings(viewer.id).providerAccountOrder?.[st.id] ?? [] } : {}), ...(email ? { email, emailReported: !!st.email } : {}), ...(limitedUntil ? { limitedUntil } : {}) };
+  const dupOther = duplicateOfAccount(st, person);
+  if (dupOther && st.email) {
+    st = { ...st, ready: false, usage: undefined, status: duplicateStatusText(st.email, dupOther.name) };
+    forgetAccountEmail(person, st.id);
+    if (viewer && !st.sharedFrom) providerShares.forget(st.id, viewer.id);
+  } else if (!st.ready) {
+    const notice = duplicateNoticeFor(person, st.id);
+    if (notice) st = { ...st, status: duplicateStatusText(notice.email, notice.otherName) };
+  } else {
+    duplicateNotices.delete(loginKey(person, st.id));
+  }
+  // A shared credential's limit is stored on its source, so every member who uses it is blocked together.
+  const who = st.limitOn ?? person ?? null;
+  noteProviderStatus(who, st);
+  for (const hit of st.limitHits ?? []) {
+    if (hit.person !== who) noteProviderStatus(hit.person, { ...st, ready: true, usage: [{ pct: 100, resetsAt: hit.until }] });
+  }
+  const limitedUntil = providerLimitedUntil(who, st.id);
+  const email = st.email ?? providerEmail(getSettings(person).providerEmails?.[st.id]);
+  // Pass only CLI-reported identity email (st.email) to observe(): a fallback manual label must never trigger an identity/sharing reset.
+  if (viewer && st.ready && !st.sharedFrom) providerShares.observe(st.id, viewer.id, st.email);
+  if (st.ready && email && st.email) noteAccountEmail(person, st.id, email);
+  // The person's own computer as a place: why this provider's agent cannot run there now (not installed or signed in
+  // there, agentready.ts). The pickers show it for a task on that computer (web/modelpicker.ts forPlace).
+  const notThere = isServer() ? macAgentProblem(st, person ?? null) : null;
+  const runningTasks = takesCap(st) ? listTasks().filter((t) => t.status === 'working' && t.provider === st.id && (!mp() || t.owner === person)).length : undefined;
+  const { limitOn: _limitOn, limitHits: _limitHits, ...pub } = st;
+  // Claude can be signed in with every account limited. Only an eligible login can take the next task.
+  if (!DEMO && st.kind === 'claude' && isServer() && !(mp() ? person && accountReadyFor(person) : serverAccountReady())) Object.assign(pub, { canTakeNew: false });
+  return { ...pub, runningTasks, ...(notThere ? { places: { [MAC_PLACE]: notThere } } : {}), ...(viewer ? { accountGrants: providerShares.list(st.id, viewer, listPeople()), accountOrder: getSettings(viewer.id).providerAccountOrder?.[st.id] ?? [] } : {}), ...(email ? { email, emailReported: !!st.email } : {}), ...(limitedUntil ? { limitedUntil } : {}) };
 };
+
+/** "In use" for the person (web/inuse.ts): the one account the next new task takes. */
+export async function inUseFor(providers: ProviderStatus[], person: string | null | undefined): Promise<InUse | null> {
+  const who = person ?? null;
+  const s = getSettings(who);
+  const claudeRoom = s.fallback.by === 'room' ? await Promise.race([claudeRoomFor(who).catch(() => null), new Promise<null>((r) => setTimeout(() => r(null), 5000))]) : null;
+  const modes = { ...switchModes(who), ...(s.fallback.modes ?? {}) };
+  return inUseFromStatuses(providers, s.use, providersInOrder(who).map((p) => p.id), s.fallback.by, claudeRoom, Date.now(), getSettings(who).preferredAccount, modes);
+}
+
+/**
+ * One provider per agent (providers.ts shownProviders): a provider with further accounts carries them as `accounts`
+ * (itself first, then in the person's order) and `accountIds`. It reads as ready while one account is, as limited only
+ * while every account is, and shows the usage of the account a new task would take.
+ */
+export function foldAccounts(all: ProviderStatus[], person: string | null | undefined): ProviderStatus[] {
+  const byId = new Map(all.map((st) => [st.id, st]));
+  const configured = listProviders();
+  return shownProviders(configured).flatMap((p) => {
+    const st = byId.get(p.id);
+    if (!st) return [];
+    const rawAccounts = orderedAccountsOf(p.id, person, configured).map((a) => byId.get(a.id)).filter((a): a is ProviderStatus => !!a);
+    if (rawAccounts.length < 2) return [st];
+    const accounts = (p.kind === 'codex' || p.kind === 'antigravity') ? (() => {
+      const winners = new Map<string, ProviderStatus>();
+      for (const a of rawAccounts) {
+        if (!a.ready || !a.email || !a.emailReported) continue;
+        const k = a.email.toLowerCase();
+        const prev = winners.get(k);
+        if (!prev || yieldsToOther(p.kind, prev.id, a.id, person)) winners.set(k, a);
+      }
+      return rawAccounts.map((a) => {
+        if (!a.ready || !a.email || !a.emailReported) return a;
+        const winner = winners.get(a.email.toLowerCase());
+        if (!winner || winner.id === a.id) return a;
+        forgetAccountEmail(person, a.id);
+        return { ...a, ready: false, usage: undefined, status: duplicateStatusText(a.email, winner.name) };
+      });
+    })() : rawAccounts;
+    const usable = accounts.filter((a) => a.ready && !a.limitedUntil && !overWindowCap(a.usage, a.cap));
+    const next = usable[0] ?? accounts.find((a) => a.ready) ?? accounts[0] ?? st;
+    const limits = accounts.map((a) => a.limitedUntil ?? null);
+    const limitedUntil = limits.every((l) => !!l) ? Math.min(...(limits as number[])) : null;
+    const { limitedUntil: _own, ...rest } = st;
+    const name = p.id !== baseIdOf(p.id) && KINDS[p.kind]?.label ? KINDS[p.kind].label : st.name;
+    return [{
+      ...rest,
+      name,
+      ready: accounts.some((a) => a.ready),
+      status: next.status,
+      ...(next.usage ? { usage: next.usage } : { usage: undefined }),
+      ...(limitedUntil ? { limitedUntil } : {}),
+      accountOrder: getSettings(person).providerAccountOrder?.[baseIdOf(p.id)] ?? getSettings(person).providerAccountOrder?.[p.id] ?? [],
+      accountIds: accounts.map((a) => a.id),
+      accounts,
+    }];
+  });
+}
 
 /** Multiplayer account routes (people.json): owners, sharing, a person's order, adding an account with setup-token.
  * Never a token in a response. */
@@ -99,7 +347,12 @@ async function multiplayer(ctx: Ctx, req: http.IncomingMessage, res: http.Server
       return json(res, 200, { ...r, resumed });
     }
     if (parts[2] === 'order' && parts.length === 3) return json(res, 200, { ok: true, order: setAccountOrder(ctx, body.order) });
-    if (parts[2] === 'add' && parts.length === 3) return json(res, 200, await startAddAccount(ctx, body));
+    if (parts[2] === 'add' && parts.length === 3) {
+      const addr = req.socket?.remoteAddress ?? '';
+      const host = String(req.headers.host ?? '');
+      const localLoopback = !req.headers['x-forwarded-for'] && !req.headers['x-forwarded-host'] && !req.headers['forwarded'] && (addr === '127.0.0.1' || addr === '::1' || addr === '::ffff:127.0.0.1') && /^(localhost|127\.0\.0\.1)(:\d+)?$/i.test(host);
+      return json(res, 200, await startAddAccount(ctx, body, { localLoopback }));
+    }
     if (parts[2] === 'add' && parts[3] && parts.length === 4) return json(res, 200, addAccountStatus(ctx, parts[3]));
     if (parts[2] === 'add' && parts[3] && parts[4] === 'code') return json(res, 200, await addAccountCodeAny(ctx, parts[3], String(body.code ?? '')));
     if (parts[2] === 'add' && parts[3] && parts[4] === 'cancel') return json(res, 200, addAccountCancel(ctx, parts[3]) ?? { ok: true });
@@ -119,7 +372,7 @@ async function multiplayer(ctx: Ctx, req: http.IncomingMessage, res: http.Server
       return json(res, 200, { ok: true, resumed: resumeOnServerAccount() });
     }
     if (parts[2] && parts[3] === 'relogin') {
-      // Sign the account in again by itself (relogin.ts), now: the same run Taskdesk starts when Claude rejects a login.
+      // Sign the account in again by itself (relogin.ts), now: the same run Dreamshift starts when Claude rejects a login.
       return json(res, 200, { ok: true, taskId: reloginNow(ctx, parts[2]) });
     }
     if (parts[2] && parts[3] === 'delete') {
@@ -134,7 +387,7 @@ async function multiplayer(ctx: Ctx, req: http.IncomingMessage, res: http.Server
 
 /** The model to use on a provider: the one given, else its first model. Null when a provider has no model to run (pick one first). */
 /** The default for new tasks as the apps see it: Automatic when none is saved. */
-export const shownUse = (use: { provider: string; model: string } | null) => use ?? { provider: AUTO_PROVIDER, model: AUTO_MODEL };
+export const shownUse = (use: { provider: string; model: string } | null) => (use ? { ...use, provider: baseIdOf(use.provider) } : { provider: AUTO_PROVIDER, model: AUTO_MODEL });
 
 export async function modelFor(p: Provider, given: unknown): Promise<string | null> {
   if (typeof given === 'string' && given.trim()) return given.trim();
@@ -155,7 +408,8 @@ function openRouterResult(res: http.ServerResponse, status: number, message: str
   return true;
 }
 
-/** Each provider that points to this key must start private after the key is replaced or cleared. */
+/** A cleared key is no account any more: each provider that points to it forgets the person's sharing entry. A replaced
+ *  key keeps it (the admin's owner and grants stay; providersharing.ts observe). */
 function forgetGrantsForKey(key: string, person: string) {
   for (const p of listProviders()) if (p.key === key) providerShares.forget(p.id, person);
 }
@@ -164,10 +418,10 @@ export async function openRouterCallback(ctx: Ctx, req: http.IncomingMessage, re
   const code = url.searchParams.get('code');
   const host = forwardedHost(req);
   if (req.method !== 'GET' || ctx.via || (mp() && ctx.actor.kind !== 'person') || !host || !code || code.length > 4096) {
-    return openRouterResult(res, 400, 'OpenRouter sign-in did not finish. Return to Taskdesk to try again.');
+    return openRouterResult(res, 400, 'OpenRouter sign-in did not finish. Return to Dreamshift to try again.');
   }
   const flow = takeOpenRouterLogin(ctx.person, host.toLowerCase(), url.searchParams.get('state'));
-  if (!flow) return openRouterResult(res, 403, 'This sign-in has expired or belongs to another device or account. Start again in Taskdesk.');
+  if (!flow) return openRouterResult(res, 403, 'This sign-in has expired or belongs to another device or account. Start again in Dreamshift.');
   const [status, message] = await finishOpenRouter(mp() ? ctx.person : null, flow, code);
   return openRouterResult(res, status, message);
 }
@@ -176,18 +430,22 @@ export async function openRouterCallback(ctx: Ctx, req: http.IncomingMessage, re
  *  computer's. Also used by the server's own sign-in address (signinreturn.ts). The status and line for the page. */
 export async function finishOpenRouter(person: string | null, flow: { provider: string; verifier: string }, code: string): Promise<[number, string]> {
   const provider = listProviders().find((p) => p.id === flow.provider);
-  if (!provider?.key || provider.kind !== 'openrouter') return [404, 'OpenRouter is no longer configured in Taskdesk.'];
+  if (!provider?.key || provider.kind !== 'openrouter') return [404, 'OpenRouter is no longer configured in Dreamshift.'];
   try {
     const key = await exchangeOpenRouterCode(code, flow.verifier);
     if (mp() && person) {
-      forgetGrantsForKey(provider.key, person);
       storeKeyFor(person, provider.key, key);
     } else setLocalKey(provider.key, key);
-    return [200, 'OpenRouter is connected. You can close this tab and return to Taskdesk.'];
+    completedLogin(provider, person, 'browser');
+    return [200, 'OpenRouter is connected. You can close this tab and return to Dreamshift.'];
   } catch {
-    return [400, 'Taskdesk could not connect OpenRouter. Return to Taskdesk to try again or use an API key.'];
+    return [400, 'Dreamshift could not connect OpenRouter. Return to Dreamshift to try again or use an API key.'];
   }
 }
+
+/** The provider sign-ins POST /api/providers/<id>/login started: terminal id → whose and which provider. Only these
+ *  answer on GET /api/providers/<id>/login/<terminal> (the phone apps follow them there), and only to that person. */
+const providerLogins = new Map<string, { person: string | null; provider: string; kind: string }>();
 
 /** Register the requester before returning the id so their terminal socket can attach. */
 export function openAccountTerminal(ctx: Ctx, options: Parameters<typeof openTerminal>[0]): string {
@@ -240,8 +498,6 @@ export function register(router: Router) {
       ]);
     }
     if (parts[1] === 'accounts' && parts.length === 2 && method === 'GET') return json(res, 200, await listAccounts(url.searchParams.get('refresh') === '1'));
-    // Private window (privatelogin.ts): the Claude accounts of the Taskdesk server its sessions use first.
-    if (parts[1] === 'accounts' && parts[2] === 'server' && parts.length === 3 && method === 'GET') return json(res, 200, await serverAccountsHere());
     // Single computer: add a Claude account with setup-token through the API (the phone, the app), as on a shared server.
     if (parts[1] === 'accounts' && method === 'POST' && !isServer() && (parts[2] === 'add' || parts[3] === 'delete')) {
       if (DEMO) return json(res, 400, { error: 'Adding accounts is not available in demo mode.' });
@@ -273,7 +529,7 @@ export function register(router: Router) {
         return json(res, 200, { terminalId: openAccountTerminal(ctx, {
           cwd: os.homedir(),
           command: accountLoginCommand(String(body.email ?? ''), body.method),
-          onExit: (code) => { if (code === 0) invalidateClaudeLogin(); },
+          onExit: (code) => { if (code === 0) { invalidateClaudeLogin(); completedLogin(getProvider('claude'), ctx.person, 'terminal'); } },
         }) });
       } catch (e) {
         return json(res, 400, { error: (e as Error).message });
@@ -287,7 +543,7 @@ export function register(router: Router) {
       // account near a limit must not move new tasks off OpenRouter & co.). Only tasks on Claude go on.
       const resumed = resumeLimited({ provider: 'claude', model: 'opus' });
       const use = getSettings().use;
-      const message = use && use.provider !== 'claude' ? `${r.message} New tasks still run on ${getProvider(use.provider).name}; pick Claude in ⇧A to change that.` : r.message;
+      const message = use && use.provider !== 'claude' ? `${r.message} New chats still run on ${getProvider(use.provider).name}; pick Claude in ⇧A to change that.` : r.message;
       return json(res, 200, { ok: true, message, resumed });
     }
     if (parts[1] === 'models') return json(res, 200, await allModels(ctx.person));
@@ -297,34 +553,62 @@ export function register(router: Router) {
       if (method === 'GET') {
         // ?fast=1 returns the configured provider list and settings synchronously (no live CLI/network checks), so the
         // Models page can lay out every section with skeleton cards at once and fill each vendor in as its status lands.
-        if (url.searchParams.get('fast') === '1')
+        if (url.searchParams.get('fast') === '1') {
+          const configured = listProviders();
           return json(res, 200, {
-            providers: catalogExisting(),
+            providers: catalogExisting(shownProviders(configured)).map((p) => {
+              const ids = accountsOf(p.id, configured).map((a) => a.id);
+              const name = ids.length > 1 && p.id !== baseIdOf(p.id) && KINDS[p.kind]?.label ? KINDS[p.kind].label : p.name;
+              return ids.length > 1 ? { ...p, name, accountIds: ids } : p;
+            }),
             use: shownUse(getSettings().use),
             routeMode: getSettings().routeMode ?? 'balanced',
-            subscriptions: subscriptionsFor(ctx.person).map((p) => p.id),
+            subscriptions: subscriptionsShown(ctx.person).map((p) => p.id),
             fallback: getSettings(ctx.person).fallback,
+            switchModes: switchModes(ctx.person),
+            preferredAccount: getSettings(ctx.person).preferredAccount,
           });
-        return json(res, 200, {
-          providers: await Promise.all(listProviders().map((p) => providerStatus(p, ctx.person).then((st) => withLimit(st, ctx.person)))),
+        }
+        const refresh = url.searchParams.get('refresh') === '1';
+        const providers = foldAccounts(await mapLimit(listProviders(), 4, (p) => providerStatus(p, ctx.person, { cached: !refresh, refresh }).then((st) => withLimit(st, ctx.person))), ctx.person);
+        const subscriptions = subscriptionsShown(ctx.person).map((p) => p.id);
+        // Same order, exhaustion, remote-place, account and credit rules as the web limit banner.
+        const current = url.searchParams.get('offersFor');
+        if (current) {
+          return json(res, 200, { offers: summarizeLimitOffers(providers, current, subscriptions, Date.now(), url.searchParams.get('away') === '1') });
+        }
+        return jsonGz(req, res, 200, {
+          providers,
+          // The one account across every agent that the next new task takes (web/inuse.ts): every screen shows only this.
+          inUse: await inUseFor(providers, ctx.person),
           use: shownUse(getSettings().use),
-          subscriptions: subscriptionsFor(ctx.person).map((p) => p.id),
+          subscriptions,
           fallback: getSettings(ctx.person).fallback,
+          switchModes: switchModes(ctx.person),
+          preferredAccount: getSettings(ctx.person).preferredAccount,
         });
       }
       if (method === 'POST') {
         const body = await readBody(req);
         if (!editsProviders(ctx) && !addsDefault(body)) return json(res, 403, { error: PROVIDERS_ADMIN });
         try {
+          const kind = String(body.kind ?? '');
+          const email = body.email === undefined ? '' : providerEmail(body.email);
+          if (email === undefined) return json(res, 400, { error: 'Enter a valid email address.' });
+          if (email && mp() && ctx.actor.kind !== 'person') return json(res, 403, { error: 'Only a signed-in person can set an account email.' });
+          if (email && (kind === 'codex' || kind === 'antigravity')) {
+            const dup = await findExistingEmailAccount(kind, email, ctx.person);
+            if (dup) return json(res, 409, { error: `${email} is added already. Sign it in again instead.` });
+          }
           const p = addProvider({
-            kind: String(body.kind ?? ''),
-            name: typeof body.name === 'string' ? body.name : undefined,
+            kind,
             baseUrl: typeof body.baseUrl === 'string' ? body.baseUrl : undefined,
             key: typeof body.key === 'string' ? body.key : undefined,
             keyless: body.keyless === true,
             models: Array.isArray(body.models) ? body.models.map(String) : undefined,
             agent: typeof body.agent === 'string' ? body.agent : undefined,
           }, ctx.person);
+          if (email || getSettings(ctx.person).providerEmails?.[p.id]) saveAccountEmail(p.id, ctx.person, email);
           if (p.kind === 'acp' && p.agent) openAgent(p.agent, ctx.person);
           return json(res, 200, withLimit(await providerStatus(p, ctx.person), ctx.person));
         } catch (e) {
@@ -341,7 +625,26 @@ export function register(router: Router) {
     if (parts[1] === 'providers' && parts[3] === 'status' && parts.length === 4 && method === 'GET') {
       const p = listProviders().find((x) => x.id === parts[2]);
       if (!p) return json(res, 404, { error: 'No such provider' });
-      return json(res, 200, withLimit(await providerStatus(p, ctx.person), ctx.person));
+      const refresh = url.searchParams.get('refresh') === '1';
+      return json(res, 200, withLimit(await providerStatus(p, ctx.person, { cached: !refresh, refresh }), ctx.person));
+    }
+    // A one-off priority takes precedence over Automatic until that account runs out. Keep both saved orders intact.
+    if (parts[1] === 'providers' && parts[2] === 'in-use' && parts.length === 3 && method === 'POST') {
+      if (isMultiplayer() && !ctx.person) return json(res, 403, { error: 'Only a signed-in person can change this.' });
+      const body = await readBody(req);
+      const agent = baseIdOf(String(body.agent ?? ''));
+      if (!listProviders().some((x) => x.id === agent)) return json(res, 400, { error: `No provider "${agent}".` });
+      const person = ctx.person ?? null;
+      const id = String(body.account ?? agent);
+      const account = agent === 'claude' && mp() ? selectedClaude(ctx, id) : agent === 'claude' ? agent : id;
+      const p = accountsOf(agent).find((a) => a.id === (agent === 'claude' ? agent : account));
+      if (!p) return json(res, 400, { error: 'Unknown account.' });
+      const sub = subscriptionOf(p, person) || autoSwitchOf(p, person);
+      const model = sub ? (agent === 'claude' ? 'opus' : '') : await modelFor(p, undefined);
+      if (model === null) return json(res, 400, { error: `Pick a model for ${p.name} first.` });
+      const start = { provider: p.id, model };
+      saveSettings({ use: sub ? null : start, preferredAccount: { agent, account } }, person);
+      return json(res, 200, { ok: true, use: shownUse(getSettings(person).use), resumed: asPerson(ctx.person, () => resumeLimited(start, body.move !== false)) });
     }
     // The add-provider wizard's list: every kind and ACP agent, whether its CLI is here, and for an admin the exact
     // install command (the pinned scripts; the app never installs as root itself). `canEdit`: may add any provider.
@@ -357,23 +660,129 @@ export function register(router: Router) {
         shared: mp(),
       });
     }
+    // A provider's sign-in for an app without a terminal view (the phone apps): its page, Codex's one-time code and
+    // whether Antigravity waits for the code Google shows (providersignin.ts), and that code typed in. Only the person
+    // whose sign-in it is, never an agent.
+    if (parts[1] === 'providers' && parts[3] === 'login' && (parts.length === 5 || (parts.length === 6 && parts[5] === 'code'))) {
+      if (ctx.actor.kind === 'agent' || ctx.via) return json(res, 403, { error: 'The sign-in is the person’s own.' });
+      const started = providerLogins.get(parts[4]);
+      if (!started || started.provider !== parts[2] || started.person !== (ctx.person ?? null) || !canAttachTerminal(ctx, parts[4])) return json(res, 404, { error: 'No such sign-in.' });
+      res.setHeader('cache-control', 'no-store');
+      if (parts.length === 5 && method === 'GET') {
+        const out = terminalOutput(parts[4]);
+        if (!out) return json(res, 404, { error: 'No such sign-in.' });
+        return json(res, 200, { ...providerSignInOf(started.kind, out.output, out.exitCode), localLoopback: isLocalDirect(req) });
+      }
+      if (parts.length === 6 && method === 'POST') {
+        const body = await readBody(req);
+        const rawInput = String(body.url ?? body.code ?? '').trim();
+        if (started.kind === 'antigravity') {
+          const parsed = parseGoogleCallbackInput(rawInput);
+          if (!parsed) return json(res, 400, { error: 'Paste the code or callback link from Google’s sign-in page.' });
+          const out = terminalOutput(parts[4]);
+          if (!out || out.exitCode !== null) return json(res, 409, { error: 'The sign-in has ended. Start it again.' });
+          const link = linkFromTerminal('antigravity', out.output);
+          const auth = link ? parseGoogleAuthUrl(link.url) : null;
+          if (parsed.kind === 'url') {
+            if (auth?.mode === 'loopback') {
+              if (!parsed.state || parsed.state !== auth.state) {
+                return json(res, 400, { error: 'That link is from another sign-in. Open the link from this sign-in and try again.' });
+              }
+              try {
+                const fwd = await forwardToAgyLoopback(auth.port, auth.path, parsed.query);
+                if (!fwd.ok) return json(res, 400, { error: `Antigravity refused the sign-in callback (HTTP ${fwd.status || 'error'}).` });
+                return json(res, 200, { ok: true, forwarded: true });
+              } catch (e) {
+                return json(res, 400, { error: `Could not deliver the sign-in callback to Antigravity: ${(e as Error).message}` });
+              }
+            }
+            if (auth?.state && parsed.state && parsed.state !== auth.state) {
+              return json(res, 400, { error: 'That link is from another sign-in. Open the link from this sign-in and try again.' });
+            }
+            // Headless/OOB flow: user pasted the https://antigravity.google/oauth-callback?code=... URL; extract code.
+            if (parsed.code && PASTE_CODE.test(parsed.code)) {
+              if (!writeTerminal(parts[4], `${parsed.code}\r`)) return json(res, 409, { error: 'The sign-in has ended. Start it again.' });
+              return json(res, 200, { ok: true });
+            }
+            return json(res, 400, { error: 'Paste the code from Google’s sign-in page.' });
+          }
+          if (auth?.mode === 'loopback' && !/paste (?:the )?(?:authorization )?code here/i.test(out.output)) {
+            return json(res, 400, { error: 'Paste the full callback link from your browser address bar (starting with http://127.0.0.1: or http://localhost:).' });
+          }
+          if (!writeTerminal(parts[4], `${parsed.code}\r`)) return json(res, 409, { error: 'The sign-in has ended. Start it again.' });
+          return json(res, 200, { ok: true });
+        }
+        if (!PASTE_CODE.test(rawInput)) return json(res, 400, { error: 'Paste the code from the sign-in page.' });
+        if (!writeTerminal(parts[4], `${rawInput}\r`)) return json(res, 409, { error: 'The sign-in has ended. Start it again.' });
+        return json(res, 200, { ok: true });
+      }
+      return false;
+    }
+    // Codex browser sign-in through `codex app-server` (`account/login/start { type: "chatgpt" }`, codexlogin.ts):
+    // works without enabling device-code sign-in in ChatGPT settings. Desktop app catches the loopback redirect;
+    // remote browsers/phones paste the redirected URL and the server forwards it to Codex's local listener.
+    if (parts[1] === 'providers' && parts[2] && parts[3] === 'codex-login') {
+      if (DEMO) return json(res, 403, { error: 'Not available in demo mode.' });
+      if (ctx.actor.kind === 'agent' || ctx.via) return json(res, 403, { error: 'The sign-in is the person’s own.' });
+      if (isMultiplayer() && (ctx.actor.kind !== 'person' || !ctx.person)) return json(res, 403, { error: 'Only a signed-in person can sign in to a provider.' });
+      const p = listProviders().find((x) => x.id === parts[2]);
+      if (!p || p.kind !== 'codex') return json(res, 404, { error: 'No such Codex provider.' });
+      res.setHeader('cache-control', 'no-store');
+      const person = ctx.person ?? null;
+      const localLoopback = isLocalDirect(req);
+      try {
+        if (parts.length === 4 && method === 'POST') {
+          // The sharing entry stays: the same account comes back as it was, another one keeps its sharing (observe).
+          duplicateNotices.delete(loginKey(person, p.id));
+          recentLogins.set(loginKey(person, p.id), Date.now());
+          const flow = await startCodexLogin({
+            provider: p,
+            person,
+            onSuccess: () => completedLogin(p, person, 'browser'),
+          });
+          return json(res, 200, { ...flow, localLoopback });
+        }
+        if (parts.length === 5 && method === 'GET') {
+          return json(res, 200, { ...getCodexLogin(parts[4], p.id, person), localLoopback });
+        }
+        if (parts.length === 6 && parts[5] === 'callback' && method === 'POST') {
+          const urlStr = String((await readBody(req)).url ?? '');
+          return json(res, 200, { ...(await submitCodexCallback(parts[4], p.id, person, urlStr)), localLoopback });
+        }
+        if (parts.length === 6 && parts[5] === 'cancel' && method === 'POST') {
+          return json(res, 200, { ...cancelCodexLogin(parts[4], p.id, person), localLoopback });
+        }
+      } catch (e) {
+        const msg = (e as Error).message;
+        return json(res, msg === 'No such sign-in.' ? 404 : 400, { error: msg });
+      }
+      return false;
+    }
     if (parts[1] === 'providers' && parts[2] && method === 'POST') {
       const p = listProviders().find((x) => x.id === parts[2]);
       if (!p || p.id === 'claude') return json(res, 404, { error: 'No such provider' });
-      if (parts.length === 4 && (parts[3] === 'account-order' || parts[3] === 'select-account')) {
+      if (parts.length === 4 && parts[3] === 'account-order') {
+        // The order of the agent's accounts (Codex, Antigravity): account ids, and on a shared server the ids of the
+        // grants the person may use, across all of the agent's accounts. Saved under the agent's own id.
+        const viewer = mp() && ctx.person && ctx.actor.kind !== 'system' && ctx.actor.person === ctx.person ? getPerson(ctx.person) : undefined;
+        if (mp() ? !viewer : ctx.actor.kind === 'agent' || !!ctx.via) return json(res, 403, { error: 'A shared server member is required.' });
+        const body = await readBody(req);
+        const base = baseIdOf(p.id);
+        const accounts = accountsOf(base);
+        const ids = new Set([...accounts.map((a) => a.id), ...(viewer ? accounts.flatMap((a) => providerShares.list(a.id, viewer, listPeople()).filter((g) => mayUse(g, viewer.id)).map((g) => g.id)) : [])]);
+        if (!Array.isArray(body.order) || !body.order.every((id) => typeof id === 'string' && ids.has(id)))
+          return json(res, 400, { error: 'Order must contain accessible account ids.' });
+        const who = viewer?.id ?? ctx.person ?? undefined;
+        const orders = getSettings(who).providerAccountOrder ?? {};
+        saveSettings({ providerAccountOrder: { ...orders, [base]: [...new Set(body.order as string[])] } }, who);
+        for (const a of accounts) refreshSignInModels(a, viewer?.id ?? null);
+        return json(res, 200, { ok: true });
+      }
+      if (parts.length === 4 && parts[3] === 'select-account') {
         const viewer = mp() && ctx.person && ctx.actor.kind !== 'system' && ctx.actor.person === ctx.person ? getPerson(ctx.person) : undefined;
         if (!viewer) return json(res, 403, { error: 'A shared server member is required.' });
         const body = await readBody(req);
         const orders = getSettings(viewer.id).providerAccountOrder ?? {};
-        if (parts[3] === 'account-order') {
-          const eligible = providerShares.list(p.id, viewer, listPeople()).filter((a) => mayUse(a, viewer.id));
-          const ids = new Set(eligible.map((a) => a.id));
-          if (!Array.isArray(body.order) || !body.order.every((id) => typeof id === 'string' && ids.has(id)))
-            return json(res, 400, { error: 'Order must contain accessible account ids.' });
-          saveSettings({ providerAccountOrder: { ...orders, [p.id]: [...new Set(body.order as string[])] } }, viewer.id);
-          refreshSignInModels(p, viewer.id);
-          return json(res, 200, { ok: true });
-        }
         const selected = await providerShares.select(p.id, viewer, listPeople, orders[p.id] ?? [], typeof body.pin === 'string' ? body.pin : null, async (account) => {
           const st = await providerStatus(p, account.source);
           const limited = providerLimitedUntil(account.source, p.id);
@@ -390,6 +799,7 @@ export function register(router: Router) {
         try {
           providerShares.change(p.id, String(body.accountId ?? ''), editor, listPeople(), body);
           dropModels(p.id);
+          invalidateProviderStatus(p.id);
           return json(res, 200, { ok: true });
         } catch (e) {
           return json(res, 400, { error: (e as Error).message });
@@ -400,10 +810,12 @@ export function register(router: Router) {
         const body = await readBody(req);
         const email = typeof body.email === 'string' ? body.email.trim() : null;
         if (email !== '' && !providerEmail(email)) return json(res, 400, { error: 'Enter a valid email address.' });
-        const providerEmails = { ...getSettings(ctx.person).providerEmails };
-        if (email) providerEmails[p.id] = email;
-        else delete providerEmails[p.id];
-        saveSettings({ providerEmails }, ctx.person);
+        if (email && (p.kind === 'codex' || p.kind === 'antigravity')) {
+          const dup = await findExistingEmailAccount(p.kind, email, ctx.person, p.id);
+          if (dup) return json(res, 409, { error: `${email} is added already on another account.` });
+        }
+        saveAccountEmail(p.id, ctx.person, email ?? '');
+        invalidateProviderStatus(p.id);
         return json(res, 200, { ok: true });
       }
       if (parts[3] === 'authorize' && parts.length === 4 && p.kind === 'openrouter') {
@@ -417,15 +829,46 @@ export function register(router: Router) {
         const body = await readBody(req);
         const value = typeof body.value === 'string' ? body.value : '';
         try {
-          // A replacement may belong to a different account. Its access must be granted again.
-          forgetGrantsForKey(p.key, ctx.person);
+          // A replaced key keeps the account's sharing as an admin set it; a cleared one drops it.
+          if (!value.trim()) forgetGrantsForKey(p.key, ctx.person);
           storeKeyFor(ctx.person, p.key, value);
           if (p.kind === 'acp' && p.agent) forgetProbe(p.agent);
-          if (p.kind === 'antigravity' || p.kind === 'codex') refreshSignInModels(p, ctx.person);
+          if (value) completedLogin(p, ctx.person, 'key');
+          else refreshSignInModels(p, ctx.person);
         } catch (e) {
           return json(res, 400, { error: (e as Error).message });
         }
         return json(res, 200, withLimit(await providerStatus(p, ctx.person), ctx.person));
+      }
+      // A subscription account's usage cap and Check again (Codex, Antigravity, Grok Build), like a Claude account's (fallback.ts overWindowCap).
+      // The cap: an admin (any person on a computer) or the person who owns a share of the account.
+      if (parts[3] === 'cap' && parts.length === 4 && takesCap(p)) {
+        if (ctx.actor.kind === 'agent' || ctx.via || (mp() && ctx.actor.kind !== 'person')) return json(res, 403, { error: 'Only a person can set an account cap.' });
+        try {
+          const cap = normalizeCap(await readBody(req));
+          const status = await providerStatus(p, ctx.person);
+          if (status.sharedFrom && !isAdmin(ctx)) return json(res, 403, { error: 'Only an admin or the account owner can set its usage cap.' });
+          const owner = status.sharedFrom ?? ctx.person;
+          const providerCaps = { ...getSettings(owner).providerCaps };
+          if (cap) providerCaps[p.id] = cap;
+          else delete providerCaps[p.id];
+          saveSettings({ providerCaps }, owner);
+          invalidateProviderStatus(p.id);
+          checkProviderAgain(owner, p.id);
+          return json(res, 200, { ok: true, cap });
+        } catch (e) {
+          return json(res, 400, { error: (e as Error).message });
+        }
+      }
+      if (parts[3] === 'check' && parts.length === 4 && takesCap(p)) {
+        if (ctx.actor.kind === 'agent' || ctx.via) return json(res, 403, { error: 'Only a person can check an account again.' });
+        if (p.kind === 'acp' && p.agent) forgetProbe(p.agent, ctx.person);
+        invalidateProviderStatus(p.id);
+        const status = await providerStatus(p, ctx.person, { refresh: true });
+        if (status.sharedFrom && !isAdmin(ctx)) return json(res, 403, { error: 'Only an admin or the account owner can check it again.' });
+        // The limit is stored on the account the row shows (withLimit), which may be a colleague's.
+        checkProviderAgain(status.limitOn ?? ctx.person, p.id);
+        return json(res, 200, withLimit(status, ctx.person));
       }
       // The demo (providers.ts demoPending): a sign-in or a key only marks the provider signed in; nothing runs or is kept.
       if (demoPending(p.id) && (parts[3] === 'login' || parts[3] === 'key')) {
@@ -437,8 +880,10 @@ export function register(router: Router) {
       try {
         if (parts[3] === 'delete') {
           if (!editsProviders(ctx)) return json(res, 403, { error: PROVIDERS_ADMIN });
-          removeProvider(p.id);
-          if (getSettings().use?.provider === p.id) saveSettings({ use: null });
+          await removeProvider(p.id);
+          clearProviderTracking(p.id);
+          if (getSettings(ctx.person).providerEmails?.[p.id]) saveAccountEmail(p.id, ctx.person, '');
+          for (const who of isMultiplayer() ? listPeople().map((x) => x.id) : [null]) if (getSettings(who).use?.provider === p.id) saveSettings({ use: null }, who);
           return json(res, 200, { ok: true });
         }
         // Keys and sign-in: a terminal where the person types the key (hidden) or signs in. Never through this API.
@@ -453,6 +898,7 @@ export function register(router: Router) {
           const body = await readBody(req);
           if (typeof body.value === 'string' && !isServer()) {
             setLocalKey(p.key, body.value);
+            if (body.value) completedLogin(p, ctx.person, 'key');
             if (p.kind === 'acp' && p.agent) forgetProbe(p.agent);
             return json(res, 200, withLimit(await providerStatus(p, ctx.person), ctx.person));
           }
@@ -472,25 +918,42 @@ export function register(router: Router) {
           const who = isMultiplayer() && ctx.person ? getPerson(ctx.person) : undefined;
           // Another Codex or Antigravity account (accountOf): the wrapper gives the terminal that account's folder.
           const account = who ? providerAccount(p) : undefined;
-          if (who) providerShares.forget(p.id, who.id);
-          return json(res, 200, { terminalId: openAccountTerminal(ctx, {
+          // The sharing entry stays (observe keeps it for the same account and carries it over to another one).
+          if (p.kind === 'codex' || p.kind === 'antigravity') {
+            duplicateNotices.delete(loginKey(ctx.person, p.id));
+            recentLogins.set(loginKey(ctx.person, p.id), Date.now());
+          }
+          const terminalId = openAccountTerminal(ctx, {
             cwd: who ? personHome(who) : os.homedir(),
             command,
             ...(account ? { account } : {}),
-            onExit: (code) => { if (code === 0) refreshSignInModels(p, ctx.person); },
-          }) });
+            onExit: (code, output) => {
+              if (code === 0) completedLogin(p, ctx.person, 'terminal', p.kind === 'antigravity' && antigravityVerifiedOutput(output) ? Date.now() : 0);
+            },
+          });
+          // The phone apps follow it on GET …/login/<terminalId>; long past any sign-in, it is forgotten.
+          providerLogins.set(terminalId, { person: ctx.person ?? null, provider: p.id, kind: p.kind });
+          setTimeout(() => providerLogins.delete(terminalId), 2 * 60 * 60_000).unref();
+          return json(res, 200, { terminalId });
         }
         if (parts[3] !== undefined) return json(res, 404, { error: 'Not found' });
         if (!editsProviders(ctx)) return json(res, 403, { error: PROVIDERS_ADMIN });
         const body = await readBody(req);
+        if (body.email !== undefined && mp() && ctx.actor.kind !== 'person') return json(res, 403, { error: 'Only a signed-in person can set an account email.' });
+        if (body.email !== undefined && !providerEmail(body.email)) return json(res, 400, { error: 'Enter a valid email address.' });
+        const nextEmail = typeof body.email === 'string' ? providerEmail(body.email) : undefined;
+        if (nextEmail && (p.kind === 'codex' || p.kind === 'antigravity')) {
+          const dup = await findExistingEmailAccount(p.kind, nextEmail, ctx.person, p.id);
+          if (dup) return json(res, 409, { error: `${nextEmail} is added already on another account.` });
+        }
         const next = updateProvider(p.id, {
-          ...(typeof body.name === 'string' ? { name: body.name } : {}),
           ...(typeof body.baseUrl === 'string' ? { baseUrl: body.baseUrl } : {}),
           ...(typeof body.key === 'string' ? { key: body.key } : {}),
           ...(typeof body.keyless === 'boolean' ? { keyless: body.keyless } : {}),
           ...(Array.isArray(body.models) ? { models: body.models.map(String) } : {}),
           ...(typeof body.loop === 'boolean' ? { loop: body.loop } : {}),
         }, ctx.person);
+        if (typeof body.email === 'string') saveAccountEmail(p.id, ctx.person, body.email);
         return json(res, 200, withLimit(await providerStatus(next, ctx.person), ctx.person));
       } catch (e) {
         return json(res, 400, { error: (e as Error).message });
@@ -503,10 +966,16 @@ export function register(router: Router) {
       // Automatic (modelroute.ts): the saved default is empty again; limited tasks go on on the first ready subscription.
       if (isAuto(body)) {
         saveSettings({ use: null }, ctx.person);
-        const start = autoStart(ctx.person) ?? { provider: 'claude', model: 'opus' };
+        // No ready subscription (only OpenRouter, a local model, an endpoint): the provider a new task starts on, not Claude.
+        const start = autoStart(ctx.person) ?? (await (async () => {
+          const d = getProvider(defaultProvider(ctx.person ?? null).provider);
+          return { provider: d.id, model: (await modelFor(d, undefined)) ?? '' };
+        })());
         return json(res, 200, { ok: true, use: shownUse(null), resumed: asPerson(ctx.person, () => resumeLimited(start, body.move !== false)) });
       }
-      const want = String(body.provider ?? 'claude');
+      // The agent, not one of its accounts: each new task takes the account with room (runner.ts pickAccount).
+      const named = String(body.provider ?? 'claude');
+      const want = listProviders().some((x) => x.id === baseIdOf(named)) ? baseIdOf(named) : named;
       if (!listProviders().some((x) => x.id === want)) return json(res, 400, { error: `No provider "${want}".` });
       const p = getProvider(want);
       const model = await modelFor(p, body.model);

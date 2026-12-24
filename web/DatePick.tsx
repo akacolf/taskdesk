@@ -6,7 +6,7 @@ import { I } from "./icons.tsx";
 import { Button, Chip, IconButton, Select } from "./ui.tsx";
 import { Popover, PopoverContent, PopoverTrigger } from "./components/ui/popover.tsx";
 import { langLocale, useLang, useT } from "./i18n.ts";
-import { dayKey, dayLabel, monthGrid, parseDay as parse, plusDays as plus, timeOptions } from "./calendar.ts";
+import { calendarDayFormatter, dayKey, dayLabel, monthGrid, parseDay as parse, plusDays as plus, timeOptions } from "./calendar.ts";
 
 export function DatePick({ value, onChange, ariaLabel = "Date", placeholder = "Set date", className = "" }: { value: string; onChange: (v: string) => void; ariaLabel?: string; placeholder?: string; className?: string }) {
   const tr = useT();
@@ -19,6 +19,7 @@ export function DatePick({ value, onChange, ariaLabel = "Date", placeholder = "S
   const [month, setMonth] = useState<Date>(sel ?? today);
   const uid = useId();
   const grid = useRef<HTMLDivElement>(null);
+  const dayFormatter = useMemo(() => calendarDayFormatter(loc), [loc]);
   const days = useMemo(() => monthGrid(month), [month]);
   const weekdays = useMemo(() => Array.from({ length: 7 }, (_, i) => plus(new Date(2024, 0, 1), i).toLocaleDateString(loc, { weekday: "narrow" })), [loc]);
   const show = () => {
@@ -99,7 +100,7 @@ export function DatePick({ value, onChange, ariaLabel = "Date", placeholder = "S
               const cls = [d.getMonth() !== month.getMonth() && "out", k === tk && "today", value === k && "on", k === dayKey(hi) && "hi"].filter(Boolean).join(" ");
               return (
                 // design-lint: allow a day cell of the calendar grid (role gridcell, roving focus via aria-activedescendant)
-                <button type="button" key={k} id={`d-${k}`} tabIndex={-1} role="gridcell" aria-selected={value === k} className={`date-day ${cls}`} onMouseEnter={() => setHi(d)} onMouseDown={(e) => e.preventDefault()} onClick={() => pick(d)}>
+                <button type="button" key={k} id={`d-${k}`} tabIndex={-1} role="gridcell" aria-selected={value === k} aria-label={dayFormatter.format(d)} className={`date-day ${cls}`} onMouseEnter={() => setHi(d)} onMouseDown={(e) => e.preventDefault()} onClick={() => pick(d)}>
                   {d.getDate()}
                 </button>
               );

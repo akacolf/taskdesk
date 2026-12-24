@@ -11,6 +11,7 @@ const raw = {
   setupItem: async (id: string, a: string) => void calls.push(`setup ${id} ${a}`),
   addPlace: async (_b: { name: string }) => ({ id: "p1" }),
   removePlace: async (id: string) => void calls.push(`remove ${id}`),
+  macAwake: async (on: boolean, mac?: string) => void calls.push(`awake ${on} ${mac ?? ""}`),
   setKey: async () => ({}),
   compact: async () => Promise.reject(new Error("busy")),
   issues: async () => [],
@@ -34,9 +35,30 @@ test("withUndo: inverses from the arguments and the answer", async () => {
   await api.action("t1", "stop");
   await api.setupItem("gh", "done");
   await api.addPlace({ name: "box" });
-  assert.equal(history.size(), 3);
-  for (let i = 0; i < 3; i++) assert.equal((await undoLast()).ok, true);
-  assert.deepEqual(calls, ["stop t1", "setup gh done", "remove p1", "setup gh undone", "resume t1"]);
+  await api.macAwake(false, "m1");
+  assert.equal(history.size(), 4);
+  for (let i = 0; i < 4; i++) assert.equal((await undoLast()).ok, true);
+  assert.deepEqual(calls, ["stop t1", "setup gh done", "awake false m1", "awake true m1", "remove p1", "setup gh undone", "resume t1"]);
+});
+
+test("withUndo: a place updated by id (a rename) records no step here; the click records its own", async () => {
+  history.clear();
+  const renamed = withUndo({ ...raw, addPlace: async (b: { id?: string; name: string }) => ({ id: b.id ?? "p1", name: b.name }) });
+  await renamed.addPlace({ id: "p1", name: "renamed" });
+  assert.equal(history.size(), 0);
+});
+
+test("withUndo: Z before the answer keeps the step for the next Z", async () => {
+  history.clear();
+  calls.length = 0;
+  let answer!: (p: { id: string }) => void;
+  const slow = withUndo({ ...raw, addPlace: (_b: { name: string }) => new Promise<{ id: string }>((r) => (answer = r)) });
+  const added = slow.addPlace({ name: "box" });
+  assert.match((await undoLast()).text, /It has not finished yet/);
+  answer({ id: "p2" });
+  await added;
+  assert.equal((await undoLast()).ok, true);
+  assert.deepEqual(calls, ["remove p2"]);
 });
 
 test("withUndo: archive goes through without a step here (App.tsx records it); a failed call leaves none", async () => {

@@ -23,6 +23,7 @@ import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { SiteProxy, type ProxyConfig } from './browserproxy.ts';
+import { homeData } from './datahome.ts';
 
 type Ensure = { op: 'ensure'; name: string; bin: string; dir: string; args: string[]; env?: Record<string, string>; xvfb?: string | null };
 type Exit = { code: number | null; signal: string | null; at: number; stderr: string[] };
@@ -91,7 +92,7 @@ class Display {
 }
 
 /** One profile's Chrome over the pipe, and the service connection that uses it now. */
-class Browser {
+export class Browser {
   proc: ChildProcess | null = null;
   display: string | null = null;
   startedAt = 0;
@@ -117,7 +118,22 @@ class Browser {
     return !!this.proc && this.proc.exitCode === null && this.proc.signalCode === null;
   }
 
-  async ensure(req: Ensure): Promise<{ adopted: boolean }> {
+  // Keep the alive check, display setup and spawn together. A stop waits for a pending
+  // launch, and a reconnect waits for the old Chrome to exit before checking for adoption.
+  private lifecycle: Promise<void> = Promise.resolve();
+
+  private enqueue<T>(operation: () => Promise<T>): Promise<T> {
+    const result = this.lifecycle.then(operation);
+    // Report failures to the caller while allowing the next request to retry.
+    this.lifecycle = result.then(() => {}, () => {});
+    return result;
+  }
+
+  ensure(req: Ensure) {
+    return this.enqueue(() => this.startOrAdopt(req));
+  }
+
+  private async startOrAdopt(req: Ensure): Promise<{ adopted: boolean }> {
     if (this.alive()) return { adopted: true };
     if (req.xvfb) {
       this.screen ??= new Display(req.xvfb);
@@ -276,7 +292,11 @@ class Browser {
     this.toChrome(JSON.stringify({ id: ++this.seq, method, params }));
   }
 
-  async stop() {
+  stop() {
+    return this.enqueue(() => this.stopChrome());
+  }
+
+  private async stopChrome() {
     this.detach();
     const proc = this.proc;
     if (!proc || !this.alive()) return;
@@ -305,7 +325,7 @@ const log = (s: string) => console.log(`[browser-host] ${s}`);
 /** The host's socket: next to the profiles (the service finds it there). */
 export function hostSocket(env: NodeJS.ProcessEnv = process.env): string {
   if (env.TASKDESK_BROWSER_HOST_SOCKET) return env.TASKDESK_BROWSER_HOST_SOCKET;
-  const data = env.TASKDESK_DATA ?? path.join(env.HOME ?? '/tmp', '.taskdesk');
+  const data = env.TASKDESK_DATA ?? homeData(env.HOME ?? '/tmp');
   return path.join(data, 'browser', 'host.sock');
 }
 
@@ -402,4 +422,4 @@ export function startHost(sockPath = hostSocket()) {
   return { server, browsers, proxy: () => proxy };
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) startHost();
+if (process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) startHost();

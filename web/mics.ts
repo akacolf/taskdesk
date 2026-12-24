@@ -1,4 +1,4 @@
-// Settings › Dictation › Microphone: your microphones in your order; voice input uses the first one that
+// Settings › Voice › Microphone: your microphones in your order; voice input uses the first one that
 // is connected. Kept per device (this browser's local storage; the desktop app also keeps it for its dictation,
 // electron/micpick.cjs `firstMic`, the same rule: both run web/mics.cases.json). Microphones are named by their label:
 // device ids differ between the page and the desktop app's own recorder.
@@ -20,9 +20,9 @@ export function saveOrder(order: string[], storage: Pick<Storage, "setItem"> = l
   storage.setItem(KEY, JSON.stringify(order));
 }
 
-/** The real inputs, without the system's aliases (default, communications) and unnamed ones. */
+/** The named inputs with usable device IDs, excluding system aliases. */
 export function realInputs(devices: readonly Mic[]): Mic[] {
-  return devices.filter((d) => d.kind === "audioinput" && d.label && d.deviceId !== "default" && d.deviceId !== "communications");
+  return devices.filter((d) => d.kind === "audioinput" && d.label && d.deviceId && d.deviceId !== "default" && d.deviceId !== "communications");
 }
 
 /** The list to show: the saved order (the system default always in it), then microphones seen for the first time. */

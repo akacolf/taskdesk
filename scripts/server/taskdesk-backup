@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# taskdesk-backup: restic backups of a Taskdesk server to any restic repository (an S3-compatible bucket, SFTP, a
+# taskdesk-backup: restic backups of a Dreamshift server to any restic repository (an S3-compatible bucket, SFTP, a
 # local disk). Installed by scripts/server/backup.sh to /usr/local/sbin/taskdesk-backup; taskdesk-backup.timer runs
 # `taskdesk-backup run` daily.
 # Settings: /etc/taskdesk/backup.env (root 0600). Password: /etc/taskdesk/restic.pass (root 0600; keep a copy outside
@@ -10,6 +10,7 @@
 #   taskdesk-backup snapshots   list the snapshots
 #   taskdesk-backup check       restic check (reads a 5% sample of the data)
 #   taskdesk-backup restore <snapshot|latest> <target-dir> [restic restore options, e.g. --include /etc/taskdesk]
+#                               (to /: each person's files get the ids that person has on this server)
 #   taskdesk-backup restic ...  any restic command with the repository set
 set -euo pipefail
 [ "$(id -u)" = 0 ] || { echo "Run as root: sudo taskdesk-backup $*" >&2; exit 2; }
@@ -26,15 +27,189 @@ TAG="${BACKUP_TAG:-taskdesk}"
 SECRETS_DIR="${TASKDESK_SECRETS_DIR:-/srv/taskdesk/secrets}"
 LAST_OK="${BACKUP_LAST_OK:-/var/lib/taskdesk-backup.last-ok}"
 [ -n "${RESTIC_REPOSITORY:-}" ] || { echo "RESTIC_REPOSITORY is empty in $ENV" >&2; exit 78; }
-repo_exists() { restic cat config >/dev/null 2>&1; }
+# --no-lock: a locked repository exists too.
+repo_exists() { restic cat config --no-lock >/dev/null 2>&1; }
 # restic's errors (its stderr in $1) are all files that were gone by the time it read them, and there is one.
 gone_only() { awk '/^error: / { if (/: no such file or directory$/) gone = 1; else other = 1 } END { exit !(gone && !other) }' "$1"; }
+
+# A server folder under its Dreamshift name once /srv, /etc or /opt/taskdesk moved: the old name is then root's link to
+# the new folder (docs/dreamshift-paths.md), and give_back skips links. ROOT: TASKDESK_STATE_ROOT for tests.
+named() {  # named PATH [ROOT]
+  local p="$1" r="${2:-}" d old new
+  for d in srv etc opt; do
+    old="$r/$d/taskdesk" new="$r/$d/dreamshift"
+    case "$p" in
+      "$old" | "$old"/*)
+        if [ -L "$old" ] && [ -d "$new" ] && [ "$(readlink -f -- "$old")" = "$(readlink -f -- "$new")" ]; then p="$new${p#"$old"}"; fi ;;
+    esac
+  done
+  printf '%s\n' "$p"
+}
+
+# restic gives files back with the numeric user and group ids they had on the old server. People made here in another
+# order (or on another image) have other ids, so one person's home would belong to someone else. A restore to / gives
+# each restored tree the ids its owner has here: a home folder goes to the user of its name, the service's folders to
+# the service user. The old ids are the restored folder's own owner; only files that had them change (chown --from),
+# without following links. A person's Antigravity and shared sign-ins (/var/lib/taskdesk-accounts/td-<name>/<account>,
+# deploy/taskdesk-as) sit in a folder of root's, so each account folder is given back on its own. A home whose user is
+# not here is locked to root, and so are the accounts folders of people not here. TASKDESK_STATE_ROOT: for tests.
+give_back() {  # give_back USER PATH [-R]
+  local u="$1" path="$2" uid gid old_uid old_gid
+  shift 2
+  [ -d "$path" ] && [ ! -L "$path" ] || return 0
+  uid="$(id -u "$u")"
+  gid="$(id -g "$u")"
+  old_uid="$(stat -c %u "$path")"
+  old_gid="$(stat -c %g "$path")"
+  # A root-owned folder stays as it is, and nothing is ever given to root.
+  if [ "$old_uid" != 0 ] && [ "$old_uid" != "$uid" ]; then
+    chown "$@" -h -P --from="$old_uid" "$uid" "$path"
+    echo "taskdesk-backup: $path: user id $old_uid of the old server is $u ($uid) here"
+  fi
+  if [ "$old_gid" != 0 ] && [ "$old_gid" != "$gid" ]; then
+    chown "$@" -h -P --from=":$old_gid" ":$gid" "$path"
+    echo "taskdesk-backup: $path: group id $old_gid of the old server is $u's group ($gid) here"
+  fi
+}
+# add-person.sh gives the service user access to each home with an access list (u:taskdesk and d:u:taskdesk). Such an
+# entry holds the old server's user id of taskdesk, which here can be a person's: they would read and write that home.
+# Before a home is given back, service_before notes the files of the old service ids (find, as a list) and the home's
+# access lists (getfacl); after it, service_after gives those files to this server's taskdesk and writes the access
+# lists back with the old id replaced (setfacl --restore keeps each file's mask; the owner lines are dropped, so the
+# owners give_back set stay). The old ids: the restored service data folder's owner (OLD_SVC_UID/GID, read before it
+# is given back), else the home's one named default entry. Nothing is ever given to root.
+OLD_SVC_UID="" OLD_SVC_GID="" SVC_TMP=""
+service_before() {  # service_before HOME
+  local home="$1" new old oldg defaults
+  SVC_TMP=""
+  id -u taskdesk >/dev/null 2>&1 || return 0
+  if ! command -v getfacl >/dev/null 2>&1 || ! command -v setfacl >/dev/null 2>&1; then
+    echo "taskdesk-backup: getfacl/setfacl are missing (apt-get install acl), so the access lists in $home still name the old server's id of taskdesk: check them with getfacl" >&2
+    return 0
+  fi
+  new="$(id -u taskdesk)"
+  old="$OLD_SVC_UID" oldg="$OLD_SVC_GID"
+  if [ -z "$old" ] || [ "$old" = 0 ] || [ "$old" = "$new" ]; then
+    defaults="$(getfacl -n -p --skip-base "$home" 2>/dev/null | sed -n 's/^default:user:\([0-9][0-9]*\):.*/\1/p')"
+    [ -n "$defaults" ] && [ "$(printf '%s\n' "$defaults" | wc -l)" = 1 ] || return 0
+    old="$defaults" oldg=""
+  fi
+  [ "$old" != 0 ] && [ "$old" != "$new" ] || return 0
+  SVC_TMP="$(mktemp -d)"
+  getfacl -R -P -n -p --skip-base "$home" 2>/dev/null | sed '/^# owner: /d; /^# group: /d' >"$SVC_TMP/acl" || true
+  # Only a home whose access lists name the old service id: else the id is no sign of the service.
+  if ! grep -Eq "^(default:)?user:$old:" "$SVC_TMP/acl"; then
+    rm -rf "$SVC_TMP"
+    SVC_TMP=""
+    return 0
+  fi
+  printf '%s\n' "$old" >"$SVC_TMP/old"
+  find "$home" -xdev -uid "$old" -print0 >"$SVC_TMP/uid"
+  [ -z "$oldg" ] || [ "$oldg" = 0 ] || [ "$oldg" = "$(id -g taskdesk)" ] || find "$home" -xdev -gid "$oldg" -print0 >"$SVC_TMP/gid"
+}
+service_after() {  # service_after HOME
+  local home="$1" new newg old
+  [ -n "$SVC_TMP" ] || return 0
+  new="$(id -u taskdesk)" newg="$(id -g taskdesk)" old="$(cat "$SVC_TMP/old")"
+  [ -s "$SVC_TMP/uid" ] && xargs -0 -r chown -h "$new" -- <"$SVC_TMP/uid"
+  [ -s "$SVC_TMP/gid" ] 2>/dev/null && xargs -0 -r chown -h ":$newg" -- <"$SVC_TMP/gid"
+  sed -E "s/^(default:)?user:$old:/\1user:$new:/" "$SVC_TMP/acl" | setfacl --restore=-
+  echo "taskdesk-backup: $home: the access lists for user id $old of the old server are for taskdesk ($new) here"
+  rm -rf "$SVC_TMP"
+  SVC_TMP=""
+}
+
+owners_here() {
+  local root="${TASKDESK_STATE_ROOT:-}" home u acc a data
+  data="$(named "$root/srv/taskdesk/data" "$root")"
+  if [ -d "$data" ] && [ ! -L "$data" ]; then
+    OLD_SVC_UID="$(stat -c %u "$data")"
+    OLD_SVC_GID="$(stat -c %g "$data")"
+  fi
+  for home in "$root"/home/*; do
+    [ -d "$home" ] && [ ! -L "$home" ] || continue
+    u="${home##*/}"
+    if id -u "$u" >/dev/null 2>&1; then
+      service_before "$home"
+      give_back "$u" "$home" -R
+      service_after "$home"
+    elif [ "$(stat -c %u "$home")" != 0 ]; then
+      chown -h root:root "$home"
+      chmod 0700 "$home"
+      echo "taskdesk-backup: there is no user $u here: $home is locked to root. Add that person (scripts/add-person.sh), then restore again." >&2
+    fi
+  done
+  # Also the accounts folders of people whose home is gone (userdel -r keeps them).
+  if [ -d "$root/var/lib/taskdesk-accounts" ] && [ ! -L "$root/var/lib/taskdesk-accounts" ]; then
+    for acc in "$root"/var/lib/taskdesk-accounts/*; do
+      u="${acc##*/}"
+      [[ $u == td-* ]] && [ -d "$acc" ] && [ ! -L "$acc" ] || continue
+      if id -u "$u" >/dev/null 2>&1; then
+        for a in "$acc"/*; do give_back "$u" "$a" -R; done
+      else
+        chown -h root:root "$acc"
+        chmod 0700 "$acc"
+        echo "taskdesk-backup: there is no user $u here: $acc is locked to root." >&2
+      fi
+    done
+  fi
+  if id -u taskdesk >/dev/null 2>&1; then
+    give_back taskdesk "$(named "$root/srv/taskdesk" "$root")"
+    give_back taskdesk "$(named "$root/srv/taskdesk/data" "$root")" -R
+    give_back taskdesk "$(named "$root$SECRETS_DIR" "$root")" -R
+  elif [ -d "$root/srv/taskdesk/data" ]; then
+    echo "taskdesk-backup: there is no user taskdesk here: run scripts/install-server.sh, then restore again." >&2
+  fi
+}
+
+# Headscale's SQLite database: an online dump (sqlite3 .backup, consistent while Headscale writes), checked, into
+# $HS_DUMP. sqlite3 runs as the database's owner, so no -wal/-shm file of root's ends up next to it.
+HS_LIB="${TASKDESK_STATE_ROOT:-}/var/lib/headscale"
+HS_DUMP="${TASKDESK_STATE_ROOT:-}/var/backups/taskdesk/headscale"
+dump_headscale() {
+  local db="$HS_LIB/db.sqlite" tmpd uid gid as=()
+  if ! command -v sqlite3 >/dev/null 2>&1; then
+    echo "taskdesk-backup: sqlite3 is missing, so Headscale's database is not in this backup: sudo apt-get install sqlite3 (or run scripts/server/backup.sh again)" >&2
+    return 1
+  fi
+  uid="$(stat -c %u "$db")"
+  gid="$(stat -c %g "$db")"
+  [ "$uid" = "$EUID" ] || as=(setpriv --reuid="$uid" --regid="$gid" --clear-groups)
+  tmpd="$(mktemp -d)"
+  chown "$uid:$gid" "$tmpd"
+  if "${as[@]+"${as[@]}"}" sqlite3 "$db" ".timeout 20000" ".backup '$tmpd/db.sqlite'" &&
+    [ "$(sqlite3 "$tmpd/db.sqlite" 'PRAGMA quick_check;')" = ok ]; then
+    install -d -m 0700 "$HS_DUMP"
+    mv -f "$tmpd/db.sqlite" "$HS_DUMP/db.sqlite"
+    rm -rf "$tmpd"
+    return 0
+  fi
+  rm -rf "$tmpd"
+  echo "taskdesk-backup: the dump of Headscale's database ($db) failed, so it is not in this backup" >&2
+  return 1
+}
+# After a restore to /: the dump goes back in place of the live database, unless Headscale already runs again.
+put_back_headscale() {
+  [ -f "$HS_DUMP/db.sqlite" ] && [ -d "$HS_LIB" ] || return 0
+  if [ -z "${TASKDESK_STATE_ROOT:-}" ] && systemctl is-active --quiet taskdesk-headscale 2>/dev/null; then
+    echo "taskdesk-backup: taskdesk-headscale runs, so its database stays as it is. To use the backup's: sudo systemctl stop taskdesk-headscale, then sudo taskdesk-backup restore latest / --include $HS_LIB --include $HS_DUMP" >&2
+    return 0
+  fi
+  local u g
+  if id -u headscale >/dev/null 2>&1; then u="$(id -u headscale)" g="$(id -g headscale)"; else u="$(stat -c %u "$HS_LIB")" g="$(stat -c %g "$HS_LIB")"; fi
+  rm -f "$HS_LIB/db.sqlite-wal" "$HS_LIB/db.sqlite-shm"
+  install -m 0600 -o "$u" -g "$g" "$HS_DUMP/db.sqlite" "$HS_LIB/db.sqlite"
+  echo "taskdesk-backup: Headscale's database is back from the backup's dump"
+}
 
 cmd="${1:-run}"
 [ $# -gt 0 ] && shift
 case "$cmd" in
   init) if repo_exists; then echo "repository exists"; else restic init; fi ;;
   run)
+    # A run that a reboot or a kill cut off leaves its lock in the repository, and with it every later forget, prune or
+    # backup fails. unlock removes only locks whose process is gone.
+    restic unlock || true
     repo_exists || { echo "No repository yet: taskdesk-backup init" >&2; exit 1; }
     if [ -n "${BACKUP_PATHS:-}" ]; then
       # shellcheck disable=SC2086  # a list of paths
@@ -42,11 +217,30 @@ case "$cmd" in
     else
       set -- /srv/taskdesk/data /etc/taskdesk /home
       [ -d "$SECRETS_DIR" ] && set -- "$@" "$SECRETS_DIR"
+      # State outside those folders, where the server has it: the Dreamshift network (Headscale's database, keys and
+      # certificates, the server's own node) and the other Antigravity sign-ins. TASKDESK_STATE_ROOT: for tests.
+      for dir in /var/lib/headscale /var/lib/taskdesk-mesh /var/lib/taskdesk-accounts; do
+        [ -d "${TASKDESK_STATE_ROOT:-}$dir" ] && set -- "$@" "${TASKDESK_STATE_ROOT:-}$dir"
+      done
     fi
+    # A path that is a link (/etc/taskdesk after the Dreamshift move) goes in as the folder it leads to: restic would
+    # keep only the link.
+    args=()
+    for p in "$@"; do if [ -L "$p" ]; then args+=("$(readlink -f -- "$p")"); else args+=("$p"); fi; done
+    set -- "${args[@]}"
+    # Headscale's database is written while it runs: a copy of the file could be torn. Its consistent dump goes into
+    # $HS_DUMP and is backed up instead of the live file (excluded below); restore puts it back.
+    net_failed=0
+    hs_excl=()
+    for p in "$@"; do
+      [ "$p" = "$HS_LIB" ] && [ -f "$HS_LIB/db.sqlite" ] || continue
+      hs_excl=(--exclude "$HS_LIB/db.sqlite" --exclude "$HS_LIB/db.sqlite-wal" --exclude "$HS_LIB/db.sqlite-shm")
+      if dump_headscale; then set -- "$@" "$HS_DUMP"; else net_failed=1; fi
+    done
     errs="$(mktemp)"
     trap 'rm -f "$errs"' EXIT
     rc=0
-    restic backup --one-file-system --exclude-caches --exclude-file "$EXCLUDES" --tag "$TAG" "$@" 2>"$errs" || rc=$?
+    restic backup --one-file-system --exclude-caches --exclude-file "$EXCLUDES" "${hs_excl[@]+"${hs_excl[@]}"}" --tag "$TAG" "$@" 2>"$errs" || rc=$?
     cat "$errs" >&2
     # restic before 0.18 (Ubuntu 24.04 has 0.16) ends with 3 when a file was deleted while it ran ("error: lstat …: no
     # such file or directory"), though the snapshot is saved: an agent's or the server browser's short-lived files, the
@@ -73,6 +267,10 @@ case "$cmd" in
       # shellcheck disable=SC2086
       restic prune $prune_args || echo "taskdesk-backup: prune failed (the backup itself is fine)" >&2
     fi
+    if [ "$net_failed" = 1 ]; then
+      echo "taskdesk-backup: everything else is backed up, but not the Dreamshift network's database (see above)" >&2
+      exit 1
+    fi
     ;;
   snapshots) restic snapshots "$@" ;;
   check) restic check --read-data-subset=5% "$@" ;;
@@ -80,7 +278,20 @@ case "$cmd" in
     snap="${1:?snapshot id or latest}"
     target="${2:?target folder}"
     shift 2
+    # Anywhere else the files keep the old server's ids: a new target folder is root's only.
+    [ "$target" = / ] || [ -e "$target" ] || install -d -m 0700 "$target"
+    # A restore of one folder does not write the dump, so the one the last nightly run left must not go over the live
+    # database: it waits aside and comes back unless this restore wrote a new one.
+    if [ "$target" = / ] && [ -f "$HS_DUMP/db.sqlite" ]; then
+      aside="$HS_DUMP/db.sqlite.before-restore"
+      mv -f "$HS_DUMP/db.sqlite" "$aside"
+      trap '[ -f "$HS_DUMP/db.sqlite" ] || mv -f "$aside" "$HS_DUMP/db.sqlite"; rm -f "$aside"' EXIT
+    fi
     restic restore "$snap" --target "$target" "$@"
+    if [ "$target" = / ]; then
+      owners_here
+      if [ -f "$HS_DUMP/db.sqlite" ]; then put_back_headscale; fi
+    fi
     ;;
   restic) restic "$@" ;;
   *) sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;

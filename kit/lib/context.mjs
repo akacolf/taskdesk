@@ -31,8 +31,9 @@ export function parseTokens(v) {
 }
 
 // Models that run with the 1M window by default (Claude Code docs, model-config: Fable, Sonnet 5 and later,
-// Haiku 5.5, Opus 4.7 and later), and any [1m] variant.
-const MILLION = /\[1m\]|fable|sonnet-([5-9]|\d\d)|haiku-5-5|haiku-([6-9]|\d\d)|opus-4-[7-9]|opus-([5-9]|\d\d)/i
+// Haiku 5.5, Opus 4.7 and later), and any [1m] variant. A version number ends where its digits end, so the date
+// of an older id is no version: claude-3-5-haiku-20241022 is a 200k model, not "Haiku 20".
+const MILLION = /\[1m\]|fable|sonnet-([5-9]|\d\d)(?!\d)|haiku-5-5|haiku-([6-9]|\d\d)(?!\d)|opus-4-[7-9](?!\d)|opus-([5-9]|\d\d)(?!\d)/i
 
 /**
  * The auto-compact window a session uses, in the order Claude Code applies them (model-config, "Set the
@@ -42,10 +43,12 @@ const MILLION = /\[1m\]|fable|sonnet-([5-9]|\d\d)|haiku-5-5|haiku-([6-9]|\d\d)|o
  */
 export function compactWindow({ model = '', settings = {}, env = process.env, config = {} } = {}) {
   if (config.contextWindow) return config.contextWindow
-  const modelWindow = MILLION.test(model) && (env.CLAUDE_CODE_DISABLE_1M_CONTEXT ?? settings.env?.CLAUDE_CODE_DISABLE_1M_CONTEXT) !== '1' ? 1_000_000 : 200_000
+  const disable1m = env.CLAUDE_CODE_DISABLE_1M_CONTEXT || settings.env?.CLAUDE_CODE_DISABLE_1M_CONTEXT
+  const modelWindow = MILLION.test(model) && disable1m !== '1' ? 1_000_000 : 200_000
   const base = String(model).replace(/\[1m\]$/i, '')
   const set =
-    parseTokens(env.CLAUDE_CODE_AUTO_COMPACT_WINDOW ?? settings.env?.CLAUDE_CODE_AUTO_COMPACT_WINDOW) ??
+    parseTokens(env.CLAUDE_CODE_AUTO_COMPACT_WINDOW) ??
+    parseTokens(settings.env?.CLAUDE_CODE_AUTO_COMPACT_WINDOW) ??
     parseTokens(settings.modelSettings?.[model]?.autoCompactWindow ?? settings.modelSettings?.[base]?.autoCompactWindow) ??
     parseTokens(settings.autoCompactWindow)
   return set ? Math.min(set, modelWindow) : modelWindow
@@ -67,9 +70,9 @@ export function scanTranscript(text) {
           r.compactions.push(d.compactMetadata ?? {})
           r.peaks.push(r.peak)
           r.peak = 0
+          continue
         }
       } catch {}
-      continue
     }
     if (!line.includes('"usage"') || !line.includes('"assistant"')) continue
     let d

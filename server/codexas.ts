@@ -8,8 +8,11 @@
 // the turn: SIGUSR2 lets go of it (the service detaches, runner.ts reads the rest from the relay after its start),
 // SIGTERM still ends it with its unit.
 import { engineRelay, runAs, stopRunAs } from './runas.ts';
+import { withHookTrust } from './codexhooks.ts';
 
 const env = process.env;
+// Dreamshift's hooks (codexhooks.ts): the CLI's hook-trust flag after `exec`; never in an incognito box (no hooks there).
+const argv = withHookTrust(process.argv.slice(2), env.TASKDESK_CODEX_HOOKS === '1' && !env.TASKDESK_CODEX_BOX);
 const user = env.TASKDESK_CODEX_USER ?? '';
 const unit = env.TASKDESK_CODEX_UNIT || undefined;
 const cwd = env.TASKDESK_CODEX_CWD ?? '';
@@ -17,6 +20,8 @@ const cwd = env.TASKDESK_CODEX_CWD ?? '';
 const account = env.TASKDESK_CODEX_ACCOUNT || undefined;
 // Shared Codex sign-in from another member: the wrapper copies only auth.json into this member's own folder.
 const sharedFrom = env.TASKDESK_CODEX_SHARED_FROM || undefined;
+// Brokered shared Codex start: tell the wrapper to drop any old auth.json copy in the shared folder before Codex runs.
+const noCopy = env.TASKDESK_CODEX_NO_COPY === '1';
 // An incognito task (incognito.ts): Codex in the task's box (the wrapper's mode incognito with --engine codex).
 const box = env.TASKDESK_CODEX_BOX || undefined;
 // Secrets of the unit, on stdin: the owner's own key (the SDK sets CODEX_API_KEY) and the task's connector token.
@@ -24,11 +29,13 @@ const secrets: Record<string, string> = {
   ...(env.CODEX_API_KEY ? { CODEX_API_KEY: env.CODEX_API_KEY } : {}),
   ...(env.TASKDESK_MCP_TOKEN ? { TASKDESK_MCP_TOKEN: env.TASKDESK_MCP_TOKEN } : {}),
 };
+// The person's zone (runner.ts codexEnv, #2864), never into a box; runas.ts drops a bad value or an older wrapper's.
+const zone: Record<string, string> = env.TZ && !box ? { TZ: env.TZ } : {};
 
 if (env.TASKDESK_CODEX_RELAY === '1' && unit && !box) {
   let rc: ReturnType<typeof engineRelay>;
   try {
-    rc = engineRelay({ linuxUser: user }, 'codex', process.argv.slice(2), { cwd, unit, secrets, ...(account ? { account } : {}), ...(sharedFrom ? { sharedFrom } : {}), onStderr: (d) => process.stderr.write(d) });
+    rc = engineRelay({ linuxUser: user }, 'codex', argv, { cwd, unit, env: zone, secrets, ...(account ? { account } : {}), ...(sharedFrom ? { sharedFrom } : {}), ...(noCopy ? { noCopy: true } : {}), onStderr: (d) => process.stderr.write(d) });
   } catch (e) {
     process.stderr.write(`codexas: ${(e as Error).message}\n`);
     process.exit(2);
@@ -66,7 +73,7 @@ function start() {
   try {
     child = box
       ? runAs({ linuxUser: user }, 'incognito', process.argv.slice(2), { cwd, unit, secrets, box, engine: 'codex' })
-      : runAs({ linuxUser: user }, 'codex', process.argv.slice(2), { cwd, unit, secrets, ...(account ? { account } : {}), ...(sharedFrom ? { sharedFrom } : {}) });
+      : runAs({ linuxUser: user }, 'codex', argv, { cwd, unit, env: zone, secrets, ...(account ? { account } : {}), ...(sharedFrom ? { sharedFrom } : {}), ...(noCopy ? { noCopy: true } : {}) });
   } catch (e) {
     process.stderr.write(`codexas: ${(e as Error).message}\n`);
     process.exit(2);

@@ -1,17 +1,17 @@
 // Mac guard, the server's part: when the person's Mac has its guard on (a setting of the Mac, decided there with
 // Touch ID; macguardmac.ts says so in its hello), every job for it needs a grant: made on the Mac with Touch ID, or
-// signed by the paired iPhone (optional). Taskdesk asks for one when a task needs the Mac (the Mac's dialog, and a
+// signed by the paired iPhone (optional). Dreamshift asks for one when a task needs the Mac (the Mac's dialog, and a
 // push and the sheet on the phone when one is paired), waits up to 90 s, and attaches the grant's id to the jobs. How far a grant reaches is the
 // phone's setting: for a while (15 min … 24 h, 2 h by default) it covers every task and every kind of job, so the
 // person approves once and the Mac works freely until then; "every time" signs one job only. The phone signs the
-// grant text with its Secure Enclave key (Face ID); Taskdesk forwards text and signature to the Mac, which checks
+// grant text with its Secure Enclave key (Face ID); Dreamshift forwards text and signature to the Mac, which checks
 // them itself. The server can neither make nor stretch a grant; it can only ask.
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { DATA_DIR, getTask } from './store.ts';
 import { type GuardScope, ALL_TASKS, GRANT_MAX_MS, GUARD_SCOPES, isPairCommit, isPairNonce } from './macguardsig.ts';
-import { guardCall, guardNotify, macGuardOf, macHasCap, macStatus, onMacReady, pairedGuardMacs, setGrantProvider, setGrantRefused, setGrantSync, setGuardEvent, setGuardHello } from './macchannel.ts';
+import { guardCall, guardNotify, macGuardOf, macHasCap, macReachable, macStatus, onMacReady, pairedGuardMacs, setGrantProvider, setGrantRefused, setGrantSync, setGuardEvent, setGuardHello } from './macchannel.ts';
 
 export type MacGrant = {
   id: string;
@@ -37,7 +37,8 @@ export type MacGrant = {
    *  Mac approve) only that one; an approval of an older text is refused. Missing: 1. */
   rev?: number;
   /** task: the task was archived, deleted or handed over while the request was open; replaced: too many open. */
-  endedBy?: 'phone' | 'time' | 'restart' | 'used' | 'mac' | 'task' | 'replaced';
+  /** app: End now in the app (web or desktop app, liveaccess.ts). */
+  endedBy?: 'phone' | 'app' | 'time' | 'restart' | 'used' | 'mac' | 'task' | 'replaced';
 };
 
 const FILE = path.join(DATA_DIR, 'mac-guard.json');
@@ -46,8 +47,9 @@ const waiters = new Map<string, Set<() => void>>();
 /** Requests a job is waiting on right now (its decision comes back to that job, no message needed). */
 const waiting = new Set<string>();
 export const macGrantWaited = (id: string) => waiting.has(id);
-let listener: ((g: MacGrant) => void) | null = null;
-export const onMacGrantChange = (fn: (g: MacGrant) => void) => void (listener = fn);
+const listeners = new Set<(g: MacGrant) => void>();
+export const onMacGrantChange = (fn: (g: MacGrant) => void) => { listeners.add(fn); };
+const tellListeners = (g: MacGrant) => { for (const fn of listeners) fn(g); };
 
 function load(): MacGrant[] {
   if (list) return list;
@@ -66,9 +68,9 @@ function load(): MacGrant[] {
   return list;
 }
 function save() {
-  // The last 200, and every open request (they wait for the person, however old).
+  // The last 200, every open request (they wait for the person, however old) and every live grant (End now needs it).
   const all = load();
-  const l = all.length > 200 ? [...all.slice(0, -200).filter((g) => g.state === 'pending'), ...all.slice(-200)] : all;
+  const l = all.length > 200 ? [...all.slice(0, -200).filter((g) => g.state === 'pending' || g.state === 'active'), ...all.slice(-200)] : all;
   list = l;
   fs.mkdirSync(DATA_DIR, { recursive: true });
   fs.writeFileSync(FILE + '.tmp', JSON.stringify(l, null, 1), { mode: 0o600 });
@@ -88,23 +90,33 @@ function fire(g: MacGrant) {
   waiters.delete(g.id);
   // Over (answered on the phone, covered, denied, expired): the Mac closes its dialog for it.
   if (g.state !== 'pending') guardNotify(g.person || null, { t: 'guard-dismiss', id: g.id }, 'guard-ask', g.mac);
-  listener?.(g);
+  tellListeners(g);
 }
 
+/** The person's grants for the phone: every open and live one (End now) and the last 20 others, newest first. */
 export function macGrantsOf(person: string | null): MacGrant[] {
   sweep();
-  return load()
-    .filter((g) => g.person === key(person))
-    .slice(-20)
-    .reverse();
+  const mine = load().filter((g) => g.person === key(person));
+  const over = new Set(mine.filter((g) => g.state !== 'pending' && g.state !== 'active').slice(-20));
+  return mine.filter((g) => g.state === 'pending' || g.state === 'active' || over.has(g)).reverse();
 }
 export const getMacGrant = (id: string) => load().find((g) => g.id === id);
 
-const SCOPE_TEXT: Record<GuardScope, string> = { shell: 'commands and files', session: 'a whole task session', tools: 'tools like Cua Driver' };
+const SCOPE_TEXT: Record<GuardScope, string> = { shell: 'commands and files', session: 'a whole chat session', tools: 'tools like Cua Driver' };
+export const macScopeText = (scopes: GuardScope[]) => scopes.map((s) => SCOPE_TEXT[s]).join(', ');
+// `g.mac` is the guard's id, not the channel's node id: same lookup as the push that opens the dialog (guardNotify).
+export const macGrantCanAsk = (person: string | null, g: MacGrant) => macReachable(person, 'guard-ask', g.mac);
 
 const revOf = (g: MacGrant) => g.rev ?? 1;
 /** What the Mac's dialog shows for a request (its revision: a newer one replaces the dialog there). */
 const askMsg = (g: MacGrant) => ({ t: 'guard-ask', id: g.id, rev: revOf(g), task: g.taskId, taskTitle: g.taskTitle, reason: g.reason, scopes: g.scopes });
+
+/** Shows one pending Computer guard request in the computer's unlock dialog again. */
+export function reaskMacGrant(person: string | null, id: string): boolean {
+  const g = getMacGrant(id);
+  if (!g || g.person !== key(person) || g.state !== 'pending') return false;
+  return guardNotify(person, askMsg(g), 'guard-ask', g.mac);
+}
 
 /** Asks the person for a grant, or returns the open request of this task that covers the scope. An open request
  *  never runs out, so a later job may come with another command: then the request shows that one now (a new
@@ -121,7 +133,7 @@ export function requestMacGrant(person: string | null, taskId: string, scope: Gu
     open.rev = revOf(open) + 1;
     save();
     guardNotify(person, { t: 'guard-dismiss', id: open.id }, 'guard-ask', open.mac);
-    listener?.(open);
+    tellListeners(open);
     guardNotify(person, askMsg(open), 'guard-ask', open.mac);
     return open;
   }
@@ -140,7 +152,7 @@ export function requestMacGrant(person: string | null, taskId: string, scope: Gu
   };
   load().push(g);
   save();
-  listener?.(g);
+  tellListeners(g);
   // The Mac asks too (Touch ID there); whichever answers first decides.
   guardNotify(person, askMsg(g), 'guard-ask', g.mac);
   return g;
@@ -194,7 +206,7 @@ export async function grantForJob(person: string | null, taskId: string, scope: 
   if (now) return spend(now);
   const where = guard.paired ? 'on the computer (Touch ID) or the paired phone' : 'on the computer (Touch ID)';
   if (after?.state === 'denied') throw new Error(`The person denied the use of their computer (${where}). Accept it; do not try another way.`);
-  throw new Error(`Waiting for the approval of the computer ${where} (Computer guard). End your turn with one short line saying so; Taskdesk sends you a message when it is approved, then try again.`);
+  throw new Error(`Waiting for the approval of the computer ${where} (Computer guard). End your turn with one short line saying so; Dreamshift sends you a message when it is approved, then try again.`);
 }
 setGrantProvider(grantForJob);
 /** The Mac refused this grant (it does not have it): over here too, so the next job asks again. */
@@ -237,9 +249,14 @@ export async function approveMacGrant(person: string | null, id: string, text: u
   if (typeof text !== 'string' || typeof signature !== 'string') throw new Error('No signed grant.');
   const m = matches(g, text);
   if (!m) throw new Error('The signed grant does not match the request.');
+  const rev = revOf(g);
   const r = await guardCall(person, { t: 'guard-grant', text, signature }, 30_000, 'guard', g.mac);
   if (!r.ok) throw new Error(r.error ?? 'The computer refused the grant.');
-  activate(g, { ...m, by: 'phone' });
+  // Re-check after the roundtrip: the request may have been denied, ended, or replaced by another command.
+  if (g.state !== 'pending') throw new Error(`This request is ${g.state} already.`);
+  const after = matches(g, text);
+  if (!after || (after.once && revOf(g) !== rev)) throw new Error('The signed grant does not match the request.');
+  activate(g, { ...after, by: 'phone' });
   return g;
 }
 
@@ -282,6 +299,9 @@ export function syncMacGrants(person: string | null, mac: string, live: string[]
   for (const g of load())
     if (g.person === key(person) && g.mac === mac && g.state === 'active' && !have.has(g.id)) Object.assign(g, { state: 'ended', endedBy: 'mac' }), (changed = true), fire(g);
   if (changed) save();
+  // Ended in the app while the computer was away: it still has it, so it drops it now (it only takes a grant away).
+  for (const g of load())
+    if (g.person === key(person) && g.mac === mac && g.state === 'ended' && (g.endedBy === 'app' || g.endedBy === 'phone') && have.has(g.id)) guardNotify(person, { t: 'guard-end', id: `end-${g.id}`, grant: g.id }, 'guard-end', mac);
 }
 
 export function denyMacGrant(person: string | null, id: string): MacGrant {
@@ -295,16 +315,19 @@ export function denyMacGrant(person: string | null, id: string): MacGrant {
   return g;
 }
 
-/** End now: the phone's signed revoke goes to the Mac; here the grant ends either way. */
-export async function endMacGrant(person: string | null, id: string, text: unknown, signature: unknown): Promise<MacGrant> {
+/** End now: the phone's signed revoke goes to the Mac; here the grant ends either way. Without a signature (the
+ *  app's End now, liveaccess.ts) the computer is told to drop it unsigned (`guard-end`): ending only takes a grant
+ *  away, so a server can never make or stretch one with it. A computer that is away gets it at its next hello. */
+export async function endMacGrant(person: string | null, id: string, text: unknown, signature: unknown, by: 'phone' | 'app' = 'phone'): Promise<MacGrant> {
   const g = getMacGrant(id);
   if (!g || g.person !== key(person)) throw new Error('No such access.');
   if (g.state === 'pending') return denyMacGrant(person, id);
   if (g.state === 'active') {
-    Object.assign(g, { state: 'ended', endedBy: 'phone' });
+    Object.assign(g, { state: 'ended', endedBy: by });
     save();
     fire(g);
     if (typeof text === 'string' && typeof signature === 'string') await guardCall(person, { t: 'guard-revoke', text, signature }, 30_000, 'guard', g.mac).catch(() => null);
+    else await guardCall(person, { t: 'guard-end', grant: g.id }, 15_000, 'guard-end', g.mac).catch(() => null);
   }
   return g;
 }
@@ -323,7 +346,7 @@ export async function pairBegin(person: string | null, commit: unknown): Promise
  *  Mac's answer names the logins key its code covered. */
 export async function pairMac(person: string | null, publicKey: unknown, nonce: unknown): Promise<{ ok: boolean; code?: string; error?: string; loginsKey?: string | null }> {
   if (typeof publicKey !== 'string' || publicKey.length > 200) throw new Error('No key.');
-  if (!isPairNonce(nonce)) throw new Error('No valid pairing nonce: update Taskdesk on the phone.');
+  if (!isPairNonce(nonce)) throw new Error('No valid pairing nonce: update Dreamshift on the phone.');
   console.log(`[mac guard] ${key(person) || 'single'}: pairing step 2: the computer shows the code`);
   const r = await guardCall(person, { t: 'guard-pair', publicKey, nonce }, 320_000, 'guard-pair2');
   console.log(`[mac guard] ${key(person) || 'single'}: pairing ${r.ok ? 'done (the computer trusts this phone)' : `not done: ${String(r.error ?? '').slice(0, 160)}`}`);
@@ -456,6 +479,9 @@ export async function setMacGuard(person: string | null, on: boolean): Promise<{
   if (r.ok && !on) endAllOf(person, 'mac');
   return r;
 }
+
+/** How long one approval on the Mac lasts (its own setting, ⇧D). No Touch ID: each approval's sheet names the time. */
+export const setMacWindow = (person: string | null, minutes: number) => guardCall(person, { t: 'guard-window', minutes }, 15_000, 'guard-window');
 
 /** Forget the paired iPhone on the Mac (Touch ID there): for a broken pairing or a phone that is gone. */
 export async function forgetMacPhone(person: string | null): Promise<{ ok: boolean; error?: string }> {

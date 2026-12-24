@@ -3,7 +3,7 @@ import { spawn } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
 import { test } from 'node:test';
-import { capOutput } from './capout.ts';
+import { capOutput, runCapped } from './capout.ts';
 
 /** A child whose stdout keeps streaming until it is killed (a login profile that prints without end). */
 function endless() {
@@ -45,6 +45,17 @@ test('exactly the cap is not over it', () => {
   assert.equal(out.text, '12345678');
 });
 
+test('a letter split between two chunks comes out whole', () => {
+  const c = endless();
+  const out = capOutput(c, [c.stdout, c.stderr], 1024);
+  const text = Buffer.from('Summary — Jürgen 👍');
+  c.stdout.write(text.subarray(0, 9)); // ends inside the dash
+  c.stderr.write('!'); // the other stream does not get the half letter
+  c.stdout.write(text.subarray(9, 21)); // ends inside the emoji
+  c.stdout.write(text.subarray(21));
+  assert.equal(out.text, 'Summary !— Jürgen 👍');
+});
+
 test('a real process that prints without end is ended', async () => {
   const child = spawn('yes', [], { stdio: ['ignore', 'pipe', 'ignore'] });
   const out = capOutput(child, [child.stdout], 1024 * 1024);
@@ -53,4 +64,26 @@ test('a real process that prints without end is ended', async () => {
   assert.equal(signal, 'SIGKILL');
   assert.equal(out.over, true);
   assert.ok(out.text.length <= 1024 * 1024);
+});
+
+test('runCapped gives the output and the exit code', async () => {
+  const r = await runCapped('sh', ['-c', 'echo hi; echo err >&2; exit 3'], { timeoutMs: 10_000, cap: 1024 });
+  assert.deepEqual(r, { code: 3, out: 'hi\n', over: false, timedOut: false });
+});
+
+test('runCapped: a command that cannot start gives code null', async () => {
+  const r = await runCapped('no-such-command-td', [], { timeoutMs: 10_000, cap: 1024 });
+  assert.equal(r.code, null);
+});
+
+test('runCapped: at the timeout the whole group gets SIGTERM first, also a child that holds the pipe open', async () => {
+  const started = Date.now();
+  // The background sleep keeps stdout open: only ending the whole process group ends the run. The trap shows the
+  // shell got SIGTERM (git cleans up its index.lock on it), not a SIGKILL.
+  // 3 s for the shell to start and set its trap: a SIGTERM before that ends it without "term" (sh alone takes about
+  // 0.8 s to start on a busy Mac, so 300 ms ended it before it had printed anything).
+  const r = await runCapped('sh', ['-c', 'trap "echo term; exit 0" TERM; sleep 30 & echo started; wait'], { timeoutMs: 3_000, cap: 1024 });
+  assert.equal(r.timedOut, true);
+  assert.equal(r.out, 'started\nterm\n');
+  assert.ok(Date.now() - started < 10_000, 'the run ended at the timeout');
 });

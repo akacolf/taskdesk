@@ -5,12 +5,11 @@
 //   `scripts/logins-setup.ts --item`. They never leave this Mac.
 // - sync: every SYNC_MS (and after a change) the vaults' lists (title, URLs, username, a card's last 4; no secrets)
 //   go to the server, so agents can name what they need. No secret ever goes along: the iPhone reads 1Password itself
-//   (its own tokens, the same SDK code, ios/Taskdesk/OnePassword.swift).
+//   (its own tokens, the same SDK code, ios/Dreamshift/OnePassword.swift).
 // - 1Password through the official SDK (vaultsdk.ts + vaultops.cjs, the code the iPhone runs too), no `op` here.
 // - live reads and changes: only for a request the iPhone signed (Face ID; checked here with the trusted key and this
 //   Mac's clock, each signature once) or that the person approved here with Touch ID (the helper's "confirm").
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { type ItemChange, type ReleaseItem, changeLines, cleanChange, readChange, readRelease, sameItem } from './itemlogins.ts';
@@ -23,11 +22,13 @@ import { aadFor, seal } from './sealed.ts';
 import { checkSigned } from './macguardsig.ts';
 import { loginsHelperPath, loginsKeyFile } from './loginsmac.ts';
 import { spawn } from 'node:child_process';
+import { cardLine, changeLine, loginLine, sourceOf } from './macprompt.ts';
+import { homeData } from './datahome.ts';
 
-export const tokensFile = () => process.env.TASKDESK_LOGINS_TOKENS || path.join(os.homedir(), '.taskdesk', 'logins-tokens.json');
+export const tokensFile = () => process.env.TASKDESK_LOGINS_TOKENS || path.join(homeData(), 'logins-tokens.json');
 /** What this Mac already read and sent (per item its version and list entry; no secrets), kept across restarts: a
  *  restart must not read a whole vault again (family accounts allow 1,000 reads a day). */
-export const seenFile = () => process.env.TASKDESK_LOGINS_SEEN || path.join(os.homedir(), '.taskdesk', 'logins-seen.json');
+export const seenFile = () => process.env.TASKDESK_LOGINS_SEEN || path.join(homeData(), 'logins-seen.json');
 export const SYNC_MS = 3 * 60_000;
 /** 1Password's family accounts allow service accounts only 1,000 reads a day (business: 50,000), so their vaults
  *  sync once an hour; business vaults every SYNC_MS. A rate limit pauses that vault for an hour. */
@@ -84,7 +85,7 @@ function helperCall(cmd: string, input: Record<string, unknown>): Promise<Record
       return resolve({ ok: false, error: 'The logins helper is missing (scripts/install.sh builds it).' });
     }
     let out = '';
-    p.stdout?.on('data', (d: Buffer) => (out += d.toString('utf8')));
+    p.stdout?.setEncoding('utf8').on('data', (d: string) => (out += d));
     p.on('error', () => resolve({ ok: false, error: 'The logins helper did not start.' }));
     p.on('close', () => {
       try {
@@ -106,7 +107,7 @@ const sameSlug = (slug: string) => loadVaults().vaults.filter((x) => slugOf(x.na
 export async function putToken(v: VaultToken): Promise<void> {
   const slug = slugOf(v.name);
   const clash = sameSlug(slug).find((x) => x.account !== v.account);
-  if (clash) throw new Error(`"${clash.name}" (${clash.account}) is set up here already and has the same name as "${v.name}" (${v.account}). Taskdesk knows vaults by name: rename one of them in 1Password, then run the setup again.`);
+  if (clash) throw new Error(`"${clash.name}" (${clash.account}) is set up here already and has the same name as "${v.name}" (${v.account}). Dreamshift knows vaults by name: rename one of them in 1Password, then run the setup again.`);
   const r = await helperCall('token-put', { name: keychainName(v), token: v.token });
   if (r.ok !== true) throw new Error(String(r.error ?? 'The Keychain refused the token.'));
   const s = loadVaults();
@@ -373,7 +374,7 @@ const once = (sig: string) => (used.has(sig) ? false : (used.add(sig), used.size
 
 // Each change request runs once on this Mac, however it arrives (the iPhone's signed change, Touch ID here, again after
 // a reconnect): its id is noted in a file before the change runs, with the result after.
-export const doneFile = () => process.env.TASKDESK_LOGINS_DONE || path.join(os.homedir(), '.taskdesk', 'logins-done.json');
+export const doneFile = () => process.env.TASKDESK_LOGINS_DONE || path.join(homeData(), 'logins-done.json');
 type Ran = { at: number; result?: { ok: boolean; item?: string; error?: string } };
 function loadDone(): Record<string, Ran> {
   try {
@@ -487,7 +488,7 @@ export async function onRead(m: Record<string, unknown>): Promise<Record<string,
   const key = trustedPhoneKey();
   if (!key || !config) return { ok: false, error: 'This computer has no paired phone or no logins config yet.' };
   const r = readRelease(key, m.text, m.signature);
-  if (!r || r.person !== config.person || r.id !== m.grant || !once(String(m.signature))) return { ok: false, error: 'The signed release is not valid here (update Taskdesk on the phone if this keeps happening).' };
+  if (!r || r.person !== config.person || r.id !== m.grant || !once(String(m.signature))) return { ok: false, error: 'The signed release is not valid here (update Dreamshift on the phone if this keeps happening).' };
   const { items, errors } = await readItems(r.items, r.vaults);
   return { ok: Object.keys(items).length > 0, items, ...(errors.length ? { error: errors.join('; ').slice(0, 300) } : {}) };
 }
@@ -498,7 +499,7 @@ export async function onChange(m: Record<string, unknown>, send: Send): Promise<
   const key = trustedPhoneKey();
   if (!key || !config) return { ok: false, error: 'This computer has no paired phone or no logins config yet.' };
   const r = readChange(key, m.text, m.signature, Date.now(), m.secrets);
-  if (!r || r.payload.person !== config.person || r.payload.id !== m.grant) return { ok: false, error: 'The signed change is not valid here (update Taskdesk on the phone if this keeps happening).' };
+  if (!r || r.payload.person !== config.person || r.payload.id !== m.grant) return { ok: false, error: 'The signed change is not valid here (update Dreamshift on the phone if this keeps happening).' };
   // Sent again (the answer got lost): the first result, nothing runs twice.
   const ran = loadDone()[r.payload.id];
   if (ran) return ran.result ?? { ok: false, error: 'This change ran on the computer already (or is running).' };
@@ -553,13 +554,14 @@ function confirm(title: string, info: string, onStart: (kill: () => void) => voi
 let confirmer = confirm;
 export const _setConfirm = (fn: typeof confirm) => void (confirmer = fn);
 
+/** The Touch ID sheet's text (macprompt.ts): the site first, then who asks, how long, from which vault. Item vaults
+ *  are always 1Password. */
 export function askText(a: AskShown): { title: string; info: string } {
-  if (a.kind === 'change') return { title: 'Taskdesk: change your 1Password?', info: `${a.taskTitle}\n\n${(a.lines ?? []).join('\n')}\n\n${a.reason}\n\nThis Mac makes exactly this change; the agent never sees a password.` };
+  if (a.kind === 'change') return changeLine({ lines: a.lines ?? [], taskTitle: a.taskTitle });
   const sites = [...new Set(a.items.flatMap((i) => i.hosts.map((h) => siteOf(h))))];
-  const items = a.items.map((i) => `• ${i.title}${i.last4 ? ` •••• ${i.last4}` : ''} (${i.vaultName})${i.hosts.length ? ` · ${i.hosts.join(', ')}` : ''}`).join('\n');
-  if (a.kind === 'card') return { title: 'Taskdesk: pay with a card?', info: `${a.taskTitle}\n\n${items}${a.amount ? `\nAmount (as the agent says): ${a.amount}` : ''}\n\n${a.reason}\n\nOne payment only; this card only.` };
-  const hours = a.minutes % 60 === 0 ? `${a.minutes / 60} h` : `${a.minutes} min`;
-  return { title: `Taskdesk: login for ${sites.join(', ')}?`, info: `${a.taskTitle}\n\n${items}\n\n${a.reason}\n\nOnly ${a.items.length === 1 ? 'this login goes' : 'these logins go'} to the server, for this task and these sites for ${hours}. The agent never sees them.` };
+  const source = sourceOf(a.items.map((i) => ({ name: i.vaultName, manager: 'onepassword' })));
+  if (a.kind === 'card') return cardLine({ sites, amount: a.amount ?? undefined, card: a.items.map((i) => `${i.title}${i.last4 ? ` •••• ${i.last4}` : ''}`).join(', '), taskTitle: a.taskTitle, submit: a.submit, source });
+  return loginLine({ sites, items: a.items.map((i) => ({ title: i.title, host: i.hosts[0] ?? '' })), taskTitle: a.taskTitle, minutes: a.minutes, source });
 }
 
 /** Changes approved here with Touch ID, by request id: run only when the server says this approval came first

@@ -26,10 +26,13 @@ const KEEP_MS = 7 * 24 * 60 * 60 * 1000;
 /** The newest downloads the view lists. */
 const LIST_MAX = 20;
 
-/** A safe file name, unique in dir. */
+/** The two extensions of a packed tar (".tar.gz"), which belong together, else '' (as in electron/downloads.cjs). */
+const packedTar = (name: string) => /[^.](\.tar\.(?:gz|bz2|xz|zst|lz|lzma|z))$/i.exec(name)?.[1] ?? '';
+
+/** A safe file name, unique in dir: a second logs.tar.gz is logs (2).tar.gz. */
 function freeName(dir: string, name: string): string {
   const safe = safeFileName(name, 'download', { parens: true });
-  const ext = path.extname(safe);
+  const ext = packedTar(safe) || path.extname(safe);
   const base = safe.slice(0, safe.length - ext.length);
   let out = safe;
   for (let i = 2; fs.existsSync(path.join(dir, out)); i++) out = `${base} (${i})${ext}`;
@@ -54,28 +57,33 @@ export async function watchDownloads(o: {
   cdp: CdpCaller;
   dir: string;
   taskOf: (frameId: string) => string | undefined;
-  onChange: (list: Download[]) => void;
+  onChange: (list: Download[], busyFrames: string[]) => void;
 }): Promise<void> {
   fs.mkdirSync(o.dir, { recursive: true });
   sweep(o.dir);
   const list: Download[] = [];
-  const byId = new Map<string, Download>();
+  // The view can forget a download while Chrome is still writing it.
+  const active = new Map<string, Download>();
+  const show = (d: Download) => {
+    if (list.includes(d)) return;
+    list.push(d);
+    if (list.length > LIST_MAX) list.shift();
+  };
   let lastSent = 0;
   const changed = (force: boolean) => {
     const now = Date.now();
     if (!force && now - lastSent < 400) return;
     lastSent = now;
-    o.onChange(list.slice(-LIST_MAX));
+    o.onChange(list.slice(), [...active.values()].flatMap(d => d.tab ? [d.tab] : []));
   };
   o.cdp.on('event', (method: string, p: any) => {
     if (method === 'Browser.downloadWillBegin' && typeof p?.guid === 'string') {
       const d: Download = { id: p.guid, name: String(p.suggestedFilename || 'download'), url: String(p.url ?? ''), task: o.taskOf(String(p.frameId ?? '')), tab: typeof p.frameId === 'string' ? p.frameId : undefined, at: Date.now(), state: 'progress', received: 0, total: 0 };
-      byId.set(d.id, d);
-      list.push(d);
-      if (list.length > LIST_MAX * 2) for (const old of list.splice(0, list.length - LIST_MAX)) byId.delete(old.id);
+      active.set(d.id, d);
+      show(d);
       changed(true);
     } else if (method === 'Browser.downloadProgress' && typeof p?.guid === 'string') {
-      const d = byId.get(p.guid);
+      const d = active.get(p.guid);
       if (!d) return;
       d.received = Number(p.receivedBytes) || 0;
       d.total = Number(p.totalBytes) || 0;
@@ -92,12 +100,13 @@ export async function watchDownloads(o: {
         } catch {
           if (fs.existsSync(src)) d.path = src;
         }
-        d.state = 'done';
-        changed(true);
+        d.state = d.path ? 'done' : 'canceled';
       } else if (p.state === 'canceled') {
         d.state = 'canceled';
-        changed(true);
-      } else changed(false);
+      } else return changed(false);
+      active.delete(d.id);
+      show(d);
+      changed(true);
     }
   });
   await o.cdp.call('Browser.setDownloadBehavior', { behavior: 'allowAndName', downloadPath: o.dir, eventsEnabled: true });

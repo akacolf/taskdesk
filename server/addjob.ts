@@ -1,26 +1,19 @@
 // One scheduled job added to a task: the `schedule` tool of an agent (tools.ts) and the New task screen's Repeat
 // (POST /api/tasks with `repeat`, routes/tasks.ts) both go through `addJob`, so both keep the same rules.
 import { randomUUID } from 'node:crypto';
+import { isOneDateCron } from '../web/repeat.ts';
+import { clip } from '../web/imagerefs.ts';
 import { type By, activity } from './activity.ts';
 import { nameJobs } from './runner.ts';
 import { nextCron, personZone, timeLabel, zoneOrNull } from './cronzone.ts';
 import { GATE_MIN_GAP, minGap } from './schedgate.ts';
-import { getTask, updateTask, type WorkflowJob } from './store.ts';
+import { getTask, updateTask } from './store.ts';
+import { metrics } from './goaltypes.ts';
 
+/** A cron with single spaces between its fields: "0  9 * * *" and "0 9 * * *" are the same job. */
 export const normalizeCron = (raw: string) => raw.trim().replace(/\s+/g, ' ');
 
-/** Older jobs can differ only in whitespace. Their ids still name separate state files. */
-export function jobAtCron(jobs: WorkflowJob[], cron: string) {
-  const matches = jobs.filter((j) => normalizeCron(j.cron) === cron);
-  if (matches.length > 1) return { error: `More than one job has the cron "${cron}". Pick a job in Scheduled.` };
-  return { job: matches.at(0) };
-}
-
-/** A cron that fires on one date only (a fixed day of the month in a fixed month): a one-off timer, not a recurring run. */
-export const isOneDateCron = (cron: string) => {
-  const f = cron.trim().split(/\s+/);
-  return f.length === 5 && /^\d+$/.test(f[2]) && /^\d+$/.test(f[3]);
-};
+export { isOneDateCron };
 
 export type CronCheck = { ok: true; cron: string; next: number } | { ok: false; why: 'invalid' | 'one-date' | 'often'; gap?: number };
 
@@ -49,32 +42,36 @@ export type JobArgs = {
   about?: string;
   /** who set it up, for the activity row (activity.ts byOf) */
   by?: By;
-  /** the time zone of the app that set it up (`tz` in the request); none: the person's current one, kept with the job */
+  /** the time zone of the app that set it up (`tz` in the request); none: the existing job's own zone, else the person's current one */
   tz?: unknown;
-  /** its first run is now (New task's Repeat): Scheduled shows it as its last run */
+  /** its first run is now (New task's Repeat): Scheduled shows it as its last run, and the job is the person's (`repeat`) */
   ranNow?: boolean;
 };
 
 /** Adds (or, for the same cron, replaces) a job of the task using the cron returned by `checkCron`. */
 export function addJob(taskId: string, args: JobArgs) {
   const t = getTask(taskId);
-  // "Every day 9:00" is 9:00 where the person is (#1170): the app's zone, else the person's current one; kept with the job.
-  const tz = zoneOrNull(args.tz) ?? personZone(t?.owner);
   const { cron } = args;
   const current = t?.workflow?.jobs ?? [];
-  const match = jobAtCron(current, cron);
-  if (match.error !== undefined) return { error: match.error };
-  const old = match.job;
-  const jobs = current.filter((j) => j !== old);
+  // A Bot's goal check keeps its own job: a schedule with the same time never takes it over (or resumes it).
+  const goalIds = new Set(metrics(t?.bot).map((g) => g.id));
+  const old = current.find((j) => !goalIds.has(j.id) && normalizeCron(j.cron) === cron);
+  // "Every day 9:00" is 9:00 where the person is (#1170): the app's zone, else the existing job's own zone (the same cron keeps it), else the person's current one.
+  const own = zoneOrNull(args.tz) ?? (old ? zoneOrNull(old.tz) : personZone(t?.owner));
+  const tz = own ?? personZone(t?.owner);
+  const jobs = current.filter((j) => goalIds.has(j.id) || normalizeCron(j.cron) !== cron);
   const next = nextCron(cron, Date.now(), tz)!;
   const gate = args.gate?.trim() || undefined;
   const model = args.model?.trim() || undefined;
-  const title = args.title?.trim().slice(0, 48) || (old?.prompt === args.prompt ? old?.title : undefined);
-  const about = args.about?.replace(/\s+/g, ' ').trim().slice(0, 200) || old?.about;
+  // clip, not slice: half an emoji is invalid text for the phone apps' decoders.
+  const title = clip(args.title?.trim() ?? '', 48) || (old?.prompt === args.prompt ? old?.title : undefined);
+  const about = clip(args.about?.replace(/\s+/g, ' ').trim() ?? '', 200) || old?.about;
   const fresh = args.fresh !== false;
   const connectors = fresh && args.connectors ? args.connectors : null;
+  // New task's Repeat is the person's own schedule, also when the same cron changes it later: no forgotten monitor (straycron.ts).
+  const repeat = args.ranNow || old?.repeat;
   // The same cron again: the same job (its id names its state file), resumed if it was paused.
-  jobs.push({ id: old?.id ?? randomUUID().slice(0, 8), ...(old?.stateTaskId ? { stateTaskId: old.stateTaskId } : {}), cron, prompt: args.prompt, ...(title ? { title } : {}), ...(about ? { about } : {}), ...(old?.last ? { last: old.last } : {}), nextRunAt: next, ...(tz ? { tz } : {}), ...(args.ranNow ? { lastRunAt: Date.now() } : {}), ...(gate ? { gate } : {}), ...(fresh ? { fresh: true } : {}), ...(model ? { model } : {}), ...(connectors ? { connectors } : {}) });
+  jobs.push({ id: old?.id ?? randomUUID().slice(0, 8), ...(old?.stateTaskId ? { stateTaskId: old.stateTaskId } : {}), cron, prompt: args.prompt, ...(title ? { title } : {}), ...(about ? { about } : {}), ...(old?.last ? { last: old.last } : {}), nextRunAt: next, ...(own ? { tz: own } : {}), ...(args.ranNow ? { lastRunAt: Date.now() } : {}), ...(repeat ? { repeat: true } : {}), ...(gate ? { gate } : {}), ...(fresh ? { fresh: true } : {}), ...(model ? { model } : {}), ...(connectors ? { connectors } : {}) });
   updateTask(taskId, { workflow: { jobs } });
   if (!title) void nameJobs(taskId).catch(() => {});
   const extras = [gate && 'with a gate', fresh && 'fresh sessions', connectors && (connectors.length ? `connectors: ${connectors.join(', ')}` : 'no connectors'), model].filter(Boolean).join(', ');

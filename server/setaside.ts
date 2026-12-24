@@ -7,6 +7,8 @@ import path from 'node:path';
 export function setAside(file: string, err: unknown): string {
   const to = `${file}.broken-${Date.now()}`;
   fs.renameSync(file, to);
-  console.error(`[taskdesk] ${path.basename(file)} does not read (${(err as Error).message}); kept as ${to}`);
+  // A parse error's message quotes the file (some hold sealed tokens): only its kind goes to the log.
+  const why = err instanceof SyntaxError ? err.name : (err as Error).message;
+  console.error(`[taskdesk] ${path.basename(file)} does not read (${why}); kept as ${to}`);
   return to;
 }

@@ -9,6 +9,12 @@ test("a fixed name is learned", () => {
   assert.deepEqual(learnWords("wir nutzen gpt for o", "wir nutzen GPT-4o"), ["GPT-4o"]);
 });
 
+test("a name split in two and joined by hand is learned", () => {
+  assert.deepEqual(learnWords("das läuft bei Acme Corp gut", "das läuft bei AcmeCorp gut"), ["AcmeCorp"]);
+  assert.deepEqual(learnWords("Mail an Open AI schicken", "Mail an OpenAI schicken"), ["OpenAI"]);
+  assert.deepEqual(learnWords("das ist ein guter tag", "das ist ein gutertag"), []);
+});
+
 test("rewording, lower-case fixes and a capital at a sentence start teach nothing", () => {
   assert.deepEqual(learnWords("das ist gut", "das ist super"), []);
   assert.deepEqual(learnWords("das ist gut", "das ist gutt"), []);

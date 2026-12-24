@@ -2,7 +2,7 @@
 import type { UpdateChannel, VersionInfo } from "./api.ts";
 import { t as tr } from "./i18n.ts";
 
-export type CareReports = "issue" | "issue+pr" | "off";
+export type CareReports = "issue" | "off";
 export type CareFailure = {
   id: string;
   at: number;
@@ -36,15 +36,14 @@ export type CareStatus = {
 export const CHANNEL_CHOICES: { id: UpdateChannel; label: string; tip: string }[] = [
   { id: "stable", label: "Stable", tip: "Releases only, the safest choice" }, // i18n-ignore
   { id: "beta", label: "Beta", tip: "Tested builds a few days before stable" }, // i18n-ignore
-  { id: "edge", label: "Edge", tip: "Every change as it is merged, for the people who build Taskdesk" }, // i18n-ignore
+  { id: "edge", label: "Edge", tip: "Every change as it is merged, for the people who build Dreamshift" }, // i18n-ignore
 ];
 /** A channel's name for a person (Stable, Beta, Edge); `trunk`, the old name of edge, reads Edge. */
 export const channelName = (c?: string): string => CHANNEL_CHOICES.find((x) => x.id === (c === "trunk" ? "edge" : c))?.label ?? "Stable";
 
 // English here; the page translates label and tip at render.
 export const REPORT_CHOICES: { id: CareReports; label: string; tip: string }[] = [
-  { id: "issue", label: "Issue", tip: "A GitHub issue for each problem in Taskdesk itself, masked, after a search for the same one (default)" }, // i18n-ignore
-  { id: "issue+pr", label: "Issue and fix", tip: "Also a pull request with the fix and a test from a fork or a worktree; never merged by itself" }, // i18n-ignore
+  { id: "issue", label: "Issue", tip: "A GitHub issue for each problem in Dreamshift itself, masked, after a search for the same one (default)" }, // i18n-ignore
   { id: "off", label: "Off", tip: "Nothing leaves by itself; Report a bug (⇧Q) still works" }, // i18n-ignore
 ];
 
@@ -82,7 +81,7 @@ export function updateLine(u: CareStatus["update"]): { text: string; warn: boole
 
 /** What the last nightly care run did, in one line. */
 export function nightlyLine(n: CareStatus["nightly"], now = Date.now()): string {
-  if (!n.available) return n.why ?? tr("Not on this install");
+  if (!n.available) return n.why ? tr(n.why) : tr("Not on this install");
   if (!n.on) return tr("Off");
   const when = (t: number) => {
     const h = Math.round((now - t) / 3600_000);

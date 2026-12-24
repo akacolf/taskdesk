@@ -1,5 +1,4 @@
-// Automatic re-login (relogin.ts): who does it, one task per person, at most one run per account per RETRY_MS, off
-// switch. The run itself is the agent's (reloginRunPrompt); no Claude Code runs here.
+// Historical relogin-target guards (relogin.ts) and proactive refresh-token expiry warning (accounts.ts).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -7,70 +6,32 @@ import os from 'node:os';
 import path from 'node:path';
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'td-relogin-'));
-process.env.TASKDESK_DATA = path.join(dir, 'data');
-process.env.HOME = dir;
-process.env.TASKDESK_MODE = 'server';
-process.env.TASKDESK_CLAUDE = path.join(dir, 'no-claude');
-process.env.TASKDESK_PEOPLE_HOME = path.join(dir, 'home');
-fs.mkdirSync(path.join(dir, 'data', 'events'), { recursive: true });
-const person = (id: string, name: string, admin: boolean) => ({
-  id,
-  name,
-  logins: [`${id}@example.com`],
-  linuxUser: `td-${id}`,
-  admin,
-  git: { name, email: `${id}@example.com` },
-  gateway: { port: 7400 },
-  accountOrder: [],
-  allowAgentWake: 'no',
-});
-fs.writeFileSync(path.join(process.env.TASKDESK_DATA, 'people.json'), JSON.stringify({ people: [person('ann', 'Ann', true), person('bob', 'Bob', false)] }));
+fs.mkdirSync(path.join(dir, 'events'), { recursive: true });
+process.env.TASKDESK_DATA = dir;
 
 const store = await import('./store.ts');
-const { requestRelogin, reloginPerson, RETRY_MS } = await import('./relogin.ts');
+const { blocksReloginProvider, codexReloginTargets } = await import('./relogin.ts');
+const { EXPIRING_SOON_MS, expiryWarning } = await import('./accounts.ts');
 
-const sent: { taskId: string; text: string }[] = [];
-const deliver = (taskId: string, text: string) => void sent.push({ taskId, text });
-
-test('who signs in again: the owner when a person, else the first admin', () => {
-  assert.equal(reloginPerson('bob'), 'bob');
-  assert.equal(reloginPerson('company'), 'ann');
-  assert.equal(reloginPerson('nobody'), 'ann');
-  // The person whose task hit it (or who asked) wins: a company account goes to them, not to the admin.
-  assert.equal(reloginPerson('company', 'bob'), 'bob');
-  assert.equal(reloginPerson('company', 'ghost'), 'ann');
+test('historical Codex re-login tasks still avoid selecting the broken Codex account', () => {
+  const task = store.createTask({
+    prompt: 'Codex re-login for Bob.',
+    cwd: dir,
+    model: 'sonnet',
+    provider: 'claude',
+    title: 'Codex re-login',
+  });
+  store.updateTask(task.id, { codexReloginTargets: ['codex-2'] });
+  assert.deepEqual(codexReloginTargets(task), ['codex-2']);
+  assert.equal(blocksReloginProvider(task, { id: 'codex-2', kind: 'codex' }), true);
+  assert.equal(blocksReloginProvider(task, { id: 'codex', kind: 'codex' }), false);
+  assert.equal(blocksReloginProvider(task, { id: 'claude', kind: 'claude' }), false);
 });
 
-test('a rejected account gets one run in the person\'s re-login task, then waits RETRY_MS', () => {
-  const now = 1_000_000_000_000;
-  const id = requestRelogin({ id: 'acme', email: 'claude@acme.test', owner: 'company' }, deliver, { now });
-  assert.ok(id);
-  const t = store.getTask(id!)!;
-  assert.equal(t.title, 'Claude account re-login');
-  assert.equal(t.owner, 'ann');
-  assert.equal(sent.length, 1);
-  assert.match(sent[0].text, /claude@acme\.test/);
-  assert.match(sent[0].text, /\/api\/accounts\/add/);
-  // Again within RETRY_MS: nothing (no loop on a sign-in that keeps failing) …
-  assert.equal(requestRelogin({ id: 'acme', email: 'claude@acme.test', owner: 'company' }, deliver, { now: now + 60_000 }), null);
-  assert.equal(sent.length, 1);
-  // … unless asked (POST /api/accounts/:id/relogin), and after RETRY_MS. Same task each time.
-  assert.equal(requestRelogin({ id: 'acme', email: 'claude@acme.test', owner: 'company' }, deliver, { now: now + 60_000, force: true }), id);
-  assert.equal(requestRelogin({ id: 'acme', email: 'claude@acme.test', owner: 'company' }, deliver, { now: now + 60_000 + RETRY_MS }), id);
-  assert.equal(sent.length, 3);
-  // Another person's own account: their own task.
-  const bobs = requestRelogin({ id: 'bob-own', email: 'bob@acme.test', owner: 'bob' }, deliver, { now });
-  assert.notEqual(bobs, id);
-  assert.equal(store.getTask(bobs!)!.owner, 'bob');
-  // A company account hit by Bob's task: Bob's task, not the admin's.
-  assert.equal(requestRelogin({ id: 'acme-2', email: 'claude-2@acme.test', owner: 'company' }, deliver, { now, person: 'bob' }), bobs);
-});
-
-test('TASKDESK_RELOGIN=off turns it off', () => {
-  process.env.TASKDESK_RELOGIN = 'off';
-  try {
-    assert.equal(requestRelogin({ id: 'other', email: 'x@acme.test', owner: 'company' }, deliver, { force: true }), null);
-  } finally {
-    delete process.env.TASKDESK_RELOGIN;
-  }
+test('expiryWarning flags refresh tokens expiring within EXPIRING_SOON_MS (or already past) and ignores healthy ones', () => {
+  const now = 1_800_000_000_000;
+  assert.deepEqual(expiryWarning(null, now), { refreshTokenExpiresAt: null, expiringSoon: false });
+  assert.deepEqual(expiryWarning(now + EXPIRING_SOON_MS + 60_000, now), { refreshTokenExpiresAt: now + EXPIRING_SOON_MS + 60_000, expiringSoon: false });
+  assert.deepEqual(expiryWarning(now + EXPIRING_SOON_MS - 1_000, now), { refreshTokenExpiresAt: now + EXPIRING_SOON_MS - 1_000, expiringSoon: true });
+  assert.deepEqual(expiryWarning(now - 1_000, now), { refreshTokenExpiresAt: now - 1_000, expiringSoon: true });
 });

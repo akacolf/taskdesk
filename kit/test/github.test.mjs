@@ -1,11 +1,13 @@
-// Taskdesk's GitHub App sign-in (lib/github.mjs): device flow, token record, renewal, the repo choice.
+// Dreamshift's GitHub App sign-in (lib/github.mjs): device flow, token record, renewal, the repo choice.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { APP, APP_CONFIG, APP_TOKEN_KEY, DEFAULT_APP, INSTALL_URL, appFor, appProblem, appTokenAt, ghAccounts, installUrl, isGithubMcp, login, needsRenewal, onlyAppLogin, record, refresh, setApp, tokenClientId } from '../lib/github.mjs'
+import { APP, APP_CONFIG, APP_TOKEN_KEY, DEFAULT_APP, INSTALL_URL, appFor, appProblem, appTokenAt, ghAccounts, guardRealGh, installUrl, isGithubMcp, login, logout, needsRenewal, onlyAppLogin, reachableRepos, record, refresh, setApp, tokenClientId } from '../lib/github.mjs'
 
+// Every test injects a fake gh (`cli`, `gh`); should one miss it, gh still only sees a temp config folder.
+process.env.GH_CONFIG_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'td-gh-config-'))
 const tmp = () => path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'td-gh-')), 'github-app.json')
 const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
 
@@ -61,7 +63,7 @@ test('login: device code with the app\'s client id only (no secret), token to gh
   assert.match(out, /code: ABCD-1234/)
   assert.match(out, /https:\/\/github\.com\/login\/device/)
   assert.ok(out.indexOf(INSTALL_URL) > out.indexOf('login/device'))
-  assert.match(out, /Taskdesk can use 1 repository/)
+  assert.match(out, /Dreamshift can use 1 repository/)
   assert.match(out, /Bug reports work now/)
   const saved = JSON.parse(fs.readFileSync(file, 'utf8'))
   assert.equal(saved.refresh_token, 'ghr_ref')
@@ -114,6 +116,8 @@ test('gh auth status: every account on github.com by its whole login, a managed 
   assert.deepEqual(ghAccounts(status), ['alex_acme', 'octo-cat'])
   assert.deepEqual(ghAccounts(`${status}\n${status}`), ['alex_acme', 'octo-cat'])
   assert.deepEqual(ghAccounts('You are not logged into any GitHub hosts.'), [])
+  // gh before 2.40: "Logged in to github.com as <login>".
+  assert.deepEqual(ghAccounts('github.com\n  ✓ Logged in to github.com as octo-cat (oauth_token)'), ['octo-cat'])
 })
 
 test('one way only: a managed user signed in through the app keeps the login', () => {
@@ -226,7 +230,7 @@ test('appProblem: client IDs Iv1./Iv23…, slugs lowercase with single dashes', 
   for (const clientId of ['Iv1.0123456789ABCDEF', 'Iv23li AbCdEfGhIjKlM', 'Iv23liAbCdEfGhIjKl-n']) assert.match(appProblem({ slug: 'acme', clientId }), /a character/, clientId)
 })
 
-test('appFor: Taskdesk Agents by default; the own app once set; a broken file means the default', () => {
+test('appFor: Dreamshift Agents by default; the own app once set; a broken file means the default', () => {
   const file = tmp()
   assert.deepEqual(appFor(file), { ...DEFAULT_APP, own: false })
   assert.equal(installUrl(appFor(file)), INSTALL_URL)
@@ -237,6 +241,48 @@ test('appFor: Taskdesk Agents by default; the own app once set; a broken file me
   assert.equal(appFor(file).own, false)
   fs.writeFileSync(path.join(path.dirname(file), APP_CONFIG), '{not json')
   assert.equal(appFor(file).clientId, DEFAULT_APP.clientId)
+})
+
+test('logout: gh forgets every github.com account and the token file goes; the app setting stays', () => {
+  const file = tmp()
+  fs.writeFileSync(file, JSON.stringify({ client_id: OWN.clientId, access_token: 'ghu_own', login: 'alex-demo' }))
+  setApp(OWN, { file, cli: fakeCli('ghu_own', ['alex-demo']).cli })
+  const out = []
+  let accounts = ['alex-demo', 'octo']
+  const cli = { token: () => null, accounts: () => accounts, logout: (u) => { out.push(u); accounts = accounts.filter(a => a !== u) } }
+  assert.deepEqual(logout({ file, cli }), { signedOut: true, login: 'alex-demo', left: [] })
+  assert.deepEqual(out, ['alex-demo', 'octo'])
+  assert.equal(fs.existsSync(file), false)
+  assert.equal(appFor(file).own, true, 'the own GitHub App is a setting, not part of the sign-in')
+  // Nothing to sign out: nothing happens. A login gh refuses to drop is reported.
+  assert.deepEqual(logout({ file: tmp(), cli: fakeCli(null, []).cli }), { signedOut: false, login: null, left: [] })
+  const stuck = fakeCli('gho_x', ['octo'])
+  assert.deepEqual(logout({ file: tmp(), cli: stuck.cli }), { signedOut: true, login: 'octo', left: ['octo'] })
+  // No account named, but gh still hands out a token (GH_TOKEN): not signed out.
+  const envToken = fakeCli('ghp_env', [])
+  const r = logout({ file: tmp(), cli: envToken.cli })
+  assert.equal(r.signedOut, true)
+  assert.equal(r.left.length, 1)
+  assert.doesNotMatch(r.left[0], /ghp_env/, 'never the token itself')
+  // gh cannot run (not installed): an error, never "signed out".
+  const noGh = { token: () => null, accounts: () => { throw new Error('The GitHub CLI (gh) could not run: ENOENT') }, logout: () => assert.fail('no gh') }
+  assert.throws(() => logout({ file: tmp(), cli: noGh }), /could not run/)
+})
+
+test('guardRealGh: inside a test gh may change a login only in a temp config folder', () => {
+  const ctx = { NODE_TEST_CONTEXT: 'child' }
+  assert.throws(() => guardRealGh({ ...ctx }), /Refused in a test/)
+  assert.throws(() => guardRealGh({ ...ctx, GH_CONFIG_DIR: path.join(os.userInfo().homedir, '.config', 'gh') }), /Refused in a test/)
+  assert.doesNotThrow(() => guardRealGh({ ...ctx, GH_CONFIG_DIR: fs.mkdtempSync(path.join(os.tmpdir(), 'td-gh-guard-')) }))
+})
+
+test('refresh: a sign-out while GitHub answers keeps the person signed out', async () => {
+  const file = tmp()
+  const now = Date.now()
+  fs.writeFileSync(file, JSON.stringify({ access_token: 'ghu_old', expires_at: now + 60_000, refresh_token: 'ghr_old', refresh_expires_at: now + 1e9, login: 'octo' }))
+  const { fetchImpl } = fakeGithub({ 'POST /login/oauth/access_token': () => (fs.rmSync(file), { access_token: 'ghu_new', expires_in: 28800, refresh_token: 'ghr_new' }) })
+  assert.equal(await refresh({ file, now, fetchImpl, gh: () => assert.fail('no token to gh after a sign-out') }), 'none')
+  assert.equal(fs.existsSync(file), false)
 })
 
 test('setApp: another app drops the saved token and gh\'s copy of it; the same app keeps it', () => {
@@ -253,7 +299,7 @@ test('setApp: another app drops the saved token and gh\'s copy of it; the same a
   assert.deepEqual(setApp({ slug: ' acme-agents ', clientId: OWN.clientId }, { file, cli: same.cli }), { app: { ...OWN, own: true }, changed: false, signedOut: false })
   assert.equal(loadSaved(file).access_token, 'ghu_own')
   assert.deepEqual(same.out, [])
-  // Back to Taskdesk Agents: the own app's token goes; gh keeps a token that is not this one.
+  // Back to Dreamshift Agents: the own app's token goes; gh keeps a token that is not this one.
   const other = fakeCli('gho_mine', ['octo'])
   assert.deepEqual(setApp(null, { file, cli: other.cli }), { app: { ...DEFAULT_APP, own: false }, changed: true, signedOut: true })
   assert.equal(fs.existsSync(file), false)
@@ -294,13 +340,53 @@ test('login and refresh use the own app\'s client ID and record it with the toke
 test('refresh never sends a refresh token to another client ID than the one that issued it', async () => {
   const file = tmp()
   const now = 1_000_000_000
-  // A record from before client_id belongs to Taskdesk Agents; the app set now is another one.
+  // A record from before client_id belongs to Dreamshift Agents; the app set now is another one.
   fs.writeFileSync(file, JSON.stringify({ access_token: 'ghu_old', expires_at: now + 60_000, refresh_token: 'ghr_old', refresh_expires_at: now + 1e9, login: 'octo' }))
   fs.writeFileSync(path.join(path.dirname(file), APP_CONFIG), JSON.stringify(OWN))
   assert.equal(await refresh({ file, now, fetchImpl: () => assert.fail('no call to GitHub'), gh: () => assert.fail('no gh') }), 'other-app')
   assert.equal(tokenClientId(loadSaved(file)), DEFAULT_APP.clientId)
-  // The other way round: a token of the own app, back on Taskdesk Agents.
+  // The other way round: a token of the own app, back on Dreamshift Agents.
   const own = tmp()
   fs.writeFileSync(own, JSON.stringify({ client_id: OWN.clientId, access_token: 'ghu_own', expires_at: now + 60_000, refresh_token: 'ghr_own', refresh_expires_at: now + 1e9 }))
   assert.equal(await refresh({ file: own, now, fetchImpl: () => assert.fail('no call to GitHub'), gh: () => assert.fail('no gh') }), 'other-app')
+})
+
+test('refresh: a renewal another process made meanwhile is used, never read as "ended"; the request has a timeout', async () => {
+  const file = tmp()
+  const now = Date.now()
+  fs.writeFileSync(file, JSON.stringify({ client_id: APP.clientId, access_token: 'a', expires_at: now + 60_000, refresh_token: 'r1', refresh_expires_at: now + 1e9 }), { mode: 0o600 })
+  let signal
+  const fetchImpl = async (u, init = {}) => {
+    signal = init.signal
+    // The other process renewed first: its new token is on disk, and GitHub refuses our (used) one.
+    fs.writeFileSync(file, JSON.stringify({ client_id: APP.clientId, access_token: 'b', expires_at: now + 8 * 3600_000, refresh_token: 'r2', refresh_expires_at: now + 1e9 }))
+    return json({ error: 'bad_refresh_token' })
+  }
+  assert.equal(await refresh({ file, now, fetchImpl, gh: () => assert.fail('no gh') }), 'fresh')
+  assert.ok(signal instanceof AbortSignal)
+  assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).refresh_token, 'r2')
+})
+
+test('reachableRepos reads every page: an app on all of an organization\'s 230 repositories names all of them', async () => {
+  const page = (u) => Number(new URL(u, 'https://x').searchParams.get('page'))
+  const { fetchImpl } = fakeGithub({
+    'GET /user/installations': () => ({ total_count: 1, installations: [{ id: 1 }] }),
+    'GET /user/installations/1/repositories': (_, all) => {
+      const p = page(all.at(-1).key.slice(4))
+      return { total_count: 230, repositories: Array.from({ length: p < 3 ? 100 : 30 }, (_, i) => ({ full_name: `acme/r${(p - 1) * 100 + i}` })) }
+    },
+  })
+  const r = await reachableRepos('ghu_x', fetchImpl)
+  assert.equal(r.repos.length, 230)
+  assert.equal(r.repos.at(-1), 'acme/r229')
+})
+
+test('GitHub API requests set a timeout signal so a stalled response cannot hang', async () => {
+  let signal
+  const fetchImpl = async (_url, init = {}) => {
+    signal = init.signal
+    return json({ total_count: 0, installations: [] })
+  }
+  await reachableRepos('ghu_x', fetchImpl)
+  assert.ok(signal instanceof AbortSignal)
 })

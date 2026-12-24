@@ -7,16 +7,17 @@ import { ariaKeys } from "./keys.ts";
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { api } from "./api.ts";
-import { Button, IconButton, Kbd, Menu, Segmented } from "./ui.tsx";
+import { Badge, Button, IconButton, Kbd, Menu, Segmented } from "./ui.tsx";
 import { I } from "./icons.tsx";
 import { t, useT, whenAt } from "./i18n.ts";
 import { history, record, recordCant, undoable, type UndoStep } from "./undo.ts";
 import { INBOX_COMPOSE } from "./inboxcommands.ts";
 import { remindAtOf, suggestWhen } from "./when.ts";
-import { attemptKey, endAttempt, isNetworkError, UNDO_DEFAULT } from "./sendlater.ts";
+import { attemptKey, cancelInFlight, endAttempt, isNetworkError, restoreOnScheduleUndo, UNDO_DEFAULT } from "./sendlater.ts";
 import { SetRow } from "./Settings.tsx";
 import { failedList, localZone, REMIND_PRESETS, scheduledList, scheduledOf, secondsLeft, sendLaterPresets, waitingFollowUp, type FollowUp, type OutBody, type OutItem, type OutKind, type Remind, type UndoSeconds } from "./sendlater.ts";
 import { channelName, type InboxSource, type InboxThread } from "./inbox-rules.ts";
+import { InboxListSkeleton } from "./skeletons.tsx";
 
 /** The Inbox's live message (InboxPage.tsx INBOX_EVENT; the same name, kept here so the two files do not import each other). */
 const INBOX_EVENT = "taskdesk:inbox";
@@ -28,6 +29,8 @@ export type Outbox = { undoSeconds: UndoSeconds; items: OutItem[]; followups: Fo
 // ---- The outbox, read once for every part of the page and again on every change of the Inbox ----
 
 let box: Outbox | null = null;
+/** The first read failed: nothing more is coming, so the page stops waiting for it (no shimmer for good). */
+let boxFailed = false;
 const subs = new Set<() => void>();
 let loading = false;
 let again = false;
@@ -37,15 +40,22 @@ function loadOutbox() {
   api.inboxOutbox().then(
     (b) => {
       box = b;
+      boxFailed = false;
       for (const f of subs) f();
     },
-    () => {},
+    () => {
+      boxFailed = !box;
+      for (const f of subs) f();
+    },
   ).finally(() => {
     loading = false;
     if (again) (again = false), loadOutbox();
   });
 }
 let listening = false;
+/** The outbox's first read is still on its way (the Inbox list and Scheduled wait for it instead of jumping later). */
+export const outboxPending = () => !box && !boxFailed;
+
 export function useOutbox(): Outbox | null {
   const [, force] = useReducer((x: number) => x + 1, 0);
   useEffect(() => {
@@ -108,13 +118,16 @@ function giveBack(item: OutItem) {
   giveBackEntry({ kind: item.kind, thread: item.thread, source: item.source, body: item.body, snap: snaps.get(item.id)?.snap });
 }
 
-/** Undo of a send in its undo window: restores the compose at once and cancels the held send on the service. */
+/** Undo of a send in its undo window: cancels the held send on the service, then restores the compose. Still in flight: cancelled by its key at once (`cancelInFlight`). */
 async function undoHeld(id: string) {
   dismiss(id);
   const entry = snaps.get(id);
-  if (inflight.has(id)) {
+  const pending = inflight.get(id);
+  if (pending) {
     cancelledEarly.add(id);
+    await cancelInFlight(() => api.inboxOutCancel(id), pending);
     if (entry) giveBackEntry(entry);
+    loadOutbox();
     return;
   }
   const r = await api.inboxOutCancel(id);
@@ -128,7 +141,15 @@ async function undoHeld(id: string) {
  * Send feels instant. On failure before the send is held, restores the compose and rejects.
  */
 export async function sendTimed(o: { kind: "reply" | "compose"; thread?: string; source?: string; body: OutBody; sendAt?: number; remind?: Remind | null; what: string; snapshot?: Snapshot; key?: string; scope?: string }): Promise<{ item: OutItem; thread?: InboxThread }> {
-  const key = o.key ?? (o.scope ? attemptKey(o.scope, JSON.stringify(o.body)) : newKey());
+  const request = {
+    kind: o.kind,
+    ...(o.thread ? { thread: o.thread } : {}),
+    ...(o.source ? { source: o.source } : {}),
+    body: o.body,
+    ...(o.sendAt ? { sendAt: o.sendAt } : {}),
+    ...(o.remind ? { remind: o.remind } : {}),
+  };
+  const key = o.key ?? (o.scope ? attemptKey(o.scope, request) : newKey());
   const entry: SnapEntry = { snap: o.snapshot, kind: o.kind, thread: o.thread, source: o.source, body: o.body };
   snaps.set(key, entry);
   let step: UndoStep | null = null;
@@ -139,7 +160,7 @@ export async function sendTimed(o: { kind: "reply" | "compose"; thread?: string;
     else recordCant(o.what, t("It went out already."));
     show({ id: key, what: o.what, step, sendAt: optimisticAt });
   }
-  const req = api.inboxOutSend({ key, kind: o.kind, ...(o.thread ? { thread: o.thread } : {}), ...(o.source ? { source: o.source } : {}), body: o.body, ...(o.sendAt ? { sendAt: o.sendAt } : {}), tz: localZone(), ...(o.remind ? { remind: o.remind } : {}) });
+  const req = api.inboxOutSend({ key, ...request, tz: localZone() });
   inflight.set(key, req);
   let r: { item: OutItem; thread?: InboxThread };
   try {
@@ -150,12 +171,12 @@ export async function sendTimed(o: { kind: "reply" | "compose"; thread?: string;
     if (step) history.drop(step);
     dismiss(key);
     if (!wasCancelled) giveBackEntry(entry);
-    if (isNetworkError(e)) throw Object.assign(new Error(t("No answer from Taskdesk. Send again: it will not go out twice.")), { network: true });
-    if (o.scope) endAttempt(o.scope);
+    if (isNetworkError(e)) throw Object.assign(new Error(t("No answer from Dreamshift. Send again: it will not go out twice.")), { network: true });
+    if (o.scope) endAttempt(o.scope, key);
     throw e;
   }
   inflight.delete(key);
-  if (o.scope) endAttempt(o.scope);
+  if (o.scope) endAttempt(o.scope, key);
   const it = r.item;
   snaps.set(it.id, { ...entry, item: it, body: it.body, thread: it.thread ?? entry.thread, source: it.source });
   if (cancelledEarly.has(key)) {
@@ -187,14 +208,14 @@ export async function sendTimed(o: { kind: "reply" | "compose"; thread?: string;
 }
 
 /** Cancel (or Edit: its text back into the compose) of a send later. Z brings it back (`restore`). */
-export function cancelHeld(item: OutItem, edit: boolean, quietly = false): Promise<unknown> {
+export function cancelHeld(item: OutItem, edit: boolean, undoSchedule = false): Promise<unknown> {
   const run = () =>
     api.inboxOutCancel(item.id).then((r) => {
-      if (edit) giveBack(r.item);
+      if (edit || (undoSchedule && restoreOnScheduleUndo(r.item, () => localStorage.getItem("inbox:compose")))) giveBack(r.item);
       loadOutbox();
       return r;
     });
-  if (quietly) return run();
+  if (undoSchedule) return run();
   return undoable(edit ? t("Took the scheduled send back to edit it") : t("Cancelled a scheduled send"), run, () => api.inboxOutRestore(item.id).then(() => loadOutbox()));
 }
 
@@ -311,7 +332,7 @@ export function TimePicker({ remind = false, onPick, onClose }: { remind?: boole
     <div className="scrim" onMouseDown={onClose}>
       <div /* design-lint: allow the same picker as the reminder dialog (dialogs.tsx RemindDialog) */ className="dialog remind-dialog snd-picker" role="dialog" aria-label={remind ? tr("Remind me if no reply") : tr("Send later")} onMouseDown={(e) => e.stopPropagation()} onKeyDown={onKey}>
         <h2>{remind ? tr("Remind me if no reply") : tr("Send later")}</h2>
-        <p className="dialog-lede">{remind ? tr("The conversation comes back to the top of your Inbox, marked “No reply yet”, if nobody else writes in it by then.") : tr("Taskdesk sends it at this time, also when this window is closed. Times are in your time zone ({zone}).", { zone: localZone() })}</p>
+        <p className="dialog-lede">{remind ? tr("The conversation comes back to the top of your Inbox, marked “No reply yet”, if nobody else writes in it by then.") : tr("Dreamshift sends it at this time, also when this window is closed. Times are in your time zone ({zone}).", { zone: localZone() })}</p>
         <label className="remind-custom">
           <input ref={input} value={q} onChange={(e) => setQ(e.target.value)} placeholder={tr("Type a time: tomorrow 3pm, fri 9, in 2 days, 24.12.")} spellCheck={false} aria-label={tr("A time in words")} />
           {q.trim() && rows.length === 0 && <span className="remind-preview bad">{tr("Not a time")}</span>}
@@ -496,7 +517,7 @@ export function ScheduledView({ sources, threads, onOpen, flash, badge }: { sour
     window.addEventListener("keydown", on, true);
     return () => window.removeEventListener("keydown", on, true);
   }, [rows, sel, open, flash, tr]);
-  if (!outbox) return null;
+  if (!outbox) return outboxPending() ? <InboxListSkeleton label={tr("Loading…")} /> : null;
   if (!rows.length)
     return (
       <div className="snd-empty">
@@ -518,7 +539,7 @@ export function ScheduledView({ sources, threads, onOpen, flash, badge }: { sour
               {badge(s)}
               <span className="ib-who">{to || (s ? channelName(s.channel) : "")}</span>
               <span className="ib-line">
-                {it.state === "failed" ? <span className="ib-tag urg">{tr("Not sent")}</span> : <span className="ib-tag draft">{tr("Scheduled")}</span>}
+                {it.state === "failed" ? <Badge size="sm" tone="bad" className="ib-tag">{tr("Not sent")}</Badge> : <Badge size="sm" tone="outline" className="ib-tag">{tr("Scheduled")}</Badge>}
                 <span className="ib-subj">{subject}</span>
                 <span className="ib-pv">— {it.state === "failed" ? it.error : (it.body.text ?? "").replace(/\s+/g, " ").slice(0, 160)}</span>
               </span>
@@ -556,7 +577,7 @@ export function UndoSendRow() {
     void api.inboxUndoWindow(n).then(loadOutbox, loadOutbox);
   };
   return (
-    <SetRow label={tr("Undo send")} tip={tr("After Send in the Inbox a mail waits this long before it goes out; Z or Undo puts it back into the compose. Taskdesk holds it, so closing the window still sends it; your own setting")}>
+    <SetRow label={tr("Undo send")} tip={tr("After Send in the Inbox a mail waits this long before it goes out; Z or Undo puts it back into the compose. Dreamshift holds it, so closing the window still sends it; your own setting")}>
       <Segmented as="span" label={tr("Undo send")} value={cur} onChange={pick} options={[{ value: "0", label: tr("Off") }, { value: "5", label: tr("{n} s", { n: 5 }) }, { value: "10", label: tr("{n} s", { n: 10 }) }, { value: "20", label: tr("{n} s", { n: 20 }) }]} />
     </SetRow>
   );

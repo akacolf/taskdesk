@@ -24,7 +24,7 @@ xcrun simctl list runtimes | grep -q '^iOS' || xcodebuild -downloadPlatform iOS
 
 echo "== 2/3 user tdci"
 if ! id tdci >/dev/null 2>&1; then
-  sysadminctl -addUser tdci -fullName "Taskdesk CI" -password "$(openssl rand -base64 30)" -home /Users/tdci
+  sysadminctl -addUser tdci -fullName "Dreamshift CI" -password "$(openssl rand -base64 30)" -home /Users/tdci
   createhomedir -c -u tdci >/dev/null
   dscl . create /Users/tdci IsHidden 1
 fi
@@ -32,7 +32,11 @@ chmod 700 "/Users/$owner"   # the person's home: closed to other users (tdci)
 
 echo "== 3/3 runner as root-owned LaunchDaemon"
 uid="$(id -u "$owner")"
-for l in "$(ls "/Users/$owner/Library/LaunchAgents" | grep -m1 '^actions\.runner\..*\.plist$' || true)" dev.taskdesk.ci-runner-gate.plist; do
+runner_plist=''
+for p in "/Users/$owner/Library/LaunchAgents"/actions.runner.*.plist; do
+  if [ -f "$p" ]; then runner_plist="${p##*/}"; break; fi
+done
+for l in "$runner_plist" dev.taskdesk.ci-runner-gate.plist; do
   [ -n "$l" ] && [ -f "/Users/$owner/Library/LaunchAgents/$l" ] || continue
   launchctl bootout "gui/$uid" "/Users/$owner/Library/LaunchAgents/$l" 2>/dev/null || true
   rm -f "/Users/$owner/Library/LaunchAgents/$l"
@@ -50,25 +54,27 @@ open(p, 'w', encoding='utf-8').write(json.dumps(d, indent=2))
 PY
 cat > "$r/job-guard.sh" <<'EOF'
 #!/bin/bash
-# Runs before every job. Only ios.yml from master of taskdeskdev/taskdesk may run here: never code from a PR
-# or an unreviewed branch (push to master, a manual or scheduled run of master).
+# Runs before every job. Only ios.yml from master of taskdeskdev/taskdesk (dreamshiftdev/dreamshift after the move
+# to the organization dreamshiftdev) may run here: never code from a PR or an unreviewed branch (push to master, a
+# manual or scheduled run of master).
 case "$GITHUB_EVENT_NAME" in push|workflow_dispatch|schedule) ;; *) echo "job-guard: event $GITHUB_EVENT_NAME not allowed on this Mac"; exit 1;; esac
 [ "$GITHUB_REF" = refs/heads/master ] || { echo "job-guard: ref $GITHUB_REF not allowed"; exit 1; }
-[ "$GITHUB_WORKFLOW_REF" = "taskdeskdev/taskdesk/.github/workflows/ios.yml@refs/heads/master" ] || { echo "job-guard: workflow $GITHUB_WORKFLOW_REF not allowed"; exit 1; }
+case "$GITHUB_WORKFLOW_REF" in
+  taskdeskdev/taskdesk/.github/workflows/ios.yml@refs/heads/master|dreamshiftdev/dreamshift/.github/workflows/ios.yml@refs/heads/master) ;;
+  *) echo "job-guard: workflow $GITHUB_WORKFLOW_REF not allowed"; exit 1;;
+esac
 echo "job-guard: ok ($GITHUB_EVENT_NAME $GITHUB_WORKFLOW_REF)"
 EOF
 cat > "$r/job-done.sh" <<'EOF'
 #!/bin/bash
-# After every job: no simulator, no Taskdesk server left running.
+# After every job: no simulator, no Dreamshift server left running.
 xcrun simctl shutdown all 2>/dev/null || true
 pkill -u "$(id -u)" -f 'TASKDESK_MODE=server|node .*server/' 2>/dev/null || true
 exit 0
 EOF
-ip="$(grep '^SHOTS_IP=' "$r/.env" | cut -d= -f2)"
 cat > "$r/.env" <<EOF
 ACTIONS_RUNNER_HOOK_JOB_STARTED=$r/job-guard.sh
 ACTIONS_RUNNER_HOOK_JOB_COMPLETED=$r/job-done.sh
-SHOTS_IP=$ip
 SHOTS_PORT=5282
 LANG=en_US.UTF-8
 PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin

@@ -7,10 +7,10 @@
 GO_VERSION="$(sed -n 's/^go \([0-9.]*\)$/\1/p' "$ROOT/mesh/go.mod")"
 mesh_go_sum() {
   case "$1" in
-    go1.27.4.darwin-arm64) echo 91a44a2b8a716600ad94a4f143e156116620db8828086a6e3602291be9bd0bb4 ;;
-    go1.27.4.darwin-amd64) echo 2b799377704ef12db39bd254995d5c348c9cc8d86562ca817724390e56c38f43 ;;
-    go1.27.4.linux-amd64) echo 7226736c2339719cda28fbf3a54d71aa63bcefe376e98cef00034268dab24840 ;;
-    go1.27.4.linux-arm64) echo 3392582988a273a87ab5043ee1b2c9c17a2c3c00580bf9326c47a2e0aaaeac92 ;;
+    go1.27.5.darwin-arm64) echo fc3e42ad253316ca380b8c79650e5949a2070035240bcba14020400eef19d2b0 ;;
+    go1.27.5.darwin-amd64) echo 830cfc7aa9cac957f03908131bee2a0e0e5d5b22f1596e2b5dcdd8740e1ee597 ;;
+    go1.27.5.linux-amd64) echo 174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91 ;;
+    go1.27.5.linux-arm64) echo 6646f0fca41f88090aef3ebbfc2b93a80b33c329f16f8a140302809eea0ebbdb ;;
   esac
 }
 sha256() { if command -v shasum >/dev/null 2>&1; then shasum -a 256 "$@"; else sha256sum "$@"; fi; }

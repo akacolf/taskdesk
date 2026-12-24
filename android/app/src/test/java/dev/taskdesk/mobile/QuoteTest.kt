@@ -12,7 +12,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** Every case of web/quote.cases.json (the test resources include web/), the cases web/quote.test.ts and
- *  ios/TaskdeskTests/QuoteTests.swift run too. */
+ *  ios/DreamshiftTests/QuoteTests.swift run too. */
 class QuoteTest {
     private val cases = Json.parseToJsonElement(javaClass.classLoader!!.getResource("quote.cases.json")!!.readText()).jsonObject
 
@@ -41,6 +41,20 @@ class QuoteTest {
             val e = Quotes.excerptOf(o["text"]!!.jsonPrimitive.content)
             assertEquals(name, o["excerpt"]!!.jsonPrimitive.content, e)
             assertTrue(name, e.length <= Quotes.CHARS + 2)
+        }
+    }
+
+    @Test
+    fun sourceCases() {
+        val list = cases["source"]!!.jsonArray
+        assertTrue(list.size >= 3)
+        for (c in list) {
+            val o = c.jsonObject
+            val name = o["name"]!!.jsonPrimitive.content
+            val events = o["events"]!!.jsonArray.map { ChatEvent(id = it.jsonObject["id"]!!.jsonPrimitive.content, kind = "assistant", text = it.jsonObject["text"]!!.jsonPrimitive.content) }
+            val reply = o["reply"]?.takeIf { it !is JsonNull }?.jsonPrimitive?.content
+            val want = o["source"]?.takeIf { it !is JsonNull }?.jsonPrimitive?.content
+            assertEquals(name, want, Quotes.sourceOf(events, Quote("the agent's message", o["excerpt"]!!.jsonPrimitive.content), reply)?.id)
         }
     }
 

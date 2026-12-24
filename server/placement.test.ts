@@ -56,8 +56,8 @@ test('room on the computer: online, 8 GB free (total unknown), fewer than 3 task
   assert.equal(macRoom(m), null);
   assert.match(macRoom({ ...m, online: false })!, /offline/);
   assert.match(macRoom({ ...m, memAvailableMb: 4096 })!, /only 4\.0 GB/);
-  assert.match(macRoom({ ...m, tasks: 3 })!, /3 of 3 tasks already work/);
-  assert.match(macRoom({ ...m, canSpawn: false })!, /cannot run tasks/);
+  assert.match(macRoom({ ...m, tasks: 3 })!, /3 of 3 chats already work/);
+  assert.match(macRoom({ ...m, canSpawn: false })!, /cannot run chats/);
   assert.match(macRoom({ ...m, paired: false })!, /no computer/);
   assert.match(macRoom({ ...m, online: false, canSpawn: false })!, /offline/);
   assert.equal(macRoom({ ...m, memAvailableMb: undefined }), null, 'no stats yet: counts as room');
@@ -66,10 +66,10 @@ test('room on the computer: online, 8 GB free (total unknown), fewer than 3 task
 test("room on the computer: the person's own task limit (macTasks) and no limit", () => {
   const m = { paired: true, online: true, canSpawn: true, memAvailableMb: 20_000, tasks: 3 };
   assert.equal(macRoom({ ...m, maxTasks: 6 }), null, '3 of 6: room');
-  assert.match(macRoom({ ...m, tasks: 6, maxTasks: 6 })!, /6 of 6 tasks already work/);
-  assert.match(macRoom({ ...m, tasks: 1, maxTasks: 1 })!, /1 of 1 tasks/);
+  assert.match(macRoom({ ...m, tasks: 6, maxTasks: 6 })!, /6 of 6 chats already work/);
+  assert.equal(macRoom({ ...m, tasks: 1, maxTasks: 1 }), "1 of 1 chat already works on your computer");
   assert.equal(macRoom({ ...m, tasks: 24, maxTasks: 25 }), null, 'higher limit: 24 of 25 is room');
-  assert.match(macRoom({ ...m, tasks: 25, maxTasks: 25 })!, /25 of 25 tasks already work/);
+  assert.match(macRoom({ ...m, tasks: 25, maxTasks: 25 })!, /25 of 25 chats already work/);
   // No task-count limit (null): any number of tasks has room, while CPU and memory guardrails still apply.
   assert.equal(macRoom({ ...m, tasks: 50, maxTasks: null }), null, 'unlimited: 50 tasks still has room');
   assert.match(macRoom({ ...m, tasks: 50, maxTasks: null, cpuPct: 90 })!, /CPU is 90 % busy/);
@@ -112,10 +112,14 @@ const task = (o: Record<string, unknown> = {}) => ({ prompt: 'Fix the flaky test
 test('what stays on the server', () => {
   assert.equal(serverNeed(task(), clean, true), null);
   assert.match(serverNeed(task({ bot: { name: 'x' } }), clean, true)!, /Bot/);
-  assert.match(serverNeed(task({ workflow: { jobs: [{}] } }), clean, true)!, /workflow/);
+  assert.match(serverNeed(task({ workflow: { jobs: [{}] } }), clean, true)!, /scheduled chat/);
   assert.match(serverNeed(task({ channel: 'whatsapp' }), clean, true)!, /chat/);
   assert.match(serverNeed(task({ incognito: true }), clean, true)!, /incognito/);
   assert.match(serverNeed(task(), clean, false)!, /model/);
+  // Its agent is not installed on the computer (agentready.ts): it stays, and the reason names the computer.
+  assert.equal(serverNeed(task(), clean, true, '', undefined, 'Claude Code is not installed on anns-laptop: install it there.'), 'Claude Code is not installed on anns-laptop: install it there');
+  assert.equal(decide('prefer', null, null, serverNeed(task(), clean, true, '', undefined, 'Claude Code is not installed on x: install it there.')).where, 'server');
+  assert.equal(decide('busy', 'the server is busy', null, serverNeed(task(), clean, true, '', undefined, 'Claude Code is not installed on x: install it there.')).where, 'server', 'never waits for a computer that lacks it');
   assert.match(serverNeed(task({ prompt: 'Sign in to the Stripe dashboard and export invoices' }), clean, true)!, /server browser/);
   assert.match(serverNeed(task(), clean, true, 'check it in the browser')!, /server browser/, 'the new message counts too');
   assert.match(serverNeed(task(), { ...clean, origin: false }, true)!, /origin/);
@@ -155,7 +159,7 @@ test('the wait note names the reason, the latest start and Start now', () => {
 });
 
 test('browser words: English and German, the first prompt and the new message', () => {
-  for (const words of ['Fix the order of the list', 'the dashboard shows 0', 'use the server browser', 'log in to the portal', 'enter the SMS code', 'use login_otp',
+  for (const words of ['Fix the order of the list', 'the dashboard shows 0', 'use the server browser', 'log in to the portal', 'log into the portal', 'sign into your account', 'logging in to the portal', 'logged into the portal', 'signing in to the portal', 'signed into the portal', 'enter the SMS code', 'use login_otp',
     'Bitte im Portal anmelden', 'Die Anmeldung schlägt fehl', 'Einloggen und Rechnung holen', 'Kannst du das bestellen?', 'Die Bestellung prüfen',
     'Flug buchen', 'Buchung stornieren', 'Tickets kaufen', 'Im Browser öffnen', 'Auf der Webseite nachsehen', 'Passwort ändern', 'Captcha lösen'])
     assert.match(serverNeed(task({ prompt: words }), clean, true)!, /server browser/, words);
@@ -166,6 +170,11 @@ test('browser words: English and German, the first prompt and the new message', 
   assert.match(serverNeed(task({ sessionId: 's', prompt: 'Sign in to Stripe' }), clean, true, 'now fix the test')!, /server browser/);
   // A session that drove the server browser stays.
   assert.match(serverNeed(task({ sessionId: 's' }), clean, true, 'go on', { ...NO_WORK, browser: true })!, /works in the server browser/);
+});
+
+test('browser words: logging into and signing into count as browser work too', () => {
+  for (const words of ['Fix logging into Stripe', 'Debug signing into the portal'])
+    assert.match(serverNeed(task({ prompt: words }), clean, true)!, /server browser/, words);
 });
 
 test('a folder that holds repositories (like ~/Source) may go; its touched checkouts must be pushed', () => {

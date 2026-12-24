@@ -1,7 +1,7 @@
 // The person's Mac as a place, end to end in one process: the Mac's end (macagent.ts) and the server's end
-// (macchannel.ts, macplace.ts) over a unix socket like the one `tailscale serve` forwards to. A whole session runs on
+// (macchannel.ts, macplace.ts) over a unix socket like the one the Dreamshift network node's serve forwards to. A whole session runs on
 // the Mac with its stdin and stdout streamed (a fake `claude` there), a stop ends it, the Mac going offline ends it,
-// Taskdesk's own steps (the folder, a card's file) work, and only the owner's Mac is their place.
+// Dreamshift's own steps (the folder, a card's file) work, and only the owner's Mac is their place.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { until } from './testuntil.ts';
@@ -9,6 +9,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
+import { uploadCopyName } from './uploadpaths.ts';
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'td-macplace-'));
 const data = path.join(dir, 'data');
@@ -18,11 +19,14 @@ process.env.HOME = dir;
 process.env.TASKDESK_MODE = 'server';
 process.env.TASKDESK_MOBILE = '0';
 process.env.TASKDESK_PEOPLE_HOME = path.join(dir, 'homes');
-process.env.SHELL = '/bin/sh';
+// The agent runs `$SHELL -lc …`, and a login shell reads the system's profile, which can put an installed Claude Code
+// ahead of the fake `claude` (a Linux /etc/profile.d entry, macOS's path_helper): this SHELL drops the login flag.
+process.env.SHELL = path.join(dir, 'sh');
+fs.writeFileSync(process.env.SHELL, '#!/bin/sh\ncase $1 in -l) shift ;; -l?*) f=-${1#-l}; shift; set -- "$f" "$@" ;; esac\nexec /bin/sh "$@"\n', { mode: 0o755 });
 fs.writeFileSync(
   path.join(data, 'people.json'),
   JSON.stringify({
-    people: ['ann', 'bob'].map((id, i) => ({ id, name: id === 'ann' ? 'Ann' : 'Bob', logins: [`${id}@example.com`], linuxUser: `td-${id}`, admin: i === 0, git: { name: id, email: `${id}@example.com` }, gateway: { port: 7400 + i }, accountOrder: [], allowAgentWake: 'no' })),
+    people: ['ann', 'bob'].map((id, i) => ({ id, name: id === 'ann' ? 'Ann' : 'Bob', linuxUser: `td-${id}`, admin: i === 0, git: { name: id, email: `${id}@example.com` }, gateway: { port: 7400 + i }, accountOrder: [], allowAgentWake: 'no' })),
   }),
 );
 // The Mac's `claude` (found through the login shell's PATH): prints what it got, echoes stdin, exits 3.
@@ -43,7 +47,7 @@ const store = await import('./store.ts');
 const streams = await import('./streams.ts');
 const { asPerson } = await import('./settings.ts');
 
-mc.setWhois(async () => ({ node: { id: 'nMac', name: 'anns-mac' }, os: 'macOS', login: 'ann@example.com' }));
+mc.setWhois(async () => ({ node: { id: 'nMac', name: 'anns-mac' }, os: 'macOS', login: 'ann@taskdesk.invalid' }));
 const { markSocketConn } = await import('./routes/router.ts');
 const server = http.createServer((_q, r) => r.end());
 server.on('connection', markSocketConn);
@@ -78,6 +82,14 @@ test('no paired Mac: no place; paired and online: "my-mac" for its owner only', 
   const st = await asPerson('ann', () => places.placeStatus(mine)); // as in a request of hers
   assert.equal(st.ok, true);
   assert.ok((st.memTotalMb ?? 0) > 0);
+  // The same computer on the Dreamshift network (its mesh name) is that place, one row in the apps; another device is not.
+  assert.equal(mp.placeOfDevice('ann', 'anns-mac'), mp.MAC_PLACE);
+  assert.equal(mp.placeOfDevice('ann', 'anns-iphone'), null);
+  assert.equal(mp.placeOfDevice('bob', 'anns-mac'), null, 'another person has no Mac place');
+  // Its network name may differ from the host name it paired under: the same node id still makes it that place.
+  assert.equal(mp.placeOfDevice('ann', 'anns-macbook-pro', 'nMac'), mp.MAC_PLACE);
+  assert.equal(mp.placeOfDevice('ann', 'anns-macbook-pro', 'nOther'), null);
+  assert.equal(mp.placeOfDevice('bob', 'anns-macbook-pro', 'nMac'), null, 'not for another person');
 });
 
 test('a session runs on the Mac: argv, token, a clean environment, stdin and stdout streamed, the exit code', async () => {
@@ -192,6 +204,24 @@ test('a file for a card comes from the Mac byte for byte', async () => {
   assert.equal(missing, path.join(dir, 'nope.png'), 'a file that cannot be copied keeps its path');
 });
 
+test('two files of one name for a card, copied in the same millisecond: each keeps its own copy', async () => {
+  const files = ['before', 'after'].map((d) => path.join(dir, d, 'shot.png'));
+  for (const f of files) {
+    fs.mkdirSync(path.dirname(f), { recursive: true });
+    fs.writeFileSync(f, f);
+  }
+  const { now } = Date;
+  const at = now();
+  Date.now = () => at;
+  try {
+    const copies = await mp.fetchMacFiles('ann', files, 't6');
+    assert.deepEqual(copies.map((c) => fs.readFileSync(c, 'utf8')), files);
+    assert.equal(new Set(copies).size, 2);
+  } finally {
+    Date.now = now;
+  }
+});
+
 test('a file dropped into a message goes to the Mac: the message names its copy there', async () => {
   const up = path.join(data, 'uploads', 'people', 'ann', '2026-12-08', 'k1-Bildschirmfoto 1.png');
   fs.mkdirSync(path.dirname(up), { recursive: true });
@@ -200,7 +230,7 @@ test('a file dropped into a message goes to the Mac: the message names its copy 
   const outside = path.join(dir, 'secret.txt');
   fs.writeFileSync(outside, 'no');
   const msg = await mp.sendUploadsToMac('ann', 't7', `see ${up}\nand ${outside}`);
-  const onMac = path.join(dir, 'tmp', 'taskdesk-uploads', '2026-12-08-k1-Bildschirmfoto_1.png');
+  const onMac = path.join(dir, 'tmp', 'taskdesk-uploads', uploadCopyName(up));
   assert.equal(msg, `see ${onMac}\nand ${outside}`, 'only uploads are copied and renamed');
   assert.deepEqual(fs.readFileSync(onMac), bytes);
   assert.equal(fs.statSync(onMac).mode & 0o077, 0, 'only the person can read it');
@@ -216,7 +246,7 @@ test('a voice message whose transcription failed: its audio goes to the Mac too,
   const v = voice.saveVoice(head, 'ann');
   voice.claimVoice(v.id, 't8');
   const said = voice.voiceForAgent('', { state: 'failed', text: '', error: 'down' }, v.id);
-  const onMac = path.join(dir, 'tmp', 'taskdesk-uploads', `voice-${v.id}.wav`);
+  const onMac = path.join(dir, 'tmp', 'taskdesk-uploads', uploadCopyName(voice.voiceFile(v.id)));
   assert.equal(await mp.sendUploadsToMac('ann', 't8', said), said.replace(voice.voiceFile(v.id), onMac));
   assert.deepEqual(fs.readFileSync(onMac), head);
   assert.equal(await mp.sendUploadsToMac('ann', 't9', said), said, 'another task keeps the path');
@@ -230,4 +260,24 @@ test('an agent asks with a card; it is shown once', () => {
   assert.deepEqual(card.proposal, { kind: 'move', place: mp.MAC_PLACE });
   assert.deepEqual(card.options.map((o) => o.reply), ['move', 'move-always', 'stay']);
   assert.equal(streams.proposeMacMove(task, 'anns-mac').ok, false);
+});
+
+// The Move card when the computer is no longer paired: the click fails (400), so the card stays open for a later try,
+// and "Always" turns nothing on.
+test('Move card with no paired computer: the card stays open, and Always leaves macAuto off', async () => {
+  const { callApi } = await import('./tools.ts');
+  const { getSettings } = await import('./settings.ts');
+  // Bob has no paired computer (Ann's Mac is paired by the tests above).
+  const bob = { person: 'bob', actor: { kind: 'person' as const, person: 'bob' } };
+  for (const choice of ['move', 'move-always']) {
+    const task = store.createTask({ prompt: 'x', cwd: dir, model: 'opus', owner: 'bob', createdBy: { kind: 'person', person: 'bob' } } as never);
+    store.addEvent(task.id, { kind: 'ask', question: 'Move this chat to your Mac?', options: [{ label: 'Move to my Mac', reply: 'move' }, { label: 'Always run on my Mac', reply: 'move-always' }, { label: 'Stay here', reply: 'stay' }], links: [], commands: [], proposal: { kind: 'move', place: mp.MAC_PLACE } });
+    const card = () => store.getEvents(task.id).find((e) => e.kind === 'ask') as { id: string; answered?: boolean };
+    const r1 = await callApi(bob, 'POST', `/api/tasks/${task.id}/reply`, { text: choice, askId: card().id, mode: 'continue' });
+    assert.equal(r1.status, 400, JSON.stringify(r1.body));
+    assert.ok(!card().answered, `${choice}: the card stays open`);
+    assert.equal(store.getTask(task.id)?.place, undefined);
+    store.updateTask(task.id, { status: 'archived' });
+  }
+  assert.notEqual(getSettings('bob').macAuto, true, 'Always on a failed move turns nothing on');
 });

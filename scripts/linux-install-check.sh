@@ -7,7 +7,7 @@
 #      sign-in start (electron/linux.cjs), with an isolated HOME.
 #   3. Its updater (electron/updater.cjs setupLinux, TASKDESK_UPDATE_TEST=1) finds version B, downloads it, checks its
 #      SHA-256 and swaps it in; the swapped AppImage starts with version B. B is a folder with build B's AppImage
-#      (served with a releases list of its own on 127.0.0.1), or `github`: the real releases on GitHub.
+#      (served with a releases list of its own on 127.0.0.1), or `github`: the real rolling release desktop-edge.
 #   4. A wrong SHA-256 is refused and leaves the AppImage as it was (folder B only).
 #   5. The .deb of build A installs (apt), starts, and has the launcher, the menu entry and the setuid sandbox.
 #
@@ -75,13 +75,19 @@ APP_PID=""
 entry="$HOME/.local/share/applications/taskdesk.desktop"
 [ -f "$entry" ] || { cat "$WORK/run.log" >&2; fail "no menu entry"; }
 grep -qx "Exec=$APP %U" "$entry" || fail "menu entry starts $(grep '^Exec=' "$entry")"
-grep -qx 'MimeType=x-scheme-handler/taskdesk;' "$entry" || fail "menu entry has no taskdesk:// handler"
+# dreamshift:// too (the product's new name, electron/deeplink.cjs) in builds from then on; build A may be an older release.
+grep -qxE 'MimeType=x-scheme-handler/taskdesk;(x-scheme-handler/dreamshift;)?' "$entry" || fail "menu entry has no taskdesk:// handler"
 [ -f "$HOME/.local/share/icons/hicolor/512x512/apps/taskdesk.png" ] || fail "no icon"
 grep -qx "Exec=$APP" "$HOME/.config/autostart/taskdesk.desktop" || fail "sign-in start: $(cat "$HOME/.config/autostart/taskdesk.desktop")"
 if command -v xdg-mime >/dev/null; then
   h="$(xdg-mime query default x-scheme-handler/taskdesk || true)"
   [ "$h" = taskdesk.desktop ] || fail "taskdesk:// opens with '$h'"
-  ok "taskdesk:// opens Taskdesk"
+  ok "taskdesk:// opens Dreamshift"
+  if grep -q 'x-scheme-handler/dreamshift;' "$entry"; then
+    h="$(xdg-mime query default x-scheme-handler/dreamshift || true)"
+    [ "$h" = taskdesk.desktop ] || fail "dreamshift:// opens with '$h'"
+    ok "dreamshift:// opens Dreamshift"
+  fi
 fi
 ok "menu entry, icon and sign-in start"
 
@@ -98,9 +104,11 @@ if [ -n "$B" ]; then
     if [ -n "${GH_TOKEN:-}" ]; then
       srv="$WORK/gh"
       mkdir -p "$srv"
+      # The edge channel reads the rolling release desktop-edge (electron/updater.cjs); a list of its own holds it.
       curl -fsS -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: application/vnd.github+json' \
-        "https://api.github.com/repos/taskdeskdev/taskdesk/releases?per_page=30" -o "$srv/releases.json" \
-        || fail "could not read GitHub's releases list"
+        "https://api.github.com/repos/${GITHUB_REPOSITORY:-dreamshiftdev/dreamshift}/releases/tags/desktop-edge" -o "$srv/edge.json" \
+        || fail "could not read GitHub's release desktop-edge"
+      node -e 'const fs = require("fs"); fs.writeFileSync(process.argv[2], JSON.stringify([JSON.parse(fs.readFileSync(process.argv[1], "utf8"))]))' "$srv/edge.json" "$srv/releases.json"
       port=$((20000 + RANDOM % 20000))
       (cd "$srv" && exec python3 -m http.server "$port" --bind 127.0.0.1) >/dev/null 2>&1 &
       SERVER_PID=$!
@@ -115,9 +123,13 @@ if [ -n "$B" ]; then
     (cd "$srv/download" && sha256sum "$IMG" > SHA256SUMS)
     port=$((20000 + RANDOM % 20000))
     base="http://127.0.0.1:$port"
+    # Both shapes, as on GitHub while apps from before are bridged (until LEGACY_UNTIL, electron/updater.cjs): the
+    # rolling release desktop-edge that a new app reads, and a release desktop-v<B> of its own that an app from before
+    # (A from before the change, e.g. in the desktop smoke) reads.
+    assets='[{"name":"'"$IMG"'","browser_download_url":"'"$base/download/$IMG"'"},{"name":"SHA256SUMS","browser_download_url":"'"$base/download/SHA256SUMS"'"}]'
     cat > "$srv/releases.json" <<JSON
-[{"tag_name":"desktop-v$VB","draft":false,"prerelease":false,"html_url":"$base/page",
-  "assets":[{"name":"$IMG","browser_download_url":"$base/download/$IMG"},{"name":"SHA256SUMS","browser_download_url":"$base/download/SHA256SUMS"}]}]
+[{"tag_name":"desktop-edge","draft":false,"prerelease":true,"body":"<!-- desktop: desktop-v$VB -->","html_url":"$base/page","assets":$assets},
+ {"tag_name":"desktop-v$VB","draft":false,"prerelease":false,"body":"<!-- bridge -->","html_url":"$base/page","assets":$assets}]
 JSON
     (cd "$srv" && exec python3 -m http.server "$port" --bind 127.0.0.1) >/dev/null 2>&1 &
     SERVER_PID=$!
@@ -140,21 +152,23 @@ JSON
   ok "AppImage updated itself $VA → $VB"
 fi
 
-# 5. The .deb.
+# 5. The .deb (the package dreamshift; until 2027-03-31 also the old launcher taskdesk-desktop, linux.OLD_NAMES_UNTIL).
 if [ "$DEB" = 1 ]; then
   deb="$(cd "$A" && pwd)/taskdesk_$DEBARCH.deb"
   [ -f "$deb" ] || fail "no $deb"
   sudo apt-get install -y -qq "$deb" >/dev/null
-  [ -x /usr/bin/taskdesk-desktop ] || fail "no /usr/bin/taskdesk-desktop"
-  [ "$(stat -c %a /opt/Taskdesk/chrome-sandbox)" = 4755 ] || fail "chrome-sandbox is $(stat -c %a /opt/Taskdesk/chrome-sandbox)"
-  [ "$(stat -c %U /opt/Taskdesk/chrome-sandbox)" = root ] || fail "chrome-sandbox not owned by root"
+  [ -x /usr/bin/dreamshift-desktop ] || fail "no /usr/bin/dreamshift-desktop"
+  if [ "$(date -u +%Y%m%d)" -le 20270331 ]; then [ -x /usr/bin/taskdesk-desktop ] || fail "no /usr/bin/taskdesk-desktop (old name)"; fi
+  [ "$(stat -c %a /opt/Dreamshift/chrome-sandbox)" = 4755 ] || fail "chrome-sandbox is $(stat -c %a /opt/Dreamshift/chrome-sandbox)"
+  [ "$(stat -c %U /opt/Dreamshift/chrome-sandbox)" = root ] || fail "chrome-sandbox not owned by root"
   grep -q 'MimeType=x-scheme-handler/taskdesk;' /usr/share/applications/taskdesk.desktop || fail "deb menu entry has no handler"
-  [ "$(cat /opt/Taskdesk/resources/package-type)" = deb ] || fail "package-type"
+  grep -qx 'Exec=/usr/bin/dreamshift-desktop %U' /usr/share/applications/taskdesk.desktop || fail "deb menu entry does not start dreamshift-desktop"
+  [ "$(cat /opt/Dreamshift/resources/package-type)" = deb ] || fail "package-type"
   # The setuid sandbox works: no --no-sandbox here.
-  smoke /usr/bin/taskdesk-desktop "$VA"
+  smoke /usr/bin/dreamshift-desktop "$VA"
   ok ".deb $VA installs and starts (with the sandbox)"
-  sudo apt-get remove -y -qq taskdesk >/dev/null
-  [ ! -e /usr/bin/taskdesk-desktop ] || fail ".deb did not uninstall"
+  sudo apt-get remove -y -qq dreamshift >/dev/null
+  [ ! -e /usr/bin/dreamshift-desktop ] && [ ! -e /usr/bin/taskdesk-desktop ] || fail ".deb did not uninstall"
   ok ".deb uninstalls"
 fi
 echo "All Linux install checks passed."

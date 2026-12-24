@@ -1,5 +1,5 @@
 // Website logins for the server browser, from 1Password (docs/logins.md). The agent never sees a password or a
-// one-time code: it asks Taskdesk (`login_fill`, `login_otp`, tools.ts) and Taskdesk types them into the login form
+// one-time code: it asks Dreamshift (`login_fill`, `login_otp`, tools.ts) and Dreamshift types them into the login form
 // of the agent's own tab, after checking that the tab's site is the item's site.
 //
 // Each person has 1Password vaults in two tiers, each read through its own read-only service account (onepass.ts):
@@ -8,7 +8,7 @@
 //   (sealed.ts), and once the person added their Mac, a second copy sealed to a key in the Mac's Secure Enclave
 //   (native/loginskey.swift). A fill needs an approval on the phone (Face ID) or on the Mac (Touch ID), whichever
 //   answers first (loginsonmac.ts). The device opens the token and hands it over for
-//   exactly that approval: Taskdesk fetches the approved site's item(s) with it right away and drops the token. For
+//   exactly that approval: Dreamshift fetches the approved site's item(s) with it right away and drops the token. For
 //   the approval's time (2 h by default) only those items' secrets stay in this process's memory (never on disk, in a
 //   log, an event or a response), so the same task can fill the same site again; another site asks again.
 // - item (one item per approval, docs/logins.md "One item per approval", itemlogins.ts): no token on the server in
@@ -26,9 +26,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash, randomBytes } from 'node:crypto';
-import { getDomain } from 'tldts';
 import { DATA_DIR } from './store.ts';
-import { type CardMeta, type CardSecrets, type ItemMeta, type ItemSecrets, type OpRunner, runOp, slugOf } from './onepass.ts';
+import { setAside } from './setaside.ts';
+import { registrable } from './loginfill.ts';
+import { type CardMeta, type CardSecrets, type ItemMeta, type ItemSecrets, type OpRunner, runOp, sameVaultName, slugOf } from './onepass.ts';
 import { type ManagerId, ITEM_ID, isManagerId, managerFor, managerOfToken } from './pwmanagers.ts';
 import { type Sealed, isMacKeyText, isSealed, keyCode } from './sealed.ts';
 import { checkSigned } from './macguardsig.ts';
@@ -36,13 +37,15 @@ import { type ItemChange, CHANGE_SIGNED_MS, SIGNED_MS, changeJson, changeLines, 
 export { isMacKeyText };
 import { PAUSE_MS, limited, readableVaultError } from './vaulterrors.ts';
 import { readLoginToken, writeLoginToken, deleteLoginToken } from './tokenstore.ts';
+import { pairedComputers } from './macchannel.ts';
+import { computerLabel } from '../web/device.ts';
 
 export type Tier = 'free' | 'request' | 'item';
 export type VaultCfg = {
   /** Our id for the vault (file names, the sealed token's AAD). */
   slug: string;
   /** The vault's name in 1Password, as the service account sees it (kept current: a rename there comes with the next
-   *  list read, `byName`, `syncItemVaults`, `setPhoneList`), or the name of a Taskdesk vault (pwstore.ts renameVault). */
+   *  list read, `byName`, `syncItemVaults`, `setPhoneList`), or the name of a Dreamshift vault (pwstore.ts renameVault). */
   name: string;
   /** The 1Password account (sign-in address), for the person's overview; for other managers their server or file. */
   account: string;
@@ -81,11 +84,11 @@ export type MacKey = {
   at?: number;
   text?: string;
   signature?: string;
-  /** `computer`: the computer set itself up (Settings › Passwords and keys › This computer, the person's own click): it holds its
+  /** `computer`: the computer set itself up (Settings › Passwords and keys › Your devices › Computers, the person's own click): it holds its
    *  own vaults and approves them with Touch ID without a phone. A paired phone signs the same key later (`text`,
    *  `signature`) and seals its own vaults to it too (linking). Missing: added by the phone after the pairing. */
   by?: 'computer';
-  /** The key lives in the keychain group of Taskdesk's signed helper (native/loginskey.swift, docs/logins.md "Bound to
+  /** The key lives in the keychain group of Dreamshift's signed helper (native/loginskey.swift, docs/logins.md "Bound to
    *  the signed helper"): no other program on the computer can use it, so its Touch ID approvals count without the
    *  Computer guard (loginsonmac.ts). Missing: a key in the key file (a helper built on the computer). */
   bound?: true;
@@ -144,7 +147,9 @@ export type LoginGrant = {
   until?: number;
   /** task: the task was archived, deleted or handed to another person while the request was open. replaced: a newer
    *  request of the task took its place (a card fill with the current amount, or too many open requests). */
-  endedBy?: 'phone' | 'mac' | 'time' | 'restart' | 'error' | 'used' | 'task' | 'replaced';
+  /** app: End now in the app (web or desktop app, liveaccess.ts). vault: its vault was removed or set to "Never for
+   *  agents" (removeVault). */
+  endedBy?: 'phone' | 'mac' | 'app' | 'time' | 'restart' | 'error' | 'used' | 'task' | 'replaced' | 'vault';
   /** A card request (cardfill.ts): always on request, one fill, then over. A change (itemlogins.ts): one change of
    *  an item, run on the Mac after the approval. */
   kind?: 'card' | 'change' | 'secret';
@@ -174,6 +179,13 @@ export type LoginGrant = {
   /** The failed request this one asks again for (the person's "Try again"). */
   retryOf?: string;
   fills: Fill[];
+  /** A sealed connector's sign-in (connseal.ts; docs/security-model.md "Connector sign-ins: the device mints the
+   *  access token"): the device opens it with its own `keep` box, refreshes it at the provider and hands over only the
+   *  access token, never a vault's key. `reveal`: the person's own "Fills at once", the device hands it over whole.
+   *  `moveTo`: an earlier seal, sealed again by the device into the vault "Connector sign-ins" under this id. */
+  mint?: { vault: string; id: string; title: string; reveal?: true; moveTo?: { vault: string; id: string } };
+  /** The device that claimed the mint request (`claimLogin`): only it refreshes, also later in the approval. */
+  claimedBy?: string;
 };
 
 export const DEFAULT_MINUTES = 120;
@@ -182,6 +194,22 @@ export const BUNDLE_MS = 2 * 60_000;
 /** A failed approval may be tried again (the person's "Try again") within this time. An open request itself never runs
  *  out: it stays until the person approves or denies it, or its task is archived, deleted or handed over. */
 export const RETRY_MS = 30 * 60_000;
+/** The task's requests of the last 10 minutes that count against MAX_REQUESTS_10MIN: open, denied, failed or run out.
+ *  One the person approved is no spam and never counts: a workflow that asks again on every run (its approvals end
+ *  with each run), or a connector whose key request ends at once (`used`), must not lock itself out after the person
+ *  said yes each time. */
+export function recentAsks(taskId: string, now = Date.now()): number {
+  return load().grants.filter((g) => g.taskId === taskId && now - g.createdAt < 10 * 60_000 && !approvedByPerson(g)).length;
+}
+const approvedByPerson = (g: LoginGrant) => !!g.by && g.state !== 'denied' && !g.failedOn && g.endedBy !== 'error';
+/** Why a task may not ask now: what is still open waits for an answer, else when it may ask again. */
+function tooManyAsks(taskId: string, recent: number, what: string, now: number): Error {
+  const counted = load().grants.filter((g) => g.taskId === taskId && now - g.createdAt < 10 * 60_000 && !approvedByPerson(g));
+  const open = counted.some((g) => g.state === 'pending');
+  const oldest = Math.min(...counted.map((g) => g.createdAt));
+  const mins = Math.max(1, Math.ceil((oldest + 10 * 60_000 - now) / 60_000));
+  return new Error(`This chat asked${what} ${recent} times in 10 minutes without an approval. ${open ? 'Wait for the answer on the phone or computer.' : `Ask again in ${mins} minute${mins === 1 ? '' : 's'}.`}`);
+}
 /** At most this many requests of one task in 10 minutes (no push spam). */
 export const MAX_REQUESTS_10MIN = 4;
 /** At most this many open requests per task (they never run out): a new one closes the oldest. */
@@ -237,30 +265,11 @@ export const IDPS: { id: 'google' | 'microsoft' | 'apple'; name: string; hosts: 
   { id: 'apple', name: 'Apple', hosts: ['appleid.apple.com', 'idmsa.apple.com', 'account.apple.com'], domains: ['apple.com', 'icloud.com', 'me.com'] },
 ];
 
-/** Sign-in widgets a site embeds in a frame of another host: the frame's exact host and the exact tab hosts it may get
- *  that site's login on (loginfill.ts `frameHosts`: only as a child frame, only under a top page on that tab host).
- *  Fixed and reviewed, never from a page or an agent: App Store Connect's sign-in is Apple's idmsa widget. */
-export const FRAME_LOGINS: { frame: string; tabs: string[] }[] = [
-  { frame: 'idmsa.apple.com', tabs: ['appstoreconnect.apple.com', 'developer.apple.com'] },
-];
-
-/** The frame hosts a login may be filled into on a tab of this host (FRAME_LOGINS). */
-export function frameHostsFor(tabHost: string): string[] {
-  const t = tabHost.toLowerCase().replace(/\.$/, '');
-  return FRAME_LOGINS.filter((f) => f.tabs.includes(t)).map((f) => f.frame);
-}
-
 /** The identity provider whose sign-in page this host is, or null. */
 export const idpOf = (host: string) => {
   const h = host.toLowerCase().replace(/\.$/, '');
   return IDPS.find((p) => p.hosts.includes(h)) ?? null;
 };
-
-/** The registrable domain by the Public Suffix List, private suffixes included (vercel.app, github.io, pages.dev
- *  are suffixes, so each app is its own site); null when there is none. */
-export function registrable(host: string): string | null {
-  return getDomain(host.toLowerCase().replace(/\.$/, ''), { allowPrivateDomains: true }) || null;
-}
 
 /** localhost and IP addresses: never filled (any local user can listen on a port of the shared server). */
 const isLocal = (h: string) => h === 'localhost' || h.endsWith('.localhost') || /^\d+\.\d+\.\d+\.\d+$/.test(h) || h.includes(':');
@@ -294,36 +303,15 @@ let saved: Saved | null = null;
 
 function load(): Saved {
   if (saved) return saved;
-  // Only a missing file is a first start. Any other read error (EACCES, EIO, EMFILE, a lock on Windows) may pass:
-  // throw and keep nothing in memory, so the next call reads the file again, as issues.ts does. A file that reads but
-  // is not JSON, or not an object, stays next to it: the next save would otherwise write over every person's vaults,
-  // pairing and open requests.
-  let text: string | null = null;
   try {
-    text = fs.readFileSync(FILE, 'utf8');
+    const v = JSON.parse(fs.readFileSync(FILE, 'utf8')) as Saved;
+    if (!v || typeof v !== 'object' || Array.isArray(v)) throw new Error('not an object');
+    saved = { people: v.people ?? {}, grants: Array.isArray(v.grants) ? v.grants : [], ...(Array.isArray(v.fills) ? { fills: v.fills } : {}) };
   } catch (e) {
-    const code = (e as NodeJS.ErrnoException).code;
-    if (code !== 'ENOENT') throw new Error(`site-logins.json could not be read (${code ?? (e as Error).name}); nothing was changed, the next call tries again`);
+    // Only a missing file is a first start; a file that does not read is kept aside, not saved over.
+    if ((e as NodeJS.ErrnoException).code !== 'ENOENT') setAside(FILE, e);
+    saved = { people: {}, grants: [] };
   }
-  let v: unknown = null;
-  let why = '';
-  if (text !== null) {
-    try {
-      v = JSON.parse(text);
-      if (!v || typeof v !== 'object' || Array.isArray(v)) why = 'is not an object';
-    } catch (e) {
-      // The kind only: a parse error's message quotes the file, and the file holds sealed tokens.
-      why = (e as Error).name;
-    }
-  }
-  if (why) {
-    const aside = `${FILE}.broken-${Date.now()}`;
-    fs.renameSync(FILE, aside);
-    console.error(`[site-logins] site-logins.json did not read (${why}); kept as ${path.basename(aside)}`);
-    v = null;
-  }
-  const s = (v ?? {}) as Partial<Saved>;
-  saved = { people: s.people ?? {}, grants: Array.isArray(s.grants) ? s.grants : [] };
   // "Add this Mac" waited for the iPhone until 28.11.2026; the pairing does it now, so a waiting key is gone.
   for (const c of Object.values(saved.people)) delete (c as { macPending?: unknown }).macPending;
   for (const c of Object.values(saved.people)) migrateComputers(c);
@@ -430,6 +418,15 @@ export function macKeyOf(person: string): MacKey | undefined {
   return (c?.paired?.loginsKey ? list.find((m) => m.publicKey === c.paired!.loginsKey) : undefined) ?? list[0];
 }
 
+/** The bound key that replaced this computer key on the same computer (the one-time switch to the bound key,
+ *  docs/logins.md): that computer no longer holds the old key's private half, so the old key's boxes open nothing
+ *  there. Undefined while the key is the computer's current one. */
+export function keyAfterSwitch(person: string, m: MacKey): MacKey | undefined {
+  if (m.bound) return undefined;
+  // requestedAt: when each key was made (`at` also moves when a pairing touches an old entry).
+  return computersOf(person).find((x) => x !== m && x.bound === true && x.host === m.host && (x.platform ?? 'mac') === (m.platform ?? 'mac') && x.requestedAt > m.requestedAt);
+}
+
 /** What the iPhone signs to add a Mac (the same JSON the phone makes: sorted keys). */
 export const macKeyText = (publicKey: string) => JSON.stringify({ key: publicKey, kind: 'logins-mac-key', v: 1 });
 export const pairingOf = (person: string): MacPairing | undefined => load().people[person]?.paired;
@@ -455,7 +452,7 @@ export function notePairing(person: string, p: { phoneKey: string; loginsKey: st
 export function setMacKey(person: string, input: { publicKey: unknown; text: unknown; signature: unknown; sealed: unknown }, now = Date.now()): MacKey {
   const c = load().people[person];
   const p = c?.paired;
-  if (!c || !p?.loginsKey) throw new Error('Pair this phone with your computer first (Settings → Your computer → Pair): the pairing tells the phone which key is the computer\'s.');
+  if (!c || !p?.loginsKey) throw new Error('Pair this phone with your computer first (Settings › Your computer): the pairing tells the phone which key is the computer\'s.');
   if (input.publicKey !== p.loginsKey) throw new Error('This is not the logins key of the paired Mac.');
   if (!isMacKeyText(input.text, p.loginsKey)) throw new Error('The signed text does not name this Mac key.');
   if (typeof input.signature !== 'string' || input.signature.length < 40 || input.signature.length > 400 || !checkSigned(p.phoneKey, input.text, input.signature)) throw new Error('Not signed by the paired phone.');
@@ -514,7 +511,7 @@ export function registerComputerKey(person: string, input: { publicKey: unknown;
   // before several computers has none and stands for the default computer) only with `replace`: its copies go.
   // A key without a node is the one computer of before several computers: "Set up again" there (replace) swaps it.
   const before = list.find((m) => (node && m.node === node) || (!m.node && (input.node === undefined || replace)));
-  if (before && !replace) throw new Error(`${before.host} is set up for passwords already with another key. Remove it first (Settings › Passwords and keys), then set up this computer.`);
+  if (before && !replace) throw new Error(`${vaultComputerLabel(person, before)} is set up for passwords already with another key. Remove it first (Settings › Passwords and keys), then set up this computer.`);
   if (before) dropComputer(person, c, before.publicKey);
   const m: MacKey = { publicKey, host, requestedAt: now, at: now, by: 'computer', ...bound, ...computerFacts(input), ...(node ? { node } : {}) };
   c.computers = [...(c.computers ?? []), m];
@@ -529,7 +526,7 @@ export const macSignedKey = (person: string): string | null => {
   return m?.at && m.signature ? m.publicKey : null;
 };
 
-/** The phone's release copy of a Taskdesk vault the computer made (linking: the computer sealed it to the phone key). */
+/** The phone's release copy of a Dreamshift vault the computer made (linking: the computer sealed it to the phone key). */
 export function setPhoneRelease(person: string, slug: string, box: Sealed) {
   const c = load().people[person];
   const v = c?.vaults.find((x) => x.slug === slug && x.manager === 'taskdesk' && x.tier === 'request');
@@ -574,7 +571,7 @@ export function removeMacKey(person: string, opts: { pairing?: boolean; publicKe
   return m?.publicKey ?? null;
 }
 
-/** The phone published its key (Settings → Protected → Website logins). A new key makes the sealed tokens useless:
+/** The phone published its key (Settings › Passwords and keys › Your devices › Website logins). A new key makes the sealed tokens useless:
  *  only with `replace`, and those vaults then need the setup again. */
 export function setPhoneKey(person: string, publicKey: unknown, signed: { text?: unknown; signature?: unknown } | undefined, replace = false): PhoneKey {
   if (typeof publicKey !== 'string') throw new Error('No key.');
@@ -595,7 +592,7 @@ export { slugOf };
 
 /** Adds or replaces a vault (the setup on the Mac, POST /api/site-logins/vault). Free: the token goes into the
  *  service-only store. Request: only the sealed token, to the phone key the server has now. */
-export function putVault(person: string, input: { /** Taskdesk's own vaults (pwstore.ts): their slug, which stays after a rename */ slug?: string; name: unknown; account: unknown; tier: unknown; manager?: unknown; token?: unknown; sealed?: unknown; sealedMac?: unknown; tokenHash?: unknown; index?: unknown; cards?: unknown }): VaultCfg {
+export function putVault(person: string, input: { /** Dreamshift's own vaults (pwstore.ts): their slug, which stays after a rename */ slug?: string; name: unknown; account: unknown; tier: unknown; manager?: unknown; token?: unknown; sealed?: unknown; sealedMac?: unknown; tokenHash?: unknown; index?: unknown; cards?: unknown }): VaultCfg {
   const name = String(input.name ?? '').trim();
   if (!name || name.length > 100) throw new Error('A vault name is needed.');
   const account = String(input.account ?? '').trim().slice(0, 200);
@@ -606,7 +603,7 @@ export function putVault(person: string, input: { /** Taskdesk's own vaults (pws
   const c = cfgOf(person);
   const had = c.vaults.find((x) => x.slug === slug);
   // Another vault whose name gives the same id (every name in Cyrillic, Japanese, … gives "vault"): never replace it.
-  if (had && had.manager !== 'taskdesk' && input.manager !== 'taskdesk' && had.name.toLowerCase() !== name.toLowerCase()) throw new Error(`"${had.name}" is set up already with the same id as "${name}" (${slug}). Rename one of them in your password manager, or remove "${had.name}" first (POST /api/site-logins/remove).`);
+  if (had && had.manager !== 'taskdesk' && input.manager !== 'taskdesk' && !sameVaultName(had.name, name)) throw new Error(`"${had.name}" is set up already with the same id as "${name}" (${slug}). Rename one of them in your password manager, or remove "${had.name}" first (POST /api/site-logins/remove).`);
   // Set up again by the person: no longer removed.
   if (c.removed?.[slug] !== undefined) delete c.removed[slug];
   if (had && had.tier !== tier) throw new Error(`${had.name} is ${had.tier === 'free' ? 'free' : 'on request'} now. To change its tier, remove it first (POST /api/site-logins/remove), then set it up again.`);
@@ -615,12 +612,12 @@ export function putVault(person: string, input: { /** Taskdesk's own vaults (pws
   if (tier === 'free') {
     if (typeof input.token !== 'string') throw new Error('A free vault needs its token.');
     const of = managerOfToken(input.token);
-    if (!of) throw new Error('That is not a token of a password manager Taskdesk reads.');
+    if (!of) throw new Error('That is not a token of a password manager Dreamshift reads.');
     if (input.manager !== undefined && of !== manager) throw new Error('The token belongs to another password manager.');
     manager = of;
   }
-  // A vault of Taskdesk's own password manager keeps its slug: another manager's vault of that name never replaces it.
-  if (had && (had.manager === 'taskdesk') !== (manager === 'taskdesk')) throw new Error(`A vault named "${had.name}" is already set up from ${had.manager === 'taskdesk' ? "Taskdesk's own password manager" : 'another password manager'}; give this one another name.`);
+  // A vault of Dreamshift's own password manager keeps its slug: another manager's vault of that name never replaces it.
+  if (had && (had.manager === 'taskdesk') !== (manager === 'taskdesk')) throw new Error(`A vault named "${had.name}" is already set up from ${had.manager === 'taskdesk' ? "Dreamshift's own password manager" : 'another password manager'}; give this one another name.`);
   const v: VaultCfg = { slug, name, account, tier, addedAt: Date.now(), ...(manager !== 'onepassword' ? { manager } : {}) };
   if (tier === 'free') {
     writeLoginToken(person, slug, input.token as string);
@@ -629,9 +626,9 @@ export function putVault(person: string, input: { /** Taskdesk's own vaults (pws
     const toPhone = input.sealed !== undefined && input.sealed !== null;
     const toMac = input.sealedMac !== undefined && input.sealedMac !== null;
     // Each device holds its own copy: the phone's, the computer's, or both. A vault needs at least one of them.
-    if (!toPhone && !toMac) throw new Error(c.key || c.computers?.length ? 'An on-request vault needs its token sealed to your phone or your computer.' : 'No phone or computer key yet: set up the phone app (Settings → Protected → Website logins) or this computer (Settings › Passwords and keys › This computer).');
+    if (!toPhone && !toMac) throw new Error(c.key || c.computers?.length ? 'An on-request vault needs its token sealed to your phone or your computer.' : 'No phone or computer key yet: set up the phone app (Settings › Passwords and keys › Your devices › Website logins) or this computer (Settings › Passwords and keys › Your devices › Computers).');
     if (toPhone) {
-      if (!c.key) throw new Error('No phone key yet: on the phone, Settings → Protected → Website logins → Set up.');
+      if (!c.key) throw new Error('No phone key yet: on the phone, Settings › Passwords and keys › Your devices › Website logins › Set up.');
       if (!isSealed(input.sealed, c.key.publicKey)) throw new Error('The sealed token does not fit the phone key the server has.');
       v.sealed = input.sealed as Sealed;
     }
@@ -658,7 +655,7 @@ export function putVault(person: string, input: { /** Taskdesk's own vaults (pws
   return v;
 }
 
-/** A vault's new name (the slug stays its id): Taskdesk's own vaults after a rename, or a connected vault renamed in
+/** A vault's new name (the slug stays its id): Dreamshift's own vaults after a rename, or a connected vault renamed in
  *  its password manager (the next list read says so). */
 export function renameVault(person: string, slug: string, name: string): VaultCfg | null {
   const n = nameOf(name);
@@ -710,7 +707,7 @@ function cleanIndex(list: unknown[], tier: Tier): ItemMeta[] {
 
 /** The Mac's sync of its item vaults (itemsonmac.ts, over the Mac channel): per vault the list (no secrets). `full`:
  *  the list is the whole vault. A vault the Mac no longer syncs stays until it is removed. Secrets never come here. */
-/** A Taskdesk vault of that name (pwstore.ts keeps it in <data>/passwords/<person>/<slug>.json); read here by its file,
+/** A Dreamshift vault of that name (pwstore.ts keeps it in <data>/passwords/<person>/<slug>.json); read here by its file,
  *  since pwstore imports this module. */
 const ownVaultFile = (person: string, slug: string) => fs.existsSync(path.join(DATA_DIR, 'passwords', person || '_single', `${slug}.json`));
 
@@ -727,7 +724,7 @@ export function syncItemVaults(person: string, input: unknown): { vaults: number
     // Removed by the person: the computer's list does not bring it back (it forgets the token, items-forget).
     if (!v && stillRemoved(c, slug, r.addedAt)) continue;
     if (v && v.tier !== 'item') continue; // a free or token vault of the same name stays as it is
-    if (!v && ownVaultFile(person, slug)) continue; // a Taskdesk vault (pwstore.ts) has that name: it stays the one agents change
+    if (!v && ownVaultFile(person, slug)) continue; // a Dreamshift vault (pwstore.ts) has that name: it stays the one agents change
     if (!v) {
       v = { slug, name, account: String(r.account ?? '').slice(0, 200), tier: 'item', addedAt: Date.now() };
       c.vaults.push(v);
@@ -758,7 +755,7 @@ export function setPhoneToken(person: string, input: { name: unknown; account: u
   // The computer's own share (items-share) of a vault the person removed: refused. A setup (the person) adds it again.
   if (fromComputer && !c.vaults.some((x) => x.slug === slug) && stillRemoved(c, slug, input.addedAt)) throw new Error(`${name} was removed in Settings › Passwords and keys.`);
   if (!fromComputer && c.removed?.[slug] !== undefined) delete c.removed[slug];
-  if (!c.key) throw new Error('No phone key yet: on the phone, Settings → Protected → Website logins → Set up.');
+  if (!c.key) throw new Error('No phone key yet: on the phone, Settings › Passwords and keys › Your devices › Website logins › Set up.');
   if (!isSealed(input.sealed, c.key.publicKey)) throw new Error('The sealed token does not fit the phone key the server has.');
   let v = c.vaults.find((x) => x.slug === slug);
   if (v && v.tier === 'request') throw new Error(`${v.name} is on request here: remove it first.`);
@@ -809,6 +806,7 @@ export function removeVault(person: string, slug: unknown, opts: { keepOnCompute
     c.removed = { ...c.removed, [slug]: opts.now ?? Date.now() };
   }
   deleteLoginToken(person, slug);
+  endVaultGrants(person, slug);
   save();
   return !!v;
 }
@@ -836,6 +834,14 @@ const cardSecrets = new Map<string, { meta: CardMeta; s: CardSecrets }>();
 const keyValues = new Map<string, Map<string, { name: string; value: string }>>();
 /** The secrets of approved items, per grant: memory only. */
 const secrets = new Map<string, Map<string, { meta: ItemMeta; vault: string; s: ItemSecrets }>>();
+/** Every secret value this process holds right now (approved logins, OTP seeds, cards): clipboard.ts refuses to copy
+ *  any of them, so an agent cannot move a vault secret to the person's clipboard. */
+export function heldSecrets(): string[] {
+  const out: string[] = [];
+  for (const items of secrets.values()) for (const { s } of items.values()) for (const v of [s.password, s.otp]) if (v) out.push(v);
+  for (const { s } of cardSecrets.values()) for (const v of [s.number, s.cvc]) if (v) out.push(v);
+  return out;
+}
 const waiters = new Map<string, Set<() => void>>();
 type GrantListener = (g: LoginGrant, change: 'requested' | 'added' | 'decided' | 'fill') => void;
 const listeners = new Set<GrantListener>();
@@ -854,10 +860,10 @@ const gid = () => `login_${randomBytes(6).toString('hex')}`;
 
 export function loginGrantsOf(person: string): LoginGrant[] {
   sweep();
-  return load()
-    .grants.filter((g) => g.person === person)
-    .slice(-20)
-    .reverse();
+  const mine = load().grants.filter((g) => g.person === person);
+  const open = (g: LoginGrant) => g.state === 'pending' || g.state === 'approving' || g.state === 'active';
+  const ended = new Set(mine.filter((g) => !open(g)).slice(-20));
+  return mine.filter((g) => open(g) || ended.has(g)).reverse();
 }
 export const getLoginGrant = (id: string) => load().grants.find((g) => g.id === id);
 /** The tasks with an open request or a live approval (for the check at start, taskapprovals.ts). */
@@ -893,15 +899,7 @@ export function sweep(now = Date.now()) {
   if (changed) save();
 }
 // Secrets go at their end even when nothing else happens.
-// A file that cannot be read makes load() throw; a timer must not take the service down with it.
-export function sweepTick() {
-  try {
-    sweep();
-  } catch (e) {
-    console.error(`[site-logins] sweep skipped: ${(e as Error).message}`);
-  }
-}
-setInterval(sweepTick, 30_000).unref();
+setInterval(() => sweep(), 30_000).unref();
 
 /** The task's active approval for this site that holds this item's secrets (or any item of the site). */
 export function activeFor(taskId: string, site: string, key?: string): LoginGrant | undefined {
@@ -931,6 +929,35 @@ export function secretsOf(grantId: string, key: string): ItemSecrets | null {
   const g = getLoginGrant(grantId);
   if (!g || g.state !== 'active' || (g.until ?? 0) <= Date.now()) return null;
   return secrets.get(grantId)?.get(key)?.s ?? null;
+}
+
+/** Drops the held copy of one item from active approvals (when its secrets or its websites changed or it was
+ *  deleted). */
+export function forgetHeldItem(person: string, vault: string, id: string) {
+  const key = `${vault}/${id}`;
+  for (const g of load().grants) {
+    if (g.person === person && g.state === 'active') secrets.get(g.id)?.delete(key);
+  }
+  // So does an approved card of that item: its one fill would type the old values (card_fill then asks again).
+  for (const g of load().grants) {
+    if (g.person === person && g.kind === 'card' && g.state === 'active' && g.card?.vault === vault && g.card.id === id) cardSecrets.delete(g.id);
+  }
+}
+
+/** A vault removed, or set to "Never for agents" (pwstore.ts setLevel, which removes it here): its running approvals
+ *  give nothing more (also one still fetching). A login approval drops that vault's items and ends once it holds none;
+ *  a card or key approval of it ends. A change already sent to the Mac runs there (first decision wins). */
+function endVaultGrants(person: string, slug: string) {
+  for (const g of load().grants) {
+    if (g.person !== person || !g.vaults.includes(slug)) continue;
+    if (g.state !== 'active' && !(g.state === 'approving' && !g.sentAt)) continue;
+    const held = secrets.get(g.id);
+    if (!g.kind && g.state === 'active' && held) {
+      for (const [k, v] of held) if (v.vault === slug) held.delete(k);
+      if (held.size) continue;
+    }
+    finish(g, g.state === 'active' ? 'ended' : 'expired', 'vault');
+  }
 }
 
 /** Asks the phone for an on-request item (or a site without a known item): joins the task's open request from the
@@ -968,8 +995,8 @@ export function requestLogin(input: { person: string; taskId: string; taskTitle:
     if (changed) tell(open, 'added');
     return { grant: open, joined: true };
   }
-  const recent = load().grants.filter((g) => g.taskId === input.taskId && now - g.createdAt < 10 * 60_000).length;
-  if (recent >= MAX_REQUESTS_10MIN) throw new Error(`This task asked for logins ${recent} times in 10 minutes. Wait for the answers on the phone.`);
+  const recent = recentAsks(input.taskId, now);
+  if (recent >= MAX_REQUESTS_10MIN) throw tooManyAsks(input.taskId, recent, ' for logins', now);
   capOpen(input.taskId);
   const g: LoginGrant = {
     id: gid(),
@@ -992,23 +1019,25 @@ export function requestLogin(input: { person: string; taskId: string; taskTitle:
   return { grant: g, joined: false };
 }
 
-// ---------- keys (Settings › Keys, server/secrets.ts) ----------
+// ---------- keys (Settings › Passwords and keys › Keys, server/secrets.ts) ----------
 
 /** The label a key's request shows where a login shows its site (phones, the computer's dialog). */
 export const keySite = (name: string) => `${name} (key)`;
 
 /** Asks for a key of an "Asks you" vault for one task (`taskdesk secret get` in that task): the same approval as a
  *  login (Face ID / Touch ID opens the vault's release copy), bundled with the task's open request for the same key. */
-export function requestSecret(input: { person: string; taskId: string; taskTitle: string; reason: string; item: { vault: string; id: string; name: string }; more?: { vault: string; id: string; name: string }[]; site?: string; minutes?: number }, now = Date.now()): LoginGrant {
+export function requestSecret(input: { person: string; taskId: string; taskTitle: string; reason: string; item?: { vault: string; id: string; name: string }; more?: { vault: string; id: string; name: string }[]; mint?: LoginGrant['mint']; site?: string; minutes?: number; /** the person's own "Try again": no limit on the agent's requests stops it */ again?: boolean }, now = Date.now()): LoginGrant {
   sweep(now);
-  const reason = input.reason.trim().slice(0, 300) || `uses ${input.item.name}`;
+  const all = [...(input.item ? [input.item] : []), ...(input.more ?? [])];
+  if (!all.length && !input.mint) throw new Error('Nothing to approve.');
+  const label = input.mint?.title ?? all[0].name;
+  const reason = input.reason.trim().slice(0, 300) || `uses ${label}`;
   // A sealed connector (connseal.ts) asks for its credential and its keys at once, under its own label.
-  const site = input.site ?? keySite(input.item.name);
-  const all = [input.item, ...(input.more ?? [])];
+  const site = input.site ?? keySite(label);
   const open = load().grants.find((g) => g.kind === 'secret' && g.person === input.person && g.taskId === input.taskId && (g.state === 'pending' || g.state === 'approving') && g.sites.includes(site));
   if (open) return open;
-  const recent = load().grants.filter((g) => g.taskId === input.taskId && now - g.createdAt < 10 * 60_000).length;
-  if (recent >= MAX_REQUESTS_10MIN) throw new Error(`This task asked ${recent} times in 10 minutes. Wait for the answers on the phone or computer.`);
+  const recent = recentAsks(input.taskId, now);
+  if (recent >= MAX_REQUESTS_10MIN && !input.again) throw tooManyAsks(input.taskId, recent, '', now);
   capOpen(input.taskId);
   const g: LoginGrant = {
     id: gid(),
@@ -1017,7 +1046,8 @@ export function requestSecret(input: { person: string; taskId: string; taskTitle
     taskTitle: input.taskTitle.slice(0, 90),
     reason,
     sites: [site],
-    items: all.map((i) => ({ vault: i.vault, id: i.id, title: i.name, host: '' })),
+    items: [...(input.mint ? [{ vault: input.mint.vault, id: input.mint.id, title: input.mint.title, host: '' }] : []), ...all.map((i) => ({ vault: i.vault, id: i.id, title: i.name, host: '' }))],
+    // Only the vaults whose key a device releases (API keys): never the sign-in's.
     vaults: [...new Set(all.map((i) => i.vault))],
     minutes: input.minutes ?? minutesOf(input.person),
     createdAt: now,
@@ -1025,11 +1055,183 @@ export function requestSecret(input: { person: string; taskId: string; taskTitle
     rev: 1,
     fills: [],
     kind: 'secret',
+    ...(input.mint ? { mint: { ...input.mint } } : {}),
   };
   load().grants.push(g);
   save();
   tell(g, 'requested');
   return g;
+}
+
+// ---------- sealed connectors: the device mints (connseal.ts) ----------
+
+/** The boxes a device needs for a mint request: its `keep` box of the sign-in's vault (and of `moveTo`'s), the sealed
+ *  sign-in. connseal.ts sets it (pwstore.ts cannot be imported here). `device`: a computer's public key, or 'phone'. */
+type MintBoxes = (g: LoginGrant, device: string) => { box: Sealed; keep: Sealed; moveKeep?: Sealed } | null;
+let mintBoxes: MintBoxes = () => null;
+export const setMintBoxes = (fn: MintBoxes) => void (mintBoxes = fn);
+
+/** The `mint` part of a request for one device, or null when that device cannot open it (no box of its own). */
+export function mintAskOf(g: LoginGrant, device: string): Record<string, unknown> | null {
+  if (!g.mint) return null;
+  const b = mintBoxes(g, device);
+  if (!b || (g.mint.moveTo && !b.moveKeep)) return null;
+  return {
+    vault: g.mint.vault,
+    item: g.mint.id,
+    name: g.mint.title,
+    box: b.box,
+    keep: b.keep,
+    ...(g.mint.moveTo ? { moveTo: { vault: g.mint.moveTo.vault, item: g.mint.moveTo.id, keep: b.moveKeep } } : {}),
+    ...(g.mint.reveal ? { reveal: true } : {}),
+  };
+}
+
+/**
+ * A device moved a connector's sign-in into "Connector sign-ins" (connseal.ts writeResealed): every other request and
+ * approval still open for it points there now, without a move of its own. Otherwise the next one found no sign-in at
+ * its old place, the device got no boxes and its approval failed ("This phone has no token for these logins yet").
+ * `except`: the request that made the move (connseal.ts sets its own). Returns how many it changed.
+ */
+export function retargetMint(person: string, from: { vault: string; id: string }, to: { vault: string; id: string }, except?: string): number {
+  let n = 0;
+  for (const g of load().grants) {
+    if (g.person !== person || g.id === except || !g.mint || g.mint.vault !== from.vault || g.mint.id !== from.id) continue;
+    if (g.state !== 'pending' && g.state !== 'approving' && g.state !== 'active') continue;
+    g.mint = { vault: to.vault, id: to.id, title: g.mint.title, ...(g.mint.reveal ? { reveal: true as const } : {}) };
+    n++;
+  }
+  if (n) save();
+  return n;
+}
+
+/** What happens to a mint request besides its decision: claimed (the other devices close their dialog), remint (the
+ *  approving device refreshes again), forget (the approval is over: the device drops what it holds). */
+type MintListener = (g: LoginGrant, change: 'claimed' | 'remint' | 'forget') => void;
+const mintListeners = new Set<MintListener>();
+export const onMintEvent = (fn: MintListener) => void mintListeners.add(fn);
+const tellMint: MintListener = (g, change) => {
+  for (const fn of mintListeners) {
+    try {
+      fn(g, change);
+    } catch (e) {
+      console.log(`[logins] mint listener: ${(e as Error).message}`);
+    }
+  }
+};
+
+/**
+ * A device claims a mint request after the person's check, before it refreshes: only the first one gets it, so two
+ * devices never refresh with the same refresh token (a provider that detects reuse ends the sign-in). `who`: the
+ * device ('phone', or `computer:<public key>`).
+ */
+export function claimLogin(person: string, grantId: string, rev: unknown, by: 'phone' | 'mac', who: string): LoginGrant {
+  const g = getLoginGrant(grantId);
+  if (!g || g.person !== person) throw new Error('No such request.');
+  if (!g.mint) throw new Error('This request has nothing to claim.');
+  if (g.state === 'approving' && g.claimedBy === who) return g;
+  if (g.state !== 'pending') throw new Error(g.state === 'approving' ? 'Approved on another device.' : `This request is ${g.state} already.`);
+  if (rev !== g.rev) throw new Error('The request changed since it was shown. Look at it again.');
+  g.state = 'approving';
+  g.by = by;
+  g.claimedBy = who;
+  save();
+  tellMint(g, 'claimed');
+  return g;
+}
+
+/** What the device answered for a mint request, by request: memory only, taken once (connseal.ts). */
+export type Minted = { minted?: { accessToken: string; expiresAt: number; scope?: string; account?: string }; resealed?: Sealed; def?: string; revealed?: string };
+const mintAnswers = new Map<string, Minted>();
+export const takeMinted = (grantId: string): Minted | null => {
+  const m = mintAnswers.get(grantId) ?? null;
+  mintAnswers.delete(grantId);
+  return m;
+};
+
+/** A device's mint answer, checked: the access token and its end, the scopes, the account, a resealed sign-in. */
+export function readMinted(body: unknown, now = Date.now()): Minted {
+  const b = (body && typeof body === 'object' ? body : {}) as Record<string, unknown>;
+  const out: Minted = {};
+  if (typeof b.revealed === 'string' && b.revealed.length < 600_000) out.revealed = b.revealed;
+  const m = b.minted as Record<string, unknown> | undefined;
+  if (m && typeof m === 'object') {
+    const exp = Number(m.expiresAt);
+    if (typeof m.accessToken !== 'string' || !m.accessToken || m.accessToken.length > 16_000) throw new Error('The device sent no access token.');
+    if (!Number.isFinite(exp) || exp <= now || exp > now + 25 * 3600_000) throw new Error('The access token has no sensible end.');
+    out.minted = { accessToken: m.accessToken, expiresAt: exp, ...(typeof m.scope === 'string' && m.scope.length < 4000 ? { scope: m.scope } : {}), ...(typeof m.account === 'string' && m.account.length < 200 ? { account: m.account } : {}) };
+  }
+  if (b.resealed !== undefined) {
+    const r = b.resealed as Sealed;
+    if (!r || r.v !== 2 || typeof r.epk !== 'string' || typeof r.box !== 'string' || typeof r.kid !== 'string' || r.box.length > 400_000) throw new Error('The resealed sign-in is not a sealed box.');
+    out.resealed = { v: 2, epk: r.epk, box: r.box, kid: r.kid };
+  }
+  if (typeof b.def === 'string' && /^[a-f0-9]{8,64}$/.test(b.def)) out.def = b.def;
+  if (!out.minted && !out.revealed) throw new Error('The device sent nothing.');
+  return out;
+}
+
+/** Why an answer without a mint is refused (an app from before the device minted). */
+export const UPDATE_TO_MINT = 'Update the Dreamshift app on this device to approve this connector: the device now refreshes its sign-in itself and hands over only a short-lived access token. The request stays open for a device that can.';
+
+const remints = new Map<string, { resolve: (m: Minted | null) => void; timer: NodeJS.Timeout }>();
+/** How long a refresh later in the approval waits for the approving device. */
+export const REMINT_MS = 45_000;
+
+/**
+ * Later in an approval (its access token ends): the device that approved it refreshes again without asking the person
+ * (it holds the opened sign-in until the approval's end). Resolves with its answer, or null when it did not answer in
+ * time (a phone the system suspended, a computer asleep).
+ */
+export function askRemint(grantId: string, ms = REMINT_MS): Promise<Minted | null> {
+  const g = getLoginGrant(grantId);
+  if (!g?.mint || !g.claimedBy || g.mint.reveal) return Promise.resolve(null);
+  const had = remints.get(grantId);
+  if (had) return new Promise((resolve) => {
+    const prev = had.resolve;
+    had.resolve = (m) => (prev(m), resolve(m));
+  });
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      remints.delete(grantId);
+      resolve(null);
+    }, ms);
+    timer.unref?.();
+    remints.set(grantId, { resolve, timer });
+    tellMint(g, 'remint');
+  });
+}
+/** Whether a refresh waits for this device's answer (the phone's view shows it). */
+export const remintWaiting = (grantId: string) => remints.has(grantId);
+
+/** The approving device's answer to `askRemint`: only from that device. */
+export function answerRemint(person: string, grantId: string, who: string, body: unknown): boolean {
+  const g = getLoginGrant(grantId);
+  const w = remints.get(grantId);
+  if (!g || g.person !== person || !w || g.claimedBy !== who) return false;
+  let m: Minted | null = null;
+  try {
+    m = readMinted(body);
+  } catch {
+    m = null;
+  }
+  clearTimeout(w.timer);
+  remints.delete(grantId);
+  w.resolve(m?.minted ? m : null);
+  return true;
+}
+
+/** The approval that a mint request opened is over: the approving device drops what it holds. */
+export function forgetMint(grantId: string) {
+  const g = getLoginGrant(grantId);
+  if (!g?.mint || !g.claimedBy) return;
+  const w = remints.get(grantId);
+  if (w) {
+    clearTimeout(w.timer);
+    remints.delete(grantId);
+    w.resolve(null);
+  }
+  tellMint(g, 'forget');
 }
 
 /** A sealed connector's approval took its values (connseal.ts): they leave this approval, which is over (`used`), so
@@ -1068,8 +1270,8 @@ export function requestCard(input: { person: string; taskId: string; taskTitle: 
   // The same payment asked again (same card, amount and submit) waits for the request already shown.
   const same = openHere.find((g) => g.card?.id === input.card.id && (g.submit === true) === input.submit && (g.amount ?? '') === (amount ?? ''));
   if (same) return same;
-  const recent = load().grants.filter((g) => g.taskId === input.taskId && now - g.createdAt < 10 * 60_000).length;
-  if (recent >= MAX_REQUESTS_10MIN) throw new Error(`This task asked ${recent} times in 10 minutes. Wait for the answers.`);
+  const recent = recentAsks(input.taskId, now);
+  if (recent >= MAX_REQUESTS_10MIN) throw tooManyAsks(input.taskId, recent, '', now);
   // Another payment on this site replaces the task's open card request: a late approval must never pay an amount (or
   // press a pay button) the person did not see.
   for (const old of openHere.filter((g) => g.state === 'pending')) finish(old, 'expired', 'replaced');
@@ -1136,7 +1338,7 @@ export function requestChange(input: { person: string; taskId: string; taskTitle
   if (reason.length < 3) throw new Error('Say why (reason).');
   const vaults = vaultsOf(input.person);
   const v = vaults.find((x) => x.slug === input.change.vault);
-  if (!v) throw new Error(`${input.change.vault} is not a vault of yours in Taskdesk (vault slugs from login_list).`);
+  if (!v) throw new Error(`${input.change.vault} is not a vault of yours in Dreamshift (vault slugs from login_list).`);
   if (v.tier === 'request') throw new Error(`${v.name} is an on-request vault: the Mac cannot change it (only vaults set up with --item or --free on the Mac).`);
   const to = input.change.op === 'move' ? vaults.find((x) => x.slug === (input.change as { to: string }).to) : undefined;
   if (input.change.op === 'move' && (!to || to.tier === 'request' || to.account !== v.account)) throw new Error('Moves go only between vaults of the same 1Password account that the Mac can change.');
@@ -1152,8 +1354,8 @@ export function requestChange(input: { person: string; taskId: string; taskTitle
   }
   const before = 'item' in input.change ? v.index?.find((m) => m.id === (input.change as { item: string }).item) : undefined;
   if ('item' in input.change && !before) throw new Error('No such item in that vault (item_id from login_list).');
-  const recent = load().grants.filter((g) => g.taskId === input.taskId && now - g.createdAt < 10 * 60_000).length;
-  if (recent >= MAX_REQUESTS_10MIN * 2) throw new Error(`This task asked ${recent} times in 10 minutes. Wait for the answers.`);
+  const recent = recentAsks(input.taskId, now);
+  if (recent >= MAX_REQUESTS_10MIN * 2) throw tooManyAsks(input.taskId, recent, '', now);
   capOpen(input.taskId);
   const name = (s: string) => vaults.find((x) => x.slug === s)?.name ?? s;
   const host = before?.hosts[0] ?? ('fields' in input.change && input.change.fields.url ? new URL(input.change.fields.url).hostname : '');
@@ -1269,6 +1471,7 @@ export function changeDone(person: string, grantId: string, result: { ok: boolea
   g.result = { ok: result.ok === true, ...(typeof result.item === 'string' ? { item: result.item.slice(0, 40) } : {}), ...(typeof result.error === 'string' ? { error: result.error.slice(0, 300) } : {}) };
   delete g.signed;
   finish(g, 'ended', result.ok ? 'used' : 'error');
+  if (result.ok && g.change && 'item' in g.change) forgetHeldItem(person, g.change.vault, g.change.item);
   if (!result.ok) g.error = g.result.error ?? 'The change failed on the Mac.';
   // A free vault's list is the server's own (freeItems): read it again, so the new or moved item shows in login_list.
   if (result.ok && g.change) {
@@ -1292,20 +1495,43 @@ export function setMacVaults(person: string, list: unknown, now = Date.now()) {
 /** Approved changes the Mac has not run yet (it runs them when it is back). */
 export const changesWaiting = (person: string) => load().grants.filter((g) => g.person === person && g.kind === 'change' && g.state === 'approving');
 
-/** The phone approved (after Face ID) and sends the opened tokens, one per vault of the request. Taskdesk fetches
+/** The phone approved (after Face ID) and sends the opened tokens, one per vault of the request. Dreamshift fetches
  *  the request's items with them now and forgets the tokens; only the items' secrets stay, for the approval's time. */
 /** `items`: for item vaults, the approved items' secrets by "<vault>/<id>" (the phone opened their snapshots, or the
  *  Mac read them live, itemsonmac.ts); only items of the request are taken. */
-export async function approveLogin(person: string, grantId: string, tokens: unknown, rev: unknown, run: OpRunner = runOp, by: 'phone' | 'mac' = 'phone', items?: unknown): Promise<LoginGrant> {
+export async function approveLogin(person: string, grantId: string, tokens: unknown, rev: unknown, run: OpRunner = runOp, by: 'phone' | 'mac' = 'phone', items?: unknown, mintBody?: unknown, who?: string): Promise<LoginGrant> {
   const g = getLoginGrant(grantId);
   if (!g || g.person !== person) throw new Error('No such request.');
-  if (g.state !== 'pending') throw new Error(`This request is ${g.state} already.`);
-  // The phone approves what it showed: an item that joined since then needs a new look.
-  if (rev !== g.rev) throw new Error('The request changed since it was shown. Look at it again.');
-  // From now on nothing joins it; deny and end still win (checked again after the fetch).
-  g.state = 'approving';
-  g.by = by;
-  save();
+  if (g.mint) {
+    // A sealed connector's sign-in: only the device that claimed it answers, with the access token it minted (or, for
+    // the person's own "Fills at once", the sign-in itself). An app that offers a vault's key instead is refused: the
+    // request stays open for a device that can.
+    if (mintBody === undefined) throw new Error(UPDATE_TO_MINT);
+    if (g.state === 'pending') throw new Error('Claim the request first.');
+    if (g.state !== 'approving' || !who || g.claimedBy !== who) throw new Error(g.state === 'approving' ? 'Approved on another device.' : `This request is ${g.state} already.`);
+    let m: Minted;
+    try {
+      m = readMinted(mintBody);
+      if (g.mint.reveal ? !m.revealed : !m.minted) throw new Error('The device sent nothing.');
+    } catch (e) {
+      g.error = (e as Error).message.slice(0, 300);
+      g.failedOn = by;
+      finish(g, 'ended', 'error');
+      save();
+      return g;
+    }
+    mintAnswers.set(g.id, m);
+  } else {
+    if (g.state !== 'pending') throw new Error(`This request is ${g.state} already.`);
+    // The phone approves what it showed: an item that joined since then needs a new look.
+    if (rev !== g.rev) throw new Error('The request changed since it was shown. Look at it again.');
+    // From now on nothing joins it; deny and end still win (checked again after the fetch).
+    g.state = 'approving';
+    g.by = by;
+    save();
+  }
+  /** The sign-in item of a mint request is never read here, also when its vault's key comes for the API keys. */
+  const notMint = (i: { vault: string; id?: string }) => !(g.mint && i.vault === g.mint.vault && i.id === g.mint.id);
   const given = (tokens && typeof tokens === 'object' ? tokens : {}) as Record<string, unknown>;
   const got = new Map<string, { meta: ItemMeta; vault: string; s: ItemSecrets }>();
   let cardGot: { meta: CardMeta; s: CardSecrets } | null = null;
@@ -1359,11 +1585,16 @@ export async function approveLogin(person: string, grantId: string, tokens: unkn
     }
     if (g.kind === 'secret') {
       try {
-        const m = await managerFor(v.manager, run);
-        const ids = g.items.filter((i) => i.vault === slug && i.id).map((i) => i.id!);
-        const vals = m.getSecrets ? await m.getSecrets(token, ids) : new Map();
-        if (!vals.size) errors.push(`${v.name}: the key is not in the vault`);
-        else keyGot.set(slug, vals);
+        const ids = g.items.filter((i) => i.vault === slug && i.id && notMint(i)).map((i) => i.id!);
+        if (!ids.length) {
+          // Gate-only approval (unsealable connector at "Asks you"): the verified vault token above proves device presence.
+          keyGot.set(slug, new Map());
+        } else {
+          const m = await managerFor(v.manager, run);
+          const vals = m.getSecrets ? await m.getSecrets(token, ids) : new Map();
+          if (!vals.size) errors.push(`${v.name}: the key is not in the vault`);
+          else keyGot.set(slug, vals);
+        }
       } catch (e) {
         errors.push(`${v.name}: ${(e as Error).message}`);
       }
@@ -1412,12 +1643,14 @@ export async function approveLogin(person: string, grantId: string, tokens: unkn
     got.clear();
     keyGot.clear();
     cardGot = null;
+    mintAnswers.delete(g.id);
     return g;
   }
   g.decidedAt = now;
   if (g.kind === 'secret') {
     const all = new Map([...keyGot.values()].flatMap((m) => [...m]));
-    if (!all.size) {
+    const wantsValues = g.items.some((i) => !!i.id && notMint(i));
+    if (g.mint && !g.vaults.length ? false : wantsValues ? !all.size : !keyGot.size) {
       g.error = errors.join('; ').slice(0, 300) || 'The key could not be read.';
       finish(g, 'ended', 'error');
       save();
@@ -1481,12 +1714,12 @@ export function endTaskLogins(taskId: string): number {
   if (open.length) save();
   return open.length;
 }
-export function endLogin(person: string, grantId: string, by: 'phone' | 'mac' = 'phone'): LoginGrant {
+export function endLogin(person: string, grantId: string, by: 'phone' | 'mac' | 'app' = 'phone'): LoginGrant {
   const g = getLoginGrant(grantId);
   if (!g || g.person !== person) throw new Error('No such access.');
   if (g.state === 'active') (finish(g, 'ended', by), save());
   else if (g.kind === 'change' && g.state === 'approving' && g.sentAt) return g;
-  else if (g.state === 'pending' || g.state === 'approving') ((g.by = by), finish(g, 'denied', by), save());
+  else if (g.state === 'pending' || g.state === 'approving') (by !== 'app' && (g.by = by), finish(g, 'denied', by), save());
   return g;
 }
 
@@ -1520,7 +1753,8 @@ export function pausedNote(person: string, slugs: string[], now = Date.now()): s
 export function failLogin(person: string, grantId: string, error: unknown, by: 'phone' | 'mac' = 'phone', now = Date.now()): LoginGrant {
   const g = getLoginGrant(grantId);
   if (!g || g.person !== person) throw new Error('No such request.');
-  if (g.state !== 'pending') return g;
+  // A mint request fails after its claim (the device's refresh failed).
+  if (g.state !== 'pending' && !(g.mint && g.state === 'approving')) return g;
   const slugs = g.kind === 'change' && g.change ? [g.change.vault] : g.vaults;
   const raw = String(error ?? '').slice(0, 400);
   const vault = slugs.length === 1 ? (vaultsOf(person).find((v) => v.slug === slugs[0])?.name ?? slugs[0]) : undefined;
@@ -1547,6 +1781,7 @@ export function retryLogin(person: string, grantId: string, now = Date.now()): L
   if (g.state !== 'ended' || g.endedBy !== 'error' || now - (g.decidedAt ?? g.createdAt) > RETRY_MS) throw new Error('This request cannot be tried again: the agent asks again if it still needs it.');
   const paused = pausedNote(person, g.vaults, now);
   if (paused) throw new Error(paused);
+  if (g.retry === false) throw new Error('This request cannot be tried again: the agent asks again if it still needs it.');
   const open = load().grants.find((x) => x.retryOf === g.id && (x.state === 'pending' || x.state === 'approving'));
   if (open) return open;
   const copy: LoginGrant = {
@@ -1566,6 +1801,7 @@ export function retryLogin(person: string, grantId: string, now = Date.now()): L
     fills: [],
     ...(g.kind === 'card' && g.card ? { kind: 'card' as const, card: { ...g.card }, submit: g.submit === true, ...(g.amount ? { amount: g.amount } : {}) } : {}),
     ...(g.kind === 'secret' ? { kind: 'secret' as const } : {}),
+    ...(g.mint ? { mint: { ...g.mint } } : {}),
   };
   load().grants.push(copy);
   save();
@@ -1575,7 +1811,7 @@ export function retryLogin(person: string, grantId: string, now = Date.now()): L
 
 /** What the Mac needs to ask (loginsonmac.ts): the request as the phone shows it, with the Mac's sealed copies.
  *  null when the Mac cannot open every vault of the request (then only the iPhone can approve it). */
-export function macAskOf(g: LoginGrant, publicKey?: string): { id: string; rev: number; person: string; taskTitle: string; reason: string; sites: string[]; items: { title: string; host: string; vault: string }[]; minutes: number; sealed: Record<string, Sealed>; vaultNames: Record<string, string>; kind?: 'card'; amount?: string; submit?: boolean } | null {
+export function macAskOf(g: LoginGrant, publicKey?: string): { id: string; rev: number; person: string; taskTitle: string; reason: string; sites: string[]; items: { title: string; host: string; vault: string }[]; minutes: number; sealed: Record<string, Sealed>; vaultNames: Record<string, string>; managers: Record<string, string>; kind?: 'card' | 'secret'; amount?: string; submit?: boolean; mint?: Record<string, unknown> } | null {
   const c = load().people[g.person];
   // A change opens no token: the Mac shows it in its own dialog (itemsonmac.ts items-ask), never as a login release.
   const m = publicKey ? computerByKey(g.person, publicKey) : macKeyOf(g.person);
@@ -1586,18 +1822,25 @@ export function macAskOf(g: LoginGrant, publicKey?: string): { id: string; rev: 
     if (!box) return null;
     sealed[slug] = box;
   }
+  // A sealed connector's sign-in: this computer's own boxes (it refreshes the sign-in itself).
+  const mint = g.mint ? mintAskOf(g, m.publicKey) : null;
+  if (g.mint && !mint) return null;
   const name = (slug: string) => c.vaults.find((x) => x.slug === slug)?.name ?? slug;
-  return { id: g.id, rev: g.rev, person: g.person, taskTitle: g.taskTitle, reason: g.reason, sites: [...g.sites], items: g.items.map((i) => ({ title: i.id ? i.title : `Any login for ${i.host}`, host: i.host, vault: name(i.vault) })), minutes: g.minutes, sealed, vaultNames: Object.fromEntries(Object.keys(sealed).map((s) => [s, name(s)])), ...(g.kind === 'card' ? { kind: 'card' as const, submit: g.submit === true, ...(g.amount ? { amount: g.amount } : {}) } : {}) };
+  return { id: g.id, rev: g.rev, person: g.person, taskTitle: g.taskTitle, reason: g.reason, sites: [...g.sites], items: g.items.map((i) => ({ title: i.id || g.kind === 'secret' ? i.title : `Any login for ${i.host}`, host: i.host, vault: name(i.vault) })), minutes: g.minutes, sealed, vaultNames: Object.fromEntries(Object.keys(sealed).map((s) => [s, name(s)])), managers: Object.fromEntries(Object.keys(sealed).map((s) => [s, c.vaults.find((x) => x.slug === s)?.manager ?? 'onepassword'])), ...(g.kind === 'card' ? { kind: 'card' as const, submit: g.submit === true, ...(g.amount ? { amount: g.amount } : {}) } : {}), ...(mint ? { kind: 'secret' as const, mint } : {}) };
 }
 
 function wake(id: string) {
   for (const fn of waiters.get(id) ?? []) fn();
   waiters.delete(id);
 }
+/** Requests a call is waiting on right now: the decision is that call's result, so tools.ts sends no message. */
+const waited = new Map<string, number>();
+export const loginWaited = (id: string) => waited.has(id);
 export function waitForLogin(id: string, ms: number): Promise<LoginGrant | undefined> {
   const g = getLoginGrant(id);
   if (!g || (g.state !== 'pending' && g.state !== 'approving')) return Promise.resolve(g);
-  return new Promise((resolve) => {
+  waited.set(id, (waited.get(id) ?? 0) + 1);
+  return new Promise<LoginGrant | undefined>((resolve) => {
     const done = () => {
       clearTimeout(t);
       waiters.get(id)?.delete(done);
@@ -1607,6 +1850,11 @@ export function waitForLogin(id: string, ms: number): Promise<LoginGrant | undef
     t.unref?.();
     if (!waiters.has(id)) waiters.set(id, new Set());
     waiters.get(id)!.add(done);
+  }).finally(() => {
+    // After the change's listeners ran (wake comes before tell), so they still see the call waiting.
+    const n = (waited.get(id) ?? 1) - 1;
+    if (n) waited.set(id, n);
+    else waited.delete(id);
   });
 }
 
@@ -1693,7 +1941,7 @@ export async function freeSecrets(person: string, slug: string, id: string, run:
 /** A token set up on the iPhone must read exactly one vault: the server keeps a free one in the clear, and one token
  *  per vault keeps a token for one vault from reaching another. */
 export async function checkOneVault(token: string, run: OpRunner = runOp): Promise<void> {
-  // Other managers read one scope by design (pwmanagers.ts: the scope is Taskdesk's filter); this check is 1Password's.
+  // Other managers read one scope by design (pwmanagers.ts: the scope is Dreamshift's filter); this check is 1Password's.
   const m = managerOfToken(token);
   if (m && m !== 'onepassword') return;
   const list = JSON.parse(await run(token, ['vault', 'list', '--format', 'json'])) as unknown[];
@@ -1703,11 +1951,25 @@ export async function checkOneVault(token: string, run: OpRunner = runOp): Promi
 /** Checks a free token at the setup: it reads the vault (returns its items, no secrets). */
 export async function checkFreeToken(token: string, vault: string, run: OpRunner = runOp): Promise<ItemMeta[]> {
   const m = managerOfToken(token);
-  if (!m) throw new Error('That is not a token of a password manager Taskdesk reads (1Password, Bitwarden, KeePassXC).');
+  if (!m) throw new Error('That is not a token of a password manager Dreamshift reads (1Password, Bitwarden, KeePassXC).');
   return (await managerFor(m, run)).listItems(token, vault);
 }
 
 // ---------- views ----------
+
+// Keep the hostname used by older key records separate from the current display name.
+function vaultComputerLabel(person: string, m: { host: string; node?: string }) {
+  const paired = pairedComputers(person || null).find((x) => m.node ? x.id === m.node : x.primary);
+  return paired?.label ?? computerLabel({ host: m.host });
+}
+
+/** The computer the phone should link again after the security switch: its key is bound, no phone signed it yet, and
+ *  the phone holds the vaults' key (without one there is nothing to link). `mac`: its computer channel id, if known. */
+export function relinkOf(person: string): { host: string; label: string; mac: string | null } | null {
+  if (!phoneKeyOf(person)) return null;
+  const m = computersOf(person).find((x) => x.bound === true && !x.signature);
+  return m ? { host: m.host, label: vaultComputerLabel(person, m), mac: m.node ?? null } : null;
+}
 
 /** For the person (web, setup script): vaults without tokens, the phone key's code. */
 export function overview(person: string) {
@@ -1721,7 +1983,10 @@ export function overview(person: string) {
     computers: computersOf(person).map((m) => computerView(person, m)),
     // The pairing covered a logins key the phone has not signed yet (it does so right after the pairing, Face ID): also
     // when the computer set up that key itself before (the phone then seals its own vaults to it).
-    macToAdd: c?.paired?.loginsKey && !computersOf(person).some((m) => m.publicKey === c.paired!.loginsKey && m.signature) ? { host: c.paired.host } : null,
+    macToAdd: c?.paired?.loginsKey && !computersOf(person).some((m) => m.publicKey === c.paired!.loginsKey && m.signature) ? { host: c.paired.host, label: vaultComputerLabel(person, c.paired) } : null,
+    // A computer whose key is new and bound to the signed helper (the one-time security switch, web/bindswitch.ts) and
+    // not linked with the phone yet: the phone apps ask on their own to link it again (one tap: the pairing, then Face ID).
+    relink: relinkOf(person),
     vaults: (c?.vaults ?? []).map((v) => ({ slug: v.slug, name: v.name, account: v.account, tier: v.tier, items: v.index?.length ?? null, indexedAt: v.indexedAt ?? null, sealed: !!v.sealed, sealedTo: v.sealed?.kid ?? null, sealedMac: !!v.sealedComputers?.length, cards: v.cards?.length ?? 0, addedAt: v.addedAt, manager: v.manager ?? 'onepassword' })),
   };
 }
@@ -1730,7 +1995,7 @@ export function overview(person: string) {
  *  Hello after the app's dialog, `dialog` the app's dialog alone). */
 function computerView(person: string, m: MacKey) {
   const platform = m.platform ?? 'mac';
-  return { publicKey: m.publicKey, host: m.host, text: m.text ?? null, signature: m.signature ?? null, code: keyCode(m.publicKey), at: m.at ?? null, by: m.by ?? 'phone', linked: macLinked(person, m.publicKey), platform, presence: platform === 'mac' ? 'touchid' : (m.presence ?? 'dialog') };
+  return { publicKey: m.publicKey, host: m.host, label: vaultComputerLabel(person, m), text: m.text ?? null, signature: m.signature ?? null, code: keyCode(m.publicKey), at: m.at ?? null, by: m.by ?? 'phone', linked: macLinked(person, m.publicKey), platform, presence: platform === 'mac' ? 'touchid' : (m.presence ?? 'dialog') };
 }
 
 /** One vault for an answer (no token). */
@@ -1763,6 +2028,12 @@ export function phoneView(person: string) {
       // One item per approval: the phone's sealed tokens of exactly this request's item vaults (it reads the items
       // itself with them), the text it shows and signs, and for a change the values it sets (a given password).
       ...(g.state === 'pending' ? { itemTokens: itemTokensOf(g), signText: signTextOf(g), ...(g.kind === 'change' && g.change ? { changeSecrets: changeSecretsOf(g.change) } : {}) } : {}),
+      // A sealed connector's sign-in: the phone's own boxes (it refreshes the sign-in itself), and later in the
+      // approval whether its approving phone should refresh again (`remint`). Never the stored `mint` itself (vault,
+      // id, title): the phone apps read `mint` as these boxes, and one entry they cannot read drops the whole list,
+      // so a single ended request hid every open one (Approve then did nothing).
+      mint: g.state === 'pending' && g.mint ? mintAskOf(g, 'phone') : undefined,
+      ...(g.mint && g.claimedBy === 'phone' && remintWaiting(g.id) ? { remint: true } : {}),
       signed: undefined,
     })),
   };

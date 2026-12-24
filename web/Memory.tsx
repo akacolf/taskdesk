@@ -1,21 +1,23 @@
-// Settings › Memory (⇧J, ⌘K "Memory"): the person's Taskdesk memory (server/memory.ts, docs/memory.md), one store every
-// model shares. The mode (Taskdesk memory, each model its own, off), the notes with search, each note inline to read,
+// Settings › Memory (⌘K "Memory"): the person's Dreamshift memory (server/memory.ts, docs/memory.md), one store every
+// model shares. The mode (Dreamshift memory, each model its own, off), the notes with search, each note inline to read,
 // edit or forget (to the trash, with Undo), the trash, and the import of Claude Code's own memory. No dialogs.
 import { keyAway } from "./surface.tsx";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, type MemoryMode, type MemoryNote, type MemoryNoteMeta, type MemoryState, type MemoryType } from "./api.ts";
 import { SetAdvanced, SetGroup, SetRow, SetTitle } from "./Settings.tsx";
 import { isTyping } from "./typing.ts";
+import { matches } from "./search.ts";
+import { parseDay } from "./calendar.ts";
 import { uiLocale, useT } from "./i18n.ts";
-import { Empty, Segmented, Select, Badge, Button, SkeletonRows } from "./ui.tsx";
+import { Empty, Segmented, Select, Badge, Button, Skeleton, SkeletonRows, SearchField, SearchEmpty, Highlight } from "./ui.tsx";
 import { Input } from "./components/ui/input.tsx";
 import { Textarea } from "./components/ui/textarea.tsx";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "./components/ui/collapsible.tsx";
 
 const MODES: [MemoryMode, string, string][] = [
-  ["taskdesk", "Taskdesk memory", "One memory for every model: Claude Code, Codex, Antigravity and local models read and write the same notes, also after a switch"],
-  ["native", "Each model its own", "Claude Code keeps its own memory; the other models get none from Taskdesk"],
-  ["off", "Off", "No memory: agents start every session without notes"],
+  ["taskdesk", "Dreamshift memory", "One memory for every model: Claude Code, Codex, Antigravity and local models read and write the same notes, also after a switch"],
+  ["native", "Each model its own", "Each agent keeps its own memory, if it has one; Dreamshift adds none"],
+  ["off", "Off", "No memory: agents start every chat without notes"],
 ];
 const TYPES: MemoryType[] = ["user", "feedback", "project", "reference"];
 const TYPE_TIP: Record<MemoryType, string> = {
@@ -24,20 +26,25 @@ const TYPE_TIP: Record<MemoryType, string> = {
   project: "Ongoing work, goals, decisions", // i18n-ignore: translated where shown
   reference: "Where something is: a URL, a dashboard, a ticket", // i18n-ignore: translated where shown
 };
+const upFirst = (t: string) => t.charAt(0).toLocaleUpperCase() + t.slice(1);
 const kb = (b: number) => (b < 1024 ? `${b} B` : `${(b / 1024).toFixed(b < 10240 ? 1 : 0)} KB`);
 
-/** The notes that match the search words (all words, in name, description or type), newest first. */
-export function filterNotes(notes: MemoryNoteMeta[], q: string): MemoryNoteMeta[] {
-  const words = q.toLowerCase().split(/\s+/).filter(Boolean);
-  const hit = (n: MemoryNoteMeta) => words.every((w) => `${n.name} ${n.description} ${n.type ?? ""}`.toLowerCase().includes(w));
-  return notes.filter(hit).sort((a, b) => b.mtimeMs - a.mtimeMs);
+/** The notes that match the search words (all words, in name, description or type) and the type filter, newest first. */
+export function filterNotes(notes: MemoryNoteMeta[], q: string, type: TypeFilter = "all"): MemoryNoteMeta[] {
+  const hit = (n: MemoryNoteMeta) => matches([n.name, n.description, n.type], q);
+  return notes.filter((n) => (type === "all" || n.type === type) && hit(n)).sort((a, b) => b.mtimeMs - a.mtimeMs);
 }
+type TypeFilter = MemoryType | "all";
+/** A long list shows this many notes first; "Show more" adds the same again. */
+export const NOTES_PAGE = 12;
 
 export function MemoryPage({ flash }: { flash: (text: string) => void }) {
   const tr = useT();
   const [state, setState] = useState<MemoryState | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [q, setQ] = useState("");
+  const [type, setType] = useState<TypeFilter>("all");
+  const [limit, setLimit] = useState(NOTES_PAGE);
   const [open, setOpen] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -67,7 +74,12 @@ export function MemoryPage({ flash }: { flash: (text: string) => void }) {
     window.addEventListener("keydown", on, true);
     return () => window.removeEventListener("keydown", on, true);
   }, []);
-  const shown = useMemo(() => (state ? filterNotes(state.notes, q) : []), [state, q]);
+  const shown = useMemo(() => (state ? filterNotes(state.notes, q, type) : []), [state, q, type]);
+  // A new search or filter starts at the top again.
+  useEffect(() => setLimit(NOTES_PAGE), [q, type]);
+  // The note open stays in view also when it is past the limit (an agent's link, a note just added).
+  const openAt = open ? shown.findIndex((n) => n.name === open) : -1;
+  const visible = shown.slice(0, Math.max(limit, openAt + 1));
 
   const setMode = (m: MemoryMode) =>
     void api
@@ -81,7 +93,7 @@ export function MemoryPage({ flash }: { flash: (text: string) => void }) {
       .importMemory()
       .then((r) => {
         const n = r.imported.length + r.updated.length;
-        flash(n ? (n === 1 ? tr("{n} note from Claude Code imported.", { n }) : tr("{n} notes from Claude Code imported.", { n })) : tr("Nothing new in Claude Code's memory."));
+        flash(n ? (n === 1 ? tr("{n} note imported from the models' own memories.", { n }) : tr("{n} notes imported from the models' own memories.", { n })) : tr("Nothing new in the models' own memories."));
         return load();
       })
       .catch((e) => flash((e as Error).message))
@@ -109,16 +121,16 @@ export function MemoryPage({ flash }: { flash: (text: string) => void }) {
       <>
         <SetTitle title={tr("Memory")} />
         <SetGroup title={tr("How agents remember")}>
-          <SkeletonRows rows={2} label={tr("Loading…")} className="set-skel" />
+          <SkeletonRows variant="settings" rows={2} label={tr("Loading…")} trailing="value" />
         </SetGroup>
         <SetGroup title={tr("Notes")}>
-          <SkeletonRows rows={4} label={tr("Loading…")} className="set-skel" />
+          <SkeletonRows variant="settings" rows={4} label={tr("Loading…")} trailing="value" />
         </SetGroup>
       </>
     );
   const l = state.lint;
   const issues = [
-    l.duplicates.length && (l.duplicates.length === 1 ? tr("{n} pair that look like duplicates", { n: 1 }) : tr("{n} pairs that look like duplicates", { n: l.duplicates.length })),
+    l.duplicates.length && (l.duplicates.length === 1 ? tr("{n} pair that looks like duplicates", { n: 1 }) : tr("{n} pairs that look like duplicates", { n: l.duplicates.length })),
     l.tooLong.length && tr("{n} too long", { n: l.tooLong.length }),
     l.gonePaths.length && tr("{n} with a path that is gone", { n: l.gonePaths.length }),
     l.secrets?.length && tr("{n} with a secret", { n: l.secrets.length }),
@@ -132,7 +144,7 @@ export function MemoryPage({ flash }: { flash: (text: string) => void }) {
         </Button>
       </SetTitle>
       <SetGroup>
-        <SetRow label={tr("How agents remember")} tip={tr("Taskdesk memory: one store in your home folder (~/.taskdesk/memory) that every model uses. Claude Code reads it as its own memory; the other models through Taskdesk's memory tools.")}>
+        <SetRow label={tr("How agents remember")} tip={tr("Dreamshift memory: one store in your home folder (~/.taskdesk/memory) that every model reads and writes through Dreamshift.")}>
           <Select
             className="mem-mode"
             ariaLabel={tr("How agents remember")}
@@ -170,10 +182,23 @@ export function MemoryPage({ flash }: { flash: (text: string) => void }) {
         </SetGroup>
       )}
       <SetGroup
-        title={q ? tr("Notes · {n} of {total}", { n: shown.length, total: state.notes.length }) : tr("Notes")}
+        title={q || type !== "all" ? tr("Notes · {n} of {total}", { n: shown.length, total: state.notes.length }) : tr("Notes")}
         tip={`${l.notes} · ${kb(l.bytes)} · ${tr("index {size}", { size: kb(l.indexBytes) })} · ${state.dir}`}
-        actions={<Input ref={searchRef} className="set-input mem-search-input" placeholder={tr("Search notes  /")} value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.key === "Escape" && (setQ(""), e.currentTarget.blur())} aria-label={tr("Search notes")} spellCheck={false} />}
+        actions={<SearchField size="sm" ref={searchRef} className="mem-search-input" placeholder={tr("Search notes")} value={q} onChange={setQ} shortcut="/" />}
       >
+        {state.notes.length > NOTES_PAGE && (
+          <div className="mrow mem-filter">
+            <Segmented
+              label={tr("Type")}
+              value={type}
+              onChange={setType}
+              options={[
+                { value: "all" as TypeFilter, label: tr("All"), count: state.notes.length },
+                ...TYPES.map((t) => ({ value: t as TypeFilter, label: upFirst(tr(t)), tip: tr(TYPE_TIP[t]), count: state.notes.filter((n) => n.type === t).length })).filter((o) => o.count > 0),
+              ]}
+            />
+          </div>
+        )}
         {gone && (
           <div className="mrow mem-gone">
             <span>
@@ -185,13 +210,25 @@ export function MemoryPage({ flash }: { flash: (text: string) => void }) {
             </Button>
           </div>
         )}
-        {shown.length === 0 && <Empty>{state.notes.length ? tr("No note matches.") : tr("No notes yet. Agents save what you tell them to remember, and the nightly run adds what the day taught.")}</Empty>}
-        {shown.map((n) => (
-          <NoteRow key={n.name} note={n} open={open === n.name} onToggle={() => setOpen(open === n.name ? null : n.name)} onForget={() => forget(n.name)} onSaved={() => void load()} flash={flash} />
+        {shown.length === 0 && (q.trim() ? <SearchEmpty query={q} things={tr("notes")} onClear={() => setQ("")} /> : <Empty>{state.notes.length ? tr("No note matches.") : tr("No notes yet. Agents save what you tell them to remember, and the nightly run adds what the day taught.")}</Empty>)}
+        {visible.map((n) => (
+          <NoteRow key={n.name} note={n} query={q} open={open === n.name} onToggle={() => setOpen(open === n.name ? null : n.name)} onForget={() => forget(n.name)} onSaved={() => void load()} flash={flash} />
         ))}
+        {shown.length > visible.length && (
+          <div className="mrow mem-more">
+            <Button variant="ghost" size="sm" onClick={() => setLimit(visible.length + NOTES_PAGE)}>
+              {tr("Show {n} more", { n: Math.min(NOTES_PAGE, shown.length - visible.length) })}
+            </Button>
+            <span className="muted">{tr("{n} of {total}", { n: visible.length, total: shown.length })}</span>
+            <span className="mrow-fill" />
+            <Button variant="ghost" size="sm" onClick={() => setLimit(shown.length)}>
+              {tr("Show all {n}", { n: shown.length })}
+            </Button>
+          </div>
+        )}
       </SetGroup>
       <SetAdvanced>
-        <SetRow label={tr("Import from Claude Code")} tip={tr("Bring in what Claude Code saved in its own memory folders (also runs every 6 hours)")}>
+        <SetRow label={tr("Import the models' own memories")} tip={tr("Bring in what Claude Code, Codex and Antigravity kept in their own memories (also runs every 6 hours)")}>
           <Button busy={busy} size="sm" onClick={importNow} disabled={busy}>
             {busy ? tr("Importing…") : tr("Import")}
           </Button>
@@ -217,6 +254,10 @@ export function MemoryPage({ flash }: { flash: (text: string) => void }) {
   );
 }
 
+/** The day a note was last changed: its "updated" day (YYYY-MM-DD) as that calendar day here, not as midnight UTC,
+ *  which shows the day before west of UTC; else the file's time. */
+const noteDay = (note: MemoryNoteMeta) => (note.updated ? (parseDay(note.updated) ?? new Date(note.updated)) : new Date(note.mtimeMs));
+
 /** A note's day, short for a long list: "12 Dec", with the year only when it is not this year. */
 function shortDay(d: Date): string {
   if (Number.isNaN(d.getTime())) return "";
@@ -224,19 +265,22 @@ function shortDay(d: Date): string {
   return d.toLocaleDateString(uiLocale(), thisYear ? { day: "numeric", month: "short" } : { day: "numeric", month: "short", year: "numeric" });
 }
 
-function NoteRow({ note, open, onToggle, onForget, onSaved, flash }: { note: MemoryNoteMeta; open: boolean; onToggle: () => void; onForget: () => void; onSaved: () => void; flash: (t: string) => void }) {
+function NoteRow({ note, query, open, onToggle, onForget, onSaved, flash }: { note: MemoryNoteMeta; query: string; open: boolean; onToggle: () => void; onForget: () => void; onSaved: () => void; flash: (t: string) => void }) {
   const tr = useT();
   const [full, setFull] = useState<MemoryNote | null>(null);
   const [editing, setEditing] = useState(false);
+  // An opened note whose text is still on its way shimmers instead of opening empty; a failed read ends that.
+  const [failed, setFailed] = useState(false);
   useEffect(() => {
     if (!open) {
       setEditing(false);
       return;
     }
+    setFailed(false);
     api
       .memoryNote(note.name)
       .then(setFull)
-      .catch((e) => flash((e as Error).message));
+      .catch((e) => (setFailed(true), flash((e as Error).message)));
   }, [open, note.name, note.mtimeMs]);
   return (
     <Collapsible className={`mem-note ${open ? "open" : ""}`} open={open} onOpenChange={onToggle}>
@@ -245,12 +289,20 @@ function NoteRow({ note, open, onToggle, onForget, onSaved, flash }: { note: Mem
           {tr(note.type ?? "note")}
         </Badge>
         <span className="mem-text">
-          <span className="mem-name">{note.name}</span>
-          <span className="mem-desc">{note.description}</span>
+          <span className="mem-name"><Highlight text={note.name} query={query} /></span>
+          <span className="mem-desc"><Highlight text={note.description} query={query} /></span>
         </span>
-        <span className="muted mem-date" title={note.updated ?? new Date(note.mtimeMs).toISOString().slice(0, 10)}>{shortDay(note.updated ? new Date(note.updated) : new Date(note.mtimeMs))}</span>
+        <span className="muted mem-date" title={note.updated ?? new Date(note.mtimeMs).toISOString().slice(0, 10)}>{shortDay(noteDay(note))}</span>
       </CollapsibleTrigger>
       <CollapsibleContent>
+      {!full && !failed && (
+        <div className="mem-body" role="status" aria-busy="true" aria-label={tr("Loading…")}>
+          <div className="sk-list">
+            <Skeleton className="sk-title sk-w-6" />
+            <Skeleton className="sk-title sk-w-4" />
+          </div>
+        </div>
+      )}
       {full && !editing && (
         <div className="mem-body">
           <pre>{full.body}</pre>

@@ -2,7 +2,8 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const dgram = require('node:dgram');
 const claim = require('./setupclaim.cjs');
-const { createWatcher, stunCheck, healthCheck } = require('./setupwatch.cjs');
+const { createWatcher, stunCheck, healthCheck, joinsAtOnce, joinIsSetups } = require('./setupwatch.cjs');
+const { until } = require('../server/testuntil.ts');
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -98,6 +99,38 @@ test('the watcher: a report naming another server ends it as tampered; a plain-h
   bad.stop();
 });
 
+test('the watcher probes the fallback host and accepts its invite link', async () => {
+  const token = await claim.makeToken();
+  const t = claim.parseToken(token);
+  const keys = await claim.deriveKeys(t.key);
+  const ip = '203.0.113.10';
+  const sslip = '203-0-113-10.sslip.io';
+  const nip = '203.0.113.10.nip.io';
+  const now = 1_000_000;
+  const state = (seq, meshHost, join) => ({ v: 1, id: t.id, seq, steps: [{ id: 'network', status: 'running', since: now - 120_000 }], server: { meshHost, ip }, join });
+  let stored = await claim.seal(state(1, sslip), keys);
+  const probed = [];
+  const joins = [];
+  const ends = [];
+  const w = createWatcher({ token, relay: 'https://relay.example.com/v1', intervalMs: 5, firewallEveryMs: 0, expect: { ip }, onJoin: (code) => joins.push(code), onEnd: (end) => ends.push(end), deps: {
+    fetch: async () => new Response(JSON.stringify({ sealed: stored }), { status: 200 }),
+    now: () => now,
+    health: async (host) => (probed.push(host), true),
+    stun: async () => true,
+  } }).start();
+  try {
+    await until('initial sslip.io probe', () => probed.includes(sslip));
+    const code = `taskdesk://join?control=https%3A%2F%2F${nip}&target=t&key=k`;
+    stored = await claim.seal(state(2, nip, { code, until: now + 60_000 }), keys);
+    await until('fallback nip.io probe and join', () => probed.includes(nip) && joins.length === 1);
+    assert.deepEqual(joins, [code]);
+    assert.deepEqual(ends, []);
+    assert.equal(w.view().server.meshHost, nip);
+  } finally {
+    w.stop();
+  }
+});
+
 test('STUN check:an answer from a STUN server is UDP that works; silence is not', async () => {
   const srv = dgram.createSocket('udp4');
   await new Promise((r) => srv.bind(0, '127.0.0.1', r));
@@ -126,4 +159,23 @@ test('health check: only Headscale’s {"status":"pass"} counts', async () => {
   assert.equal(await healthCheck('h.example.com', { fetchImpl: async () => new Response('{"status":"fail"}', { status: 500 }) }), false);
   assert.equal(await healthCheck('h.example.com', { fetchImpl: async () => new Response('<html>', { status: 200 }) }), false);
   assert.equal(await healthCheck('h.example.com', { fetchImpl: async () => { throw new Error('ECONNREFUSED'); } }), false);
+});
+
+test('a server Dreamshift created joins at once; a linked or hand-made setup asks', () => {
+  const view = { server: { ip: '203.0.113.9' }, join: { code: 'taskdesk://join?x' } };
+  assert.equal(joinsAtOnce({ provider: 'hetzner', ip: '203.0.113.9' }, view), true);
+  // No server made here (a link, the steps, a coding agent): the question stays.
+  assert.equal(joinsAtOnce(null, view), false);
+  assert.equal(joinsAtOnce({ provider: 'hetzner', ip: '' }, view), false);
+  // A report from another address than the provider named, or no invite link yet.
+  assert.equal(joinsAtOnce({ provider: 'hetzner', ip: '203.0.113.10' }, view), false);
+  assert.equal(joinsAtOnce({ provider: 'hetzner', ip: '203.0.113.9' }, { server: { ip: '203.0.113.9' } }), false);
+});
+
+test("a join is the setup's own only for the server its watcher pinned", () => {
+  const view = { server: { meshHost: '203-0-113-7.sslip.io' } };
+  const link = (control) => `taskdesk://join?control=${encodeURIComponent(control)}&target=t&key=k`;
+  assert.equal(joinIsSetups(view, link('https://203-0-113-7.sslip.io')), true);
+  // A teammate's invite link while the created server still installs: that server stays in the setup.
+  assert.equal(joinIsSetups(view, link('https://team.example.com')), false);
 });

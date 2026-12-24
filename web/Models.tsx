@@ -2,7 +2,7 @@
 // default for new tasks.
 import { Logo } from './Logo.tsx';
 import { useEffect, useState } from 'react';
-import { api, logoKey, type EngineCaps, type Model, type ProviderStatus, type Task } from './api.ts';
+import { api, logoKey, type EngineCaps, type Model, type ProviderStatus, type SwitchMode, type Task } from './api.ts';
 import {
   AUTO_PICK,
   formatModelName,
@@ -13,6 +13,7 @@ import {
   type SavedDefault,
 } from './defaultModel.ts';
 import { Button } from './ui.tsx';
+import { accountLabel, accountOf, providerOf } from './provideraccount.ts';
 import { getLang, translate, useT } from './i18n.ts';
 
 export type Pick = ModelPick;
@@ -42,7 +43,8 @@ const writeSaved = (s: SavedDefault) => {
 };
 
 let saved: SavedDefault | null = readSaved();
-let cache: { models: Model[]; providers: ProviderStatus[]; use: Pick | null; loaded: boolean } = {
+/** `order` and `modes`: the person's one provider order and each provider's switch mode (GET /api/providers), for the limit banner's offers. */
+let cache: { models: Model[]; providers: ProviderStatus[]; use: Pick | null; loaded: boolean; order?: string[]; modes?: Record<string, SwitchMode> } = {
   models: [],
   providers: [],
   use: saved?.use ?? null,
@@ -73,7 +75,7 @@ export const modelsUseRev = () => useRev;
 /** Share freshly loaded models/providers (e.g. from ModelsPage) into the global cache. */
 export function seedModels(models: Model[], providers: ProviderStatus[], use?: Pick | null, rev?: number) {
   const nextUse = rev !== undefined && rev !== useRev ? cache.use : (use ?? cache.use);
-  cache = { models, providers, use: nextUse, loaded: true };
+  cache = { ...cache, models, providers, use: nextUse, loaded: true };
   if (nextUse) persistUse(nextUse);
   notify();
 }
@@ -90,7 +92,7 @@ export function syncDefaultModel() {
       cache = { ...cache, use: next };
       persistUse(next);
       if (changed) notify();
-      if (!isAutoPick(next) && cache.providers.length > 0 && !cache.providers.some((p) => p.id === next.provider)) {
+      if (!isAutoPick(next) && cache.providers.length > 0 && !providerOf(next.provider, cache.providers)) {
         void refreshModels();
       }
     })
@@ -121,12 +123,15 @@ export function refreshModels() {
       const finalModels = needAgyModels ? await api.models().catch(() => models) : models;
       if (seq !== refreshSeq) return;
       const nextUse = rev === useRev ? (r.use ?? AUTO_PICK) : cache.use;
-      cache = { models: finalModels, providers: r.providers, use: nextUse, loaded: true };
+      cache = { models: finalModels, providers: r.providers, use: nextUse, loaded: true, order: r.subscriptions ?? cache.order, modes: r.switchModes ?? cache.modes };
       if (nextUse) persistUse(nextUse);
       notify();
     })
     .catch(() => {
-      if (seq === refreshSeq) loading = null;
+      if (seq !== refreshSeq) return;
+      loading = null;
+      // A failed load ends the shimmer too (docs/ui.md, "Loading and motion"): the pickers show what they have.
+      if (!cache.loaded) { cache = { ...cache, loaded: true }; notify(); }
     });
   return loading;
 }
@@ -134,19 +139,9 @@ export function refreshModels() {
 /** Can the task's provider do this (its engine's caps, server/engines.ts)? Before the list loads, or from an older
  *  server: Claude can, others cannot. Not a hook: reads the cache the hook keeps fresh. */
 export function providerCan(id: string | undefined, cap: Exclude<keyof EngineCaps, 'label'>): boolean {
-  const p = cache.providers.find((x) => x.id === (id || 'claude'));
+  const p = providerOf(id, cache.providers);
   if (!p) return (id || 'claude') === 'claude';
   return p.caps ? p.caps[cap] : p.engine === 'claude';
-}
-
-/** Interactive CLI name for "Open in …" (null when the engine has no interactive terminal resume). */
-export function providerCliName(id: string | undefined): string | null {
-  const p = cache.providers.find((x) => x.id === (id || 'claude'));
-  const eng = p?.engine ?? ((id || 'claude') === 'claude' ? 'claude' : null);
-  if (eng === 'claude') return 'Claude Code';
-  if (eng === 'codex') return 'Codex';
-  if (eng === 'antigravity') return 'Antigravity';
-  return null;
 }
 
 /** The cached models, providers, label helpers, and the default for new tasks (null only before first load). */
@@ -163,9 +158,12 @@ export function useModels() {
     providers: cache.providers,
     use: cache.use,
     loaded: cache.loaded,
+    /** The person's one provider order and each provider's switch mode (server/fallback.ts), when known. */
+    order: cache.order,
+    modes: cache.modes,
     /** The provider's logo key (api.ts logoKey: its kind, an ACP agent's own id). */
     providerKind: (id?: string): string | undefined => {
-      const p = cache.providers.find((x) => x.id === (id || 'claude'));
+      const p = providerOf(id, cache.providers);
       return p ? logoKey(p) : saved && saved.use.provider === (id || 'claude') ? saved.providerKind : undefined;
     },
     label: (p: Pick) => formatModelName(cache.models, cache.providers, p, saved),
@@ -178,18 +176,20 @@ export function useModels() {
   };
 }
 
-/** What the task runs on; a click opens "Model of this task" (⌘K → Model). */
+/** What the task runs on; a click opens "Model of this chat" (⌘K → Model). */
 export function ModelLabel({ task, button }: { task: Task; button?: boolean }) {
   const tr = useT();
-  const { taskLabel, providerKind } = useModels();
+  const { taskLabel, providerKind, providers } = useModels();
   const text = taskLabel(task);
+  // A task on one of an agent's accounts names that account in the tooltip (provideraccount.ts).
+  const account = accountOf(task.provider, providers);
   // The provider's small logo in front of the name, so Claude, Codex, Gemini … tell apart at a glance.
   const logo = <Logo kind={providerKind(task.provider) ?? (task.provider || 'claude')} size={12} />;
-  if (!button) return <span className="model-label">{logo}{text}</span>;
+  if (!button) return <span className="model-label">{logo}<span className="model-text">{text}</span></span>;
   return (
-    <Button variant="ghost" size="sm" className="link-btn model-btn" data-tip={tr('Change the model of this task · ⌘K → Model')} onClick={() => window.dispatchEvent(new CustomEvent('taskdesk:cmd', { detail: 'model' }))}>
+    <Button variant="ghost" size="sm" className="link-btn model-btn" data-tip={`${text}${account ? ` · ${accountLabel(account)}` : ''} · ${tr('Change the model of this chat · ⌘K → Model')}`} onClick={() => window.dispatchEvent(new CustomEvent('taskdesk:cmd', { detail: 'model' }))}>
       {logo}
-      {text}
+      <span className="model-text">{text}</span>
     </Button>
   );
 }

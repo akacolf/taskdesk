@@ -1,5 +1,5 @@
 // An ACP agent (provider kind `acp`, here Kiro) on an SSH place (places.ts remoteAgent): the agent runs there in the
-// task's folder, and its Taskdesk tools come back through SSH's reverse forward from a unix socket there to the turn's
+// task's folder, and its Dreamshift tools come back through SSH's reverse forward from a unix socket there to the turn's
 // own socket here (mcpforward.ts), never the service's port. A fake `ssh` on the PATH runs the script with bash and
 // makes the forward (the socket there proxies to the one here), so the whole path runs: the agent's bridge (node
 // there) calls the task's MCP endpoint with its token.
@@ -11,7 +11,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { until } from './testuntil.ts';
 
-const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'td-acp-ssh-'));
+// A short folder: the sockets below it must fit a unix socket path (104 bytes on macOS, whose os.tmpdir() is long).
+const dir = fs.mkdtempSync(path.join(process.platform === 'win32' ? os.tmpdir() : '/tmp', 'td-acp-ssh-'));
 const data = path.join(dir, 'data');
 const log = path.join(dir, 'log');
 const work = path.join(dir, 'work');
@@ -56,7 +57,7 @@ if (fwd) {
   srv.listen(m[1]);
 }
 const go = () => {
-  const c = spawn('bash', ['-c', script], { stdio: 'inherit' });
+  const c = spawn('bash', ['--norc', '-c', script], { stdio: 'inherit' });
   c.on('exit', (code) => { if (srv) srv.close(); process.exit(code ?? 1); });
 };
 srv ? srv.on('listening', go) : go();
@@ -93,6 +94,7 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
     b.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }) + '\\n');
   } else if (m.method === 'session/prompt') {
     const text = (m.params.prompt || []).map((p) => p.text || '').join('');
+    if (text.includes('signed out there')) return out({ jsonrpc: '2.0', id: m.id, error: { code: -32000, message: 'Authentication required' } });
     const answer = text.includes('Reply with the JSON object only') ? '{"action":"escalate","reason":"done"}' : 'Ran there with ' + tools + ' tools.';
     out({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: 'remote-1', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: answer } } } });
     out({ jsonrpc: '2.0', id: m.id, result: { stopReason: 'end_turn' } });
@@ -107,7 +109,7 @@ fs.writeFileSync(path.join(data, 'providers.json'), JSON.stringify([{ id: 'kiro'
 fs.writeFileSync(path.join(data, 'places.json'), JSON.stringify([{ id: 'box', name: 'Box', ssh: 'box.example.com', home: dir }]));
 
 const store = await import('./store.ts');
-const { send } = await import('./runner.ts');
+const { send, providerLimitedUntil } = await import('./runner.ts');
 const { issuedMcpToken, mcpTokenFor } = await import('./authz.ts');
 const { setMcpDispatch } = await import('./mcpdispatch.ts');
 const { openMcpForward } = await import('./mcpforward.ts');
@@ -120,7 +122,7 @@ setMcpDispatch(async (task, connector, body) => {
 });
 process.on('exit', () => fs.rmSync(dir, { recursive: true, force: true }));
 
-test('an ACP agent on an SSH place runs there, in the folder there, with its Taskdesk tools through the forwarded socket', async () => {
+test('an ACP agent on an SSH place runs there, in the folder there, with its Dreamshift tools through the forwarded socket', async () => {
   const t = store.createTask({ prompt: 'fix it', cwd: work, model: '', provider: 'kiro', place: 'box' });
   await send(t.id, 'hello', 'continue', 'person');
   await until('the turn ended', () => !store.getTask(t.id)?.busy && store.getEvents(t.id).some((e) => e.kind === 'assistant' && e.text.includes('Ran there')), 20_000, {
@@ -210,4 +212,15 @@ test('when the hub stops answering /ping (silent SSH network drop), the remote w
     fwd.close();
     if (exited === null) child.kill('SIGKILL');
   }
+});
+
+test("a sign-in that is missing on the SSH place stops with that place's setup error, never limits Kiro here", async () => {
+  const t = store.createTask({ prompt: 'fix it', cwd: work, model: '', provider: 'kiro', place: 'box' });
+  await send(t.id, 'signed out there', 'continue', 'person');
+  await until('the turn ended', () => store.getTask(t.id)?.pending === 'error' || store.getTask(t.id)?.pending === 'limit', 30_000, {
+    detail: () => JSON.stringify(store.getEvents(t.id).map((e) => [e.kind, (e as { text?: string }).text?.slice(0, 200)])),
+  });
+  assert.equal(store.getTask(t.id)?.pending, 'error');
+  assert.ok(store.getEvents(t.id).some((e) => e.kind === 'error' && /Kiro is not signed in on Box/.test(e.text)));
+  assert.equal(providerLimitedUntil(null, 'kiro'), null);
 });

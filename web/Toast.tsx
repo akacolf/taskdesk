@@ -5,10 +5,10 @@ import { Button } from "./ui.tsx";
 
 export type ToastState = { text: string; undo?: boolean; next?: string; open?: string };
 
-export function Toast({ toast, onUndo, onOpen, onNext }: { toast: ToastState; onUndo: () => void; onOpen: () => void; onNext: () => void }) {
+export function Toast({ toast, nextShortcut = true, onUndo, onOpen, onNext }: { toast: ToastState; nextShortcut?: boolean; onUndo: () => void; onOpen: () => void; onNext: () => void }) {
   const tr = useT();
   return (
-    <div className="toast" role="status">
+    <div className="toast">
       {toast.text}
       {toast.undo && (
         <Button variant="ghost" size="sm" className="toast-undo" onClick={onUndo} tip={tr("Undo · Z")} data-hint="undo" kbd="Z">
@@ -16,13 +16,13 @@ export function Toast({ toast, onUndo, onOpen, onNext }: { toast: ToastState; on
         </Button>
       )}
       {toast.open && (
-        <Button variant="ghost" size="sm" className="toast-btn go" onClick={onOpen} tip={tr("Open that task")}>
+        <Button variant="ghost" size="sm" className="toast-btn go" onClick={onOpen} tip={tr("Open that chat")}>
           {tr("Open it")}
         </Button>
       )}
       {toast.next && (
-        <Button variant="ghost" size="sm" className="toast-btn go" onClick={onNext} tip={tr("Next task that needs you · →")} data-hint="next" kbd="→">
-          {tr("Next task")}
+        <Button variant="ghost" size="sm" className="toast-btn go" onClick={onNext} tip={nextShortcut ? tr("Next chat that needs you · →") : tr("Next chat")} data-hint={nextShortcut ? "next" : undefined} kbd={nextShortcut ? "→" : undefined}>
+          {tr("Next chat")}
         </Button>
       )}
     </div>

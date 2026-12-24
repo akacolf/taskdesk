@@ -1,27 +1,30 @@
-// Usage: where the Claude capacity goes. Every model call Taskdesk makes is one row in a daily ledger
+// Usage: where the Claude capacity goes. Every model call Dreamshift makes is one row in a daily ledger
 // (`<data>/usage/YYYY-MM-DD.jsonl`, UTC days): the turns of a task, scheduled workflow runs, subagents, the
-// orchestrator and Taskdesk's own small calls (router, summaries, titles). `scripts/usage-import.ts` fills earlier days
-// from the Claude Code transcripts (also sessions outside Taskdesk: kind "outside").
+// orchestrator and Dreamshift's own small calls (router, summaries, titles). `scripts/usage-import.ts` fills earlier days
+// from the Claude Code transcripts (also sessions outside Dreamshift: kind "outside").
 // Cost is the list price of the tokens (prices.ts: a list fetched from OpenRouter every 12 hours, for Claude and every
 // other model). For Claude accounts it measures how fast the limits fill, not money; "paid" is what the calls really
 // cost: the list price of the calls paid per use (OpenRouter, an API key, a custom endpoint). Each task gets a category (coding, ops, …) from a small model on OpenRouter, cached in
 // `<data>/usage/categories.json`. GET /api/usage gives the summary (routes/usage.ts): admins see everyone, others
 // only their own tasks.
 import fs from 'node:fs';
+import { setImmediate } from 'node:timers/promises';
 import type { CodexUsageRow } from '../kit/lib/codexusage.mjs';
 import path from 'node:path';
 import { DATA_DIR, getEvents, getTask, listTasks } from './store.ts';
-import { isClaude, priceFor, priceIn, priceList, type Price } from './prices.ts';
+import { isClaude, priceFor, priceIn, priceList, type ModelPrice, type Price } from './prices.ts';
+import { wallOf } from '../web/wallclock.ts';
+import { firstJsonObject } from './modeljson.ts';
 
 export type UsageKind = 'task' | 'workflow' | 'subagent' | 'orchestrator' | 'taskdesk' | 'outside';
 export const KINDS: UsageKind[] = ['task', 'workflow', 'subagent', 'orchestrator', 'taskdesk', 'outside'];
 export const KIND_LABEL: Record<UsageKind, string> = {
-  task: 'Task turns',
-  workflow: 'Workflow runs',
+  task: 'Chat turns',
+  workflow: 'Scheduled runs',
   subagent: 'Subagents',
   orchestrator: 'Orchestrator',
   taskdesk: 'Router, summaries',
-  outside: 'Outside Taskdesk',
+  outside: 'Outside Dreamshift',
 };
 
 export type Category = 'coding' | 'ops' | 'research' | 'assistant' | 'watch' | 'other';
@@ -36,7 +39,7 @@ export const CATEGORY_LABEL: Record<Category | 'unsorted', string> = {
   unsorted: 'Not sorted yet',
 };
 
-/** One API response. `task` or `s` (a session outside Taskdesk) says what it belongs to. */
+/** One API response. `task` or `s` (a session outside Dreamshift) says what it belongs to. */
 export type UsageRow = {
   t: number;
   p?: string;
@@ -55,16 +58,30 @@ export type UsageRow = {
   v?: string;
   /** Codex response id, scoped to its thread and turn, so a relay replay can skip a receipt already saved. */
   id?: string;
-  /** Taskdesk supplied an API key for this call. */
+  /** Dreamshift supplied an API key for this call. */
   metered?: true;
 };
 
-/** ACP reports total tokens for a prompt turn, which can contain several model calls. */
-type AntigravityTurn = { t: number; p?: string; antigravityTokens: number };
-type LedgerRow = UsageRow | AntigravityTurn;
+/** ACP reports total tokens for a prompt turn, which can contain several model calls.
+ * `am`: the model as Antigravity names it (`gemini-4-neon-high`); not `m`, which marks a per-call row. */
+export type AntigravityTurn = { t: number; p?: string; task?: string; antigravityTokens: number; am?: string };
+export type LedgerRow = UsageRow | AntigravityTurn;
+
+/** Total tokens of one ledger row across all AI providers and engines. */
+export function tokensOfRow(r: LedgerRow): number {
+  return 'antigravityTokens' in r ? r.antigravityTokens : r.i + r.o + r.cr + r.cw;
+}
 
 export const usageDir = () => path.join(DATA_DIR, 'usage');
 const dayOf = (t: number) => new Date(t).toISOString().slice(0, 10);
+/** The day a report counts a call on: where the person is (`tz`), else the UTC day of the ledger's files. */
+export const usageDay = (t: number, tz?: string | null) => (tz ? new Date(wallOf(t, tz)).toISOString().slice(0, 10) : dayOf(t));
+/** The days from `from` to `to` (ms) as a report counts them, at least the last one. */
+function reportDayList(from: number, to: number, tz?: string | null): string[] {
+  const days: string[] = [];
+  for (let d = Date.parse(usageDay(from, tz)), last = Date.parse(usageDay(to, tz)); d <= last; d += 86_400_000) days.push(dayOf(d));
+  return days.length ? days : [usageDay(to, tz)];
+}
 
 // ---- cost ----
 
@@ -88,7 +105,10 @@ export function costOf(r: Row): number {
  * reads and writes).
  */
 export function costPartsOf(r: Row): { input: number; output: number; cacheRead: number; cacheWrite: number } {
-  const p = priceOfRow(r);
+  return costPartsAt(r, priceOfRow(r));
+}
+
+function costPartsAt(r: Row, p: Price | null) {
   if (!p) return { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
   const c1 = Math.min(r.c1 ?? 0, r.cw);
   return {
@@ -113,8 +133,9 @@ export function paidPerUse(r: Pick<UsageRow, 'm' | 'v' | 'metered'>): boolean {
 /** The $ a row really cost: its list price when paid per use, else 0 (the subscription or plan covers it). */
 export const paidOf = (r: UsageRow) => (paidPerUse(r) ? costOf(r) : 0);
 
-/** 00:00–07:00 local: scheduled runs and long agents fill the limits while nobody watches. */
-export const isNight = (t: number) => new Date(t).getHours() < 7;
+/** 00:00–07:00 where the person is (`tz`, else the server's zone): scheduled runs and long agents fill the limits
+ *  while nobody watches. */
+export const isNight = (t: number, tz?: string | null) => new Date(wallOf(t, tz ?? undefined)).getUTCHours() < 7;
 
 export function family(m: string): string {
   if (!isClaude(m)) return 'Other';
@@ -126,6 +147,14 @@ export function family(m: string): string {
 
 type Pending = { row: LedgerRow; seen: number };
 const pending = new Map<string | symbol, Pending>();
+/**
+ * The usage of each call written in the last hour, by message id. Every part of one response carries the same usage
+ * (its whole input and cache, and the output Claude Code knew when the response started), and a part can come minutes
+ * after the one before (a long tool input streams that long), so after its row was written: a part with the same input
+ * and cache and no more output is the same call again and adds no row.
+ */
+const written = new Map<string, { i: number; cr: number; cw: number; o: number; at: number }>();
+const WRITTEN_KEEP_MS = 3_600_000;
 let timer: NodeJS.Timeout | null = null;
 
 /** `provider`: the provider's kind (providers.ts); a Claude account ('claude' or none) is not written. */
@@ -135,8 +164,9 @@ type AnyMsg = { type?: string; parent_tool_use_id?: string | null; message?: { i
 
 /**
  * Notes the usage of one SDK message (only assistant messages carry it). One response comes as several messages
- * (one per content block) with the same id: the row with the most output counts, written once the id is quiet.
- * A subagent's message (parent_tool_use_id) counts as kind "subagent".
+ * (one per content block) with the same id: the row with the most output counts, written once the id is quiet; a
+ * part that comes after that (within an hour) with the same usage adds no row. A subagent's message
+ * (parent_tool_use_id) counts as kind "subagent".
  */
 export function observeUsage(ctx: UsageCtx, m: unknown): void {
   const msg = m as AnyMsg;
@@ -164,13 +194,42 @@ export function observeUsage(ctx: UsageCtx, m: unknown): void {
 
 function recordUsageRow(key: string, row: UsageRow): void {
   const old = pending.get(key);
+  const done = old ? undefined : written.get(key);
+  if (done && row.i === done.i && row.cr === done.cr && row.cw === done.cw && row.o <= done.o) return;
   if (old && 'o' in old.row && old.row.o > row.o) old.seen = Date.now();
   else queueRow(key, old ? { ...row, t: old.row.t } : row);
 }
 
-export function observeAntigravityTurn(person: string | undefined, tokens: unknown): void {
+export function observeAntigravityTurn(person: string | undefined, tokens: unknown, task?: string, model?: string): void {
   if (typeof tokens !== 'number' || !Number.isSafeInteger(tokens) || tokens <= 0) return;
-  queueRow(Symbol(), { t: Date.now(), ...(person ? { p: person } : {}), antigravityTokens: tokens });
+  queueRow(Symbol(), { t: Date.now(), ...(person ? { p: person } : {}), ...(task ? { task } : {}), antigravityTokens: tokens, ...(model ? { am: model } : {}) });
+}
+
+/** Antigravity's default model: what a turn recorded without its model most likely ran on. */
+const AGY_DEFAULT_MODEL = 'gemini-4-neon';
+
+/**
+ * The model of an Antigravity model id in the price list: without its effort (`gemini-4-neon-high` → `gemini-4-neon`,
+ * `claude-opus-5-5-low` → `claude-opus-5-5`); the orchestrators by the model they run on.
+ */
+export function agyListModel(id: string | undefined): string {
+  const m = (id ?? '').trim().toLowerCase().replace(/-(low|medium|high|xhigh|max)$/, '');
+  const orch = /^gemini-pro-orchestrator(?:-(\w+))?$/.exec(m);
+  if (orch) return `gemini-4-${orch[1] ?? 'carbon'}`;
+  return m || AGY_DEFAULT_MODEL;
+}
+
+/**
+ * ACP gives one total across multiple calls. Use a fixed estimate so changing the date range or
+ * the viewer doesn't reprice a turn. Approximate a cached agent workload (97% cache reads,
+ * 2.6% fresh input including cache writes, 0.4% output). Never apply a single-call long-context
+ * surcharge to the sum of many calls. Older rows lack a model, so use the Gemini session default.
+ */
+function agyCostOf(turn: AntigravityTurn): number {
+  const model = agyListModel(turn.am);
+  const price = priceIn(priceList(), model.startsWith('gemini-') ? `google/${model}` : model);
+  if (!price) return 0;
+  return turn.antigravityTokens * (0.97 * price.cr + 0.026 * price.i + 0.004 * price.o) / 1e6;
 }
 
 function queueRow(key: string | symbol, row: LedgerRow): void {
@@ -204,9 +263,11 @@ export function flushUsage(all = true): void {
   for (const [k, p] of pending) {
     if (!all && now - p.seen < 20_000) continue;
     pending.delete(k);
+    if (typeof k === 'string' && k && 'o' in p.row) written.set(k, { i: p.row.i, cr: p.row.cr, cw: p.row.cw, o: p.row.o, at: now });
     const day = dayOf(p.row.t);
     out.set(day, [...(out.get(day) ?? []), JSON.stringify(p.row)]);
   }
+  for (const [k, w] of written) if (now - w.at > WRITTEN_KEEP_MS) written.delete(k);
   if (!out.size) return;
   try {
     fs.mkdirSync(usageDir(), { recursive: true });
@@ -215,6 +276,9 @@ export function flushUsage(all = true): void {
     console.warn(`taskdesk: usage ledger: ${(e as Error).message}`);
   }
 }
+// Rows still in the 20 s wait go to disk when the process ends: a stop right after a response (the Mac's SIGTERM
+// handler in awake.ts exits at once) must not drop calls the Usage page already counted (#2734).
+process.on('exit', () => flushUsage());
 
 // ---- reading ----
 
@@ -252,22 +316,64 @@ function storedRows(from: number, to: number): UsageRow[] {
   return storedLedgerRows(from, to).filter((r) => 'm' in r);
 }
 
-function storedLedgerRows(from: number, to: number): LedgerRow[] {
-  const rows: LedgerRow[] = [];
-  for (let d = Date.parse(dayOf(from)); d <= to; d += 86_400_000) {
-    const file = path.join(usageDir(), `${dayOf(d)}.jsonl`);
-    let st: fs.Stats;
+function* ledgerFiles(from: number, to: number) {
+  for (let d = Date.parse(dayOf(from)); d <= to; d += 86_400_000) yield path.join(usageDir(), `${dayOf(d)}.jsonl`);
+}
+
+function ledgerDay(file: string): LedgerRow[] {
+  let st: fs.Stats;
+  try {
+    st = fs.statSync(file);
+  } catch {
+    return [];
+  }
+  let c = fileCache.get(file);
+  if (!c || c.mtime !== st.mtimeMs || c.size !== st.size) {
+    c = { mtime: st.mtimeMs, size: st.size, rows: parseRows(fs.readFileSync(file, 'utf8')) };
+    fileCache.set(file, c);
+  }
+  return c.rows;
+}
+
+/** Let other requests through between days on a cold Bots read. The final load still checks
+ *  each file for changes and includes usage recorded while we yielded. */
+export async function warmLedger(from: number, to: number) {
+  for (const file of ledgerFiles(from, to)) {
+    if (fileCache.has(file)) continue;
+    await setImmediate();
+    ledgerDay(file);
+  }
+}
+
+/** One task's calls from `from` to now (/usage, months for a Bot): day by day, letting other requests through in
+ *  between. A day the cache does not hold is read without being kept, so an old chat never keeps every day of the
+ *  whole server in memory. */
+export async function taskRows(task: string, from: number, to = Date.now()): Promise<UsageRow[]> {
+  flushUsage(false);
+  const rows: UsageRow[] = [];
+  const take = (r: LedgerRow) => void ('m' in r && r.task === task && r.t >= from && r.t <= to && rows.push(r));
+  for (const file of ledgerFiles(from, to)) {
+    if (fileCache.has(file)) {
+      ledgerDay(file).forEach(take);
+      continue;
+    }
+    await setImmediate();
+    let text: string;
     try {
-      st = fs.statSync(file);
+      text = fs.readFileSync(file, 'utf8');
     } catch {
       continue;
     }
-    let c = fileCache.get(file);
-    if (!c || c.mtime !== st.mtimeMs || c.size !== st.size) {
-      c = { mtime: st.mtimeMs, size: st.size, rows: parseRows(fs.readFileSync(file, 'utf8')) };
-      fileCache.set(file, c);
-    }
-    for (const r of c.rows) if (r.t >= from && r.t <= to) rows.push(r);
+    parseRows(text).forEach(take);
+  }
+  for (const { row } of pending.values()) take(row);
+  return rows;
+}
+
+function storedLedgerRows(from: number, to: number): LedgerRow[] {
+  const rows: LedgerRow[] = [];
+  for (const file of ledgerFiles(from, to)) {
+    for (const r of ledgerDay(file)) if (r.t >= from && r.t <= to) rows.push(r);
   }
   return rows;
 }
@@ -324,14 +430,8 @@ ${items.map((x) => JSON.stringify(x)).join('\n')}`;
 
 /** Reads the model's JSON answer: only known ids and categories count. */
 export function parseCategories(text: string, ids: string[]): Record<string, Category> {
-  const m = text.match(/\{[\s\S]*\}/);
-  if (!m) return {};
-  let o: Record<string, unknown>;
-  try {
-    o = JSON.parse(m[0]) as Record<string, unknown>;
-  } catch {
-    return {};
-  }
+  const o = firstJsonObject(text, (j) => ids.some((id) => id in j));
+  if (!o) return {};
   const out: Record<string, Category> = {};
   for (const id of ids) {
     const c = String(o[id] ?? '').toLowerCase().trim() as Category;
@@ -346,7 +446,7 @@ function itemOf(taskId: string): { id: string; title: string; folder: string; fi
   if (!t) return null;
   const first = getEvents(taskId).find((e) => e.kind === 'user');
   const text = first && 'text' in first ? String(first.text) : '';
-  return { id: taskId, title: t.title, folder: t.cwd.replace(/^\/home\/[^/]+\//, '~/'), first: text.replace(/\s+/g, ' ').slice(0, 400) };
+  return { id: taskId, title: t.title, folder: t.cwd.replace(/^\/(?:home|Users)\/[^/]+\//, '~/'), first: text.replace(/\s+/g, ' ').slice(0, 400) };
 }
 
 let classifying: Promise<void> | null = null;
@@ -359,7 +459,7 @@ async function classifyBatch(items: { id: string; title: string; folder: string;
   for (let attempt = 0; attempt < 2 && Object.keys(got).length < items.length; attempt++) {
     const res = await fetchImpl('https://openrouter.ai/api/v1/chat/completions', {
       method: 'POST',
-      headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json', 'x-title': 'Taskdesk' },
+      headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json', 'x-title': 'Dreamshift' },
       body: JSON.stringify({ model: CLASSIFIER_MODEL, reasoning: { effort: 'low' }, max_tokens: 4000, messages: [{ role: 'user', content: classifyPrompt(items) }] }),
       signal: AbortSignal.timeout(90_000),
     });
@@ -489,7 +589,7 @@ export function whyExpensive(a: Agg & { opus: number; kinds?: Partial<Record<Usa
   const parts: string[] = [];
   if (avg >= 300e3) parts.push('big context');
   if (a.calls >= 500) parts.push('many calls');
-  if (share('workflow') > 0.5) parts.push('mostly workflow runs');
+  if (share('workflow') > 0.5) parts.push('mostly scheduled runs');
   if (share('subagent') > 0.4) parts.push('many subagents');
   if (a.cost && (a.cw * 5e-6) / a.cost > 0.3) parts.push('many cache writes');
   if (a.cost && a.opus / a.cost > 0.9) parts.push('Opus/Fable');
@@ -500,7 +600,7 @@ export function whyExpensive(a: Agg & { opus: number; kinds?: Partial<Record<Usa
  * The summary of `rows` (already the rows the person may see). `names`: person id → name; `title`: the title of a
  * task or outside session id.
  */
-export function summarize(rows: UsageRow[], o: { from: number; to: number; names?: (id: string) => string; title?: (id: string) => string | undefined; category?: (id: string) => Category | undefined; now?: number }): UsageSummary {
+export function summarize(rows: UsageRow[], o: { from: number; to: number; names?: (id: string) => string; title?: (id: string) => string | undefined; category?: (id: string) => Category | undefined; now?: number; zoneOf?: (person: string) => string | null | undefined; /** the zone the days are counted in (the viewer's); none: UTC */ tz?: string | null }): UsageSummary {
   const total = blank();
   const people = new Map<string, Agg>();
   const kinds = new Map<string, Agg>();
@@ -527,7 +627,7 @@ export function summarize(rows: UsageRow[], o: { from: number; to: number; names
     parts.output += cp.output;
     parts.cacheRead += cp.cacheRead;
     parts.cacheWrite += cp.cacheWrite;
-    if (isNight(r.t)) night += c;
+    if (isNight(r.t, o.zoneOf?.(r.p ?? 'unknown'))) night += c;
     add(total, r, c);
     const get = (m: Map<string, Agg>, k: string) => m.get(k) ?? (m.set(k, blank()), m.get(k)!);
     add(get(people, r.p ?? 'unknown'), r, c);
@@ -540,7 +640,7 @@ export function summarize(rows: UsageRow[], o: { from: number; to: number; names
     if (cat === 'unsorted') unsorted += c;
     add(get(cats, cat), r, c);
     if (r.k !== 'orchestrator' && r.k !== 'taskdesk') add(get(ctx, CTX.find(([lim]) => ctxOf(r) < lim)![1]), r, c);
-    const d = dayOf(r.t);
+    const d = usageDay(r.t, o.tz);
     const dd = daily.get(d) ?? (daily.set(d, { cost: 0, paid: 0, byPerson: {} }), daily.get(d)!);
     dd.cost += c;
     dd.paid += pc;
@@ -582,7 +682,7 @@ export function summarize(rows: UsageRow[], o: { from: number; to: number; names
       .slice(0, 12)
       .map(([id, a]) => ({
         id,
-        title: o.title?.(id) ?? (id.startsWith('k:') ? `Without a task (${KIND_LABEL[id.slice(2) as UsageKind] ?? id.slice(2)})` : id),
+        title: o.title?.(id) ?? (id.startsWith('k:') ? `Without a chat (${KIND_LABEL[id.slice(2) as UsageKind] ?? id.slice(2)})` : id),
         person: a.person,
         category: catOf(id),
         cost: a.cost,
@@ -618,13 +718,13 @@ export function titleOf(id: string): string | undefined {
     const t = getTask(id);
     if (t) return t.title;
   }
-  return categories()[id]?.title ?? (id.startsWith('s:') ? 'Claude Code session outside Taskdesk' : undefined);
+  return categories()[id]?.title ?? (id.startsWith('s:') ? 'Claude Code session outside Dreamshift' : undefined);
 }
 
 export const categoryOf = (id: string): Category | undefined => categories()[id]?.c;
 
 /** The category the summary shows for an id. Ids no classifier will ever sort count as "other": rows of a deleted
- *  task, and sessions outside Taskdesk. An existing task without a category stays "unsorted" (the classifier's job). */
+ *  task, and sessions outside Dreamshift. An existing task without a category stays "unsorted" (the classifier's job). */
 export const categoryFor = (id: string): Category | undefined =>
   categoryOf(id) ?? (id.startsWith('k:') || id.startsWith('s:') || !getTask(id) ? 'other' : undefined);
 
@@ -637,3 +737,239 @@ export function unsortedTasks(rows: UsageRow[]): string[] {
 }
 
 export const allTaskIds = () => listTasks().map((t) => t.id);
+
+// ---- what you pay, split (Settings › AI cost) ----
+
+/** The provider kind (providers.ts `Kind`) a row ran on. Rows from before the provider was recorded (`v`): an
+ *  OpenRouter id (`vendor/model`) ran on OpenRouter, anything else on a Claude account. */
+export const providerOfRow = (r: Pick<UsageRow, 'm' | 'v'>): string => r.v || (r.m.includes('/') ? 'openrouter' : 'claude');
+
+/** The subscription vendors (fees.ts) and the provider kind whose plan they pay for. */
+export const VENDOR_KIND: Record<string, string> = { claude: 'claude', openai: 'codex', google: 'antigravity' };
+/** Models on this computer or server: free. */
+export const LOCAL_KINDS: ReadonlySet<string> = new Set(['ollama', 'lmstudio']);
+
+/** How a provider was paid in the period: a plan (`subscription`), per call (`perUse`), both (`mixed`) or not at all
+ *  (`local`). */
+export type PaidAs = 'subscription' | 'perUse' | 'mixed' | 'local';
+/** `cost` = `subscriptions` + `perUse` (what you pay); `value`: the list price of its calls (what they would cost at
+ *  API prices); `share`: of what you pay in total. */
+export type ProviderCost = { kind: string; label: string; paidAs: PaidAs; cost: number; perUse: number; subscriptions: number; share: number; calls: number; value: number };
+export type PaidShare = { id: string; label: string; cost: number; share: number };
+/** The tokens of a row: everything the model read (new, cache read, cache write) and wrote. */
+const tokensOf = (r: Pick<UsageRow, 'i' | 'o' | 'cr' | 'cw'>) => (r.i ?? 0) + (r.o ?? 0) + (r.cr ?? 0) + (r.cw ?? 0);
+export type CostSplit = UsageBreakdown & {
+  /** One row per provider used or paid for in the period, most expensive first (local ones last). */
+  providers: ProviderCost[];
+  actual: UsageBreakdown;
+};
+
+type UsageBreakdown = {
+  /** Every day of the period: the work done that day per provider kind, in one measure: calls on a plan at their API
+   *  price (what they would cost per token), calls paid per use as charged; local models count nothing. A plan's fee
+   *  is the same every day, so it would say nothing about the day: the API price shows how much was done. */
+  perDay: { day: string; cost: number; byProvider: Record<string, number>; /** the same work per person */ byPerson: Record<string, number>; /** the tokens per person that day (local models and Antigravity turns too) */ tokensByPerson: Record<string, number> }[];
+  /** The same measure per person and per task (the 30 biggest), so the parts agree with Per day; `share` of `work`.
+   *  A person's `tokens`: all their tokens in the period (local models and Antigravity turns too). */
+  perPerson: (PaidShare & { tokens: number })[];
+  perTask: (PaidShare & { person?: string })[];
+  /** The total of that measure in the period (plans at API prices + pay per use). */
+  work: number;
+};
+
+type FeeLike = { id?: string; ids?: string[]; vendor?: string; owner?: string; inPeriod: number };
+
+type CostSplitOptions = {
+  from: number;
+  to: number;
+  antigravity?: AntigravityTurn[];
+  label?: (kind: string) => string;
+  names?: (id: string) => string;
+  title?: (id: string) => string | undefined;
+  /** The zone the days are counted in (the viewer's); none: UTC. */
+  tz?: string | null;
+};
+
+type UsageLocation = { t: number; p?: string; task?: string; s?: string; k?: UsageKind };
+
+/** Each person's tokens, per day and in the period: the same in both breakdowns (tokens are not dollars). */
+type TokenTally = { perDay: Map<string, Record<string, number>>; perPerson: Map<string, number> };
+// Reuse the report's dates (in its zone) across calls, token counts and fee allocations.
+function reportDays(days: string[], tz?: string | null) {
+  const shown = new Set(days);
+  return (at: number) => {
+    const day = usageDay(at, tz);
+    return shown.has(day) ? day : '';
+  };
+}
+
+function tokenTally(days: string[], tz?: string | null) {
+  const date = reportDays(days, tz);
+  const t: TokenTally = { perDay: new Map(days.map((day) => [day, {} as Record<string, number>])), perPerson: new Map() };
+  return {
+    t,
+    add(at: number, who: string, n: number) {
+      if (!n) return;
+      const day = t.perDay.get(date(at));
+      if (!day) return;
+      day[who] = (day[who] ?? 0) + n;
+      t.perPerson.set(who, (t.perPerson.get(who) ?? 0) + n);
+    },
+  };
+}
+
+/** Collect the same dollars in each breakdown. The task table shows the top 30 plus any unassigned subscription cost. */
+function breakdown(days: string[], o: CostSplitOptions, tokens: TokenTally) {
+  const date = reportDays(days, o.tz);
+  const daily = new Map(days.map((day) => [day, {} as Record<string, number>]));
+  const dailyPeople = new Map(days.map((day) => [day, {} as Record<string, number>]));
+  const people = new Map<string, number>();
+  const tasks = new Map<string, { cost: number; person?: string }>();
+  let work = 0;
+  const unassigned = 'k:unassigned-plan';
+  return {
+    add(row: UsageLocation, provider: string, cost: number, unassignedFee = false, dayKey?: string) {
+      if (!cost) return;
+      const key = dayKey ?? date(row.t);
+      const day = daily.get(key);
+      if (!day) return;
+      day[provider] = (day[provider] ?? 0) + cost;
+      work += cost;
+      const who = row.p ?? 'unknown';
+      const dayPeople = dailyPeople.get(key)!;
+      dayPeople[who] = (dayPeople[who] ?? 0) + cost;
+      people.set(who, (people.get(who) ?? 0) + cost);
+      const id = unassignedFee ? unassigned : row.task ?? (row.s ? `s:${row.s}` : `k:${row.k ?? 'task'}`);
+      const task = tasks.get(id) ?? { cost: 0, person: unassignedFee ? undefined : row.p };
+      task.cost += cost;
+      tasks.set(id, task);
+    },
+    finish(): UsageBreakdown {
+      const share = (cost: number) => work ? cost / work : 0;
+      const taskRows = [...tasks.entries()].filter(([id]) => id !== unassigned).sort(([, a], [, b]) => b.cost - a.cost).slice(0, 30);
+      const fee = tasks.get(unassigned);
+      if (fee) taskRows.push([unassigned, fee]);
+      return {
+        perDay: days.map((day) => {
+          const byProvider = daily.get(day)!;
+          return { day, cost: Object.values(byProvider).reduce((a, b) => a + b, 0), byProvider, byPerson: dailyPeople.get(day)!, tokensByPerson: tokens.perDay.get(day)! };
+        }),
+        // Everyone with cost or tokens in the period.
+        perPerson: [...new Set([...people.keys(), ...tokens.perPerson.keys()])]
+          .map((id) => ({ id, label: o.names?.(id) ?? id, cost: people.get(id) ?? 0, share: share(people.get(id) ?? 0), tokens: tokens.perPerson.get(id) ?? 0 }))
+          .sort((a, b) => b.cost - a.cost || b.tokens - a.tokens),
+        perTask: taskRows.map(([id, t]) => ({
+          id,
+          label: id === unassigned ? 'Unassigned subscriptions' : o.title?.(id) ?? (id.startsWith('k:') ? `Without a chat (${KIND_LABEL[id.slice(2) as UsageKind] ?? id.slice(2)})` : id),
+          ...(t.person ? { person: t.person } : {}),
+          cost: t.cost,
+          share: share(t.cost),
+        })),
+        work,
+      };
+    },
+  };
+}
+
+/** Split API list prices and what was paid across the same report dimensions. */
+export function costSplit(rows: UsageRow[], fees: FeeLike[], o: CostSplitOptions): CostSplit {
+  const label = o.label ?? ((k: string) => k);
+  const subs = new Map<string, number>();
+  for (const f of fees) {
+    const k = VENDOR_KIND[f.vendor ?? 'claude'] ?? f.vendor ?? 'claude';
+    subs.set(k, (subs.get(k) ?? 0) + f.inPeriod);
+  }
+  type P = { perUse: number; calls: number; value: number; paidRows: number; planRows: number };
+  const prov = new Map<string, P>();
+  const getP = (k: string) => prov.get(k) ?? (prov.set(k, { perUse: 0, calls: 0, value: 0, paidRows: 0, planRows: 0 }), prov.get(k)!);
+  const days = reportDayList(o.from, o.to, o.tz);
+  const tally = tokenTally(days, o.tz);
+  const list = breakdown(days, o, tally.t);
+  const actual = breakdown(days, o, tally.t);
+  type PlanUsage = { row: UsageLocation; value: number; tokens: number };
+  const usage = new Map<string, PlanUsage[]>();
+  const addUsage = (key: string, row: PlanUsage) => {
+    const group = usage.get(key);
+    if (group) group.push(row);
+    else usage.set(key, [row]);
+  };
+  const groupOf = (kind: string, owner?: string) => JSON.stringify([kind, owner ?? null]);
+  const billedAccount = new Map<string, string>();
+  for (const fee of fees) {
+    if (!fee.id) continue;
+    for (const id of fee.ids ?? [fee.id]) billedAccount.set(id, fee.id);
+  }
+  // Resolve aliases once per model. The long-context tier still depends on each call.
+  const prices = new Map<string, ModelPrice | null>();
+  const listPrices = priceList();
+  function valueOfCall(row: UsageRow) {
+    let model = prices.get(row.m);
+    if (model === undefined) {
+      model = priceIn(listPrices, row.m);
+      prices.set(row.m, model);
+    }
+    if (!model) return 0;
+    const c = costPartsAt(row, priceFor(model, row.i + row.cr + row.cw));
+    return c.input + c.output + c.cacheRead + c.cacheWrite;
+  }
+  for (const row of rows) {
+    const kind = providerOfRow(row);
+    const local = LOCAL_KINDS.has(kind);
+    const cost = local ? 0 : valueOfCall(row);
+    const p = getP(kind);
+    p.calls++;
+    p.value += cost;
+    list.add(row, kind, cost);
+    tally.add(row.t, row.p ?? 'unknown', tokensOf(row));
+    if (local) continue;
+    if (paidPerUse(row)) {
+      p.perUse += cost;
+      p.paidRows++;
+      actual.add(row, kind, cost);
+    } else {
+      p.planRows++;
+      const key = (kind === 'claude' && row.a ? billedAccount.get(row.a) : undefined) ?? groupOf(kind, row.p);
+      addUsage(key, { row, value: cost, tokens: row.i + row.o + row.cr + row.cw });
+    }
+  }
+  for (const row of o.antigravity ?? []) {
+    const cost = agyCostOf(row);
+    const p = getP('antigravity');
+    p.planRows++;
+    p.calls++;
+    p.value += cost;
+    list.add(row, 'antigravity', cost);
+    tally.add(row.t, row.p ?? 'unknown', row.antigravityTokens);
+    // Keep actual plan fees allocated by measured tokens, independent of list-price estimates.
+    addUsage(groupOf('antigravity', row.p), { row, value: 0, tokens: row.antigravityTokens });
+  }
+  for (const fee of fees) {
+    if (!fee.inPeriod) continue;
+    const kind = VENDOR_KIND[fee.vendor ?? 'claude'] ?? fee.vendor ?? 'claude';
+    const group = (kind === 'claude' && fee.id ? usage.get(fee.id) : undefined) ?? usage.get(groupOf(kind, fee.owner));
+    if (!group?.length) {
+      for (const day of days) actual.add({ t: Date.parse(day), p: fee.owner }, kind, fee.inPeriod / days.length, true, day);
+      continue;
+    }
+    const value = group.reduce((sum, item) => sum + item.value, 0);
+    const tokens = value ? 0 : group.reduce((sum, item) => sum + item.tokens, 0);
+    const weight = value || tokens || group.length;
+    for (const item of group) {
+      actual.add(item.row, kind, fee.inPeriod * (value ? item.value : tokens ? item.tokens : 1) / weight);
+    }
+  }
+  for (const k of subs.keys()) getP(k);
+  const subTotal = [...subs.values()].reduce((a, b) => a + b, 0);
+  const perUseTotal = [...prov.values()].reduce((a, p) => a + p.perUse, 0);
+  const total = subTotal + perUseTotal;
+  const providers: ProviderCost[] = [...prov.entries()]
+    .map(([kind, p]) => {
+      const sub = subs.get(kind) ?? 0;
+      const plan = subs.has(kind) || p.planRows > 0;
+      const paidAs: PaidAs = LOCAL_KINDS.has(kind) ? 'local' : plan && p.paidRows ? 'mixed' : p.paidRows ? 'perUse' : 'subscription';
+      const cost = sub + p.perUse;
+      return { kind, label: label(kind), paidAs, cost, perUse: p.perUse, subscriptions: sub, share: total ? cost / total : 0, calls: p.calls, value: p.value };
+    })
+    .sort((a, b) => Number(a.paidAs === 'local') - Number(b.paidAs === 'local') || b.cost - a.cost || b.calls - a.calls);
+  return { providers, ...list.finish(), actual: actual.finish() };
+}

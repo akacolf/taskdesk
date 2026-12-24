@@ -5,7 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { grantDir, grantOf, readOnlyTool } from '../lib/protected.mjs'
+import { grantDir, grantEnv, grantOf, isLoopback, readOnlyTool } from '../lib/protected.mjs'
 
 const BIN = fileURLToPath(new URL('../bin/taskdesk', import.meta.url))
 
@@ -48,6 +48,20 @@ test('grantOf: short or missing id/token is no grant', () => {
   assert.equal(grantOf(req({ ...good, 'x-taskdesk-grant-token': 'short' })), null)
 })
 
+test('isLoopback and grantOf: non-loopback sockets cannot carry approval headers', () => {
+  const good = { 'x-taskdesk-grant': 'abc123', 'x-taskdesk-grant-token': 'tokentokentoken' }
+  for (const addr of ['127.0.0.1', '::1', '::ffff:127.0.0.1']) {
+    assert.equal(isLoopback({ socket: { remoteAddress: addr } }), true, addr)
+    assert.equal(grantOf({ headers: good, socket: { remoteAddress: addr } })?.id, 'abc123', addr)
+  }
+  for (const addr of ['100.64.0.5', '192.168.1.10', 'fd7a:115c:a1e0::1', undefined]) {
+    assert.equal(isLoopback({ socket: { remoteAddress: addr } }), false, String(addr))
+    assert.equal(grantOf({ headers: good, socket: { remoteAddress: addr } }), null, String(addr))
+  }
+  assert.equal(isLoopback({}), false)
+  assert.equal(isLoopback(null), false)
+})
+
 test('grantDir: the grant lives under the person folder', () => {
   assert.ok(grantDir('alice', 'abc123').endsWith(path.join('alice', 'abc123')))
   assert.ok(grantDir('bob-smith', 'grant-42').endsWith(path.join('bob-smith', 'grant-42')))
@@ -56,6 +70,16 @@ test('grantDir: the grant lives under the person folder', () => {
 test('grantDir: characters outside a-z0-9_- never reach the path', () => {
   assert.ok(grantDir('alice', '../etc/passwd').endsWith(path.join('alice', 'etcpasswd')))
   assert.equal(path.basename(grantDir('alice', 'Ab_C-d9')), 'Ab_C-d9')
+})
+
+test('grantEnv: the Google token file keeps the address letter case (workspace-mcp looks it up exactly)', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'td-grantenv-'))
+  try {
+    grantEnv({ env: { WORKSPACE_MCP_CREDENTIALS_DIR: '/g' } }, 'tok', { dir, account: 'Bob.Jones@Example.com' })
+    assert.deepEqual(fs.readdirSync(dir), ['Bob.Jones@Example.com.json'])
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
 })
 
 test('CLI protect move --never keeps the moved connector at level never', () => {

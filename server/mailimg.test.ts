@@ -4,6 +4,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { EventEmitter } from 'node:events';
 import os from 'node:os';
 import { blocked, checkPath, fetchable, fetchImage, imageLinks, imagePath, proxyLoad, serveMailImage } from './mailimg.ts';
+import { proxyCss } from '../web/mailview.ts';
 
 test('imageLinks: every remote image of a mail, as the DOM reads it, signed for that person only', () => {
   const html = `<img src="https://cdn.example.com/a.png?x=1&amp;y=2"><td background='http://example.com/bg.jpg'>
@@ -21,10 +22,39 @@ test('imageLinks: every remote image of a mail, as the DOM reads it, signed for 
   assert.equal(imagePath('alice', 'https://example.com/x.png'), imagePath('alice', 'https://example.com/x.png'));
 });
 
+test('imageLinks and the page: an address without a scheme (//cdn…) is fetched as https', () => {
+  const links = imageLinks('alice', '<img src="//cdn.example.com/a.png"><div style="background:url(//cdn.example.com/b.png)"></div>');
+  assert.deepEqual(Object.keys(links), ['//cdn.example.com/a.png', '//cdn.example.com/b.png']);
+  assert.equal(checkPath('alice', links['//cdn.example.com/a.png']), 'https://cdn.example.com/a.png');
+  assert.equal(proxyCss('background:url(//cdn.example.com/b.png)', (u) => links[u]), `background:url("${links['//cdn.example.com/b.png']}")`);
+});
+
+test('imageLinks: srcset keeps commas inside CDN image URLs', () => {
+  const html = `<img srcset="https://cdn.example.com/image/upload/w_400,q_80/hero.jpg 400w, https://cdn.example.com/image/upload/w_800,q_80/hero.jpg 800w">
+    <img srcset="https://example.com/a,1.png, https://example.com/b,2.png">`;
+  assert.deepEqual(Object.keys(imageLinks('alice', html)).sort(), [
+    'https://cdn.example.com/image/upload/w_400,q_80/hero.jpg',
+    'https://cdn.example.com/image/upload/w_800,q_80/hero.jpg',
+    'https://example.com/a,1.png',
+    'https://example.com/b,2.png',
+  ]);
+});
+
+test('imageLinks: decodes HTML-encoded single and numeric double quotes inside CSS url()', () => {
+  const html = `<div style="background:url(&#39;https://example.com/a.png&#39;)"></div>
+    <div style="background:url(&apos;https://example.com/b.png?x=1&amp;y=2&apos;)"></div>
+    <div style="background:url(&#34;https://example.com/c.png&#34;)"></div>`;
+  assert.deepEqual(Object.keys(imageLinks('alice', html)).sort(), [
+    'https://example.com/a.png',
+    'https://example.com/b.png?x=1&y=2',
+    'https://example.com/c.png',
+  ]);
+});
+
 test('fetchable / blocked: only public http(s) addresses on usual ports', () => {
   assert.ok(fetchable('https://example.com/a.png'));
   assert.ok(fetchable('http://example.com:8080/a.png'));
-  for (const bad of ['http://127.0.0.1/a', 'http://10.1.2.3/', 'http://100.64.0.1/', 'http://169.254.169.254/latest/meta-data', 'http://[::1]/', 'http://[::ffff:7f00:1]/', 'http://[fd00::1]/', 'http://localhost/', 'http://box.tailXXXX.ts.net/', 'http://printer.local/', 'file:///etc/passwd', 'ftp://example.com/', 'https://user:pw@example.com/', 'https://example.com:22/', 'javascript:alert(1)']) {
+  for (const bad of ['http://127.0.0.1/a', 'http://10.1.2.3/', 'http://100.64.0.1/', 'http://169.254.169.254/latest/meta-data', 'http://[::1]/', 'http://[::ffff:7f00:1]/', 'http://[fd00::1]/', 'http://localhost/', 'http://box.example.internal/', 'http://printer.local/', 'file:///etc/passwd', 'ftp://example.com/', 'https://user:pw@example.com/', 'https://example.com:22/', 'javascript:alert(1)']) {
     assert.equal(fetchable(bad), null, bad);
   }
   assert.ok(blocked('64:ff9b::7f00:1'));

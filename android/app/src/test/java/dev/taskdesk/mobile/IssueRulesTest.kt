@@ -2,18 +2,19 @@ package dev.taskdesk.mobile
 
 import dev.taskdesk.mobile.api.Issue
 import dev.taskdesk.mobile.api.IssueList
-import dev.taskdesk.mobile.api.TaskItem
 import dev.taskdesk.mobile.api.json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.double
+import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -32,7 +33,8 @@ class IssueRulesTest {
         assertEquals(IssueRules.Lane.BACKLOG, IssueRules.laneOf("backlog", null))
         assertEquals(IssueRules.Lane.PEOPLE, IssueRules.laneOf("backlog", "ann"))
         assertEquals(IssueRules.Lane.BACKLOG, IssueRules.laneOf("todo", null))
-        assertEquals(IssueRules.Lane.AGENTS, IssueRules.laneOf("review", "agent"))
+        // No agents' lane any more (web/issues.ts laneOf).
+        assertEquals(IssueRules.Lane.PEOPLE, IssueRules.laneOf("review", "agent"))
         assertEquals(IssueRules.Lane.DONE, IssueRules.laneOf("canceled", "agent"))
         assertEquals(IssueRules.Lane.DONE, IssueRules.laneOf("done", null))
         assertEquals(IssueRules.Lane.BACKLOG, IssueRules.laneOf("progress", ""))
@@ -50,12 +52,10 @@ class IssueRulesTest {
         val all = listOf(
             i("b2", "backlog", order = 2.0), i("b1", "backlog", order = 1.0),
             i("p-nodue", "todo", "ann", at = 9.0), i("p-late", "todo", "ann", due = "2026-12-20"), i("p-soon", "progress", "bob", due = "2026-12-08T10:00"),
-            i("a2", "progress", "agent", order = 0.0, at = 1.0), i("a1", "review", "agent", order = 0.0, at = 5.0),
             i("d-old", "done", doneAt = 10.0), i("d-new", "canceled", doneAt = 20.0), i("d-upd", "done", updatedAt = 15.0),
         )
         assertEquals(listOf("b1", "b2"), IssueRules.lane(all, IssueRules.Lane.BACKLOG).map { it.key })
         assertEquals(listOf("p-soon", "p-late", "p-nodue"), IssueRules.lane(all, IssueRules.Lane.PEOPLE, IssueRules.OrderBy.DUE).map { it.key })
-        assertEquals(listOf("a1", "a2"), IssueRules.lane(all, IssueRules.Lane.AGENTS).map { it.key })
         assertEquals(listOf("d-new", "d-upd", "d-old"), IssueRules.lane(all, IssueRules.Lane.DONE).map { it.key })
     }
 
@@ -96,17 +96,42 @@ class IssueRulesTest {
     @Test fun sharedDisplayCases() {
         val root = json.parseToJsonElement(javaClass.classLoader!!.getResource("issues.cases.json")!!.readText()).jsonObject
         fun JsonElement?.str() = (this as? JsonPrimitive)?.takeIf { it.isString }?.content
-        val rows = root["rows"]!!.jsonArray.map { r ->
+        fun rowsOf(a: JsonElement) = a.jsonArray.map { r ->
             val o = r.jsonObject
             i(o["n"].str()!!, status = o["status"].str()!!, assignee = o["assignee"].str(), priority = o["priority"]!!.jsonPrimitive.int,
                 order = o["order"]!!.jsonPrimitive.double, at = o["at"]!!.jsonPrimitive.double, updatedAt = o["updatedAt"]!!.jsonPrimitive.double,
                 due = o["due"].str(), labels = o["labels"]!!.jsonArray.map { it.jsonPrimitive.content }, group = o["group"].str(), text = o["text"].str()!!)
         }
+        val rows = rowsOf(root["rows"]!!)
         fun order(id: String) = IssueRules.OrderBy.entries.first { it.name.lowercase() == id }
         fun group(id: String) = IssueRules.GroupBy.entries.first { it.name.lowercase() == id }
+        for (c in root["moves"]!!.jsonArray.map { it.jsonObject }) {
+            val to = c["to"].str()!!
+            val fields = IssueRules.moveFields(rows.first(), group(c["by"].str()!!), c["from"].str()!!, to,
+                c["name"].str() ?: to, "me", emptyList(), null, IssueRules.OrderBy.PRIORITY)
+            val expected = c["expect"]!!.jsonObject.mapValues { (_, v) ->
+                when (v) {
+                    is JsonArray -> v.map { it.str() }
+                    kotlinx.serialization.json.JsonNull -> null
+                    else -> v.str() ?: v.jsonPrimitive.int
+                }
+            }
+            assertEquals(expected, fields)
+        }
+        val move = IssueRules.moveFields(rows.first(), IssueRules.GroupBy.NONE, "", "", "", "me",
+            listOf(rows[2], rows[4]), "e", IssueRules.OrderBy.MANUAL)
+        assertEquals(2.5, move["order"])
+        assertEquals(mapOf("order" to 2.0), IssueRules.previousFields(rows.first(), move.keys))
+        assertEquals(setOf("due", "remind"), IssueRules.previousFields(rows.first(), setOf("due")).keys)
         for (c in root["ordering"]!!.jsonArray.map { it.jsonObject }) {
             val got = rows.sortedWith(IssueRules.sorter(order(c["order"].str()!!), c["dir"].str() == "desc")).joinToString("") { it.key }
             assertEquals("${c["order"]} ${c["dir"]}", c["expect"].str(), got)
+        }
+        val due = root["dueOrdering"]!!.jsonObject
+        val dueRows = rowsOf(due["rows"]!!)
+        for (c in due["ordering"]!!.jsonArray.map { it.jsonObject }) {
+            val got = dueRows.sortedWith(IssueRules.sorter(order(c["order"].str()!!), c["dir"].str() == "desc")).joinToString("") { it.key }
+            assertEquals("due times ${c["order"]} ${c["dir"]}", c["expect"].str(), got)
         }
         val ctx = root["ctx"]!!.jsonObject.let { x ->
             fun list(k: String) = x[k]!!.jsonArray.map { it.jsonPrimitive.content }
@@ -119,6 +144,13 @@ class IssueRulesTest {
                 .map { (k, items) -> "${if (k == IssueRules.NO_LABEL) "-" else k}:${items.joinToString("") { it.key }}" }
             assertEquals("${c["by"]}", c["expect"]!!.jsonArray.map { it.jsonPrimitive.content }, got)
         }
+        val names = root["names"]!!.jsonObject
+        fun strs(k: String) = names[k]!!.jsonArray.map { it.jsonPrimitive.content }
+        val named = strs("titles").mapIndexed { k, t -> i("n$k", text = t) }
+        assertEquals("titles A to Z", strs("titleOrder"), named.sortedWith(IssueRules.sorter(IssueRules.OrderBy.TITLE)).map { it.text })
+        val labelCtx = IssueRules.GroupCtx("", emptyList(), emptyList(), strs("labels"))
+        val labelKeys = IssueRules.groupIssues(emptyList(), IssueRules.GroupBy.LABEL, labelCtx, cmp, true).map { (k, _) -> if (k == IssueRules.NO_LABEL) "-" else k }
+        assertEquals("label groups A to Z", strs("labelOrder"), labelKeys)
         val d = root["defaults"]!!.jsonObject
         assertEquals(d["list"].str(), IssueRules.GroupBy.default(false).name.lowercase())
         assertEquals(d["board"].str(), IssueRules.GroupBy.default(true).name.lowercase())
@@ -128,6 +160,26 @@ class IssueRulesTest {
         for (c in r["cases"]!!.jsonArray.map { it.jsonObject }) {
             val x = i("x", status = c["status"].str()!!, doneAt = now - c["doneAgoDays"]!!.jsonPrimitive.double * 86_400_000)
             assertEquals("$c", c["shown"]!!.jsonPrimitive.boolean, IssueRules.recentEnough(x, now))
+        }
+        for (c in root["lanes"]!!.jsonObject["cases"]!!.jsonArray.map { it.jsonObject }) {
+            val who = IssueRules.Who.of(c["who"].str()!!.uppercase())
+            val team = c["team"]!!.jsonPrimitive.boolean
+            assertEquals("lanes $c", c["lanes"]!!.jsonArray.map { it.jsonPrimitive.content }, IssueRules.boardLanes(who, team).map { it.name.lowercase() })
+            assertEquals("people's lane $c", c["people"].str(), IssueRules.peopleLaneName(who, team))
+        }
+        val mg = root["mineGroups"]!!.jsonObject
+        val mgNow = mg["now"]!!.jsonPrimitive.double
+        val mgRows = mg["rows"]!!.jsonArray.mapIndexed { k, r ->
+            val o = r.jsonObject
+            i("m$k", status = o["status"].str()!!, assignee = o["assignee"].str(), group = o["group"].str(), doneAt = mgNow - o["doneAgoDays"]!!.jsonPrimitive.double * 86_400_000)
+        }
+        for (c in mg["cases"]!!.jsonArray.map { it.jsonObject }) {
+            val window = (c["windowDays"] as? JsonPrimitive)?.doubleOrNull?.let { it * 86_400_000 } ?: Double.POSITIVE_INFINITY
+            val made = (c["made"] as? JsonArray)?.map { it.jsonPrimitive.content } ?: emptyList()
+            val ids = IssueRules.mineGroupIds(mgRows, IssueRules.Who.of(c["who"].str()!!.uppercase()), mg["me"].str()!!, c["team"]!!.jsonPrimitive.boolean,
+                c["simple"]!!.jsonPrimitive.boolean, mgNow, window, made)
+            val expect = (c["expect"] as? JsonArray)?.map { it.jsonPrimitive.content }
+            assertEquals("group chips $c", expect, ids?.sorted())
         }
     }
 
@@ -145,20 +197,51 @@ class IssueRulesTest {
             i("mine", "todo", "me", group = "g1"), i("made", "backlog", null, creator = "me"), i("ann", "todo", "ann", group = "g1"),
             i("agent", "progress", "agent", group = "g2", text = "Rate limit"),
         )
-        fun keys(who: IssueRules.Who, group: String? = null, q: String = "") = IssueRules.filter(all, who, group, q, "me").map { it.key }
-        assertEquals(listOf("mine", "made"), keys(IssueRules.Who.MINE))
-        assertEquals(listOf("agent"), keys(IssueRules.Who.AGENTS))
-        assertEquals(listOf("mine", "made", "ann", "agent"), keys(IssueRules.Who.ALL))
+        fun keys(who: IssueRules.Who, group: String? = null, q: String = "", team: Boolean = true, simple: Boolean = false) =
+            IssueRules.filter(all, who, group, q, "me", team, simple).map { it.key }
+        // What agents do never shows (web/issues.ts forPeople).
+        assertFalse(IssueRules.forPeople(all[3]))
+        // Mine: what I do; the simple list also what nobody does yet.
+        assertEquals(listOf("mine"), keys(IssueRules.Who.MINE))
+        assertEquals(listOf("mine", "made"), keys(IssueRules.Who.MINE, simple = true))
+        assertEquals(listOf("mine", "made", "ann"), keys(IssueRules.Who.ALL))
         assertEquals(listOf("mine", "ann"), keys(IssueRules.Who.ALL, "g1"))
-        assertEquals(listOf("agent"), keys(IssueRules.Who.ALL, q = "rate"))
+        assertEquals(emptyList<String>(), keys(IssueRules.Who.ALL, q = "rate"))
+        // Alone on the server: everything people do, whatever the saved filter.
+        assertEquals(listOf("mine", "made", "ann"), keys(IssueRules.Who.MINE, team = false))
     }
 
-    @Test fun agentState() {
-        assertNull(IssueRules.agentState(null))
-        assertEquals(IssueRules.AgentState.WORKING, IssueRules.agentState(TaskItem("t", status = "working", busy = true)))
-        assertEquals(IssueRules.AgentState.NEEDS, IssueRules.agentState(TaskItem("t", status = "input", pending = "ask", asking = true)))
-        assertEquals(IssueRules.AgentState.FINISHED, IssueRules.agentState(TaskItem("t", status = "archived")))
-        assertEquals(IssueRules.AgentState.IDLE, IssueRules.agentState(TaskItem("t", status = "input")))
+    @Test fun whoAndStyle() {
+        // web/issues.ts whoShown, cleanWho, todoStyleOf.
+        assertFalse(IssueRules.whoShown(1))
+        assertTrue(IssueRules.whoShown(2))
+        assertEquals(IssueRules.Who.MINE, IssueRules.Who.of(null))
+        assertEquals(IssueRules.Who.MINE, IssueRules.Who.of("AGENTS"))
+        assertEquals(IssueRules.Who.ALL, IssueRules.Who.of("ALL"))
+        assertEquals(listOf("Mine", "Everyone"), IssueRules.Who.entries.map { it.label })
+        assertTrue(IssueRules.simpleStyle(null))
+        assertTrue(IssueRules.simpleStyle("simple"))
+        assertFalse(IssueRules.simpleStyle("advanced"))
+    }
+
+    @Test fun dueSections() {
+        // The same case as the iPhone's IssueRulesTests.testDueSections (web/issues.ts dueSections).
+        val now = java.time.LocalDateTime.of(2026, 12, 15, 12, 0)
+        val items = listOf(
+            i("none", at = 5.0), i("jan", due = "2027-01-20"), i("fri", due = "2026-12-18"), i("wed", due = "2026-12-16"),
+            i("today", due = "2026-12-15T18:00"), i("late", due = "2026-12-10"), i("shut", "done", due = "2026-12-10"),
+        )
+        val secs = IssueRules.dueSections(items, now)
+        assertEquals(
+            listOf("Overdue:late", "Today:today", "Next 7 days:wed,fri", "Later:jan", "No date:none"),
+            secs.map { (b, rows) -> b + ":" + rows.joinToString(",") { it.key } },
+        )
+        assertTrue(IssueRules.dueSections(emptyList(), now).isEmpty())
+    }
+
+    @Test fun othersShown() {
+        assertFalse(IssueRules.othersShown(listOf(i("a", assignee = "me"), i("b")), "me"))
+        assertTrue(IssueRules.othersShown(listOf(i("a", assignee = "me"), i("b", assignee = "ann")), "me"))
     }
 
     @Test fun newIssue() {
@@ -171,7 +254,7 @@ class IssueRulesTest {
         assertFalse("tidy" in filed)
         assertEquals("g1", filed["group"])
         assertFalse("tidy" in IssueRules.newIssueBody("Fix it", "", "todo", 2, null, null, listOf("bug")))
-        // "Agent" is not sent: the app starts the agent's task after the add.
+        // To-dos are things people do: "agent" is never sent.
         assertNull(IssueRules.newIssueBody("Fix it", "", "progress", 0, "agent", null, emptyList())["assignee"])
     }
 
@@ -182,7 +265,6 @@ class IssueRulesTest {
         val people = listOf(dev.taskdesk.mobile.api.IssuePerson("me", "Tim"), dev.taskdesk.mobile.api.IssuePerson("ann", "Ann"))
         assertEquals("You", IssueRules.assigneeName("me", "me", people))
         assertEquals("Ann", IssueRules.assigneeName("ann", "me", people))
-        assertEquals("Agent", IssueRules.assigneeName("agent", "me", people))
         assertEquals("Nobody yet", IssueRules.assigneeName(null, "me", people))
     }
 
@@ -190,12 +272,12 @@ class IssueRulesTest {
         // GET /api/issues with fields the app does not read (activity, ext, aliases).
         val text = """{"issues":[{"id":"a1","key":"TD-1","aliases":["I-1"],"text":"Ship","status":"progress","priority":2,"labels":["ui"],"group":"g1",
             "assignee":"agent","creator":"me","agentTask":"deadbeef","order":-1,"activity":[{"at":1,"by":"me","what":"made"}],"ext":{"linear":"LIN-1"},"at":5,"updatedAt":6}],
-            "groups":[{"id":"g1","name":"Taskdesk","color":"#2b6cb0","key":"TD","owner":"me","shared":true}],"labels":[{"name":"ui","color":"#8b5cf6"}],
+            "groups":[{"id":"g1","name":"Dreamshift","color":"#2b6cb0","key":"TD","owner":"me","shared":true}],"labels":[{"name":"ui","color":"#8b5cf6"}],
             "people":[{"id":"me","name":"You"}],"me":"me"}"""
         val l = json.decodeFromString(IssueList.serializer(), text)
         assertEquals("TD-1", l.issues[0].key)
         assertEquals("deadbeef", l.issues[0].agentTask)
-        assertEquals(IssueRules.Lane.AGENTS, IssueRules.laneOf(l.issues[0]))
+        assertFalse(IssueRules.forPeople(l.issues[0]))
         assertEquals("TD", l.groups[0].key)
         assertEquals("me", l.me)
     }
@@ -207,13 +289,32 @@ class IssueRulesTest {
         assertTrue(IssueRules.Lane.entries.all { lane -> IssueRules.lane(l.issues, lane).isNotEmpty() })
         val backlog = IssueRules.lane(l.issues, IssueRules.Lane.BACKLOG).first()
         Demo.handle("/api/issues/${backlog.key}", "POST", """{"status":"done"}""")
-        Demo.handle("/api/tasks", "POST", """{"todo":{"id":"${IssueRules.lane(l.issues, IssueRules.Lane.BACKLOG)[1].id}"}}""")
         val after = json.decodeFromString(IssueList.serializer(), Demo.handle("/api/issues", "GET", null))
         assertEquals("done", after.issues.first { it.id == backlog.id }.status)
-        val started = after.issues.first { it.id == IssueRules.lane(l.issues, IssueRules.Lane.BACKLOG)[1].id }
-        assertEquals(IssueRules.Lane.AGENTS, IssueRules.laneOf(started))
-        assertTrue(started.agentTask != null)
+        // The demo has no to-dos of agents.
+        assertTrue(l.issues.all(IssueRules::forPeople))
         val added = json.decodeFromString(Issue.serializer(), Demo.handle("/api/issues", "POST", """{"title":"New one","tidy":true}"""))
         assertEquals("I-1", added.key)
+    }
+
+    /** web/issues.cases.json `blockers`: waiting, ready and Won't do, the keys it waits for, loops and the picker's
+     *  choices, shared with the web (web/issues.test.ts) and the iPhone (IssueRulesTests). */
+    @Test fun sharedBlockerCases() {
+        val root = json.parseToJsonElement(javaClass.classLoader!!.getResource("issues.cases.json")!!.readText()).jsonObject
+        val c = root["blockers"]!!.jsonObject
+        fun strs(e: JsonElement) = e.jsonArray.map { it.jsonPrimitive.content }
+        val rows = c["rows"]!!.jsonArray.map { r ->
+            val o = r.jsonObject
+            Issue(id = o["id"]!!.jsonPrimitive.content, key = o["key"]!!.jsonPrimitive.content, status = o["status"]!!.jsonPrimitive.content,
+                blockedBy = o["blockedBy"]?.let { strs(it) })
+        }
+        val by = IssueRules.byId(rows)
+        for ((id, s) in c["state"]!!.jsonObject) assertEquals("state of $id", s.jsonPrimitive.content, IssueRules.blockState(by[id]!!, by).name.lowercase())
+        for ((id, keys) in c["waitsFor"]!!.jsonObject) assertEquals("waits for, $id", strs(keys), IssueRules.waitsFor(by[id]!!, by))
+        for ((id, keys) in c["canceled"]!!.jsonObject) assertEquals("won't do, $id", strs(keys), IssueRules.canceledBlockers(by[id]!!, by))
+        for (l in c["loops"]!!.jsonArray.map { it.jsonObject }) {
+            assertEquals("loop $l", l["loop"]!!.jsonPrimitive.boolean, IssueRules.makesLoop(l["id"]!!.jsonPrimitive.content, strs(l["set"]!!), by))
+        }
+        for ((id, ids) in c["choices"]!!.jsonObject) assertEquals("choices for $id", strs(ids), IssueRules.blockerChoices(by[id]!!, rows, by).map { it.id })
     }
 }

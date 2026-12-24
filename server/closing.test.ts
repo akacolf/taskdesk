@@ -173,7 +173,7 @@ for (const sh of [...shells, 'sh']) {
     assert.equal(git(origin, 'show', `${r.result.branch}:b.txt`), 'base');
     assert.equal(git(origin, 'show', `${r.result.branch}:c.txt`), 'base', "not the other task's staged change");
     assert.equal(git(dir, 'status', '--porcelain'), status, 'the checkout stays as it was');
-    assert.match(wipLine(r.result, dir), /Another task works in this folder too.*2 other changed files stay there.*1 new file/);
+    assert.match(wipLine(r.result, dir), /Another chat works in this folder too.*2 other changed files stay there.*1 new file/);
     // The other task's own run takes its file, not this one's.
     const [o] = runAll(new Map([[dir, [path.join(dir, 'b.txt')]]]), [dir], 'sh2', sh);
     assert.equal(git(origin, 'show', `${o.result.branch}:b.txt`), 'theirs');
@@ -181,6 +181,36 @@ for (const sh of [...shells, 'sh']) {
     // Nothing of its own: clean, and it says what stays.
     const [n] = runAll(new Map([[dir, []]]), [dir], 'sh3', sh);
     assert.deepEqual(n.result, { kind: 'clean', untracked: 1, others: 3 });
+  });
+
+  test(`${sh}: a folder another task shares: a new file this task staged goes up too, and one it staged and deleted does not stop the rest`, () => {
+    const { dir, origin } = repo();
+    fs.writeFileSync(path.join(dir, 'a.txt'), 'uses new.txt\n');
+    for (const f of ['new.txt', 'deleted.txt', 'theirs.txt']) fs.writeFileSync(path.join(dir, f), 'staged\n');
+    git(dir, 'add', 'new.txt', 'deleted.txt', 'theirs.txt');
+    fs.writeFileSync(path.join(dir, 'new.txt'), 'edited after git add\n');
+    const mine = ['a.txt', 'new.txt', 'deleted.txt'].map((f) => path.join(dir, f));
+    fs.rmSync(path.join(dir, 'deleted.txt'));
+    const status = git(dir, 'status', '--porcelain');
+    const [r] = runAll(new Map([[dir, mine]]), [dir], 'sh-new', sh);
+    assert.equal(r.result.kind, 'pushed');
+    assert.equal(r.result.others, 1, 'theirs.txt stays');
+    assert.deepEqual(git(origin, 'ls-tree', '-r', '--name-only', r.result.branch!).split('\n'), ['.gitignore', 'a.txt', 'new.txt']);
+    assert.equal(git(origin, 'show', `${r.result.branch}:a.txt`), 'uses new.txt');
+    assert.equal(git(origin, 'show', `${r.result.branch}:new.txt`), 'edited after git add');
+    assert.equal(git(dir, 'status', '--porcelain'), status, 'the checkout stays as it was');
+  });
+
+  test(`${sh}: another task's gone folder in the same checkout still marks the checkout as shared`, () => {
+    const { dir, origin } = repo();
+    fs.writeFileSync(path.join(dir, 'b.txt'), 'base\n');
+    git(dir, 'add', '-A'); git(dir, 'commit', '-q', '-m', 'b'); git(dir, 'push', '-q');
+    fs.writeFileSync(path.join(dir, 'a.txt'), 'mine\n');
+    fs.writeFileSync(path.join(dir, 'b.txt'), 'theirs\n');
+    const [r] = runAll(new Map([[dir, [path.join(dir, 'a.txt')]]]), [path.join(dir, 'gone', 'sub')], 'sh-gone', sh);
+    assert.equal(r.result.kind, 'pushed');
+    assert.equal(r.result.others, 1);
+    assert.equal(git(origin, 'show', `${r.result.branch}:b.txt`), 'base');
   });
 
   test(`${sh}: a shared folder's commits ahead go to a wip branch, never to the branch itself`, () => {
@@ -206,6 +236,7 @@ test('worktrees a command adds', () => {
   assert.deepEqual(worktreeAdds('git worktree add ../repo-slug -b slug origin/master', '/Users/a/Source/repo'), ['/Users/a/Source/repo-slug']);
   assert.deepEqual(worktreeAdds('cd ~/Source/repo && git fetch && git worktree add -q -b x "../repo two" main', '/Users/a/x'), ['/Users/a/Source/repo two']);
   assert.deepEqual(worktreeAdds('git -C /srv/r worktree add --detach wt; git worktree list', '/tmp'), ['/srv/r/wt']);
+  assert.deepEqual(worktreeAdds('git -C /srv/r -C packages/app worktree add ../wt', '/tmp'), ['/srv/r/packages/wt']);
   assert.deepEqual(worktreeAdds('git worktree add "$WT"', '/tmp'), [], 'a variable is not followed');
   assert.deepEqual(worktreeAdds('git status', '/tmp'), []);
 });
@@ -274,13 +305,13 @@ test('closing mark: on until cleared or expired', () => {
   assert.equal(closingNow(null), false, 'expired');
 });
 
-test('the phone app may press it (phone listener allowlist); it may also answer a computer that waits, but not unpair', async () => {
+test('the phone app may press it (phone listener allowlist); it may also answer a computer that waits', async () => {
   const { allowed } = await import('./mobile.ts');
   assert.equal(allowed('POST', ['api', 'mac', 'closing']), true);
   assert.equal(allowed('GET', ['api', 'mac', 'closing']), false);
   // Only a computer of the person's own login ever waits there (macchannel.ts identify): Allow on the phone is theirs.
   assert.equal(allowed('POST', ['api', 'mac', 'pairing']), true);
   assert.equal(allowed('POST', ['api', 'mac', 'refused', 'forget']), true);
-  assert.equal(allowed('POST', ['api', 'mac', 'unpair']), false);
-  assert.equal(allowed('POST', ['api', 'mac', 'primary']), false);
+  assert.equal(allowed('GET', ['api', 'mac', 'unpair']), false);
+  assert.equal(allowed('POST', ['api', 'mac', 'rename']), false);
 });

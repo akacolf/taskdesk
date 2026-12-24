@@ -10,10 +10,11 @@ import { getPerson, isMultiplayer } from '../people.ts';
 import { asPerson } from '../settings.ts';
 import {
   WEBHOOK_BODY_LIMIT,
+  WEBHOOK_SENDER_BODY_LIMIT,
   WEBHOOK_PREFIX,
-  WebhookStoreError,
   checkWebhookRateLimit,
   createWebhook,
+  routeLinks,
   extractWebhookToken,
   formatWebhookPrompt,
   hasAnyWebhooks,
@@ -21,13 +22,14 @@ import {
   parseWebhookPayload,
   recordWebhookUse,
   revokeWebhook,
+  taskForLinks,
   updateWebhook,
   verifyWebhookToken,
   webhookEvent,
   webhookTaskNote,
 } from '../webhooks.ts';
 import { idempotent } from '../idempotency.ts';
-import { allowedHost, expandHome, json, readBody, requestHost, route, type Router } from './router.ts';
+import { allowedHost, chunksOf, expandHome, json, readBody, requestHost, route, tooLarge, type Router } from './router.ts';
 import { replyTaskFromWebhook, startTaskFromWebhook } from './tasks.ts';
 
 const byAgent = (ctx: Ctx) => ctx.actor.kind === 'agent' || !!ctx.via;
@@ -40,16 +42,15 @@ function decodeId(raw: string): string | null {
   }
 }
 
-const LOCAL_HOSTS = new Set(['127.0.0.1', 'localhost', 'taskdesk.localhost']);
+const LOCAL_HOSTS = new Set(['127.0.0.1', 'localhost', 'taskdesk.localhost', 'dreamshift.localhost']);
 
-/** A name only a private network reaches: a tailnet (MagicDNS `*.ts.net`, a 100.64/10 address), the server's name on
- *  its Taskdesk network, the Taskdesk network's own control host (Headscale holds 443 there), this machine. CI or
- *  Sentry cannot post to it, so Settings never offers it as public (Tailscale Funnel may make a ts.net name public, but
- *  Taskdesk cannot tell, so it says so instead). Pure. */
+/** A name only a private network reaches: a 100.64/10 address, the server's name on its Dreamshift network, the Dreamshift
+ *  network's own control host (Headscale holds 443 there), this machine. CI or Sentry cannot post to it, so Settings
+ *  never offers it as public. Pure. */
 export function privateWebhookHost(host: string, mesh: { name?: string | null; control?: string | null } = {}): boolean {
   const h = host.toLowerCase().replace(/:\d+$/, '');
   if (LOCAL_HOSTS.has(h) || h.endsWith('.localhost') || h.endsWith('.local')) return true;
-  if (h.endsWith('.ts.net') || h.endsWith('.mesh.internal')) return true;
+  if (h.endsWith('.mesh.internal')) return true;
   if (/^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d+\.\d+$/.test(h)) return true;
   if (mesh.name && h === mesh.name.toLowerCase()) return true;
   if (mesh.control) {
@@ -71,28 +72,34 @@ export function pickWebhookBase(o: { server: boolean; publicHosts: string[]; req
   return { url: `http://${o.rawHost || '127.0.0.1:5270'}`, public: false };
 }
 
+/** The request came in on the phone listener (mobile.ts MOBILE_PORT). */
+export function viaPhoneListener(req: http.IncomingMessage): boolean {
+  return req.socket?.localPort === Number(process.env.TASKDESK_MOBILE_PORT ?? 5272);
+}
+
 /** Base URL shown in Settings when copying a webhook URL, and whether it is reachable from the internet. */
 export function webhookBase(req: http.IncomingMessage): { url: string; public: boolean } {
   const cfg = meshConfig();
+  // Settings › Webhooks in the phone app comes through the phone listener (mobile.ts): its address (127.0.0.1 behind
+  // the network's node, port 5272) is not the server's web address, so the server's own names count.
+  const phone = viaPhoneListener(req);
+  const hosts = publicHosts();
   return pickWebhookBase({
     server: isServer(),
-    publicHosts: publicHosts(),
-    requestHost: requestHost(req),
-    rawHost: typeof req.headers.host === 'string' && req.headers.host.trim() ? req.headers.host.trim() : null,
+    publicHosts: hosts,
+    requestHost: phone ? (hosts[0] ?? null) : requestHost(req),
+    rawHost: phone ? null : typeof req.headers.host === 'string' && req.headers.host.trim() ? req.headers.host.trim() : null,
     mesh: { name: process.env.TASKDESK_MESH_NAME?.trim() || null, control: cfg?.control ?? null },
   });
 }
 
-async function readRawBody(req: http.IncomingMessage, limit: number): Promise<{ ok: true; raw: string } | { ok: false; status: 413; error: string }> {
+async function readRawBody(req: http.IncomingMessage, limit: number): Promise<{ ok: true; raw: string } | { ok: false; error: string }> {
   let size = 0;
   const chunks: Buffer[] = [];
-  for await (const chunk of req) {
+  for await (const chunk of chunksOf(req)) {
     const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
     size += buf.length;
-    if (size > limit) {
-      req.resume();
-      return { ok: false, status: 413, error: `Webhook payload exceeds ${limit} bytes.` };
-    }
+    if (size > limit) return { ok: false, error: `Webhook payload exceeds ${limit} bytes.` };
     chunks.push(buf);
   }
   return { ok: true, raw: Buffer.concat(chunks).toString('utf8') };
@@ -120,27 +127,12 @@ export async function handleIncomingWebhook(
     res.end(JSON.stringify({ error: 'Method not allowed. Use POST.' }));
     return;
   }
-  let anyWebhooks: boolean;
-  try {
-    anyWebhooks = hasAnyWebhooks();
-  } catch (e) {
-    console.error(`[webhooks] ${(e as Error).message}`);
-    json(res, 503, { error: 'Incoming webhooks are temporarily unavailable.' });
-    return;
-  }
-  if (!anyWebhooks) {
+  if (!hasAnyWebhooks()) {
     json(res, 404, { error: 'Not found' });
     return;
   }
   const token = extractWebhookToken(url.pathname, typeof req.headers.authorization === 'string' ? req.headers.authorization : undefined);
-  let rec: ReturnType<typeof verifyWebhookToken>;
-  try {
-    rec = token ? verifyWebhookToken(token) : null;
-  } catch (e) {
-    console.error(`[webhooks] ${(e as Error).message}`);
-    json(res, 503, { error: 'Incoming webhooks are temporarily unavailable.' });
-    return;
-  }
+  const rec = token ? verifyWebhookToken(token) : null;
   if (!rec) {
     json(res, 404, { error: 'Not found' });
     return;
@@ -173,9 +165,9 @@ export async function handleIncomingWebhook(
       return;
     }
 
-    const bodyRes = await readRawBody(req, WEBHOOK_BODY_LIMIT);
+    const bodyRes = await readRawBody(req, ev ? WEBHOOK_SENDER_BODY_LIMIT : WEBHOOK_BODY_LIMIT);
     if (!bodyRes.ok) {
-      json(res, bodyRes.status, { error: bodyRes.error });
+      tooLarge(req, res, bodyRes.error);
       return;
     }
 
@@ -192,16 +184,20 @@ export async function handleIncomingWebhook(
     const replyTask = deps.replyTask ?? replyTaskFromWebhook;
 
     const result = await asPerson(rec.person, async () => {
+      // With replies allowed, a delivery that names a link one of the person's open tasks produced (its PR, issue,
+      // deploy) goes into that task instead of starting one.
+      const hit = !payload.taskId && rec.allowReply ? taskForLinks(rec.person, routeLinks(payload)) : null;
+      if (hit) return replyTask(ctx, hit.taskId, { prompt: formatWebhookPrompt(rec.name, payload, hit.link), webhookName: rec.name });
       if (payload.taskId) {
         if (!rec.allowReply) {
-          return { status: 403, body: { error: 'This webhook is not allowed to reply to existing tasks.' } };
+          return { status: 403, body: { error: 'This webhook is not allowed to reply to existing chats.' } };
         }
         return replyTask(ctx, payload.taskId, { prompt, webhookName: rec.name });
       }
       return startTask(ctx, {
         title: payload.title,
         prompt,
-        cwd: payload.cwd ?? rec.cwd,
+        cwd: rec.cwd ?? payload.cwd, // the person's folder wins: the request is outside input
         note: webhookTaskNote(rec.name, payload.source),
         webhookName: rec.name,
       });
@@ -220,12 +216,8 @@ export function register(router: Router) {
 
     if (parts.length === 2 && method === 'GET') {
       if (byAgent(ctx)) return json(res, 403, { error: 'Only the person can view incoming webhooks (Settings › Webhooks).' });
-      try {
-        const base = webhookBase(req);
-        return json(res, 200, { webhooks: listWebhooks(ctx.person), baseUrl: base.url, basePublic: base.public });
-      } catch (e) {
-        return json(res, 500, { error: (e as Error).message });
-      }
+      const base = webhookBase(req);
+      return json(res, 200, { webhooks: listWebhooks(ctx.person), baseUrl: base.url, basePublic: base.public });
     }
 
     if (parts.length === 2 && method === 'POST') {
@@ -255,7 +247,7 @@ export function register(router: Router) {
         const base = webhookBase(req);
         return json(res, 201, { webhook, token, url: `${base.url}${WEBHOOK_PREFIX}${token}`, public: base.public });
       } catch (e) {
-        return json(res, e instanceof WebhookStoreError ? 500 : 400, { error: (e as Error).message });
+        return json(res, 400, { error: (e as Error).message });
       }
     }
 
@@ -265,25 +257,17 @@ export function register(router: Router) {
       if (id === null) return json(res, 400, { error: 'Invalid webhook id.' });
       const body = await readBody(req);
       if (typeof body.allowReply !== 'boolean') return json(res, 400, { error: 'Field "allowReply" must be true or false.' });
-      try {
-        const webhook = updateWebhook(ctx.person, id, { allowReply: body.allowReply });
-        if (!webhook) return json(res, 404, { error: 'Webhook not found.' });
-        return json(res, 200, { webhook });
-      } catch (e) {
-        return json(res, 500, { error: (e as Error).message });
-      }
+      const webhook = updateWebhook(ctx.person, id, { allowReply: body.allowReply });
+      if (!webhook) return json(res, 404, { error: 'Webhook not found.' });
+      return json(res, 200, { webhook });
     }
 
     if (parts.length === 3 && method === 'DELETE') {
       if (byAgent(ctx)) return json(res, 403, { error: 'Only the person can revoke an incoming webhook (Settings › Webhooks).' });
       const id = decodeId(parts[2]);
       if (id === null) return json(res, 400, { error: 'Invalid webhook id.' });
-      try {
-        if (!revokeWebhook(ctx.person, id)) return json(res, 404, { error: 'Webhook not found.' });
-        return json(res, 200, { ok: true });
-      } catch (e) {
-        return json(res, 500, { error: (e as Error).message });
-      }
+      if (!revokeWebhook(ctx.person, id)) return json(res, 404, { error: 'Webhook not found.' });
+      return json(res, 200, { ok: true });
     }
 
     return false;

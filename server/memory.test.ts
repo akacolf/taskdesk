@@ -1,4 +1,4 @@
-// Taskdesk memory on the server (memory.ts, memoryday.ts, routes/memory.ts, the retro's prompt): the mode, what a Claude
+// Dreamshift memory on the server (memory.ts, memoryday.ts, routes/memory.ts, the retro's prompt): the mode, what a Claude
 // Code session gets, the index for other engines, the API as the person, the curator's day and the retro's new step.
 // The store itself is tested in kit/test/memstore.test.mjs. No Claude Code runs.
 import type { ChatEvent } from './store.ts';
@@ -9,13 +9,13 @@ import os from 'node:os';
 import path from 'node:path';
 
 const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'td-memory-')));
-process.env.TASKDESK_DATA = path.join(dir, 'data');
+process.env.TASKDESK_DATA = path.join(dir, '.taskdesk'); // where an installed Dreamshift keeps it: not a test instance
 process.env.HOME = dir;
 process.env.TASKDESK_MODE = 'server';
 process.env.TASKDESK_CLAUDE = path.join(dir, 'no-claude');
 delete process.env.TASKDESK_MEMORY;
 delete process.env.TASKDESK_MEMORY_DIR;
-fs.mkdirSync(path.join(dir, 'data', 'events'), { recursive: true });
+fs.mkdirSync(path.join(dir, '.taskdesk', 'events'), { recursive: true });
 
 const store = await import('./store.ts');
 const settings = await import('./settings.ts');
@@ -23,7 +23,7 @@ const mem = await import('./memory.ts');
 const { dayMessages } = await import('./memoryday.ts');
 const prompts = await import('./prompts.ts');
 const retro = await import('./retro.ts');
-const who = { person: null, priv: false };
+const who = { person: null };
 
 test('taskdesk memory is the default; TASKDESK_MEMORY forces another mode for everyone', () => {
   assert.equal(mem.memoryMode(null), 'taskdesk');
@@ -35,9 +35,8 @@ test('taskdesk memory is the default; TASKDESK_MEMORY forces another mode for ev
   assert.equal(settings.memoryModeOf('nonsense'), 'taskdesk');
 });
 
-test('Claude Code gets the store as its auto memory; private sessions and off do not', () => {
+test('Claude Code gets the store as its auto memory; off does not', () => {
   assert.deepEqual(mem.claudeMemorySettings(who), { autoMemoryDirectory: '~/.taskdesk/memory' });
-  assert.equal(mem.claudeMemorySettings({ person: null, priv: true }), null);
   assert.deepEqual(mem.claudeMemoryEnv(who), {});
   settings.saveSettings({ memory: 'off' });
   assert.deepEqual(mem.claudeMemoryEnv(who), { CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1' });
@@ -58,8 +57,18 @@ test('a save shows in the next index for other engines, and their prompt explain
   assert.ok(fs.existsSync(path.join(dir, '.taskdesk', 'memory', 'tim-prefers-short-english-answers.md')));
   settings.saveSettings({ memory: 'native' });
   mem.memoryChanged(who);
-  assert.equal(await mem.memoryBrief(who, '/x'), null, 'native: no Taskdesk index');
+  assert.equal(await mem.memoryBrief(who, '/x'), null, 'native: no Dreamshift index');
   settings.saveSettings({ memory: 'taskdesk' });
+});
+
+test('a save writes the day where the person is (Settings time zone), not the server\'s UTC day', async () => {
+  // A zone whose day is not the UTC day right now: 11 hours behind before 10:00 UTC, 14 hours ahead from then on.
+  const tz = new Date().getUTCHours() < 10 ? 'Pacific/Pago_Pago' : 'Pacific/Kiritimati';
+  settings.saveSettings({ timeZone: tz });
+  const day = new Intl.DateTimeFormat('en-CA', { timeZone: tz }).format(new Date());
+  const r = await mem.memoryOp(who, 'save', { type: 'user', description: 'Tim reads mail in the morning', body: 'Mornings.' });
+  assert.equal((await mem.memoryOp(who, 'get', { name: r.name }))?.updated, day);
+  settings.saveSettings({ timeZone: null });
 });
 
 test('import brings Claude Code memory in and points Claude Code at the store', async () => {
@@ -70,6 +79,25 @@ test('import brings Claude Code memory in and points Claude Code at the store', 
   await mem.importAll();
   assert.ok((await mem.memoryOp(who, 'get', { name: 'tado' }))?.body);
   assert.equal(JSON.parse(fs.readFileSync(path.join(dir, '.claude', 'settings.json'), 'utf8')).autoMemoryDirectory, '~/.taskdesk/memory');
+});
+
+test('a test instance imports but never rewrites the developer\'s ~/.claude/settings.json (#2964)', async () => {
+  const { testInstance } = await import('./mode.ts');
+  assert.equal(testInstance({}, '/home/a'), false, 'Mac service: no TASKDESK_DATA');
+  assert.equal(testInstance({ TASKDESK_DATA: '/home/a/.taskdesk' }, '/home/a'), false, 'desktop app');
+  assert.equal(testInstance({ TASKDESK_DATA: '/srv/taskdesk/data', TASKDESK_MODE: 'server' }, '/home/taskdesk'), false, 'server');
+  assert.equal(testInstance({ TASKDESK_DATA: '/tmp/td-dev' }, '/home/a'), true, 'CONTRIBUTING.md');
+  assert.equal(testInstance({ TASKDESK_DATA: '/tmp/td-test', TASKDESK_MODE: 'server' }, '/home/a'), true);
+  const real = process.env.TASKDESK_DATA;
+  const file = path.join(dir, '.claude', 'settings.json');
+  fs.writeFileSync(file, JSON.stringify({ autoMemoryDirectory: '~/.claude/memory' }));
+  process.env.TASKDESK_DATA = path.join(dir, 'td-dev');
+  try {
+    await mem.importAll();
+  } finally {
+    process.env.TASKDESK_DATA = real;
+  }
+  assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).autoMemoryDirectory, '~/.claude/memory');
 });
 
 test('the day: the person\'s messages with the agent text before them, newest kept over the limit', () => {
@@ -91,6 +119,16 @@ test('the day: the person\'s messages with the agent text before them, newest ke
   assert.equal(cut.tasks.flatMap((x) => x.messages)[0].text, 'second');
 });
 
+test("the day leaves out a teammate's message in the person's task", () => {
+  const task = store.createTask({ prompt: 'go', cwd: dir, model: 'opus', title: 'Shared' });
+  const tasks = [{ ...task, id: 'a', owner: 'alice' }];
+  const user = (at: number, person: string): ChatEvent => ({ id: String(at), kind: 'user', by: 'person', mode: 'continue', at, text: `from ${person}`, person });
+  const events = () => [user(1, 'alice'), user(2, 'bob')];
+  const day = dayMessages(tasks, events, 'alice', 0);
+  assert.deepEqual(day.tasks.flatMap((t) => t.messages.map((m) => m.text)), ['from alice']);
+  assert.equal(day.messages, 1);
+});
+
 test('the day keeps the newest messages across tasks with their own context', () => {
   const task = store.createTask({ prompt: 'go', cwd: dir, model: 'opus', title: 'A' });
   const tasks = [{ ...task, id: 'a' }, { ...task, id: 'b' }];
@@ -109,14 +147,26 @@ test('the day keeps the newest messages across tasks with their own context', ()
   const full = dayMessages(tasks, id => id === 'a' ? [user(1), user(401)] : Array.from({ length: 399 }, (_, i) => user(i + 2)), null, 0);
   assert.equal(full.messages, 400);
   assert.deepEqual(full.tasks.map(t => t.messages[0].at), [2, 401]);
+  const emoji = dayMessages([tasks[0]], () => [
+    { id: 'e1', kind: 'assistant', at: 1, text: 'a'.repeat(299) + '🚀tail' },
+    { id: 'e2', kind: 'user', by: 'person', mode: 'continue', at: 2, text: 'b'.repeat(9) + '🚀tail' },
+  ], null, 0, { text: 10 });
+  assert.equal(emoji.tasks[0].messages[0].before, 'a'.repeat(299) + ' …');
+  assert.equal(emoji.tasks[0].messages[0].text, 'b'.repeat(9) + ' …');
 });
 
 test('the retro runs the memory step every night, and existing retro jobs get the new prompt', () => {
   assert.match(prompts.retroRunPrompt(null), /Memory step \(5\) every night/);
   const made = retro.ensureRetro();
   const t = store.getTask(made[0])!;
-  // The text Taskdesk wrote before the Memory step is brought up to date …
+  // The text Dreamshift wrote before the Memory step is brought up to date …
   store.updateTask(t.id, { workflow: { jobs: [{ ...t.workflow!.jobs![0], prompt: retro.retroRunPromptV1(null) }] } });
+  assert.equal(retro.promptFix(store.getTask(t.id), null), true);
+  assert.equal(store.getTask(t.id)!.workflow!.jobs![0].prompt, prompts.retroRunPrompt(null));
+  // … and so is the one that still offered "Skip tonight's changes" (before cards had their own Skip) …
+  const v2 = prompts.retroRunPrompt(null).replace(`"Review one by one" (the card's own Skip leaves tonight's changes out).`, `"Review one by one", "Skip tonight's changes".`);
+  assert.notEqual(v2, prompts.retroRunPrompt(null));
+  store.updateTask(t.id, { workflow: { jobs: [{ ...t.workflow!.jobs![0], prompt: v2 }] } });
   assert.equal(retro.promptFix(store.getTask(t.id), null), true);
   assert.equal(store.getTask(t.id)!.workflow!.jobs![0].prompt, prompts.retroRunPrompt(null));
   // … one that starts the same but was changed stays as it is.

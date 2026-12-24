@@ -6,7 +6,7 @@ const WEEKDAYS: [RegExp, number][] = [
   [/^(sun(day)?|so(nntag)?)$/, 0],
   [/^(mon(day)?|mo(ntag)?)$/, 1],
   [/^(tue(s(day)?)?|di(enstag)?)$/, 2],
-  [/^(wed(nesday)?|mi(ttwoch)?)$/, 3],
+  [/^(wed(s|nesday)?|mi(ttwoch)?)$/, 3],
   [/^(thu(rs?(day)?)?|do(nnerstag)?)$/, 4],
   [/^(fri(day)?|fr(eitag)?)$/, 5],
   [/^(sat(urday)?|sa(mstag)?)$/, 6],
@@ -29,6 +29,8 @@ export const NUMBERS: Record<string, number> = { a: 1, an: 1, one: 1, two: 2, th
 const PARTS: Record<string, [number, number]> = {
   morning: [9, 0], morgens: [9, 0], noon: [12, 0], mittag: [12, 0], lunch: [12, 0], afternoon: [14, 0], nachmittag: [14, 0],
   evening: [18, 0], eod: [18, 0], abend: [18, 0], abends: [18, 0], tonight: [18, 0], night: [20, 0],
+  // Midnight ends the day it names, like "tonight at 12": hour 24 is 0:00 of the next day.
+  midnight: [24, 0], mitternacht: [24, 0],
 };
 
 const lookup = (table: [RegExp, number][], word: string) => table.find(([re]) => re.test(word))?.[1];
@@ -37,7 +39,7 @@ type ClockTime = [number, number];
 type Day =
   | { kind: 'offset'; days: number }
   | { kind: 'weekday'; weekday: number }
-  | { kind: 'weekend' }
+  | { kind: 'weekend'; next?: boolean }
   | { kind: 'month'; months: number; first?: boolean }
   | { kind: 'date'; month: number; date: number; year?: number }
   | { kind: 'after'; milliseconds: number };
@@ -49,6 +51,8 @@ type WallReminder = {
   part?: ClockTime;
   anchoredToday?: boolean;
   ambiguousHour?: boolean;
+  /** A morning time with minutes and no am or pm ("3:30"): read as typed, the picker offers the afternoon too. */
+  maybePm?: boolean;
   seconds?: number;
   milliseconds?: number;
 };
@@ -57,7 +61,7 @@ type NamedDay = { day: Day; rest: string };
 
 
 function readClock(s: string) {
-  const m = s.match(/^(?:(?:at|um) )?(\d{1,2})(?:[:.](\d{2}))?(?: ?(am|pm|a|p|uhr|h))?(?= |$)/);
+  const m = s.match(/^(?:(?:at|um) )?(\d{1,2})(?:[:.](\d{2}))?(?: ?(a\.m\.?|p\.m\.?|am|pm|a|p|uhr|h))?(?= |$)/);
   if (!m) return null;
   let h = Number(m[1]);
   const min = Number(m[2] ?? 0);
@@ -69,10 +73,15 @@ function readClock(s: string) {
     hour: h,
     minute: min,
     inferHalfDay: !m[3] && !m[1].startsWith('0'),
+    /** Said with am ("1am", "2 a.m."). */
+    am: ap === 'a',
     bare: !m[2] && !m[3],
     rest: s.slice(m[0].length).trimStart(),
   };
 }
+
+const NEXT_WORDS = new Set(['next', 'nächste', 'nächsten', 'nächstes', 'nächster']);
+const THIS_WORDS = new Set(['this', 'diese', 'diesen', 'dieses']);
 
 function parseDay(s: string): NamedDay | null {
   const words = s.split(' ');
@@ -81,12 +90,15 @@ function parseDay(s: string): NamedDay | null {
   if (w0 === 'today' || w0 === 'heute') return { day: { kind: 'offset', days: 0 }, rest: take(1) };
   if (/^(tomorrow|tmrw|tmr|tom|morgen)$/.test(w0)) return { day: { kind: 'offset', days: 1 }, rest: take(1) };
   if (w0 === 'übermorgen' || (w0 === 'day' && w1 === 'after' && w2 === 'tomorrow')) return { day: { kind: 'offset', days: 2 }, rest: take(w0 === 'day' ? 3 : 1) };
-  const isNext = w0 === 'next' || w0 === 'this' || w0 === 'nächsten' || w0 === 'nächste';
+  // German "next" and "this" change with the noun: nächste Woche, nächsten Montag, nächstes Wochenende, nächster Monat;
+  // diese Woche, diesen Montag, dieses Wochenende.
+  const isThis = THIS_WORDS.has(w0);
+  const isNext = isThis || NEXT_WORDS.has(w0);
   const word = isNext ? w1 : w0;
   const used = isNext ? 2 : 1;
   if (word === 'week' || word === 'woche') return isNext ? { day: { kind: 'weekday', weekday: 1 }, rest: take(used) } : null;
   if (word === 'weekend' || word === 'wochenende' || (word === 'the' && w1 === 'weekend'))
-    return { day: { kind: 'weekend' }, rest: take(word === 'the' ? 2 : used) };
+    return { day: { kind: 'weekend', ...(isNext && !isThis ? { next: true } : {}) }, rest: take(word === 'the' ? 2 : used) };
   if (word === 'month' || word === 'monat') {
     if (!isNext) return null;
     return { day: { kind: 'month', months: 1, first: true }, rest: take(used) };
@@ -137,6 +149,9 @@ for (const unit of REL_UNITS) for (const alias of unit.aliases) unitNames.set(al
 const aliases = [...unitNames.keys()].sort((a, b) => b.length - a.length).join('|');
 const decimalComma = new RegExp(String.raw`(\d),(\d+)(?=\s*(?:${aliases})\b)`, 'g');
 const quantity = new RegExp(String.raw`^(?:in )?(?:a (?=couple |few ))?(\d+(?:\.\d+)?|${Object.keys(NUMBERS).join('|')})(?: of)? ?(${aliases})(?= |$)`);
+const unitAliases = (one: Unit) => REL_UNITS.find((u) => u.one === one)!.aliases.join('|');
+// "1h 30m", "2 hours and 20 minutes", "an hour and a half"
+const hoursAndMinutes = new RegExp(String.raw`^(\d+|an|one) ?(?:${unitAliases('hour')})(?: and a (half)|(?: and)? ?(\d+) ?(?:${unitAliases('minute')}))$`);
 const unitMs = { minute: 60_000, hour: 3_600_000, day: DAY, week: 7 * DAY };
 
 function relativeReminder({ amount, unit }: Quantity, time?: ClockTime): Reminder | null {
@@ -176,8 +191,15 @@ export function readReminder(text: string): Reminder | null {
     if (iso[8]) return { kind: 'instant', at: Date.parse(s) };
     return { kind: 'wall', day: date.day, time, seconds, milliseconds };
   }
-  s = s.toLowerCase().replace(decimalComma, '$1.$2').replace(/[,\s]+/g, ' ').trim().replace(/^(?:at|um|on|am|in) /, '');
+  // A full stop after a letter ends an abbreviation ("2 Std.", "10 Min.", "p.m.") or the phrase ("tomorrow."); after a digit
+  // it stays ("9.30", "24.12.").
+  s = s.toLowerCase().replace(decimalComma, '$1.$2').replace(/(?<=\p{L})\.(?= |$)/gu, '').replace(/[,\s]+/g, ' ').trim()
+    .replace(/(^| )end of (?:the )?day(?= |$)/g, '$1eod')
+    .replace(/(^| )(?:tonight (?:at )?midnight|midnight tonight)(?= |$)/g, '$1midnight').replace(/^(?:at|um|on|am|in(?! the )) /, '');
   if (!s) return null;
+  if (/^half (an )?hour$/.test(s)) return relativeReminder({ amount: 30, unit: 'minute' });
+  const hm = s.match(hoursAndMinutes);
+  if (hm) return relativeReminder({ amount: (NUMBERS[hm[1]] ?? Number(hm[1])) * 60 + (hm[2] ? 30 : Number(hm[3])), unit: 'minute' });
   let day: Day | undefined;
   let relative: Quantity | undefined;
   let clock: ReturnType<typeof readClock> = null;
@@ -214,13 +236,30 @@ export function readReminder(text: string): Reminder | null {
   }
   if (leadingBareHour && (day || relative) && !part) return null;
   const time: ClockTime | undefined = clock ? [clock.hour, clock.minute] : part;
+  // Remember whether the input was a 12-hour (< 12) time before line 235 lifts it into the evening.
+  const beforeNoon = !!time && time[0] < 12;
   if (time && clock?.inferHalfDay && part && part[0] > 12 && time[0] < 12) time[0] += 12;
+  // Around noon (noon, lunch, mittag) a bare hour up to 6 is after noon: "lunch at 1" is 13:00, not 1:00 in the night;
+  // "lunch at 11:30" stays the morning.
+  if (time && clock?.inferHalfDay && part && part[0] === 12 && time[0] >= 1 && time[0] <= 6) time[0] += 12;
+  // Midnight after an evening ends that evening: "tonight at 12", "tonight 12am" and "tomorrow night 0:30" are the 0:00
+  // or 0:30 that follows, not noon or the small hours before. Hour 24 is 0:00 of the next day, as in ISO times.
+  if (time && clock && part && part[0] >= 18 && (time[0] === 0 || (time[0] === 12 && clock.inferHalfDay))) time[0] = 24;
+  // A bare hour that still falls before the evening (18:00) is the small hours after that night's midnight: "tonight 1"
+  // is 1:00 after tonight (hour 25), not 13:00; "tomorrow night 7" stays 19:00. A pm, a leading 0 ("tonight 01:00") or
+  // an explicit 24-hour time (13:00-17:59) keeps its meaning.
+  if (time && clock?.inferHalfDay && beforeNoon && part && part[0] >= 18 && time[0] < 18) time[0] += 12;
+  // 1 to 5 am after an evening is that night's small hours too, as the rows "Tonight 1 AM" and "Friday evening 1 AM"
+  // say: "tonight 1am" is 1:00 after tonight (it was the 1:00 already behind, so nothing), "friday evening 1am" the
+  // Saturday 1:00. 6 am and later stay that day's morning ("tomorrow evening at 8am" is 8:00 tomorrow).
+  if (time && clock?.am && part && part[0] >= 18 && time[0] >= 1 && time[0] <= 5) time[0] += 24;
   const intent: Reminder | null = relative ? relativeReminder(relative, time) : { kind: 'wall', day, time: time ?? [9, 0] };
   if (intent?.kind === 'wall') {
     if (anchoredToday && intent.day?.kind === 'offset' && intent.day.days !== 0) return null;
     intent.anchoredToday = anchoredToday;
     intent.part = part;
     intent.ambiguousHour = !!clock && clock.bare && clock.inferHalfDay && clock.hour <= 12 && !part;
+    intent.maybePm = !!clock && !clock.bare && clock.inferHalfDay && clock.hour < 12 && !part;
   }
   return intent;
 }
@@ -266,10 +305,11 @@ export function resolveReminder(intent: Reminder | null, nowMs: number, context:
   if (day?.kind === 'weekend') {
     // The weekend the person is in when its time is still ahead ("this weekend" on a Saturday or Sunday, #1783):
     // its Saturday, else its Sunday; weekdays mean the coming Saturday; a weekend fully behind, the one after.
+    // "Next weekend" on a Saturday or Sunday skips the one under way.
     const sat = new Date(today);
     const g = today.getUTCDay();
     sat.setUTCDate(sat.getUTCDate() + (g === 0 ? -1 : 6 - g));
-    for (const add of [0, 1, 7]) {
+    for (const add of day.next && (g === 6 || g === 0) ? [7] : [0, 1, 7]) {
       const d = new Date(sat);
       d.setUTCDate(sat.getUTCDate() + add);
       d.setUTCHours(...(time ?? [9, 0]), 0, 0);
@@ -284,10 +324,12 @@ export function resolveReminder(intent: Reminder | null, nowMs: number, context:
   if (time) date.setUTCHours(...time, intent.seconds ?? 0, intent.milliseconds ?? 0);
   if (!Number.isFinite(date.getTime())) return null;
   // A yearless date can skip a non-leap year. Never silently turn Feb 29 into March 1.
+  // Last year stays a candidate: the midnight after its December 31 is in this year.
   if (day?.kind === 'date' && day.year === undefined && !anchoredToday) {
-    for (let year = today.getUTCFullYear(); year <= today.getUTCFullYear() + 8; year++) {
+    for (let year = today.getUTCFullYear() - 1; year <= today.getUTCFullYear() + 8; year++) {
       date.setUTCFullYear(year, day.month, day.date);
       if (date.getUTCMonth() !== day.month) continue;
+      if (time) date.setUTCHours(...time); // Hour 24 rolls the newly set date into the next day.
       const hit = instantOf(date.getTime(), nowMs, zone);
       if (hit !== null) return hit;
     }

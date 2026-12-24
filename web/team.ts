@@ -1,21 +1,37 @@
 // Multiplayer (a shared server with people.json): who I am, the other people, whose task is whose and what a
 // teammate may do. App sets it once /api/me answers; components read it while they render (like mode.ts).
 // Single-user (the Mac, or a server without people.json): nothing changes, every helper says "mine" and "allowed".
+import { useSyncExternalStore } from 'react';
 import type { ChatEvent, KitConnector, Task } from './api.ts';
-import { inBotTeam, needsPerson, viewOf, type PeopleTask, type ViewTask } from './view.ts';
+import { inBotTeam, needsPerson, offeredTo, viewOf, type PeopleTask, type ViewTask } from './view.ts';
 import { t as tr } from './i18n.ts';
 
 /** `avatar`: the address of the person's profile picture (server/avatars.ts), when they have one; else the initial. */
 export type PersonInfo = { id: string; name: string; color?: string; admin: boolean; avatar?: string };
-export type Me = { person: string | null; name?: string; admin?: boolean; avatar?: string; multiplayer: boolean; people?: PersonInfo[]; workingChip?: boolean; /** Came over Tailscale: the banner of the release before it goes (TAS-298). */ tailscale?: boolean };
+export type Me = { /** a shared server's one-time notice is still open (server/teammatemsg.ts) */ sharedChats?: boolean; person: string | null; name?: string; admin?: boolean; avatar?: string; multiplayer: boolean; people?: PersonInfo[]; workingChip?: boolean; brandRevealed?: boolean; /** Managed Dreamshift Cloud account management URL (e.g. https://app.taskdesk.dev). */ cloudUrl?: string; /** Admins: the server's automatic switch to the Dreamshift network (server/meshswitch.ts, serverinfo.ts meshNotice). */ meshSwitch?: import('./serverinfo.ts').MeshSwitchFacts };
 
 const SINGLE: Me = { person: null, multiplayer: false };
 let me: Me = SINGLE;
 
+const meSubs = new Set<() => void>();
+
 export function setMe(m: Me | null | undefined) {
-  me = m && m.multiplayer && m.person ? { ...m, people: m.people ?? [] } : SINGLE;
+  const next = m && m.multiplayer && m.person ? { ...m, people: m.people ?? [] } : SINGLE;
+  if (JSON.stringify(next) === JSON.stringify(me)) return;
+  me = next;
+  for (const fn of [...meSubs]) fn();
 }
 export const getMe = () => me;
+/** Listens for changes of who I am and the people (`setMe`); returns the unsubscribe. */
+export function subscribeMe(fn: () => void): () => void {
+  meSubs.add(fn);
+  return () => {
+    meSubs.delete(fn);
+  };
+}
+/** Who I am and the people, for a memo component (TaskRow.tsx, Chat.tsx) that reads them while it renders: it draws
+ *  again when they change, also when its own props did not. */
+export const useMe = (): Me => useSyncExternalStore(subscribeMe, getMe);
 export const isMultiplayer = () => me.multiplayer;
 export const myId = () => me.person;
 /** Server-wide settings (places, the server's name, "let an agent fix it"): the admin's in multiplayer. */
@@ -35,7 +51,9 @@ export function personColor(id: string | null | undefined): string {
   for (const ch of id ?? '') h = (h * 31 + ch.charCodeAt(0)) >>> 0;
   return PALETTE[h % PALETTE.length];
 }
-export const initial = (id: string | null | undefined) => (personName(id).trim()[0] ?? '?').toUpperCase();
+/** The first character of a name, whole: an emoji or an astral letter is one character, not half of one. */
+export const firstChar = (text: string | null | undefined) => [...String(text ?? '').trim()][0] ?? '';
+export const initial = (id: string | null | undefined) => (firstChar(personName(id)) || '?').toUpperCase();
 
 /** My task (or single-user, where everything is). A task without an owner is the admin's. */
 export function isMine(t: Pick<Task, 'owner'>): boolean {
@@ -43,25 +61,36 @@ export function isMine(t: Pick<Task, 'owner'>): boolean {
   return t.owner ? t.owner === me.person : me.admin === true;
 }
 
+/** Whether a sidebar row shows its owner's avatar: everyone's when viewing Everyone (except own Bots in Bots view),
+ *  and always a teammate's chat (e.g. a pinned chat of a teammate while filtered to Mine). */
+export function showRowOwner(t: Pick<Task, 'owner'>, who: Who, botsMode = false): boolean {
+  if (!me.multiplayer || !t.owner) return false;
+  return (who === 'all' && !botsMode) || !isMine(t);
+}
+
 /** Things only the owner of a task may do (server/authz.ts). Reply, answer, next step, stop and resume are shared. */
 export type OwnerAction = 'archive' | 'unarchive' | 'delete' | 'rename' | 'remind' | 'schedule' | 'model' | 'place' | 'command' | 'terminal' | 'open-claude' | 'browser';
 
-export const canDo = (t: Pick<Task, 'owner'> | null | undefined, _action: OwnerAction): boolean => !t || isMine(t);
+export const canDo = (t: (Pick<Task, 'owner'> & { channel?: Task['channel'] } & PeopleTask) | null | undefined, action: OwnerAction): boolean =>
+  !t ||
+  isMine(t) ||
+  (action === 'unarchive' && !!me.person && offeredTo(t, me.person)) ||
+  ((action === 'archive' || action === 'unarchive') && !!t.bot && !t.channel && !!me.person && (t.bot.manager === me.person || !!t.bot.team?.includes(me.person)));
 
 // One sentence per action (one key each, so German can order the words its own way).
 const ONLY: Record<OwnerAction, string> = {
-  archive: 'Only {name} can archive this task.',
-  unarchive: 'Only {name} can unarchive this task.',
-  delete: 'Only {name} can delete this task.',
-  rename: 'Only {name} can rename this task.',
-  remind: 'Only {name} can set a reminder on this task.',
-  schedule: 'Only {name} can change the schedule of this task.',
-  model: 'Only {name} can change the model of this task.',
-  place: 'Only {name} can move this task.',
-  command: 'Only {name} can run commands of this task.',
-  terminal: 'Only {name} can open a terminal of this task.',
-  'open-claude': 'Only {name} can open this task in the CLI.',
-  browser: 'Only {name} can use the browser of this task.',
+  archive: 'Only {name} can archive this chat.',
+  unarchive: 'Only {name} can unarchive this chat.',
+  delete: 'Only {name} can delete this chat.',
+  rename: 'Only {name} can rename this chat.',
+  remind: 'Only {name} can set a reminder on this chat.',
+  schedule: 'Only {name} can change the schedule of this chat.',
+  model: 'Only {name} can change the model of this chat.',
+  place: 'Only {name} can move this chat.',
+  command: 'Only {name} can run commands of this chat.',
+  terminal: 'Only {name} can open a terminal of this chat.',
+  'open-claude': 'Only {name} can open this chat in the CLI.',
+  browser: 'Only {name} can use the browser of this chat.',
 };
 
 /** "Only Alice can archive this task." */
@@ -73,12 +102,13 @@ export const nextWho = (w: Who): Who => (w === 'mine' ? 'all' : 'mine');
 /**
  * The task list for the filter. Single-user: all. "Everyone": all, also the Bots a teammate works with.
  * "Mine": only the tasks I own; a teammate's Bot only in Needs you,
- * and only when it asks me (view.ts `needsPerson`).
+ * and only when it asks me (view.ts `needsPerson`). A teammate's task or Bot offered to me (handover.ts) too, until I
+ * take it or say no: its takeover card is only for me.
  */
 export const filterTasks = <T extends Pick<Task, 'owner'> & PeopleTask & ViewTask>(tasks: T[], who: Who): T[] => {
   if (!me.multiplayer || who === 'all') return tasks;
   const p = me.person;
-  return tasks.filter((t) => (t.bot && p && viewOf(t) === 'input' ? needsPerson(t, p) : isMine(t)));
+  return tasks.filter((t) => (p && offeredTo(t, p)) || (t.bot && p && viewOf(t) === 'input' ? needsPerson(t, p) : isMine(t)));
 };
 /** A Bot I see in my Bots: mine or one I am on the team of. */
 export const myBot = (t: PeopleTask) => !me.multiplayer || !me.person || inBotTeam(t, me.person) || (!t.owner && me.admin === true);
@@ -99,6 +129,8 @@ export function answeredBy(events: ChatEvent[], askId: string, task: Pick<Task, 
   const i = events.findIndex((e) => e.id === askId);
   const ask = events[i];
   if (i === -1 || ask.kind !== 'ask' || !ask.answered || ask.byOrchestrator) return undefined;
+  // A teammate's held message: only its owner answers it, and the message after it is the teammate's own.
+  if (ask.proposal?.kind === 'teammate') return ask.proposal.to;
   for (const e of events.slice(i + 1)) if (isPersonEv(e)) return authorOf(e, task);
   return undefined;
 }
@@ -141,7 +173,7 @@ export function connectorState(c: KitConnector, keys: string[], now = Date.now()
   }
   if (c.off) return { ok: true, text: tr('Never for agents') };
   if (c.protected) return { ok: true, text: tr('Asks you · sign-in on your phone') };
-  // "Asks you": not registered for sessions (Taskdesk hands it over after the approval), but its sign-in still counts.
+  // "Asks you": not registered for sessions (Dreamshift hands it over after the approval), but its sign-in still counts.
   if (c.asks && c.kind === 'login' && (!c.signedIn || untilText(c.expiresAt, now) === 'expired')) return { ok: false, text: c.signedIn ? tr('Sign-in expired') : tr('Not signed in') };
   if (c.asks) return { ok: true, text: tr('Asks you · on your phone') };
   if (c.state !== 'registered') return { ok: false, text: tr('Not set up') };

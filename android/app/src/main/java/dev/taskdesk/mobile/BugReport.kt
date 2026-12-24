@@ -92,13 +92,13 @@ object BugReports {
         body(form.copy(screenshot = false), client, errors, task, null, offer)
 
     /** The default repository when an older server does not name one (`repo` of GET /api/bug-reports). */
-    const val REPO = "taskdeskdev/taskdesk"
+    const val REPO = "dreamshiftdev/dreamshift"
 
     /** The sheet's line above its buttons: why GitHub is the preferred way. `github`: the person's GitHub login. */
     fun githubNote(repo: String?, github: String?): String {
         val r = repo?.takeIf { it.isNotBlank() } ?: REPO
-        return if (github.isNullOrBlank()) tr("Preferred: an agent opens a public issue in {repo} by its contribution guide and, when it can, a pull request with the fix. You see the text before it posts. It asks you to sign in to GitHub first.", "repo" to r)
-        else tr("Preferred: an agent opens a public issue in {repo} by its contribution guide and, when it can, a pull request with the fix. You see the text before it posts.", "repo" to r)
+        return if (github.isNullOrBlank()) tr("Preferred: an agent prepares a public issue in {repo} with steps to reproduce the problem. You see the text before it posts. It asks you to sign in to GitHub first.", "repo" to r)
+        else tr("Preferred: an agent prepares a public issue in {repo} with steps to reproduce the problem. You see the text before it posts.", "repo" to r)
     }
 
     /** Settings › Bug reports, the GitHub row. */
@@ -145,9 +145,9 @@ object BugReports {
 
     /** The toast after sending: `status` from the answer (sent, kept, refused). */
     fun toast(status: String?, error: String? = null): String = when (status) {
-        "sent" -> tr("Sent to the Taskdesk team")
-        "refused" -> error?.takeIf { it.isNotBlank() }?.let { tr("Not sent: the Taskdesk team's server refused it ({error})", "error" to it) } ?: tr("Not sent: the Taskdesk team's server refused it")
-        else -> tr("Kept: Taskdesk sends it when the team's server answers")
+        "sent" -> tr("Sent to the Dreamshift team")
+        "refused" -> error?.takeIf { it.isNotBlank() }?.let { tr("Not sent: the Dreamshift team's server refused it ({error})", "error" to it) } ?: tr("Not sent: the Dreamshift team's server refused it")
+        else -> tr("Kept: Dreamshift sends it when the team's server answers")
     }
 
     /** A sent report's state in the list. */

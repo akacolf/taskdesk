@@ -46,6 +46,7 @@ test("plain words", () => {
   assert.equal(repeatWords(r({ kind: "month", date: 23, time: "09:00" })), "Every month on the 23rd 9:00");
   assert.equal(cronWords("0 9 * * 1-5"), "Every weekday 9:00");
   assert.equal(cronWords("15 * * * *"), "Every hour at :15");
+  assert.equal(cronWords("99 * * * *"), "Custom: 99 * * * *");
   assert.equal(cronWords("7,27,47 * * * *"), "Custom: 7,27,47 * * * *");
 });
 
@@ -57,5 +58,6 @@ test("a custom cron runs at most once an hour and on more than one date", () => 
   assert.match(cronProblem("0,30 * * * *")!, /once an hour/);
   assert.match(cronProblem("0 9 * *")!, /5 fields/);
   assert.match(cronProblem("0 9 1 1 *")!, /one date/);
+  assert.equal(cronProblem("0 9 1 12 1"), null, "December 1 and every Monday in December");
   assert.match(cronProblem("0 9 * * mon")!, /numbers/);
 });

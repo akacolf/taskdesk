@@ -27,6 +27,26 @@ import java.util.concurrent.TimeUnit
  * stored or logged here. The demo pairing gets `DemoLive` instead: nothing leaves the phone.
  */
 class LiveBrowser(private val api: Api, startUrl: String?, private val demo: Boolean, private val assets: android.content.res.AssetManager? = null) {
+    val suggestions = MutableStateFlow<List<BrowserItem>>(emptyList())
+    val steps = MutableStateFlow<List<BrowserItem>>(emptyList())
+    val pins = MutableStateFlow<List<BrowserItem>>(emptyList())
+    val downloads = MutableStateFlow<List<BrowserItem>>(emptyList())
+    val file = MutableStateFlow<BrowserTools?>(null)
+    val capture = MutableStateFlow<BrowserTools?>(null)
+    private var request = 0
+
+    fun suggest(query: String?) {
+        suggestions.value = emptyList()
+        request++
+        if (query != null) send(mapOf("t" to "suggest", "id" to request, "q" to query))
+    }
+
+    fun forget(url: String) {
+        request++
+        send(mapOf("t" to "forget", "url" to url))
+        suggestions.value = suggestions.value.filterNot { it.url == url }
+    }
+
     val frame = MutableStateFlow<Bitmap?>(null)
     /** The page's size in CSS pixels for the current picture (touches are mapped onto it). */
     val page = MutableStateFlow(1280f to 800f)
@@ -99,7 +119,6 @@ class LiveBrowser(private val api: Api, startUrl: String?, private val demo: Boo
         scope.launch {
             try {
                 val path = api.browserTicket(startUrl)
-                startUrl = null // only the first connection opens the page; a reconnect shows what is there
                 if (closed || gen != generation) return@launch
                 socket?.cancel()
                 socket = client.newWebSocket(api.liveSocketRequest(path), Listener(gen))
@@ -122,6 +141,11 @@ class LiveBrowser(private val api: Api, startUrl: String?, private val demo: Boo
     }
 
     private inner class Listener(private val gen: Int) : WebSocketListener() {
+        override fun onOpen(webSocket: WebSocket, response: Response) {
+            // A ticket alone doesn't open the page. Keep the URL through failed upgrades.
+            scope.launch { if (gen == generation) startUrl = null }
+        }
+
         override fun onMessage(webSocket: WebSocket, text: String) {
             // Parse and decode here (OkHttp's thread): a frame is a large base64 JPEG.
             val m = Live.parse(text) ?: return
@@ -179,6 +203,19 @@ class LiveBrowser(private val api: Api, startUrl: String?, private val demo: Boo
             is LiveMsg.Frame -> {
                 val bytes = java.util.Base64.getDecoder().decode(m.jpegBase64)
                 BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.let { applyFrame(it, m.w, m.h) }
+            }
+            is LiveMsg.Tools -> {
+                val p = m.payload
+                when (p.t) {
+                    "suggest" -> if (p.id == request.toString()) suggestions.value = p.list
+                    "steps" -> steps.value = p.steps.takeLast(60)
+                    "step" -> p.step?.let { steps.value = (steps.value + it).takeLast(60) }
+                    "pins" -> pins.value = p.list
+                    "downloads" -> downloads.value = p.list
+                    "file" -> file.value = p
+                    "picked", "shot" -> capture.value = p
+                    else -> Unit
+                }
             }
             is LiveMsg.State -> { state.value = m.state; status.value = "Connected"; error.value = null }
             is LiveMsg.Error -> error.value = m.text
@@ -245,6 +282,9 @@ class LiveBrowser(private val api: Api, startUrl: String?, private val demo: Boo
     fun type(text: String) { if (text.isNotEmpty()) send(Live.text(text)) }
     fun key(name: String, shift: Boolean = false) = send(Live.key(name, shift))
 
+    /** The answer to the page's question ("Leave site?", alert, confirm, prompt): the page waits for it. */
+    fun answerDialog(d: LivePageDialog, accept: Boolean, text: String? = null) = send(Live.dialogAnswer(d, accept, text))
+
     /** Files for the page's file chooser, in pieces; none = the choice was cancelled. */
     fun sendFiles(files: List<Pair<String, ByteArray>>) {
         val ids = files.map { (name, data) ->
@@ -256,7 +296,7 @@ class LiveBrowser(private val api: Api, startUrl: String?, private val demo: Boo
     }
 
     companion object {
-        /** No read timeout: a quiet page sends nothing for a while. Pings keep the tailnet path open. */
+        /** No read timeout: a quiet page sends nothing for a while. Pings keep the network path open. */
         private val client: OkHttpClient by lazy {
             Api.http.newBuilder().readTimeout(0, TimeUnit.MILLISECONDS).pingInterval(20, TimeUnit.SECONDS).build()
         }

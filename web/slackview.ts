@@ -1,3 +1,6 @@
+import type { SlackView } from "../kit/lib/slackview.mjs";
+import { fold, rankBy, terms } from "./search.ts";
+
 // Slack's message format for the Inbox's Slack view (docs/inbox.md, "Reading Slack"; pure, tested in slackview.test.ts).
 // Slack sends "mrkdwn": *bold*, _italic_, ~strike~, `code`, ```code blocks```, "> " quotes, and its own <…> entities
 // for mentions (<@U1>), channels (<#C1|general>), @here, user groups, dates and links (<https://x|label>), with
@@ -188,39 +191,37 @@ export const QUICK_REACTIONS = ["white_check_mark", "eyes", "raised_hands", "+1"
 /** Emoji whose name matches what the person typed: name starts first, then words inside, then anywhere; the
  *  workspace's own emoji among them. At most `limit`. */
 export function searchEmoji(map: Record<string, string> | null, custom: Record<string, string>, q: string, limit = 40): string[] {
-  const s = q.trim().toLowerCase().replace(/^:|:$/g, "");
-  const names = [...Object.keys(custom), ...Object.keys(map ?? {})].filter((n) => !n.startsWith("skin-tone-"));
-  if (!s) return QUICK_REACTIONS.slice(0, limit);
-  const seen = new Set<string>();
-  const out: string[] = [];
-  const take = (ok: (n: string) => boolean) => {
-    for (const n of names) {
-      if (out.length >= limit) return;
-      if (!seen.has(n) && ok(n)) seen.add(n), out.push(n);
-    }
-  };
-  take((n) => n.startsWith(s));
-  take((n) => n.split(/[_-]/).some((w) => w.startsWith(s)));
-  take((n) => n.includes(s));
-  return out;
+  const query = q.trim().replace(/^:|:$/g, "");
+  if (!terms(query).length) return QUICK_REACTIONS.slice(0, limit);
+  const names = [...new Set([...Object.keys(custom), ...Object.keys(map ?? {})])].filter((n) => !n.startsWith("skin-tone-"));
+  return rankBy(names, query, (name) => [name, name.replace(/[_-]/g, " ")]).slice(0, limit);
 }
 
 // ---- Compose (the reply box of a Slack conversation, SlackCompose.tsx) ----
 
 export type Member = { id: string; name: string; full?: string; avatar?: string };
 
+/** Offer and resolve the same people, with conversation members first when names collide. */
+export function mentionPool(view: SlackView | null, members: Member[] | null): Member[] {
+  const here = Object.entries(view?.people ?? {})
+    .filter(([id, p]) => id !== view?.me && !p.bot)
+    .map(([id, p]) => ({ id, name: p.name, full: p.full, avatar: p.avatar }));
+  return [...here, ...(members ?? []).filter((m) => m.id !== view?.me && !here.some((h) => h.id === m.id))];
+}
+
 /** The @word the caret is in: where its @ starts and what is typed after it; null when the caret is not in one. */
 export function mentionQuery(text: string, caret: number): { start: number; q: string } | null {
   const before = text.slice(0, caret);
-  const m = /(^|[\s(\[{"'>])@([\p{L}\p{N}._-]{0,40})$/u.exec(before);
+  const m = /(^|[\s(\[{"'>])@([\p{L}\p{M}\p{N}._-]{0,40})$/u.exec(before);
   return m ? { start: caret - m[2].length - 1, q: m[2] } : null;
 }
 
-/** Members whose display name, full name or a word of them starts with the query, the first ones first. */
+/** Members whose display name, full name or a word of them starts with the query (accents do not count: "jose"
+ *  finds José), the first ones first. */
 export function matchMembers(members: Member[], q: string, limit = 8): Member[] {
-  const s = q.toLowerCase();
-  const words = (m: Member) => [m.name, m.full ?? ""].flatMap((x) => x.toLowerCase().split(/[\s._-]+/)).filter(Boolean);
-  const head = members.filter((m) => m.name.toLowerCase().startsWith(s) || (m.full ?? "").toLowerCase().startsWith(s));
+  const s = fold(q);
+  const words = (m: Member) => [m.name, m.full ?? ""].flatMap((x) => fold(x).split(/[\s._-]+/)).filter(Boolean);
+  const head = members.filter((m) => fold(m.name).startsWith(s) || fold(m.full ?? "").startsWith(s));
   const rest = members.filter((m) => !head.includes(m) && words(m).some((w) => w.startsWith(s)));
   return [...head, ...rest].slice(0, limit);
 }
@@ -228,7 +229,7 @@ export function matchMembers(members: Member[], q: string, limit = 8): Member[] 
 /** Puts "@Name " in place of the typed @word; the new text and where the caret goes. */
 export function insertMention(text: string, start: number, caret: number, name: string): { text: string; caret: number } {
   const ins = `@${name} `;
-  const after = text.slice(caret).replace(/^[\p{L}\p{N}._-]*/u, "").replace(/^ /, "");
+  const after = text.slice(caret).replace(/^[\p{L}\p{M}\p{N}._-]*/u, "").replace(/^ /, "");
   return { text: text.slice(0, start) + ins + after, caret: start + ins.length };
 }
 
@@ -239,25 +240,34 @@ export function toSlackText(text: string, people: Member[]): string {
   for (const p of people) for (const n of [p.name, p.full]) if (n && !names.has(n.toLowerCase())) names.set(n.toLowerCase(), p.id);
   const sorted = [...names.keys()].sort((a, b) => b.length - a.length);
   const keep: string[] = [];
-  // Slack's own <…> forms stay as they are; everything else is escaped.
-  let out = text.replace(/<(@[UW][A-Z0-9]+|#[CG][A-Z0-9]+(\|[^<>]*)?|!(here|channel|everyone)|https?:[^<>\s]+)>/g, (all) => `\u0000${keep.push(all) - 1}\u0000`);
-  out = out.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  // Match names before escaping the text. Keep Slack markup intact through that final escape.
+  const preserve = (value: string) => `\u0000${keep.push(value) - 1}\u0000`;
+  let out = text.replace(/<(@[UW][A-Z0-9]+|#[CG][A-Z0-9]+(\|[^<>]*)?|!(here|channel|everyone)|https?:[^<>\s|]+(?:\|[^<>\r\n]*)?)>/g, preserve);
   // The lookbehind reads the text itself, so "@Ana and @Bo" finds both.
-  out = out.replace(/(?<![\p{L}\p{N}_@.])@([\p{L}\p{N}][^\n@]{0,80})/gu, (all, rest: string) => {
+  // Protect only the @ signs in bare URLs so the rest of the URL still gets normal Slack escaping.
+  out = out.replace(/https?:\/\/[^\s<>]+/gi, (url) => url.replace(/@/g, () => `\u0000${keep.push("@") - 1}\u0000`));
+  out = out.replace(/(?<![\p{L}\p{N}_@.])@([\p{L}\p{N}_-][^\n@]{0,80})/gu, (all, rest: string) => {
     const low = rest.toLowerCase();
-    const hit = sorted.find((n) => low.startsWith(n) && !/[\p{L}\p{N}_]/u.test(rest.charAt(n.length)));
-    if (hit) return `<@${names.get(hit)}>${rest.slice(hit.length)}`;
-    const special = /^(here|channel|everyone)(?![\p{L}\p{N}_])/u.exec(low);
-    if (special) return `<!${special[1]}>${rest.slice(special[1].length)}`;
+    const hit = sorted.find((n) => low.startsWith(n) && !/[\p{L}\p{M}\p{N}_]/u.test(rest.charAt(n.length)));
+    if (hit) return preserve(`<@${names.get(hit)}>`) + rest.slice(hit.length);
+    const special = /^(here|channel|everyone)(?![\p{L}\p{N}_\-/]|\.[\p{L}\p{N}])/u.exec(low);
+    if (special) return preserve(`<!${special[1]}>`) + rest.slice(special[1].length);
     return all;
   });
+  out = out.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
   // "> " at a line start stays a quote.
   out = out.replace(/(^|\n)&gt; /g, "$1> ");
   return out.replace(/\u0000(\d+)\u0000/g, (_, i: string) => keep[Number(i)]);
 }
 
-/** ⌘B, ⌘I, ⌘⇧X: the selection wrapped in Slack's marker (or the marker taken off again). */
+/** ⌘B, ⌘I, ⌘⇧X: the selection wrapped in Slack's marker (or the marker taken off again). Spaces at the selection's ends
+ *  stay outside the marker (a double click on Windows selects the space after the word): Slack shows "*word *" as it is. */
 export function wrapSelection(text: string, s: number, e: number, mark: string): { text: string; s: number; e: number } {
+  const picked = text.slice(s, e);
+  if (picked.trim()) {
+    s += picked.length - picked.trimStart().length;
+    e -= picked.length - picked.trimEnd().length;
+  }
   const inner = text.slice(s, e);
   if (text.slice(s - mark.length, s) === mark && text.slice(e, e + mark.length) === mark) return { text: text.slice(0, s - mark.length) + inner + text.slice(e + mark.length), s: s - mark.length, e: e - mark.length };
   return { text: text.slice(0, s) + mark + inner + mark + text.slice(e), s: s + mark.length, e: e + mark.length };

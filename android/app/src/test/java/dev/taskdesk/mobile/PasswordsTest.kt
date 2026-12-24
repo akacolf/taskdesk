@@ -10,7 +10,9 @@ import dev.taskdesk.mobile.vault.PwCode
 import dev.taskdesk.mobile.vault.PwVault
 import dev.taskdesk.mobile.vault.PwItem
 import dev.taskdesk.mobile.vault.PwPage
+import dev.taskdesk.mobile.vault.PwPageVault
 import dev.taskdesk.mobile.vault.Passwords
+import dev.taskdesk.mobile.ui.counts
 import dev.taskdesk.mobile.vault.PwKeys
 import dev.taskdesk.mobile.vault.PwLevel
 import dev.taskdesk.mobile.vault.PwMatch
@@ -34,7 +36,7 @@ import java.security.spec.ECPrivateKeySpec
 import java.util.Base64
 import javax.crypto.KeyAgreement
 
-/** Taskdesk's own vaults on the phone (vault/Passwords.kt) against a vault the real server/pwstore.ts made. */
+/** Dreamshift's own vaults on the phone (vault/Passwords.kt) against a vault the real server/pwstore.ts made. */
 class PasswordsTest {
     /** server/pwstore.cases.json (scripts/pwstore-cases.ts): the phone listener's answers and the plain values. */
     private val cases by lazy { json.parseToJsonElement(File("../../server/pwstore.cases.json").readText()).jsonObject }
@@ -59,6 +61,10 @@ class PasswordsTest {
         assertEquals(1, v.logins)
         assertEquals(1, v.cards)
         assertTrue(page.items.first { it.kind == "login" }.has.containsAll(listOf("password", "username")))
+        // The vault page's Archive lists exactly the archived one (Restore, Delete for good).
+        val archive = Passwords.archivedOf(raw).getValue(v.slug)
+        assertEquals(1, archive.size)
+        assertTrue(archive.all { it.archived } && archive.none { a -> page.items.any { it.id == a.id } })
         // Another phone's copy is not offered as this phone's.
         assertEquals(null, Passwords.parse(raw, "someone-else").first.vaults.single().keep)
         // The phone's keep copy, opened with the phone's key, is the vault's key.
@@ -130,6 +136,20 @@ class PasswordsTest {
         // A login over two screens: the username from the first, the password from the last.
         assertEquals("casey" to "pw2", Fields.loginOf(listOf("casey" to null, null to "pw1", null to "pw2")))
         assertEquals(null, Fields.loginOf(listOf("casey" to null)))
+    }
+
+    @Test
+    fun countsPasskeysInAVault() {
+        val page = PwPage(person = "p", vaults = listOf(PwPageVault(slug = "v", name = "V", items = listOf(
+            PwItem(id = "l1", kind = "login"),
+            PwItem(id = "pk1", kind = "passkey", hosts = listOf("example.com")),
+            PwItem(id = "pk2", kind = "passkey", hosts = listOf("example.org")),
+        ))))
+        val (list, _) = Passwords.parse(page, null)
+        val v = list.vaults.single()
+        assertEquals(1, v.logins)
+        assertEquals(2, v.passkeys)
+        assertTrue(counts(v).contains("2 passkeys"))
     }
 
     @Test
@@ -220,6 +240,25 @@ class PasswordsTest {
         assertEquals(0, PwMatch.score(gh, "com.github.android", null))
         // Cards and notes never fill a login form.
         assertEquals(0, PwMatch.score(gh.copy(kind = "card"), "com.android.chrome", "github.com"))
+    }
+
+    @Test
+    fun aPageIsTrustedOnlyFromABrowserWithItsOwnSigningKey() {
+        // A package name proves nothing: any app can be installed as com.yandex.browser where that browser is not. A
+        // page's address counts only when the app carries a signing key of the privileged browsers list (the same list
+        // Credential Manager uses for passkeys, res/raw/privileged_browsers.json).
+        val list = PwMatch.browserCerts(File("src/main/res/raw/privileged_browsers.json").readText())
+        val chrome = "F0:FD:6C:5B:41:0F:25:CB:25:C3:B5:33:46:C8:97:2F:AE:30:F8:EE:74:11:DF:91:04:80:AD:6B:2D:60:DB:83"
+        val other = "AA:".repeat(31) + "AA"
+        assertTrue(PwMatch.signedBrowser("com.android.chrome", listOf(chrome), list))
+        assertTrue(PwMatch.signedBrowser("com.android.chrome", listOf(chrome.lowercase().replace(":", "")), list))
+        assertFalse(PwMatch.signedBrowser("com.yandex.browser", listOf(other), list))
+        assertFalse(PwMatch.signedBrowser("com.yandex.browser", listOf(chrome), list))
+        assertFalse(PwMatch.signedBrowser("com.android.chrome", emptyList(), list))
+        assertFalse(PwMatch.signedBrowser("com.evil.app", listOf(chrome), list))
+        assertFalse(PwMatch.signedBrowser(null, listOf(chrome), list))
+        // A browser name without a key on the list: its page is not trusted, the app is named instead.
+        assertFalse(PwMatch.signedBrowser("com.huawei.browser", listOf(other), list))
     }
 
     @Test

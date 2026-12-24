@@ -71,7 +71,7 @@ export async function approveOnPhone(person: string, grantId: string, body: Reco
   }
   if (g.kind === 'change') {
     // iPhone builds before login_change send no signature (they try to open vault tokens instead).
-    if (!signed) throw new Error('This phone sent no signed change. Update Taskdesk on the phone (TestFlight) and approve again; the Computer guard must be paired (Settings → Your computer).');
+    if (!signed) throw new Error('This phone sent no signed change. Update Dreamshift on the phone (TestFlight) and approve again; the Computer guard must be paired (Settings › Your computer).');
     // The Mac checks the phone's signature with the key of the iPhone it is paired with: a Mac without one (a new Mac,
     // or paired with another iPhone) refuses every phone-signed change. Say so now and keep the request open, so the
     // person can still approve it on the Mac with Touch ID.
@@ -88,14 +88,15 @@ export async function approveOnPhone(person: string, grantId: string, body: Reco
     if (live.ok === true && live.items && typeof live.items === 'object') items = { ...items, ...(live.items as Record<string, unknown>) };
     else console.log(`[logins] ${grantId}: read on the computer failed (${String(live.error ?? 'no answer').slice(0, 120)})`);
   }
-  return approveLogin(person, grantId, body.tokens, body.rev, undefined, 'phone', items);
+  // A sealed connector's sign-in: the access token the phone minted after its claim (sitelogins.ts claimLogin).
+  return approveLogin(person, grantId, body.tokens, body.rev, undefined, 'phone', items, g.mint ? body.mint : undefined, 'phone');
 }
 
 /** Why the person's Mac cannot take a phone-signed text, or null. From the Mac's own hello: it has no iPhone key
  *  (a new Mac, or the pairing was forgotten). Unknown (an older Mac, offline) is not refused here. */
 function macNotPaired(person: string, _signed: { text: string; signature: string }): string | null {
   if (guardOf(macPerson(person))?.paired !== false) return null;
-  return 'Your computer is not paired with this phone, so it cannot make what you approve here. Approve it on the computer instead: the Taskdesk app on the computer shows the request with "Approve with Touch ID". To approve on the phone again, pair it: iPhone → Settings → Your computer → Pair.';
+  return 'Your computer is not paired with this phone, so it cannot make what you approve here. Approve it on the computer instead: the Dreamshift app on the computer shows the request with "Approve with Touch ID". To approve on the phone again, pair it: iPhone → Settings › Your computer.';
 }
 
 /** Shows an open request in the Mac's Touch ID dialog (again): a change, or a login or card of item vaults. False when

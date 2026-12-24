@@ -1,41 +1,99 @@
-// Settings › Keys (G K; docs/secrets.md, server/routes/secrets.ts): the keys programs and agents use, in the
+// Settings › Passwords and keys › Keys (G K; docs/secrets.md, server/routes/secrets.ts): the keys programs and agents use, in the
 // person's vaults. Built like Passwords: a list sorted by what needs the person (a connector waits for a key, a check
-// failed, Taskdesk cannot open a key it uses at its level), then the keys in use, then the ones only agents and
+// failed, Dreamshift cannot open a key it uses at its level), then the keys in use, then the ones only agents and
 // scripts use; the open one's detail sits on the right (below its row on a narrow screen): the masked value, revealed
 // only at "Fills at once", its level, what uses it (links), its check, last use, the name for scripts, Replace and Delete.
+// A row: the name (and its service) on the left, then icon columns with the words in their tooltips: what uses it
+// (up to three logos, or a terminal for agents and scripts), its check, its level; only a failure is a red line under the name.
 // Keys: N new secret, / filter, J/K or ↓/↑ move, ↵ open, Esc close; in the open one R replace, C check, V reveal.
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { api, type SecretLevel, type SecretRow, type SecretsPage as Page } from "./api.ts";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { api, type SecretLevel, type SecretRow, type SecretUse, type SecretsPage as Page } from "./api.ts";
+import { ConnectorLogo } from "./ConnectorCatalog.tsx";
+import { useCatalogPage } from "./catalogstore.ts";
 import { SetTitle } from "./Settings.tsx";
 import type { SettingsId } from "./Settings.tsx";
-import { Badge, Button, Dot, Kbd, Notice, Segmented, SkeletonRows } from "./ui.tsx";
+import { Badge, Button, Highlight, Kbd, Notice, SearchEmpty, SearchField, Segmented, SkeletonRows } from "./ui.tsx";
 import { Input } from "./components/ui/input.tsx";
 import { keyAway } from "./surface.tsx";
 import { inOverlay, isTyping } from "./typing.ts";
 import { ago } from "./md.tsx";
-import { OPEN_SECRET, takePendingSecret } from "./secretlink.tsx";
-import { matches, partOf, sortSecrets, usedLabel } from "./secretlist.ts";
+import { NEW_SECRET, OPEN_SECRET, takePendingSecret } from "./secretlink.tsx";
+import { checkNote, matches, partOf, sortSecrets, usedLabel } from "./secretlist.ts";
 import { useT } from "./i18n.ts";
+import { firstChar } from "./team.ts";
+import { useConfirm } from "./ConfirmDialog.tsx";
+import { I } from "./icons.tsx";
 
 // i18n-ignore: translated at render
 const LEVELS: { value: SecretLevel; label: string; tip: string }[] = [
-  { value: "free", label: "Fills at once", tip: "Taskdesk and your agents use it without asking you" }, // i18n-ignore
-  { value: "approval", label: "Asks you", tip: "A task asks you first, on your phone or computer (face or fingerprint)" }, // i18n-ignore
+  { value: "free", label: "Fills at once", tip: "Dreamshift and your agents use it without asking you" }, // i18n-ignore
+  { value: "approval", label: "Asks you", tip: "A chat asks you first, on your phone or computer (face or fingerprint)" }, // i18n-ignore
   { value: "never", label: "Never for agents", tip: "Only you, on your own devices" }, // i18n-ignore
 ];
 const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 
-/** The line under a secret's name: what it is for. */
-const usedText = (r: SecretRow, tr: (k: string, v?: Record<string, string | number>) => string) => (r.usedBy.length ? r.usedBy.map((u) => usedLabel(u, tr)).join(", ") : tr("Agents and scripts"));
+const LEVEL_ICON: Record<SecretLevel, ReactNode> = { free: <I.zap />, approval: <I.fingerprint />, never: <I.eyeOff /> };
+type Tr = (k: string, v?: Record<string, string | number>) => string;
 
-function checkText(r: SecretRow, tr: (k: string, v?: Record<string, string | number>) => string): { tone: "ok" | "bad" | "wait" | "muted"; text: string } {
-  if (r.missing) return { tone: "bad", text: tr("No value yet") };
-  if (r.serverCannot) return { tone: "bad", text: tr("Taskdesk cannot open it at this level") };
-  if (r.conflict) return { tone: "bad", text: tr("Two values: pick one") };
-  if (!r.check) return { tone: "muted", text: r.checkable ? tr("Not checked yet") : tr("No automatic check") };
-  if (r.check.ok === false) return { tone: "bad", text: r.check.detail || tr("Failed") };
-  if (r.check.ok === null) return { tone: "wait", text: r.check.detail || tr("No automatic check") };
-  return { tone: "ok", text: tr("Works · {when}", { when: ago(r.check.at) }) };
+/** A secret's check: the words (the detail's line, the row's red line when it failed), the row's icon and its tooltip. */
+function checkText(r: SecretRow, tr: Tr): { tone: "ok" | "bad" | "wait" | "muted"; text: string; icon: ReactNode; tip: string } {
+  const bad = (text: string) => ({ tone: "bad" as const, text, icon: <I.warn />, tip: text });
+  if (r.missing) return bad(tr("No value yet"));
+  if (r.serverCannot) return bad(tr("Dreamshift cannot open it at this level"));
+  if (r.conflict) return bad(tr("Two values: pick one"));
+  if (!r.check) return r.checkable ? { tone: "muted", text: tr("Not checked yet"), icon: <I.clock />, tip: tr("Not checked yet · open it and press C") } : { tone: "muted", text: tr("No automatic check"), icon: <I.minus />, tip: tr("No automatic check") };
+  if (r.check.ok === false) return bad(r.check.detail || tr("Failed"));
+  if (r.check.ok === null) return { tone: "wait", text: r.check.detail || tr("No automatic check"), icon: <I.minus />, tip: r.check.detail || tr("No automatic check") };
+  const text = tr("Works · {when}", { when: ago(r.check.at) });
+  return { tone: "ok", text, icon: <I.check />, tip: text };
+}
+
+/** The name behind a "Used by" entry, for its logo from the catalog (catalogstore.ts): a connector or model provider by
+ *  its id, a messenger by its page, voice by the service's name. */
+function nameForUse(u: SecretUse): string {
+  if (u.kind === "messenger") return u.to;
+  if (u.kind === "voice") return (u.label.split("›").pop() ?? "").trim().replace(/\s+/g, "").toLowerCase();
+  if (u.kind === "agent") return u.label.split(" ")[0].toLowerCase();
+  return u.id ?? "";
+}
+
+/** A connector's title by its name, from the catalog (HubSpot, not hubspot). */
+function useTitleOf() {
+  const looks = useCatalogPage().looks;
+  return (name: string) => looks.get(name)?.title;
+}
+
+/** The row's "Used by" column: up to three logos (+n), or a terminal for keys only agents and scripts use. */
+function UsedCell({ r }: { r: SecretRow }) {
+  const tr = useT();
+  const titleOf = useTitleOf();
+  if (!r.usedBy.length)
+    return (
+      <span className="sec-used">
+        <span className="sec-ico" data-tip={tr("Agents and scripts")} aria-label={tr("Agents and scripts")} role="img">
+          <I.terminal />
+        </span>
+      </span>
+    );
+  const shown = r.usedBy.length > 3 ? r.usedBy.slice(0, 2) : r.usedBy;
+  const rest = r.usedBy.slice(shown.length);
+  return (
+    <span className="sec-used" aria-label={tr("Used by {list}", { list: r.usedBy.map((u) => usedLabel(u, tr, titleOf)).join(", ") })}>
+      {shown.map((u) => {
+        const label = usedLabel(u, tr, titleOf);
+        return (
+          <span key={`${u.kind}-${u.label}`} className="sec-logo" data-tip={label}>
+            <ConnectorLogo name={nameForUse(u)} title={(u.label.split("›").pop() ?? u.label).trim()} />
+          </span>
+        );
+      })}
+      {rest.length > 0 && (
+        <span className="sec-more" data-tip={rest.map((u) => usedLabel(u, tr, titleOf)).join(", ")}>
+          +{rest.length}
+        </span>
+      )}
+    </span>
+  );
 }
 
 /** The width of the page: the detail goes beside the list from 820 px on. */
@@ -74,7 +132,8 @@ export function SecretsPage({ flash, onSection }: { flash: (text: string) => voi
     load();
     const take = () => {
       const id = takePendingSecret();
-      if (id) (setOpen(id), setCreating(false));
+      if (id === NEW_SECRET) (setCreating(true), setOpen(null));
+      else if (id) (setOpen(id), setCreating(false));
     };
     take();
     window.addEventListener(OPEN_SECRET, take);
@@ -86,10 +145,7 @@ export function SecretsPage({ flash, onSection }: { flash: (text: string) => voi
   useEffect(() => {
     const on = (e: KeyboardEvent) => {
       if (keyAway() || inOverlay(e) || e.metaKey || e.ctrlKey || e.altKey) return;
-      if (isTyping(e)) {
-        if (e.key === "Escape" && document.activeElement === filterRef.current) (e.preventDefault(), e.stopPropagation(), filterRef.current?.blur());
-        return;
-      }
+      if (isTyping(e)) return;
       const at = rows.findIndex((r) => r.id === open);
       const move = (d: number) => {
         e.preventDefault();
@@ -124,24 +180,27 @@ export function SecretsPage({ flash, onSection }: { flash: (text: string) => voi
       {error && <Notice tone="danger" inline>{error}</Notice>}
       {(failed.length > 0 || page?.move?.error) && (
         <Notice tone="warn" inline>
-          {page?.move?.error ? tr("Moving your keys into the vaults did not run yet: {why}. Taskdesk tries again at its next start.", { why: page.move.error }) : tr("{n} keys could not move into the vaults yet ({names}). Taskdesk tries again at its next start; until then they work from where they were.", { n: failed.length, names: failed.map((f) => f.name).join(", ") })}
+          {page?.move?.error ? tr("Moving your keys into the vaults did not run yet: {why}. Dreamshift tries again at its next start.", { why: page.move.error }) : failed.length === 1 ? tr("The key {name} could not move into the vaults yet. Dreamshift tries again at its next start; until then it works from where it was.", { name: failed[0].name }) : tr("{n} keys could not move into the vaults yet ({names}). Dreamshift tries again at its next start; until then they work from where they were.", { n: failed.length, names: failed.map((f) => f.name).join(", ") })}
         </Notice>
       )}
       <div className={`sec-split ${wide && detail ? "with-detail" : ""}`}>
         <div className="sec-list">
-          <Input ref={filterRef} className="plain sec-filter" value={q} onChange={(e) => setQ(e.target.value)} placeholder={tr("Filter {n} keys", { n: page?.secrets.length ?? 0 })} aria-label={tr("Filter keys")} data-tip={tr("Filter · /")} spellCheck={false} />
+          <SearchField ref={filterRef} size="sm" value={q} onChange={setQ} placeholder={tr("Search API keys")} shortcut="/" />
           {!page && !error && (
             <div className="mgroup">
-              <SkeletonRows rows={4} label={tr("Loading…")} className="set-skel" />
+              <SkeletonRows variant="settings" rows={4} label={tr("Loading…")} leading="icon" trailing="value" />
             </div>
           )}
           {!wide && creating && detail}
           {page && page.secrets.length === 0 && !creating && (
             <div className="mgroup">
-              <div className="mrow muted">{tr("No keys yet. Agents store keys here with “taskdesk secret set”, and connectors ask for theirs.")}</div>
+              <div className="mrow muted">{tr("No keys yet. Agents store keys here with “dreamshift secret set”, and connectors ask for theirs.")}</div>
             </div>
           )}
-          {page && rows.length === 0 && page.secrets.length > 0 && <div className="mrow muted">{tr("Nothing matches “{q}”.", { q: q.trim() })}</div>}
+          {page && rows.length === 0 && page.secrets.length > 0 && <SearchEmpty query={q} things={tr("API keys")} onClear={() => {
+            setQ("");
+            filterRef.current?.focus();
+          }} />}
           {page &&
             parts.map((p) => {
               const list = rows.filter((r) => partOf(r) === p.id);
@@ -159,16 +218,21 @@ export function SecretsPage({ flash, onSection }: { flash: (text: string) => voi
                       <div key={r.id} className={`sec-item ${on ? "on" : ""}`}>
                         <Button variant="ghost" className="sec-row" aria-expanded={on} onClick={() => (setOpen(on ? null : r.id), setCreating(false))}>
                           <span className="sec-mark" aria-hidden>
-                            {(r.title || r.name).charAt(0).toUpperCase()}
+                            {firstChar(r.title || r.name).toUpperCase()}
                           </span>
                           <span className="sec-names">
-                            <span className="sec-title">{r.title !== r.name ? r.title : r.name}</span>
-                            {(r.title !== r.name || r.service !== "taskdesk") && <span className="sec-sub mono">{r.service === "taskdesk" ? r.name : `${r.service} / ${r.name}`}</span>}
+                            <span className={`sec-title ${r.title && r.title !== r.name ? "" : "mono"}`}><Highlight text={r.title || r.name} query={q} /></span>
+                            {(r.title !== r.name || r.service !== "taskdesk") && <span className="sec-sub mono"><Highlight text={[r.title !== r.name ? r.name : "", r.service !== "taskdesk" ? r.service : ""].filter(Boolean).join(" · ")} query={q} /></span>}
+                            {c.tone === "bad" && <span className="sec-bad">{c.text}</span>}
                           </span>
-                          <span className="sec-used">{usedText(r, tr)}</span>
-                          <span className="sec-level">{lv ? tr(lv.label) : ""}</span>
-                          <span className="sec-check">
-                            <Dot tone={c.tone} /> <span className="sec-check-text">{c.text}</span>
+                          <span className="sec-cells">
+                            <UsedCell r={r} />
+                            <span className={`sec-ico ${c.tone}`} data-tip={c.tip} aria-label={c.tip} role="img">{c.icon}</span>
+                            {lv ? (
+                              <span className="sec-ico" data-tip={`${tr(lv.label)} · ${tr(lv.tip)}`} aria-label={tr(lv.label)} role="img">{LEVEL_ICON[lv.value]}</span>
+                            ) : (
+                              <span className="sec-ico" aria-hidden />
+                            )}
                           </span>
                         </Button>
                         {!wide && on && detail}
@@ -223,7 +287,7 @@ function NewSecret({ page, onDone, flash }: { page: Page | null; onDone: (id?: s
       </div>
       <div className="sec-field stack">
         <span className="sec-label">{tr("Level")}</span>
-        <Segmented label={tr("Level")} value={level} onChange={setLevel} options={LEVELS.map((l) => ({ value: l.value, label: tr(l.label), tip: tr(l.tip), disabled: l.value !== "free" && !page?.devices }))} />
+        <Segmented label={tr("Level")} value={level} onChange={setLevel} options={LEVELS.map((l) => ({ value: l.value, label: <span className="seg-ico">{LEVEL_ICON[l.value]}<span className="min-w-0 truncate">{tr(l.label)}</span></span>, tip: tr(l.tip), disabled: l.value !== "free" && !page?.devices }))} />
       </div>
       {!page?.devices && <div className="sec-note muted">{tr("“Asks you” and “Never for agents” open on your phone or computer: set one up on Passwords first.")}</div>}
       {err && <Notice tone="danger" inline>{err}</Notice>}
@@ -241,12 +305,13 @@ function NewSecret({ page, onDone, flash }: { page: Page | null; onDone: (id?: s
 
 function SecretDetail({ row: r, page, wide, flash, reload, onClose, onSection }: { row: SecretRow; page: Page; wide: boolean; flash: (t: string) => void; reload: () => void; onClose: () => void; onSection: (id: SettingsId) => void }) {
   const tr = useT();
+  const titleOf = useTitleOf();
   const [shown, setShown] = useState<string | null>(null);
   const [replacing, setReplacing] = useState(!!r.missing);
   const [value, setValue] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
   const [err, setErr] = useState("");
-  const [drop, setDrop] = useState(false);
+  const [confirmUi, ask] = useConfirm();
   const valueRef = useRef<HTMLInputElement>(null);
   const svc = r.service === "taskdesk" ? undefined : r.service;
   const run = (what: string, fn: () => Promise<unknown>) => {
@@ -257,7 +322,7 @@ function SecretDetail({ row: r, page, wide, flash, reload, onClose, onSection }:
       .finally(() => setBusy(null));
   };
   const reveal = () => (shown !== null ? setShown(null) : void run("reveal", () => api.secretReveal(r.name, svc).then((x) => setShown(x.value))));
-  const check = () => void run("check", () => api.secretCheck(r.name, svc).then((c) => (flash(c.ok === true ? tr("{name} works.", { name: r.name }) : c.ok === false ? tr("{name} failed: {why}", { name: r.name, why: c.detail ?? "" }) : tr("No check is known for {name}.", { name: r.name })), reload())));
+  const check = () => void run("check", () => api.secretCheck(r.name, svc).then((c) => (flash(checkNote(c, r.name, tr)), reload())));
   const save = () => {
     if (!value) return;
     void run("save", () =>
@@ -270,8 +335,8 @@ function SecretDetail({ row: r, page, wide, flash, reload, onClose, onSection }:
     );
   };
   const level = (l: SecretLevel) => void run("level", () => api.secretLevel(r.name, l, svc).then((x) => (flash(tr("{name} is in {vault} now.", { name: r.name, vault: x.vault })), reload())));
-  const remove = () => {
-    if (!drop) return setDrop(true);
+  const remove = async () => {
+    if (!(await ask({ title: tr("Delete {name}?", { name: r.name }), body: tr("Agents can no longer use it. It stays in the archive of its vault."), action: tr("Delete") }))) return;
     void run("delete", () => api.secretDelete(r.name, svc).then(() => (flash(tr("{name} deleted (in the archive of its vault).", { name: r.name })), onClose(), reload())));
   };
   useEffect(() => {
@@ -291,7 +356,7 @@ function SecretDetail({ row: r, page, wide, flash, reload, onClose, onSection }:
     <div className={`sec-detail ${wide ? "" : "inline"} td-enter`} role="group" aria-label={r.name}>
       <div className="sec-detail-head">
         <span className="sec-mark" aria-hidden>
-          {(r.title || r.name).charAt(0).toUpperCase()}
+          {firstChar(r.title || r.name).toUpperCase()}
         </span>
         <span className="sec-names">
           <span className="sec-detail-title">{r.title !== r.name ? r.title : r.name}</span>
@@ -299,7 +364,7 @@ function SecretDetail({ row: r, page, wide, flash, reload, onClose, onSection }:
         </span>
         {wide && (
           <Button variant="ghost" size="sm" onClick={onClose} tip={tr("Close · esc")} aria-label={tr("Close")}>
-            ×
+            <I.close />
           </Button>
         )}
       </div>
@@ -326,20 +391,20 @@ function SecretDetail({ row: r, page, wide, flash, reload, onClose, onSection }:
       {!r.missing && (
         <div className="sec-field stack">
           <span className="sec-label">{tr("Level")}</span>
-          <Segmented label={tr("Level")} value={r.level ?? "free"} onChange={level} options={LEVELS.map((l) => ({ value: l.value, label: tr(l.label), tip: tr(l.tip), disabled: from(r.level, l.value) || busy === "level" }))} />
+          <Segmented label={tr("Level")} value={r.level ?? "free"} onChange={level} options={LEVELS.map((l) => ({ value: l.value, label: <span className="seg-ico">{LEVEL_ICON[l.value]}<span className="min-w-0 truncate">{tr(l.label)}</span></span>, tip: tr(l.tip), disabled: from(r.level, l.value) || busy === "level" }))} />
         </div>
       )}
       {r.level && r.level !== "free" && <div className="sec-note muted">{tr("Back to “Fills at once”, or to another level, on your phone or computer (Passwords there). Replacing the value here keeps its level.")}</div>}
       {r.level === "free" && !page.devices && <div className="sec-note muted">{tr("“Asks you” and “Never for agents” open on your phone or computer: set one up on Passwords first.")}</div>}
-      {r.conflict && <Notice tone="warn" inline>{tr("When Taskdesk moved your keys into the vaults, an older copy of this key had another value than the one kept here. Taskdesk uses the one here. Replace the value to keep the right one.")}</Notice>}
-      {r.serverCannot && <Notice tone="warn" inline>{tr("Taskdesk itself uses this key (a model, voice or a messenger) and opens only keys that fill at once.")}</Notice>}
+      {r.conflict && <Notice tone="warn" inline>{tr("When Dreamshift moved your keys into the vaults, an older copy of this key had another value than the one kept here. Dreamshift uses the one here. Replace the value to keep the right one.")}</Notice>}
+      {r.serverCannot && <Notice tone="warn" inline>{tr("Dreamshift itself uses this key (a model, voice or a messenger) and opens only keys that fill at once.")}</Notice>}
       <div className="sec-field">
         <span className="sec-label">{tr("Used by")}</span>
         <span className="sec-uses">
-          {r.usedBy.length === 0 && <span className="muted small">{tr("Agents and scripts")}</span>}
+          {r.usedBy.length === 0 && <span className="muted small sec-with-ico"><I.terminal />{tr("Agents and scripts")}</span>}
           {r.usedBy.map((u) => (
             <Button key={`${u.kind}-${u.label}`} variant="ghost" size="sm" className="secret-link" onClick={() => onSection(u.to as SettingsId)}>
-              {usedLabel(u, tr)} ›
+              {usedLabel(u, tr, titleOf)} ›
             </Button>
           ))}
         </span>
@@ -348,7 +413,7 @@ function SecretDetail({ row: r, page, wide, flash, reload, onClose, onSection }:
         <div className="sec-field">
           <span className="sec-label">{tr("Check")}</span>
           <span className="sec-value">
-            <Dot tone={c.tone} /> <span className="small" title={r.check?.detail}>{c.text}</span>
+            <span className={`sec-with-ico ${c.tone}`}>{c.icon}<span className="small" title={r.check?.detail}>{c.text}</span></span>
             {r.checkable && (
               <Button size="sm" busy={busy === "check"} onClick={check} tip={tr("One cheap request with it · C")}>
                 {tr("Check")}
@@ -409,10 +474,11 @@ function SecretDetail({ row: r, page, wide, flash, reload, onClose, onSection }:
         )}
         <span className="mrow-fill" />
         {!r.missing && (
-          <Button variant={drop ? "danger" : "ghost"} size="sm" busy={busy === "delete"} onClick={remove} onBlur={() => setDrop(false)}>
-            {drop ? tr("Click again to delete") : tr("Delete")}
+          <Button variant="ghost" size="sm" busy={busy === "delete"} onClick={() => void remove()}>
+            {tr("Delete")}
           </Button>
         )}
+        {confirmUi}
       </div>
       {r.missing && <Badge tone="warn">{tr("Connectors that need it connect once it is stored")}</Badge>}
     </div>

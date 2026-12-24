@@ -14,7 +14,7 @@
 .speech-mic-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
 .speech-mics { list-style: none; margin: 4px 14px 14px; padding: 0; border: 1px solid var(--line-soft); border-radius: var(--radius-lg); }
 .speech-mics li { position: relative; cursor: grab; touch-action: none; user-select: none; transition: transform 160ms ease; background: var(--surface); display: flex; align-items: center; gap: 8px; min-height: 40px; padding: 4px 8px 4px 12px; }
-.speech-mics li + li { border-top: 1px solid var(--line-soft); }
+.speech-mics > li:not(:first-child) { border-top: 1px solid var(--line-soft); }
 .speech-mics li.gone .speech-mic-name { color: var(--ink-muted); }
 .speech-mic-n { width: 16px; color: var(--ink-muted); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
 .speech-mic-name { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -27,7 +27,7 @@
 .speech-mics.sorting li { cursor: grabbing; }
 .speech-mics li.dragging { z-index: 1; transition: none; border-radius: var(--radius-lg); box-shadow: var(--shadow-card); outline: 1px solid var(--line-soft); }
 .speech-mic-grip { display: inline-grid; place-items: center; width: 22px; height: 26px; color: var(--ink-muted); cursor: grab; }
-.speech-mic-btn svg { width: 14px; height: 14px; }
+.speech-mic-btn svg { width: 16px; height: 16px; }
 .speech-mic-btn.down svg { transform: rotate(180deg); }
 .speech-mic-allow { padding: 0 14px 12px; }
 .speech-dict-add { display: flex; gap: 8px; padding: 8px 14px 12px; }
@@ -51,7 +51,7 @@
 .speech-page .speech-test-out p { margin: 0; }
 .speech-page .speech-test-text { font-size: var(--fs-md); color: var(--ink); white-space: pre-wrap; }
 .speech-page .speech-test-raw, .speech-page .speech-test-meta { font-size: var(--fs-sm); color: var(--ink-muted); }
-.speech-page .speech-test-error { color: var(--danger); font-size: var(--fs-sm); }
+.speech-page .speech-test-error { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; color: var(--danger); font-size: var(--fs-sm); }
 .speech-page .speech-test-rec { display: flex; align-items: center; gap: 8px; width: min(300px, 55vw); }
 .speech-page .speech-test-rec .voice-wave { height: 22px; }
 .speech-page .speech-test-clock { font-size: var(--fs-sm); font-variant-numeric: tabular-nums; color: var(--ink-muted); min-width: 26px; }
@@ -63,13 +63,13 @@
 .speech-key-dialog .speech-key-input { width: 100%; box-sizing: border-box; }
 .speech-key-dialog .dialog-bar { gap: 8px; }
 
-/* "Add a language": a button that opens a card with a search field and the list (LanguageAdd in VoiceSettings.tsx). */
-.lang-add { position: relative; }
-.lang-pop { text-align: left; position: absolute; z-index: var(--z-popover); top: calc(100% + 4px); right: 0; width: min(300px, 80vw); border: 1px solid var(--line-soft); border-radius: var(--radius-md); background: var(--surface); box-shadow: 0 8px 24px rgb(var(--ink-rgb) / 0.12), 0 2px 6px rgb(var(--ink-rgb) / 0.06); overflow: hidden; }
+/* "Add a language": a button that opens a card with a search field and the list (LanguageAdd in VoiceSettings.tsx; a
+   Radix popover in a portal, so the settings box cannot clip it). */
+.lang-pop.lang-pop { display: flex; flex-direction: column; width: min(300px, calc(100vw - 16px)); padding: 0; overflow: hidden; text-align: left; border: 1px solid var(--line-soft); border-radius: var(--radius-md); background: var(--surface); box-shadow: 0 8px 24px rgb(var(--ink-rgb) / 0.12), 0 2px 6px rgb(var(--ink-rgb) / 0.06); }
 .lang-search { display: flex; align-items: center; gap: 8px; padding: 0 12px; border-bottom: 1px solid var(--line-soft); color: var(--ink-faint); }
-.lang-search svg { width: 15px; height: 15px; flex: none; }
+.lang-search svg { width: 16px; height: 16px; flex: none; }
 .lang-search input { flex: 1; min-width: 0; height: 38px; border: 0; outline: 0; background: transparent; color: var(--ink); font: inherit; font-size: var(--fs-sm); }
-.lang-list { max-height: 280px; overflow: auto; padding: 4px; }
+.lang-list { flex: 0 1 auto; min-height: 0; max-height: 280px; overflow: auto; padding: 4px; }
 .lang-head { padding: 8px 8px 4px; font-size: var(--fs-xs); font-weight: 500; color: var(--ink-faint); }
 .lang-opt { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding: 6px 8px; border-radius: var(--radius-sm); font-size: var(--fs-sm); color: var(--ink); cursor: pointer; }
 .lang-opt.hi { background: var(--surface-hover); }
@@ -79,28 +79,28 @@
 .lang-opt.added .lang-native { display: inline-flex; align-items: center; gap: 4px; }
 .lang-opt.added .lang-native svg { width: 12px; height: 12px; }
 .speech-key-link { display: inline-flex; align-items: center; gap: 5px; align-self: flex-start; font-size: var(--fs-sm); color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
-.speech-key-link svg { width: 13px; height: 13px; }
+.speech-key-link svg { width: 12px; height: 12px; }
 
 /* Dictation (Voice.tsx VoiceBar, DictationState): one pill next to the send button. Recording: × · red dot · time ·
    waveform · ✓ (as tall as the send button); then "Transcribing…" with × until the text is in the box. */
 .voice-pill { display: inline-flex; align-items: center; gap: 8px; min-width: 0; height: 34px; padding: 2px; border-radius: 999px; background: color-mix(in srgb, var(--surface-strong) 50%, transparent); box-shadow: inset 0 0 0 1px var(--line); }
-.voice-pill > .icon-btn { width: 28px; height: 28px; border-radius: 50%; color: var(--ink-muted); flex: none; }
+.voice-pill:not(.voice-error):not(.voice-bar) { flex: none; }
+.voice-pill > .icon-btn { border-radius: 50%; color: var(--ink-muted); flex: none; }
 .voice-pill-text { font-size: var(--fs-sm); color: var(--ink-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-right: 10px; }
-.voice-bar { width: min(300px, 46vw); max-width: 100%; }
-.composer-bar:has(.voice-bar) { flex-wrap: wrap; row-gap: 6px; }
-.composer-bar:has(.voice-bar) .composer-btns { flex: 1 1 160px; justify-content: flex-end; min-width: 0; }
-.composer-bar:has(.voice-bar) .voice-bar { flex: 0 1 300px; width: 100%; max-width: 300px; min-width: 112px; }
+.voice-pill-text:first-child { padding-left: 10px; }
+.voice-bar { flex: none; width: min(300px, 46vw); max-width: 100%; } /* fixed width: the waveform filling up must not widen the pill */
+.composer.voicing .composer-bar { flex-wrap: wrap; row-gap: 6px; }
+.composer.voicing .composer-bar .composer-btns { flex: 1 1 160px; justify-content: flex-end; min-width: 0; }
+.composer.voicing .composer-bar .voice-bar { flex: 0 1 auto; width: min(300px, 46vw); max-width: 300px; min-width: 112px; } /* a definite width: a percentage inside a content-sized parent made the pill grow with the waveform */
 .voice-mic.voice-setup { opacity: 0.45; }
 .voice-mic.voice-setup:hover { opacity: 1; }
-.voice-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--danger); flex: none; }
-.voice-clock { font-size: var(--fs-xs); font-variant-numeric: tabular-nums; color: var(--ink-muted); min-width: 28px; }
-.voice-wave { flex: 1; min-width: 0; height: 16px; display: flex; align-items: center; justify-content: flex-end; gap: 2px; overflow: hidden; }
+.voice-clock { font-size: var(--fs-xs); font-variant-numeric: tabular-nums; color: var(--ink-muted); min-width: 32px; }
+.voice-wave { flex: 1 1 0; width: 0; min-width: 0; height: 16px; display: flex; align-items: center; justify-content: flex-end; gap: 2px; overflow: hidden; }
 .voice-wave i { flex: none; width: 2px; border-radius: 2px; background: var(--ink-muted); transition: height 80ms linear; } /* design-lint: allow round ends of a 2px bar */
 .voice-pill .send.voice-done { width: 30px; height: 30px; flex: none; }
-.dictation-state .spin { border-color: color-mix(in srgb, var(--ink-muted) 25%, transparent); border-top-color: var(--ink-muted); }
-.voice-error:not(.voice-pill) { font-size: var(--fs-xs); color: var(--danger); padding: 0 0 6px; }
-.voice-pill.voice-error { max-width: min(320px, 50vw); background: color-mix(in srgb, var(--danger) 6%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--danger) 24%, transparent); }
-.voice-pill.voice-error .voice-pill-text { color: var(--danger); }
+.voice-error:not(.voice-pill) { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; font-size: var(--fs-xs); color: var(--danger); padding: 0 0 6px; }
+.voice-pill.voice-error { max-width: min(420px, 85vw); background: color-mix(in srgb, var(--danger) 6%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--danger) 24%, transparent); }
+.voice-pill.voice-error .voice-pill-text { min-width: 0; flex: 1; color: var(--danger); }
 
 /* Dictation (voicetext.ts): the box's "Transcribing…" row, the recording bar's ✓, a dictated message sent before its
    text was ready (one quiet line, no audio). */
@@ -114,3 +114,10 @@
 .composer textarea.has-live { position: absolute; width: 1px; height: 1px; min-height: 0; padding: 0; opacity: 0; pointer-events: none; }
 /* The "Use Gemini" link of the Transcribe with row's recommendation (web/VoiceSettings.tsx). */
 .link-btn.speech-recommend { display: inline; font-size: inherit; color: var(--ink); text-decoration: underline; text-decoration-color: var(--line-soft); text-underline-offset: 3px; }
+
+/* The recording pill (Voice.tsx RecordingPill): a recording whose box is not shown (the reply box closed, another task,
+   a page) stays in sight at the top, under the chat's header and over everything (never over a reply box); the name opens its box again. */
+.recording-pill { position: fixed; left: 50%; top: calc(env(safe-area-inset-top) + 60px); transform: translateX(-50%); z-index: var(--z-toast); width: min(340px, calc(100vw - 24px)); height: 38px; background: var(--surface); box-shadow: inset 0 0 0 1px var(--line), 0 6px 20px rgb(var(--ink-rgb) / 0.14); }
+.recording-pill .voice-wave { flex: 0 1 60px; width: auto; }
+.recording-where { flex: 1 1 0; min-width: 0; border: 0; padding: 0 4px; background: none; font: inherit; font-size: var(--fs-sm); color: var(--ink); text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
+.recording-where:hover { text-decoration: underline; text-underline-offset: 3px; }

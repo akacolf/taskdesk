@@ -12,6 +12,30 @@ const IS_MAC = isMacLike();
 /** ⌘ on the Mac, Ctrl elsewhere: the key that holds an app shortcut (⌘K / Ctrl+K). */
 export const modKey = (e: { metaKey: boolean; ctrlKey: boolean }, mac = IS_MAC) => (mac ? e.metaKey : e.ctrlKey);
 
+/** `modKey` without the other one: ⌘ but not ⌃ on the Mac, Ctrl but not ⊞ elsewhere. For a shortcut whose key the
+ *  system also uses with both held: ⌃⌘F is the Mac's Enter Full Screen (the item macOS adds to the desktop app's menu),
+ *  which only gets the key when the page leaves it alone; Ctrl+F alone is forward one character in a Mac text field. */
+export const onlyModKey = (e: { metaKey: boolean; ctrlKey: boolean }, mac = IS_MAC) => (mac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey);
+
+/**
+ * A character typed with AltGr, which Windows reports with Ctrl and Alt held: "\\", "@" or "€" on a German keyboard,
+ * "ą" on a Polish one. It is text, not a Ctrl shortcut. Ctrl+Alt with a plain letter or digit stays a shortcut.
+ */
+export function altGrText(e: { key: string; metaKey: boolean; ctrlKey: boolean; altKey: boolean; getModifierState?: (k: string) => boolean }, mac = IS_MAC): boolean {
+  if (mac || e.metaKey || e.key.length !== 1) return false;
+  return !!e.getModifierState?.('AltGraph') || (e.ctrlKey && e.altKey && !/^[a-z0-9]$/i.test(e.key));
+}
+
+/** ⌘\\ (Ctrl+\\), the right panel. Not with Alt: on Windows, AltGr+ß types "\\" on a German keyboard as Ctrl+Alt+"\\". */
+export const isPanelKey = (e: { key: string; metaKey: boolean; ctrlKey: boolean; altKey: boolean }, mac = IS_MAC) => modKey(e, mac) && !e.altKey && e.key === '\\';
+
+/** 1–9 for a number key, else null: the digit it types, or its position (`e.code`) where the number row types other
+ *  characters without Shift (AZERTY: & é "). */
+export function numberKey(e: { key: string; code: string }): number | null {
+  const digit = /^[1-9]$/.exec(e.key)?.[0] ?? /^Digit([1-9])$/.exec(e.code)?.[1];
+  return digit ? Number(digit) : null;
+}
+
 const NAME: Record<string, string> = { '⌃': 'Ctrl', '⌘': 'Ctrl', '⌥': 'Alt', '⇧': 'Shift' };
 const ORDER = ['Ctrl', 'Alt', 'Shift'];
 
@@ -27,13 +51,17 @@ export function keyText(text: string, mac = IS_MAC): string {
   return text.replace(/((?:[⌃⌘⌥⇧] ?)+)(,(?=$|\)|\s·)|[^\s⌃⌘⌥⇧·,()]*)/g, (_m, mods: string, key: string) => {
     const names = [...new Set([...mods.replace(/ /g, '')].map((c) => NAME[c]))].sort((a, b) => ORDER.indexOf(a) - ORDER.indexOf(b));
     const head = names.join('+');
-    const tail = mods.endsWith(' ') && !key ? ' ' : '';
-    if (!key) return head + tail;
+    const spaced = mods.endsWith(' ');
+    // "hold ⌘ to see numbers": a word after a lone modifier and a space goes on with the sentence, it is no key.
+    if (!key || (spaced && /^\p{L}{2,}/u.test(key))) return head + (spaced ? ' ' : '') + key;
     return key.startsWith('-') ? `${head}${key}` : `${head}+${key}`;
   });
 }
 
 const ATTRS = ['data-tip', 'title', 'aria-label', 'placeholder'];
+const MAC_KEY = /[⌃⌘⌥⇧]/;
+/** Text that is the person's or an agent's own (Markdown, code, fields): never translated. */
+const SKIP = '.md, .markdown, pre, code, textarea, [contenteditable]';
 
 function fixAttrs(el: Element) {
   for (const a of ATTRS) {
@@ -76,19 +104,28 @@ function fixTree(root: Element) {
  */
 export function localizeKeys(root: Element = document.body, mac = IS_MAC): () => void {
   if (mac || typeof MutationObserver === 'undefined') return () => {};
-  const skip = (n: Node) => !!(n instanceof Element ? n : n.parentElement)?.closest('.md, .markdown, pre, code, textarea, [contenteditable]');
+  const skip = (n: Node) => !!(n instanceof Element ? n : n.parentElement)?.closest(SKIP);
   fixTree(root);
+  // Cheap tests first: most records (streamed chat text, React's attribute updates) carry no Mac key symbol at all, and
+  // a parent with many added children is looked up once per batch, not once per child.
   const obs = new MutationObserver((list) => {
+    const skipped = new Map<Node, boolean>();
+    const skipOf = (n: Node) => {
+      let v = skipped.get(n);
+      if (v === undefined) skipped.set(n, (v = skip(n)));
+      return v;
+    };
     for (const m of list) {
-      if (skip(m.target)) continue;
-      if (m.type === 'attributes') fixAttrs(m.target as Element);
-      else if (m.type === 'characterData') {
-        if (inKbd(m.target)) fixText(m.target as Text);
-      } else {
+      if (m.type === 'attributes') {
+        const v = (m.target as Element).getAttribute(m.attributeName ?? '');
+        if (v && MAC_KEY.test(v) && !skipOf(m.target)) fixAttrs(m.target as Element);
+      } else if (m.type === 'characterData') {
+        if (MAC_KEY.test((m.target as Text).data) && inKbd(m.target) && !skipOf(m.target)) fixText(m.target as Text);
+      } else if (m.addedNodes.length && !skipOf(m.target)) {
         for (const n of m.addedNodes) {
           if (n instanceof Element) {
-            if (!skip(n)) fixTree(n);
-          } else if (n instanceof Text && inKbd(n)) fixText(n);
+            if (!n.matches(SKIP)) fixTree(n);
+          } else if (n instanceof Text && MAC_KEY.test(n.data) && inKbd(n)) fixText(n);
         }
       }
     }

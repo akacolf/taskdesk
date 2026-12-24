@@ -3,6 +3,7 @@
 // Everything Mac-only checks the flags below, so the Mac behaves exactly as before when TASKDESK_MODE is not set.
 import fs from 'node:fs';
 import os from 'node:os';
+import path from 'node:path';
 
 export type Mode = 'mac' | 'server';
 
@@ -19,7 +20,7 @@ export const caps = {
   keychain: !server,
   /** The Electron app shell (window tiling, the app menu). */
   electron: !server,
-  /** Keep awake with pmset while tasks work. */
+  /** Keep awake while tasks work (pmset on macOS, systemd-inhibit on Linux, SetThreadExecutionState on Windows). */
   awake: !server,
   /** Local speech to text with whisper.cpp (dictate.ts still needs whisper-server and the model). On by default, also on
    *  a server, where install-server.sh builds it; TASKDESK_DICTATION=0 turns it off there. */
@@ -32,12 +33,23 @@ export const caps = {
  *  version): it updates with the app, there is no ~/.taskdesk/app checkout or update job. */
 export const desktopService = () => !server && !!process.env.TASKDESK_DESKTOP;
 
+/** A test instance (CONTRIBUTING.md: `TASKDESK_DATA=/tmp/td-dev …`): its data folder is not where an installed Dreamshift
+ *  keeps it (~/.taskdesk on a computer and in the desktop app, /srv/taskdesk/data from install-server.sh, or their
+ *  Dreamshift names ~/.dreamshift and /srv/dreamshift/data once moved, docs/dreamshift-paths.md). It still sees the
+ *  developer's own ~/.claude, so it must never rewrite it (memory adopt, #2964). */
+export function testInstance(env: NodeJS.ProcessEnv = process.env, home = os.homedir()): boolean {
+  if (!env.TASKDESK_DATA) return false;
+  const data = path.resolve(env.TASKDESK_DATA);
+  if (data === path.resolve(home, '.taskdesk') || data === path.resolve(home, '.dreamshift')) return false;
+  return !(env.TASKDESK_MODE === 'server' && (data === '/srv/taskdesk/data' || data === '/srv/dreamshift/data'));
+}
+
 /** The name of the machine the service runs on, as the UI and the agents see it: outside server mode "This computer",
  *  since the desktop app runs this service on Linux too (web/mode.ts says the same). */
 export const hubName = () => (server ? os.hostname() : 'This computer');
 
 /** Extra Host names the API and the web UI answer to in server mode (TASKDESK_PUBLIC_HOSTS, comma list),
- * for example the tailnet name that `tailscale serve` forwards. Empty on the Mac. */
+ * for example the server's own https name behind a reverse proxy. Empty on the Mac. */
 export function publicHosts(): string[] {
   if (!server) return [];
   return (process.env.TASKDESK_PUBLIC_HOSTS ?? '')
@@ -68,3 +80,25 @@ export function noNewPrivs(status?: string): boolean {
  * /etc/taskdesk/people.sudo, and people with sudo (add-person.sh --sudo) can run `sudo -n …` in their units.
  */
 export const sudoBlocked = () => server && noNewPrivs();
+
+/**
+ * Managed Dreamshift Cloud account URL (e.g. https://app.taskdesk.dev) when this server is hosted by Dreamshift Cloud.
+ * Reads TASKDESK_CLOUD_URL, or falls back to the hosted AI gateway URL (TASKDESK_OPENAI_BASE_URL ending in /ai/v1 with
+ * a tdai_ token) for managed servers provisioned before TASKDESK_CLOUD_URL was written to /etc/taskdesk/env.
+ */
+export function cloudAccountUrl(env: NodeJS.ProcessEnv = process.env): string | null {
+  if (env.TASKDESK_MODE !== 'server') return null;
+  const raw = env.TASKDESK_CLOUD_URL?.trim();
+  const inferred =
+    !raw && /^tdai_/.test(env.TASKDESK_SECRET_OPENAI_KEY ?? '') && env.TASKDESK_OPENAI_BASE_URL?.trim().endsWith('/ai/v1')
+      ? env.TASKDESK_OPENAI_BASE_URL.trim().slice(0, -'/ai/v1'.length)
+      : null;
+  const candidate = raw || inferred;
+  if (!candidate) return null;
+  try {
+    const u = new URL(candidate);
+    return u.protocol === 'https:' ? u.origin : null;
+  } catch {
+    return null;
+  }
+}

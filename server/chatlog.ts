@@ -8,10 +8,16 @@
 // (whatsapp.ts: incoming, say), read by the chat agent through the `chat_search` and `chat_read` tools (tools.ts) and
 // put into a new session of the chat (`chatContext`, runner.ts) with the person's open threads
 // (threads.md in the chat's folder, `notes` in whatsapp.ts, kept by the agent). The first start fills it once from the chat tasks' events (`backfill`).
+// What the agent reads is on the person's clock (`tz`, their `personZone`; the server's without one): the times, the
+// chat day and the dates of chat_read / chat_search. Only the file months stay on the server's clock.
 import fs from 'node:fs';
 import path from 'node:path';
-import { insideReal } from './authz.ts';
+import { Worker } from 'node:worker_threads';
+import { readTextSafe } from './safefile.ts';
 import { DATA_DIR, getEvents, listTasks, type ChatEvent } from './store.ts';
+import { clip } from '../web/imagerefs.ts';
+import { fold } from '../web/search.ts';
+import { instantOf } from '../web/wallclock.ts';
 
 export type ChatEntry = {
   /** ms */
@@ -33,11 +39,20 @@ export const monthOf = (at: number) => {
   const d = new Date(at);
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}`;
 };
-/** Local "2026-12-03 19:09". */
-export const stamp = (at: number) => {
-  const d = new Date(at);
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
-};
+/** The wall clock of `tz` at `at` (to the minute) as ms whose UTC fields are its fields; the server's zone without `tz`. */
+export function wallOf(at: number, tz?: string | null): number {
+  const f = new Intl.DateTimeFormat('en-US', { timeZone: tz || undefined, hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric' });
+  const p = Object.fromEntries(f.formatToParts(at).map((x) => [x.type, Number(x.value)]));
+  const d = new Date(Date.UTC(2000, p.month - 1, p.day, p.hour, p.minute));
+  d.setUTCFullYear(p.year);
+  return d.getTime();
+}
+/** The instant that shows the wall clock `wall` (from `wallOf`) in `tz`; a time the clock skips is the time it skipped to. */
+export function instantAt(wall: number, tz?: string | null): number {
+  return instantOf(wall, -Infinity, tz ?? undefined) ?? wall;
+}
+/** "2026-12-03 19:09" in `tz` (the server's zone without one). */
+export const stamp = (at: number, tz?: string | null) => new Date(wallOf(at, tz)).toISOString().slice(0, 16).replace('T', ' ');
 
 /** Adds one message to the person's log. Never throws: a full disk must not stop the chat. */
 export function appendChat(person: string | null, e: ChatEntry) {
@@ -80,17 +95,17 @@ export function readChat(person: string | null, since = 0, until = Infinity): Ch
 }
 
 /** One message as the agent reads it: "2026-12-03 19:09 · Alex #12: …". */
-export function renderEntry(e: ChatEntry, name: string): string {
+export function renderEntry(e: ChatEntry, name: string, tz?: string | null): string {
   const who = e.from === 'person' ? `${name}${e.ref ? ` #${e.ref}` : ''}${e.voice ? ' (voice)' : ''}` : `You${e.ref ? ` (re #${e.ref})` : ''}`;
-  return `${stamp(e.at)} · ${who}: ${e.text}`;
+  return `${stamp(e.at, tz)} · ${who}: ${e.text}`;
 }
 
 /** Messages as text, the newest kept when it is longer than `max` characters. */
-export function renderChat(entries: ChatEntry[], name: string, max = 60_000): string {
+export function renderChat(entries: ChatEntry[], name: string, max = 60_000, tz?: string | null): string {
   const out: string[] = [];
   let size = 0;
   for (let i = entries.length - 1; i >= 0; i--) {
-    const line = renderEntry(entries[i], name);
+    const line = renderEntry(entries[i], name, tz);
     if (size + line.length > max) {
       out.push(`[… ${i + 1} older messages: chat_search / chat_read]`);
       break;
@@ -101,13 +116,9 @@ export function renderChat(entries: ChatEntry[], name: string, max = 60_000): st
   return out.reverse().join('\n');
 }
 
-/** Case and accents do not count: "Müller" matches "muller" (not "mueller"; the agent tries spellings itself). */
-export const fold = (s: string) =>
-  s
-    .toLowerCase()
-    .normalize('NFD')
-    .replace(/[̀-ͯ]/g, '')
-    .replace(/ß/g, 'ss');
+/** The app's search rule (docs/search.md): "Müller" matches "muller" (not "mueller"; the agent tries spellings itself).
+ *  NFC first: a Mac's file names come with Korean and Japanese letters taken apart. */
+const plain = (s: string) => fold(s.normalize('NFC'));
 
 export type SearchOpts = {
   /** Words that must all be in a message (any order), or a regular expression with `regex`. */
@@ -121,31 +132,71 @@ export type SearchOpts = {
   context?: number;
   /** Hits, newest first. */
   limit?: number;
+  /** The person's zone for the times shown. */
+  tz?: string | null;
 };
 
+/** How long a `regex` search may run. The pattern comes from the agent, and one with nested quantifiers can take
+ *  exponential time on a single long message, so it runs in a worker thread that is stopped after this (ms). */
+export const REGEX_LIMIT_MS = 2000;
+const REGEX_WORKER = `
+const { parentPort, workerData } = require('node:worker_threads');
+const re = new RegExp(workerData.query, 'iu');
+parentPort.postMessage(workerData.texts.map((t) => re.test(t)));
+`;
+
+/** Which of `texts` match the regular expression `query` (case-insensitive), tested off the main thread so a slow
+ *  pattern never blocks the service; rejects when it takes longer than `limit` ms. A broken pattern throws at once. */
+export function regexMatches(query: string, texts: string[], limit = REGEX_LIMIT_MS): Promise<boolean[]> {
+  new RegExp(query, 'iu');
+  if (!texts.length) return Promise.resolve([]);
+  return new Promise((resolve, reject) => {
+    const w = new Worker(REGEX_WORKER, { eval: true, execArgv: [], workerData: { query, texts }, resourceLimits: { maxOldGenerationSizeMb: 256 } });
+    let done = false;
+    const finish = (err: Error | null, v?: boolean[]) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      void w.terminate();
+      if (err) reject(err);
+      else resolve(v!);
+    };
+    const timer = setTimeout(() => finish(new Error(`The pattern took longer than ${limit / 1000} s and was stopped. Use a simpler pattern (no nested repeats like (a+)+) or a word search.`)), limit);
+    w.once('message', (v: boolean[]) => finish(null, v));
+    w.once('error', (e: Error) => finish(e));
+    w.once('exit', () => finish(new Error('The search stopped before it finished.')));
+  });
+}
+
 /** Search over the whole log: newest hits first, each with the messages around it. */
-export function searchChat(person: string | null, o: SearchOpts, name: string): { hits: number; text: string } {
+export async function searchChat(person: string | null, o: SearchOpts, name: string): Promise<{ hits: number; text: string }> {
   const all = readChat(person, o.since ?? 0, o.until ?? Infinity);
-  let test: (t: string) => boolean;
+  const mine = (e: ChatEntry) => !o.from || e.from === o.from;
+  let test: (t: string, i: number) => boolean;
   if (o.regex) {
-    const re = new RegExp(o.query, 'iu');
-    test = (t) => re.test(t);
+    const hit = await regexMatches(o.query, all.map((e) => (mine(e) ? e.text : '')));
+    test = (_t, i) => hit[i];
   } else {
     // Each word, or one of its "a|b" alternatives, must be in the message.
-    const words = o.query.split(/\s+/).filter(Boolean).map((w) => w.split('|').map(fold).filter(Boolean));
+    const words = o.query
+      .split(/\s+/)
+      .filter(Boolean)
+      .map((w) => w.split('|').map(plain).filter(Boolean))
+      .filter((alts) => alts.length > 0);
     test = (t) => {
-      const f = fold(t);
+      if (!words.length) return false;
+      const f = plain(t);
       return words.every((alts) => alts.some((a) => f.includes(a)));
     };
   }
   const idx: number[] = [];
-  for (let i = all.length - 1; i >= 0; i--) if ((!o.from || all[i].from === o.from) && test(all[i].text)) idx.push(i);
+  for (let i = all.length - 1; i >= 0; i--) if (mine(all[i]) && test(all[i].text, i)) idx.push(i);
   const limit = Math.max(1, Math.min(o.limit ?? 20, 100));
   const ctx = Math.max(0, Math.min(o.context ?? 2, 20));
   const shown = idx.slice(0, limit);
   const blocks = shown.map((i) => {
     const lines: string[] = [];
-    for (let j = Math.max(0, i - ctx); j <= Math.min(all.length - 1, i + ctx); j++) lines.push(`${j === i ? '>' : ' '} ${renderEntry(all[j], name)}`);
+    for (let j = Math.max(0, i - ctx); j <= Math.min(all.length - 1, i + ctx); j++) lines.push(`${j === i ? '>' : ' '} ${renderEntry(all[j], name, o.tz)}`);
     return lines.join('\n');
   });
   const more = idx.length > shown.length ? `\n\n[${idx.length - shown.length} more hits: narrow the dates or raise limit]` : '';
@@ -154,19 +205,16 @@ export function searchChat(person: string | null, o: SearchOpts, name: string): 
 
 // ---------- the context of a new session ----------
 
-/** The local start of a "chat day": 04:00, so a late evening and the night belong to the day before. */
+/** The start of a "chat day": 04:00 in `tz`, so a late evening and the night belong to the day before. */
 export const DAY_START_HOUR = 4;
-export const chatDay = (at: number) => {
-  const d = new Date(at - DAY_START_HOUR * 3600_000);
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-};
+export const chatDay = (at: number, tz?: string | null) => new Date(wallOf(at, tz) - DAY_START_HOUR * 3600_000).toISOString().slice(0, 10);
 /** Idle time after which the first message of a new chat day starts a new session. */
 export const IDLE_FOR_NEW_SESSION = 4 * 3600_000;
 
 /** A new session for this message: the person's last message was on an earlier chat day and long enough ago. */
-export function newDaySession(lastPersonAt: number | null | undefined, now = Date.now()): boolean {
+export function newDaySession(lastPersonAt: number | null | undefined, now = Date.now(), tz?: string | null): boolean {
   if (!lastPersonAt) return false;
-  return now - lastPersonAt >= IDLE_FOR_NEW_SESSION && chatDay(lastPersonAt) !== chatDay(now);
+  return now - lastPersonAt >= IDLE_FOR_NEW_SESSION && chatDay(lastPersonAt, tz) !== chatDay(now, tz);
 }
 
 export const THREADS_MAX = 3000;
@@ -176,17 +224,19 @@ export const THREADS_MAX = 3000;
  *  service another person's file or its own data. */
 export function readThreads(notes: string, home?: string): string {
   try {
-    const file = path.join(notes, 'threads.md');
-    if (home && !insideReal(home, file)) return '';
-    const t = fs.readFileSync(file, 'utf8').trim();
-    return t.length > THREADS_MAX ? `${t.slice(0, THREADS_MAX)}\n[… cut: keep threads.md under ${THREADS_MAX} characters]` : t;
+    // Opened once, never blocking and never through a link at its end, and the place checked is the file that was
+    // opened (safefile.ts): the person controls this folder, so the name can change between a check and a read.
+    const roots = home ? [fs.realpathSync(home)] : undefined;
+    const t = (readTextSafe(path.join(notes, 'threads.md'), roots ? { roots } : {}) ?? '').trim();
+    // clip, not slice: the agent never reads half an emoji.
+    return t.length > THREADS_MAX ? `${clip(t, THREADS_MAX)}\n[… cut: keep threads.md under ${THREADS_MAX} characters]` : t;
   } catch {
     return '';
   }
 }
 
 /** What a new (or compacted) session of the chat gets: the open threads and the last two chat days. */
-export function chatContext(person: string | null, notes: string, name: string, why: 'new' | 'compact', now = Date.now(), home?: string): string {
+export function chatContext(person: string | null, notes: string, name: string, why: 'new' | 'compact', now = Date.now(), home?: string, tz?: string | null): string {
   const since = now - 2 * 24 * 3600_000;
   const recent = readChat(person, since, now);
   const threads = readThreads(notes, home);
@@ -195,9 +245,9 @@ export function chatContext(person: string | null, notes: string, name: string, 
       ? 'Your context was just compacted. To go on without gaps, here again are the open threads and the chat of the last two days.'
       : 'This is a new session of the WhatsApp chat (a new chat day). Your earlier sessions are not in your context; here are the open threads and the chat of the last two days.';
   return [
-    `[Taskdesk: ${head} Everything older is in the chat log: when ${name} refers to something that is not below, search the chat first (\`chat_search\`, \`chat_read\`), before mail or other sources.`,
+    `[Dreamshift: ${head} Everything older is in the chat log: when ${name} refers to something that is not below, search the chat first (\`chat_search\`, \`chat_read\`), before mail or other sources.`,
     `Open threads (${path.join(notes, 'threads.md')}):\n${threads || '(none yet)'}`,
-    `The chat, last two days (oldest first):\n${recent.length ? renderChat(recent, name) : '(no messages)'}`,
+    `The chat, last two days (oldest first):\n${recent.length ? renderChat(recent, name, 60_000, tz) : '(no messages)'}`,
     ']',
   ].join('\n\n');
 }

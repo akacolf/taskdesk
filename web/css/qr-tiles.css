@@ -1,5 +1,5 @@
 /* qr-tiles: loaded after styles.css (main.tsx imports every file in web/css).
-   The phone's QR codes side by side (web/GetPhoneApp.tsx): 1. get the app (TestFlight), 2. the code to scan in it.
+   The phone's QR codes side by side (web/GetPhoneApp.tsx): 1. get the app (App Store), 2. the code to scan in it.
    Side by side where there is room, one under the other on a narrow window. */
 .qr-tiles { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px 28px; padding: 12px 8px 16px; }
 .qr-tile { margin: 0; display: flex; flex-direction: column; align-items: center; gap: 8px; width: 200px; text-align: center; }
@@ -8,3 +8,11 @@
 .qr-note { display: flex; flex-direction: column; gap: 4px; font-size: var(--fs-xs); color: var(--ink-muted); line-height: 1.45; }
 .qr-note a { color: var(--ink-muted); text-decoration: underline; text-underline-offset: 2px; }
 .qr-note a:hover { color: var(--ink); }
+/* The code to type by hand (TypeCodeRow), under the QR codes. */
+.pair-type { display: grid; grid-template-columns: auto auto auto; justify-content: center; align-items: center; gap: 6px 10px; padding: 10px 8px 14px; }
+.pair-type-head { grid-column: 1 / -1; font-size: var(--fs-xs); color: var(--ink-muted); text-align: center; }
+.pair-type-cell { display: contents; }
+.pair-type-label { font-size: var(--fs-xs); color: var(--ink-muted); text-align: right; }
+.pair-type-value { font-size: var(--fs-md); letter-spacing: 0.06em; color: var(--ink); user-select: all; }
+.pair-type-cell > button { justify-self: start; }
+.pair-type-hint { text-align: center; }

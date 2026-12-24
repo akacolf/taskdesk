@@ -5,11 +5,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { allRoutes, applyWebRtcPolicy, browserExits, browserNetworkArgs, browserTimeZone, carefulSites, loadSiteRoutes, normalSite, proxyPac, proxyRoutes, proxySites, saveSiteRoute, siteOfUrl } from './browsernet.ts';
 
-test('a proxy routes the browser and keeps local and tailnet direct', () => {
+test('a proxy routes the browser and keeps local and the Dreamshift network direct', () => {
   const a = browserNetworkArgs({ TASKDESK_BROWSER_PROXY: 'socks5://127.0.0.1:25344' });
   assert.equal(a[0], '--proxy-server=socks5://127.0.0.1:25344');
   assert.match(a[1], /<-loopback>/);
-  assert.match(a[1], /\*\.ts\.net/);
+  assert.doesNotMatch(a[1], /ts\.net/);
   assert.match(a[1], /100\.64\.0\.0\/10/);
 });
 
@@ -24,6 +24,25 @@ test('language and time zone', () => {
   assert.equal(browserTimeZone({ TASKDESK_BROWSER_TZ: 'America/New_York' }), 'America/New_York');
   assert.equal(browserTimeZone({ TASKDESK_BROWSER_TZ: '../../etc' }), null);
   assert.equal(browserTimeZone({}), null);
+});
+
+test('routes or named exits alone (no default proxy) get the WebRTC policy too', () => {
+  for (const env of [
+    { TASKDESK_BROWSER_EXITS: 'careful=http://127.0.0.1:25346' },
+    { TASKDESK_BROWSER_PROXY_ROUTES: 'socks5://127.0.0.1:25344=openai.com' },
+  ]) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'td-webrtc-'));
+    const policy = () => JSON.parse(fs.readFileSync(path.join(dir, 'Default', 'Preferences'), 'utf8')).webrtc.ip_handling_policy;
+    try {
+      assert.equal(applyWebRtcPolicy(dir, env), true);
+      assert.equal(policy(), 'disable_non_proxied_udp');
+      assert.equal(applyWebRtcPolicy(dir, env), false, 'set already');
+      assert.equal(applyWebRtcPolicy(dir, {}), true, 'no exit any more: it goes again');
+      assert.equal(policy(), undefined);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }
 });
 
 test('with a proxy the profile gets the WebRTC policy; without one it goes again; other prefs stay', () => {
@@ -59,6 +78,7 @@ test('with a site list only those sites use the proxy (PAC), the rest goes direc
   assert.equal(find('https://notopenai.com/', 'notopenai.com'), 'DIRECT');
   assert.equal(find('https://github.com/', 'github.com'), 'DIRECT');
   assert.match(proxyPac('http://10.0.0.1:8080', ['a.com']), /"PROXY 10\.0\.0\.1:8080"/);
+  assert.match(proxyPac('https://192.0.2.1:8443', ['a.com']), /"HTTPS 192\.0\.2\.1:8443"/);
 });
 
 test('a site list with non-Latin domains: the punycode hosts, typed in either form; a bad xn-- label is left out', () => {
@@ -89,9 +109,12 @@ test('routes: listed sites use their own exit, local hosts go direct, everything
   assert.equal(find('https://www.miles-and-more.com/', 'www.miles-and-more.com'), 'SOCKS5 127.0.0.1:25345');
   assert.equal(find('https://ignored.com/', 'ignored.com'), 'SOCKS5 127.0.0.1:25345');
   assert.equal(find('http://localhost:3000/', 'localhost'), 'DIRECT');
-  assert.equal(find('https://myserver.tail0000.ts.net/', 'myserver.tail0000.ts.net'), 'DIRECT');
+  // Any name under .localhost is loopback too (RFC 6761), as browserproxy.ts isLocalHost already says.
+  assert.equal(find('http://app.localhost:3000/', 'app.localhost'), 'DIRECT');
+  assert.equal(find('https://mylocalhost.com/', 'mylocalhost.com'), 'SOCKS5 127.0.0.1:25345');
   assert.equal(find('http://100.64.0.12/', '100.64.0.12'), 'DIRECT');
   assert.equal(find('http://127.0.0.1:8080/', '127.0.0.1'), 'DIRECT');
+  assert.equal(find('https://10.example.com/', '10.example.com'), 'SOCKS5 127.0.0.1:25345');
   const direct = Buffer.from(browserNetworkArgs({ TASKDESK_BROWSER_PROXY_ROUTES: env.TASKDESK_BROWSER_PROXY_ROUTES })[0].split('base64,')[1], 'base64').toString();
   assert.match(direct, /return "DIRECT";\n}$/);
 });

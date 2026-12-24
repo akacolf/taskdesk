@@ -6,7 +6,8 @@
 import { useEffect, useRef, useState } from "react";
 import { api, type LoadHistory } from "./api.ts";
 import { SetGroup, SetTitle } from "./Settings.tsx";
-import { Badge, Card, Segmented, SkeletonRows } from "./ui.tsx";
+import { Badge, Card, Segmented } from "./ui.tsx";
+import { LoadSkeleton } from "./skeletons.tsx";
 import { isTyping } from "./typing.ts";
 import { getLang, langLocale, useT } from "./i18n.ts";
 
@@ -67,7 +68,7 @@ function Verdict({ h, server, computer }: { h: LoadHistory; server: boolean; com
     return (
       <div className="lverdict">
         <Badge>{tr("Collecting")}</Badge>
-        <span>{tr("Taskdesk needs 6 hours of samples before it judges {machine} ({n} min so far).", { machine, n: s.minutes })}</span>
+        <span>{tr("Dreamshift needs 6 hours of samples before it judges {machine} ({n} min so far).", { machine, n: s.minutes })}</span>
       </div>
     );
   const head = a.verdict === "upgrade" ? tr("Upgrade recommended") : a.verdict === "watch" ? tr("Watch it") : tr("Big enough");
@@ -165,7 +166,7 @@ export function LoadPage({ server }: { server: boolean }) {
   const onComputer = machine === "computer" && !!computer;
   return (
     <>
-      <SetTitle title={tr("Load")} sub={onComputer ? tr("Is your computer big enough for the tasks that move there?") : server ? tr("Is this server big enough for its agents?") : tr("Is this computer big enough for its agents?")}>
+      <SetTitle title={tr("Load")} sub={onComputer ? tr("Is your computer big enough for the chats that move there?") : server ? tr("Is this server big enough for its agents?") : tr("Is this computer big enough for its agents?")}>
         <Segmented label={tr("Days")} value={String(days)} onChange={(v) => setDays(Number(v) as typeof days)} options={DAYS.map((d) => ({ value: String(d), label: d === 1 ? tr("1 day") : tr("{n} days", { n: d }), tip: tr("The last {n} days · D", { n: d }) }))} />
       </SetTitle>
       {computer && (
@@ -182,21 +183,21 @@ export function LoadPage({ server }: { server: boolean }) {
         </div>
       )}
       {error && <p className="muted">{error}</p>}
-      {!h && !error && <SkeletonRows rows={4} label={tr("Loading…")} />}
+      {!h && !error && <LoadSkeleton label={tr("Loading…")} />}
       {h && s && (
         <>
           <Verdict h={h} server={server} computer={onComputer} />
           <div className="usum">
             <Card size="sm" data-tip={tr("Minutes in which the CPU was 90 % busy or more, or twice as many processes wanted a core as there are cores.")}>
               <b>{pct(s.cpuBusyShare)}</b>
-              <span className="muted">{tr("CPU at its limit · {n} cores", { n: s.cores })}</span>
+              <span className="muted">{s.cores === 1 ? tr("CPU at its limit · 1 core") : tr("CPU at its limit · {n} cores", { n: s.cores })}</span>
             </Card>
             <Card size="sm" data-tip={tr("Minutes in which 90 % of the memory or more was used, or processes stalled waiting for memory.")}>
               <b>{pct(s.memTightShare)}</b>
               <span className="muted">{tr("memory nearly full · {n} GB", { n: s.memGb })}</span>
             </Card>
             {onComputer ? (
-              <Card size="sm" data-tip={tr("CPU busy in the busiest 5 % of the minutes. Above 80 %, Taskdesk sends no new tasks there.")}>
+              <Card size="sm" data-tip={tr("CPU busy in the busiest 5 % of the minutes. Above 80 %, Dreamshift sends no new chats there.")}>
                 <b>{s.cpuP95} %</b>
                 <span className="muted">{tr("CPU at busy times")}</span>
               </Card>
@@ -208,7 +209,7 @@ export function LoadPage({ server }: { server: boolean }) {
             )}
             <Card size="sm">
               <b>{s.tasksMax}</b>
-              <span className="muted">{onComputer ? tr("tasks working there at once (most)") : tr("tasks working at once (most)")}</span>
+              <span className="muted">{onComputer ? tr("chats working there at once (most)") : tr("chats working at once (most)")}</span>
             </Card>
             <Card size="sm">
               <b>{s.disk} %</b>

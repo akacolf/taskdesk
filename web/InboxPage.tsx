@@ -1,20 +1,28 @@
+// EXPERIMENTAL BETA — NOT READY TO USE:
+// The Inbox is an experimental beta feature and is NOT ready for general use. It is hidden by default for new users
+// and must be explicitly enabled in Settings › App › Advanced (web/features.ts).
+//
 // The Inbox page (docs/inbox.md), like Superhuman: one list of every conversation from every channel (#/inbox, G I);
 // a row opens the whole thread in the middle, with its draft under it, next to that conversation's own session (App.tsx
-// puts its chat on the right). Taskdesk reads the channels itself (server/inboxsync.ts), no agent fills the list. Keys: J/K move, ↵ opens, E archive, H later, / search (inboxsearch.ts), Esc back; in a thread ↵ sends the draft,
+// puts its chat on the right). Dreamshift reads the channels itself (server/inboxsync.ts), no agent fills the list. Keys: J/K move, ↵ opens, E archive, H later, / search (inboxsearch.ts), Esc back; in a thread ↵ sends the draft,
 // R replies to the sender, ↵ replies to all, F forwards (like Superhuman), U marks it unread, A asks the agent about
 // the thread, J/K the next and previous thread. Mail shows as it looks (MailBody.tsx). The rules are in inbox-rules.ts.
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
 import { api, type InboxAuto, type InboxRemoteHit, type InboxSearchResult, type ProviderStatus } from "./api.ts";
-import { I, RowMark } from "./icons.tsx";
-import type { RowMark as RowMarkKind } from "./rowstatus.ts";
-import { Button, Chip, CloseX, Empty, IconButton, Notice, Segmented, Select, Shimmer, Switch, Kbd, SkeletonRows } from "./ui.tsx";
+import { I } from "./icons.tsx";
+import { ROW_MARK_TEXT, type RowMark as RowMarkKind } from "./rowstatus.ts";
+import { Badge as UiBadge, Button, Chip, CloseX, Empty, IconButton, Notice, SearchEmpty, SearchField, Segmented, Select, Shimmer, Skeleton, StatusMark, Switch, Kbd, Count, Dot, type BadgeTone } from "./ui.tsx";
+import { InboxListSkeleton } from "./skeletons.tsx";
 import { Button as UiButton } from "./components/ui/button.tsx";
 import { Input } from "./components/ui/input.tsx";
 import { Textarea } from "./components/ui/textarea.tsx";
+import { ChatComposer } from "./ChatComposer.tsx";
 import { Label } from "./components/ui/label.tsx";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "./components/ui/collapsible.tsx";
 import { ago, Md } from "./md.tsx";
+import { dayMonth } from "./ago.ts";
 import {
+  answeredMessage,
   avatarHue,
   channelBadge,
   channelLogo,
@@ -25,13 +33,17 @@ import {
   neighbour,
   sourceName,
   STYLE_SECTIONS,
+  previewText,
   readable,
+  replyAfterSave,
   threadOrder,
   viewThreads,
   sourceCounts,
   focusDm,
   foldThread,
   isSlackDm,
+  firstMessages,
+  mailReplyFields,
   slackDmTarget,
   type InboxData,
   type InboxMessage,
@@ -40,6 +52,8 @@ import {
   type InboxView,
 } from "./inbox-rules.ts";
 import { isTyping, inOverlay } from "./typing.ts";
+import { useConfirm } from "./ConfirmDialog.tsx";
+import { inboxLoaded } from "./inbox.ts";
 import { highlight, marksOf, parseSearch, searchThreads, snippetOf } from "./inboxsearch.ts";
 import { quote, recordCant, undoable } from "./undo.ts";
 import { getLang, langLocale, t as tMod, useT, useTN, whenAt } from "./i18n.ts";
@@ -56,15 +70,14 @@ import { CalendarPane, localZone } from "./InboxCalendar.tsx";
 import { dayOf, shiftDay } from "./inboxcalendar.ts";
 /** The Inbox page's width from which the calendar pane stands beside the list; narrower, it opens over the list. */
 const CAL_BESIDE = 900;
-import { emojify, toggleReaction, toSlackText, type Member } from "./slackview.ts";
+import { emojify, mentionPool, toggleReaction, toSlackText, type Member } from "./slackview.ts";
 import type { SlackView } from "../kit/lib/slackview.mjs";
 import { fileSize, formatAddr, parseAddrs, recipientsLine, replyRecipients } from "./mailview.ts";
 import { INBOX_ACT, INBOX_COMPOSE, queueAct, setInboxSel, takeAct, THREAD_ACTS, type InboxAct } from "./inboxcommands.ts";
-import { addQuerySplit, canRemoveSplit, currentSplit, moveSplit, removeSplit, renameSplit, splitLabel, splitLists, splitsOf, stepSplit, type InboxSplit } from "./inboxsplits.ts";
 import { SnippetBox } from "./Snippets.tsx";
 import { addRecipients } from "./snippets.ts";
-import { INBOX_RESTORE, RemindControl, ScheduledView, sendTimed, setRestoreThreadHook, takeRestore, ThreadTiming, TimePicker, useOutbox } from "./SendTiming.tsx";
-import { noReplyFirst, noReplyIds, type Remind } from "./sendlater.ts";
+import { INBOX_RESTORE, outboxPending, RemindControl, ScheduledView, sendTimed, setRestoreThreadHook, takeRestore, ThreadTiming, TimePicker, useOutbox, type Snapshot } from "./SendTiming.tsx";
+import { givenBackText, noReplyFirst, noReplyIds, type OutBody, type Remind } from "./sendlater.ts";
 
 /** A part that opens and closes (shadcn's Collapsible, instead of <details>): a quiet button with a chevron, and its
  *  panel under it. */
@@ -111,7 +124,7 @@ function SnoozeDialog({ t, now, onPick, onClear, onClose }: { t: InboxThread; no
 /** "sonnet" → "Sonnet"; full model ids stay as they are. */
 const niceModel = (m: string) => (/^[a-z]+$/.test(m) ? m[0].toUpperCase() + m.slice(1) : m);
 
-export type InboxState = { sources: InboxSource[]; threads: (InboxThread & { count?: number })[]; auto?: InboxAuto; rules?: string; splits?: InboxSplit[] | null };
+export type InboxState = { sources: InboxSource[]; threads: (InboxThread & { count?: number })[]; auto?: InboxAuto; rules?: string };
 
 // English keys, translated where shown.
 const LEVELS = ["Read only", "Drafts", "Sends routine replies", "Sends replies"];
@@ -152,7 +165,8 @@ const time = (ts: number, now: number) => {
   const n = new Date(now);
   if (d.toDateString() === n.toDateString()) return d.toLocaleTimeString(loc(), { hour: "2-digit", minute: "2-digit" });
   if (now - ts < 6 * 86400e3) return d.toLocaleDateString(loc(), { weekday: "short" });
-  return d.toLocaleDateString(loc(), { day: "numeric", month: "short" });
+  // A mail from another year names its year: last December's "20 Dec" would read as this December's.
+  return dayMonth(ts, now, loc());
 };
 
 /** Inside a thread: the day and always the clock time. */
@@ -164,29 +178,36 @@ const timeFull = (ts: number, now: number) => {
 };
 
 // English keys, translated where shown.
-const STATE_TAG: Record<string, { cls: string; label: string }> = {
-  needs: { cls: "need", label: "Needs you" }, // i18n-ignore
-  draft: { cls: "draft", label: "Draft" }, // i18n-ignore
-  handled: { cls: "auto", label: "Handled" }, // i18n-ignore
-  fyi: { cls: "fyi", label: "FYI" }, // i18n-ignore
-  done: { cls: "fyi", label: "Archived" }, // i18n-ignore
+const STATE_TAG: Record<string, { tone: BadgeTone; label: string }> = {
+  needs: { tone: "warn", label: "Needs you" }, // i18n-ignore
+  draft: { tone: "outline", label: "Draft" }, // i18n-ignore
+  handled: { tone: "neutral", label: "Handled" }, // i18n-ignore
+  fyi: { tone: "neutral", label: "FYI" }, // i18n-ignore
+  done: { tone: "neutral", label: "Archived" }, // i18n-ignore
 };
+
+/** A row's or a card's state word: the shared Badge (docs/ui.md rule 4), small. */
+const Tag = ({ tone = "neutral", children }: { tone?: BadgeTone; children: ReactNode }) => (
+  <UiBadge size="sm" tone={tone} className="ib-tag">
+    {children}
+  </UiBadge>
+);
 
 /** The row's one pill: what is going on now (researching, sending, failed), else the state. In the Inbox the group header
  *  already says Needs you / Drafts ready / Handled / FYI, so only a pill that adds something shows there. */
 function rowTag(t: InboxThread, view: string, tr: (k: string) => string) {
-  if (t.researching && !t.draft) return <span className="ib-tag work">{tr("Researching")}</span>;
-  if (t.draft?.state === "sending") return <span className="ib-tag draft">{tr("Sending…")}</span>;
-  if (t.draft?.state === "failed") return <span className="ib-tag urg">{tr("Not sent")}</span>;
-  if (t.waits && !t.draft && view !== "inbox") return <span className="ib-tag need">{tr("Needs you")}</span>;
-  if (view === "inbox") return t.draft && t.state !== "draft" ? <span className="ib-tag draft">{tr("Draft ready")}</span> : null;
+  if (t.researching && !t.draft) return <Tag>{tr("Researching")}</Tag>;
+  if (t.draft?.state === "sending") return <Tag tone="outline">{tr("Sending…")}</Tag>;
+  if (t.draft?.state === "failed") return <Tag tone="bad">{tr("Not sent")}</Tag>;
+  if (t.waits && !t.draft && view !== "inbox") return <Tag tone="warn">{tr("Needs you")}</Tag>;
+  if (view === "inbox") return t.draft && t.state !== "draft" ? <Tag tone="outline">{tr("Draft ready")}</Tag> : null;
   const tag = STATE_TAG[t.state];
-  return tag ? <span className={`ib-tag ${tag.cls}`}>{t.state === "draft" ? tr("Draft ready") : tr(tag.label)}</span> : null;
+  return tag ? <Tag tone={tag.tone}>{t.state === "draft" ? tr("Draft ready") : tr(tag.label)}</Tag> : null;
 }
 
 /** The row's gray text: what the agent is doing or needs, else its summary, else the newest message. */
-const rowLine = (t: InboxThread, last?: InboxMessage) =>
-  t.researching && !t.draft ? t.summary || tMod("Its agent reads the conversation…") : t.waits && !t.draft ? t.waits : readable(t.summary || last?.text || "").replace(/\s+/g, " ").slice(0, 200);
+const rowLine = (t: InboxThread, last: InboxMessage | undefined, emoji: Record<string, string> | null) =>
+  t.researching && !t.draft ? t.summary || tMod("Its agent reads the conversation…") : t.waits && !t.draft ? t.waits : previewText(t.summary || last?.text || "", emoji);
 
 const typing = () => isTyping();
 
@@ -318,130 +339,6 @@ const REMOTE_AFTER_MS = 350;
 const opensHere = (s?: { channel: string; connector?: string }) => !!s?.connector && (s.channel === "email" || s.channel === "slack");
 const farKey = (h: Pick<InboxRemoteHit, "source" | "ext">) => `far:${h.source}:${h.ext}`;
 
-/** The split tabs across the top of the list, like Superhuman's: "Important 3 · Other 12 · Slack 4". */
-function SplitTabs(p: {
-  splits: InboxSplit[];
-  lists: Map<string, unknown[]>;
-  cur: string;
-  onPick: (id: string) => void;
-  editing: boolean;
-  onEdit: () => void;
-  onSearch: () => void;
-}) {
-  const tr = useT();
-  return (
-    <div className="ib-tabs" role="tablist" aria-label={tr("Splits")}>
-      {p.splits.map((x, i) => {
-        const n = p.lists.get(x.id)?.length ?? 0;
-        return (
-          <span key={x.id} className="ib-tabs-item">
-            {i > 0 && (
-              <span className="ib-tab-dot" aria-hidden>
-                ·
-              </span>
-            )}
-            {/* design-lint: allow plain text tabs like Superhuman's (no pill or box) */}
-            <button type="button" role="tab" aria-selected={x.id === p.cur} className={`ib-tab${x.id === p.cur ? " on" : ""}`} data-tip={tr("Split · Tab, ⇧Tab")} onClick={() => p.onPick(x.id)}>
-              {splitLabel(x, tr)}
-              {n > 0 && <span className="ib-tab-n">{n}</span>}
-            </button>
-          </span>
-        );
-      })}
-      <span className="ib-tabs-tools">
-        <IconButton label={tr("New split from a search")} tip={tr("New split: search, then Make a split · /")} onClick={p.onSearch}>
-          <I.plus />
-        </IconButton>
-        <IconButton label={tr("Edit splits")} tip={tr("Edit splits: rename, reorder, remove")} on={p.editing} onClick={p.onEdit}>
-          <I.pencil />
-        </IconButton>
-      </span>
-    </div>
-  );
-}
-
-/** What a split takes, in a few words. */
-function splitWhat(s: InboxSplit, tr: (k: string, v?: Record<string, string>) => string): string {
-  if (s.kind === "important") return tr("Needs you and drafts ready");
-  if (s.kind === "other") return tr("Everything no other split takes");
-  if (s.kind === "channel") return tr("Every conversation in {channel}", { channel: channelName(s.value ?? "") });
-  return tr("Search: {query}", { query: s.value ?? "" });
-}
-
-/** Edit the splits in place under the tabs (no dialog): rename, move left or right, remove; a new one from a search. */
-function SplitEditor({ splits, save, onClose, onSearch }: { splits: InboxSplit[]; save: (next: InboxSplit[] | null, what: string) => void; onClose: () => void; onSearch: () => void }) {
-  const tr = useT();
-  const [q, setQ] = useState("");
-  const [name, setName] = useState("");
-  const add = () => {
-    const text = q.trim();
-    if (!text) return;
-    save(addQuerySplit(splits, text, name), tr("Made the split {name}", { name: name.trim() || text }));
-    setQ("");
-    setName("");
-  };
-  return (
-    <section className="ib-splits-edit" aria-label={tr("Edit splits")}>
-      {splits.map((x, i) => (
-        <div key={x.id} className="ib-se-row">
-          <input
-            defaultValue={x.name ?? ""}
-            placeholder={splitLabel(x, tr)}
-            aria-label={tr("Name of the split")}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") (e.target as HTMLInputElement).blur();
-              if (e.key === "Escape") ((e.target as HTMLInputElement).value = x.name ?? ""), (e.target as HTMLInputElement).blur();
-            }}
-            onBlur={(e) => {
-              const v = e.target.value.trim();
-              if (v !== (x.name ?? "")) save(renameSplit(splits, x.id, v), tr("Renamed the split {name}", { name: v || splitLabel({ ...x, name: undefined }, tr) }));
-            }}
-          />
-          <span className="ib-se-what" data-tip={splitWhat(x, tr)}>
-            {splitWhat(x, tr)}
-          </span>
-          <span className="ib-se-acts">
-            <IconButton label={tr("Move left")} tip={tr("Move left")} disabled={i === 0} onClick={() => save(moveSplit(splits, x.id, -1), tr("Moved the split {name}", { name: splitLabel(x, tr) }))}>
-              <I.back />
-            </IconButton>
-            <IconButton label={tr("Move right")} tip={tr("Move right")} disabled={i === splits.length - 1} onClick={() => save(moveSplit(splits, x.id, 1), tr("Moved the split {name}", { name: splitLabel(x, tr) }))}>
-              <I.forward />
-            </IconButton>
-            <IconButton
-              label={tr("Remove the split")}
-              tip={canRemoveSplit(x) ? tr("Remove the split (Z brings it back)") : tr("Other stays: it holds everything else")}
-              disabled={!canRemoveSplit(x)}
-              onClick={() => save(removeSplit(splits, x.id), tr("Removed the split {name}", { name: splitLabel(x, tr) }))}
-            >
-              <I.close />
-            </IconButton>
-          </span>
-        </div>
-      ))}
-      <div className="ib-se-row">
-        <input value={name} onChange={(e) => setName(e.target.value)} placeholder={tr("New split: name")} aria-label={tr("Name of the new split")} onKeyDown={(e) => e.key === "Enter" && add()} />
-        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={tr("Search, e.g. from:github.com")} aria-label={tr("Search of the new split")} spellCheck={false} onKeyDown={(e) => e.key === "Enter" && add()} />
-        <Button size="sm" disabled={!q.trim()} onClick={add}>
-          {tr("Add")}
-        </Button>
-      </div>
-      <div className="ib-se-foot">
-        <span>{tr("A conversation shows in the first split that takes it: searches and channels first, then Important, then Other.")}</span>
-        <span className="ib-sp" />
-        <Button size="sm" variant="ghost" onClick={onSearch}>
-          {tr("Try a search first")}
-        </Button>
-        <Button size="sm" variant="ghost" onClick={() => save(null, tr("Splits back to the defaults"))}>
-          {tr("Defaults")}
-        </Button>
-        <Button size="sm" onClick={onClose}>
-          {tr("Done")}
-        </Button>
-      </div>
-    </section>
-  );
-}
-
 export function InboxList(props: {
   data: InboxState | null;
   now: number;
@@ -458,9 +355,6 @@ export function InboxList(props: {
   // The view and the channel filter survive opening a conversation and coming back (this device, `kept`).
   const [view, setView] = useKept<InboxView | "channels" | "scheduled">("inbox:view", "inbox");
   const [source, setSource] = useKept<string | null>("inbox:source", null);
-  // The split tab picked (inboxsplits.ts), kept like the view; Tab and ⇧Tab move between them.
-  const [splitPick, setSplitPick] = useKept<string | null>("inbox:split", null);
-  const [editSplits, setEditSplits] = useState(false);
   // Send timing (SendTiming.tsx): "No reply yet" conversations on top, and the Scheduled view.
   const outbox = useOutbox();
   const noReply = useMemo(() => noReplyIds(outbox?.followups ?? []), [outbox]);
@@ -478,6 +372,7 @@ export function InboxList(props: {
   const q = (query ?? "").trim();
   const searchBox = useRef<HTMLInputElement>(null);
   const [remote, setRemote] = useState<InboxSearchResult | null>(null);
+  const [remoteError, setRemoteError] = useState<{ q: string; message: string } | null>(null);
   const [asking, setAsking] = useState<string | null>(null);
   const [opening, setOpening] = useState<string | null>(null);
   const [scur, setScur] = useState<string | null>(keptScur);
@@ -485,12 +380,15 @@ export function InboxList(props: {
   const askRemote = useCallback((text: string) => {
     window.clearTimeout(remoteTimer.current);
     if (!text) return;
+    setRemoteError(null);
     setAsking(text);
     api.inboxSearch(text).then(
       (r) => {
         if ((keptQuery ?? "").trim() === text) setRemote(r);
       },
-      () => {},
+      (e: Error) => {
+        if ((keptQuery ?? "").trim() === text) setRemoteError({ q: text, message: e.message });
+      },
     ).finally(() => setAsking((a) => (a === text ? null : a)));
   }, []);
   useEffect(() => {
@@ -528,13 +426,7 @@ export function InboxList(props: {
   const [leaving, setLeaving] = useState<ReadonlySet<string>>(new Set());
   const [gone, setGone] = useState<ReadonlySet<string>>(new Set());
   const hiddenVer = useHiddenVersion();
-  // The person's edits show at once; the service's list takes over once it has them (`mine` until then).
-  const [mine, setMine] = useState<{ splits: InboxSplit[] | null; from: InboxSplit[] | null | undefined } | null>(null);
-  const savedSplits = mine && mine.from === data?.splits ? mine.splits : data?.splits;
-  const splits = useMemo(() => splitsOf(savedSplits, sources), [savedSplits, sources]);
-  const lists = useMemo(() => splitLists(threads, splits, sources, now, src), [threads, splits, sources, now, src]);
-  const split = currentSplit(splits, splitPick, lists);
-  const shownAll = useMemo(() => (view === "channels" || view === "scheduled" ? [] : view === "inbox" ? noReplyFirst(lists.get(split.id) ?? [], outbox?.followups ?? []) : viewThreads(threads, view, now, src)), [threads, view, now, src, lists, split.id, outbox]);
+  const shownAll = useMemo(() => (view === "channels" || view === "scheduled" ? [] : view === "inbox" ? noReplyFirst(viewThreads(threads, "inbox", now, src), outbox?.followups ?? []) : viewThreads(threads, view, now, src)), [threads, view, now, src, outbox]);
   useEffect(() => {
     // The server caught up: forget hidden rows it no longer lists here (a thread that comes back shows again).
     setGone((g) => {
@@ -600,39 +492,6 @@ export function InboxList(props: {
     },
     [live, flash],
   );
-  /** One edit of the splits: shown at once, saved for the person, Z puts the list before it back. */
-  const saveSplits = useCallback(
-    (next: InboxSplit[] | null, what: string) => {
-      const before = savedSplits ?? null;
-      const from = data?.splits;
-      setMine({ splits: next, from });
-      const put = (v: InboxSplit[] | null) => api.inboxSetSplits(v).finally(() => window.dispatchEvent(new Event(INBOX_EVENT)));
-      undoable(what, () => put(next), () => (setMine({ splits: before, from: data?.splits }), put(before))).then(
-        () => flash(what, { undo: true }),
-        (e: Error) => (setMine(null), flash(e.message)),
-      );
-    },
-    [savedSplits, data?.splits, flash],
-  );
-  const goSplit = useCallback(
-    (id: string) => {
-      setView("inbox");
-      setSplitPick(id);
-      setCursor(null);
-    },
-    [setView, setSplitPick],
-  );
-  const splitFromSearch = useCallback(
-    (text: string) => {
-      const next = addQuerySplit(splits, text);
-      const added = next.find((x) => !splits.some((y) => y.id === x.id))!;
-      saveSplits(next, tr("Made the split {name}", { name: text }));
-      closeSearchRef.current?.();
-      goSplit(added.id);
-    },
-    [splits, saveSplits, goSplit, tr],
-  );
-  const closeSearchRef = useRef<(() => void) | null>(null);
   /** The agent icon (and A): opens the conversation with the cursor in its own agent's reply box. */
   const askRow = useCallback(
     (t: InboxThread) => {
@@ -687,9 +546,9 @@ export function InboxList(props: {
     keptScur = null;
     setQuery(null);
     setRemote(null);
+    setRemoteError(null);
     setScur(null);
   }, [setQuery]);
-  closeSearchRef.current = closeSearch;
   /** J/K, ↑/↓ over the results: the Inbox's first, then the mailbox's. */
   const stepSearch = useCallback(
     (d: 1 | -1) => {
@@ -714,7 +573,7 @@ export function InboxList(props: {
   );
   const onSearchKey = (e: React.KeyboardEvent<HTMLInputElement>) => {
     const take = () => (e.preventDefault(), e.stopPropagation());
-    if (e.key === "Escape") return take(), closeSearch();
+    if (e.key === "Escape" && !query) return take(), closeSearch();
     if (e.key === "ArrowDown") return take(), stepSearch(1);
     if (e.key === "ArrowUp") return take(), stepSearch(-1);
     // Enter: the mailbox's own search now, and the keys go to the results (J/K, ↵ opens, E, H).
@@ -754,8 +613,8 @@ export function InboxList(props: {
   // The selected conversation, for ⌘K (inboxcommands.ts): the search's cursor while searching, else the list's.
   const selected = searching ? found.local.find((x) => x.id === scurKey) ?? null : view === "channels" ? null : cur ?? null;
   useEffect(() => {
-    setInboxSel({ thread: selected, open: false, starred: null, sources, splits: view === "inbox" ? splits.map((x) => ({ id: x.id, name: splitLabel(x, tr) })) : undefined, query: searching && q ? q : undefined, calendar: calShown });
-  }, [selected, sources, splits, view, searching, q, tr, calShown]);
+    setInboxSel({ thread: selected, open: false, starred: null, sources, query: searching && q ? q : undefined, calendar: calShown });
+  }, [selected, sources, searching, q, calShown]);
   useEffect(() => () => setInboxSel(null), []);
   /** One command of ⌘K or a key (inboxcommands.ts) on the selected conversation, or on the list itself. */
   const act = useCallback(
@@ -765,10 +624,6 @@ export function InboxList(props: {
       if (a === "calendar:prev" || a === "calendar:next" || a === "calendar:today") return calStep(a === "calendar:prev" ? -1 : a === "calendar:next" ? 1 : 0);
       if (a === "search") return openSearch();
       if (a.startsWith("view:")) return closeSearch(), setView(a.slice(5) as InboxView | "channels" | "scheduled");
-      if (a === "splits:next" || a === "splits:prev") return closeSearch(), goSplit(stepSplit(splits, split.id, a === "splits:next" ? 1 : -1));
-      if (a === "splits:search") return void (q && splitFromSearch(q));
-      if (a === "splits:edit") return closeSearch(), setView("inbox"), setEditSplits(true);
-      if (a.startsWith("split:")) return closeSearch(), goSplit(a.slice(6));
       if (a.startsWith("source:")) return closeSearch(), setView("inbox"), setSource(a === "source:all" ? null : a.slice(7));
       const t = selected;
       if (!t) return;
@@ -784,7 +639,7 @@ export function InboxList(props: {
         props.onOpen(t.id);
       }
     },
-    [selected, done, markRead, openSearch, closeSearch, setView, setSource, searching, props, splits, split.id, goSplit, q, splitFromSearch, toggleCal, calStep],
+    [selected, done, markRead, openSearch, closeSearch, setView, setSource, searching, props, toggleCal, calStep],
   );
   useEffect(() => {
     const on = (e: Event) => act((e as CustomEvent<InboxAct>).detail);
@@ -814,10 +669,10 @@ export function InboxList(props: {
       if (k === "O" && selected?.url) return take(), act("open");
       if (k === "u" && selected) return take(), act(selected.unread ? "read" : "unread");
       if (searching) {
-        if (k === "Escape") return take(), closeSearch();
+        if (k === "Escape") return take(), (query ? (setQuery(""), setScur(null), searchBox.current?.focus()) : closeSearch());
         if (k === "j" || k === "ArrowDown") return take(), stepSearch(1);
         if (k === "k" || k === "ArrowUp") return take(), stepSearch(-1);
-        if (k === "Enter" || k === "o") return take(), openKey(scurKey);
+        if (k === "Enter") return take(), openKey(scurKey);
         const t = found.local.find((x) => x.id === scurKey);
         if (!t) return;
         if (k === "e") return take(), done(t);
@@ -827,28 +682,25 @@ export function InboxList(props: {
       }
       if (k === "Escape" && view !== "inbox") return take(), setView("inbox");
       if (view === "channels" || view === "scheduled") return;
-      // Tab and ⇧Tab: the next or previous split, like Superhuman.
-      const ae = document.activeElement;
-      const here = !ae || ae === document.body || !!ae.closest(".ib-page");
-      if (k === "Tab" && here && view === "inbox" && splits.length > 1) return take(), goSplit(stepSplit(splits, split.id, e.shiftKey ? -1 : 1));
       const i = cur ? live.indexOf(cur) : -1;
       if (k === "j" || k === "ArrowDown") return take(), setCursor(live[Math.min(live.length - 1, i + 1)]?.id ?? null);
       if (k === "k" || k === "ArrowUp") return take(), setCursor(live[Math.max(0, i - 1)]?.id ?? null);
       if (!cur) return;
-      if (k === "Enter" || k === "o") return take(), props.onOpen(cur.id);
+      if (k === "Enter") return take(), props.onOpen(cur.id);
       if (k === "e") return take(), done(cur);
       if (k === "h") return take(), setSnoozing(cur.id);
       if (k === "a") return take(), askRow(cur);
     };
     window.addEventListener("keydown", on, true);
     return () => window.removeEventListener("keydown", on, true);
-  }, [list, live, cur, view, done, props, searching, openSearch, closeSearch, stepSearch, openKey, scurKey, found.local, act, selected, sources, splits, split.id, goSplit, askRow, toggleCal, calStep, calShown, narrow]);
+  }, [list, live, cur, view, done, props, searching, query, setQuery, openSearch, closeSearch, stepSearch, openKey, scurKey, found.local, act, selected, sources, askRow, toggleCal, calStep, calShown, narrow]);
 
   const counts = useMemo(() => sourceCounts(threads, now), [threads, now]);
 
   /** One conversation's row: the list's and the search's (`marks`: the searched words, `line`: the found text). */
   const threadRow = (t: InboxThread, o: { rowView: string; sel: boolean; hover: () => void; marks?: string[]; line?: string | null; head?: string | null; leaving?: boolean }) => {
     const s = byId.get(t.source);
+    const emoji = s?.channel === "slack" ? slackEmoji : null;
     const last = t.messages.at(-1);
     const mark = t.task ? props.markOf?.(t.task) : null;
     const m = o.marks ?? [];
@@ -857,19 +709,19 @@ export function InboxList(props: {
       <div key={t.id} className={`ib-row-wrap ${o.leaving ? "leaving" : ""}`}>
         {o.head && <div className="ib-group">{o.head}</div>}
         <div role="option" data-key={t.id} aria-selected={o.sel} className={`ib-row ${o.sel ? "sel" : ""} ${t.unread ? "unread" : ""}`} onClick={() => (o.rowView === "search" && (keptScur = t.id), props.onOpen(t.id))} onMouseMove={() => !o.sel && o.hover()} onMouseEnter={() => isSlackT(t) && prefetchSlack([t], 1)}>
-          <span className="ib-udot" aria-hidden />
+          <Dot size="sm" tone="info" className="ib-udot" />
           <SrcBadge s={s} small />
           <span className="ib-who">
             <Hi text={who(t)} marks={m} />
           </span>
           <span className="ib-line">
-            {mark && <RowMark mark={mark} />}
-            {later ? <span className="ib-tag fyi">{tr("Later")}</span> : noReply.has(t.id) && o.rowView !== "done" ? <span className="ib-tag noreply">{tr("No reply yet")}</span> : rowTag(t, o.rowView, tr)}
+            {mark && <StatusMark className="row-mark" state={mark} label={tr(ROW_MARK_TEXT[mark])} title={tr(ROW_MARK_TEXT[mark])} />}
+            {later ? <Tag>{tr("Later")}</Tag> : noReply.has(t.id) && o.rowView !== "done" ? <Tag tone="warn">{tr("No reply yet")}</Tag> : rowTag(t, o.rowView, tr)}
             <span className="ib-subj">
-              <Hi text={(s?.channel === "slack" && t.subject ? emojify(t.subject, slackEmoji) : t.subject) || (last && readable(last.text).replace(/\s+/g, " ").slice(0, 120)) || tr("Conversation")} marks={m} />
+              <Hi text={emojify(t.subject ?? "", emoji) || (last && previewText(last.text, emoji, 120)) || tr("Conversation")} marks={m} />
             </span>
             <span className="ib-pv">
-              — <Hi text={o.line ?? rowLine(t, last)} marks={m} />
+              — <Hi text={o.line ? emojify(o.line, emoji) : rowLine(t, last, emoji)} marks={m} />
             </span>
           </span>
           {/* The date, or on hover and the selected row the quiet actions: done, remind, its agent. */}
@@ -879,7 +731,7 @@ export function InboxList(props: {
               <IconButton tip={t.state === "done" ? tr("Back to Inbox · E") : tr("Done: archive · E")} label={t.state === "done" ? tr("Back to Inbox") : tr("Done: archive")} onClick={(e) => (e.stopPropagation(), done(t))}>
                 {t.state === "done" ? <I.unarchive /> : <I.check />}
               </IconButton>
-              <IconButton tip={tr("Later: hide until a time · H")} label={tr("Later")} onClick={(e) => (e.stopPropagation(), setSnoozing(t.id))}>
+              <IconButton tip={tr("Remind me later… · H")} label={tr("Later")} onClick={(e) => (e.stopPropagation(), setSnoozing(t.id))}>
                 <I.clock />
               </IconButton>
               <IconButton tip={tr("Ask its agent · A")} label={tr("Ask its agent")} onClick={(e) => (e.stopPropagation(), askRow(t))}>
@@ -910,13 +762,13 @@ export function InboxList(props: {
           onMouseMove={() => !sel && setScur(key)}
           data-tip={outside ? tr("Open in Slack · ↵") : tr("Bring it into the Inbox and open it · ↵")}
         >
-          <span className="ib-udot" aria-hidden />
+          <Dot size="sm" tone="info" className="ib-udot" />
           <SrcBadge s={s} small />
           <span className="ib-who">
             <Hi text={h.from || tr("Unknown")} marks={marks} />
           </span>
           <span className="ib-line">
-            {opening === key ? <span className="ib-tag work">{tr("Opening…")}</span> : outside ? <span className="ib-tag fyi">{tr("Open in Slack")} ↗</span> : null}
+            {opening === key ? <Tag>{tr("Opening…")}</Tag> : outside ? <Tag>{tr("Open in Slack")} ↗</Tag> : null}
             <span className="ib-subj">
               <Hi text={h.subject} marks={marks} />
             </span>
@@ -945,24 +797,28 @@ export function InboxList(props: {
           {tr("Every conversation the Inbox knows (Inbox, Archive, Later), then your whole mailbox. Words in any order, \"a phrase\", -word, from:, to:, subject:, is:unread, is:starred, has:attachment, in:done, in:inbox.")}
         </p>
       );
-    const busy = asking === q;
     const fresh = remote?.q === q ? remote : null;
+    const error = remoteError?.q === q ? remoteError : null;
+    const busy = asking === q || (!fresh && !error);
     return (
       <div className="ib-list" role="listbox" aria-label={tr("Search results")}>
         {found.local.length ? (
           found.local.map((t, i) =>
             threadRow(t, { rowView: "search", sel: scurKey === t.id, hover: () => setScur(t.id), marks, line: snippetOf(t, marks), head: i === 0 ? tr("Conversations · {n}", { n: found.local.length }) : null }),
           )
-        ) : (
-          <>
-            <div className="ib-group">{tr("Conversations")}</div>
-            <p className="ib-search-row muted">{tr("No conversation in the Inbox matches.")}</p>
-          </>
+        ) : null}
+        {!found.local.length && !found.far.length && !busy && fresh && !fresh.errors.length && (
+          <SearchEmpty query={q} things={tr("conversations")} onClear={() => {
+            setQuery("");
+            setScur(null);
+            searchBox.current?.focus();
+          }} />
         )}
-        {(busy || fresh) && <div className="ib-group">{tr("In your mailbox")}</div>}
+        {(busy || fresh || error) && <div className="ib-group">{tr("In your mailbox")}</div>}
         {found.far.map(farRow)}
-        {busy && <p className="ib-search-row muted">{tr("Searching your mailbox…")}</p>}
+        {busy && <p className="ib-search-row muted"><Shimmer>{tr("Searching your mailbox…")}</Shimmer></p>}
         {!busy && fresh && !found.far.length && !fresh.errors.length && <p className="ib-search-row muted">{tr("Nothing more in your mailbox.")}</p>}
+        {error && <p role="alert" className="ib-search-row ib-sync-err">{tr("Could not search your mailbox: {error}", { error: error.message })}</p>}
         {fresh?.errors.map((x) => (
           <p key={x.source} className="ib-search-row ib-sync-err">
             {tr("Could not search {name}: {error}", { name: nameOf(x.source), error: x.error })}
@@ -974,10 +830,11 @@ export function InboxList(props: {
 
   let lastGroup = "";
   return (
-    <div className="ib-page" ref={pageRef}>
+    <div className={`ib-page${calShown && !narrow ? " with-cal" : ""}`} ref={pageRef}>
       <header className="ib-head">
         <h1>{tr("Inbox")}</h1>
-        <Segmented as="nav" tabs className="ib-views" label={tr("Views")} value={view} onChange={setView} options={[{ value: "inbox", label: tr("Inbox") }, { value: "done", label: tr("Archive") }, { value: "snoozed", label: tr("Later") }, { value: "scheduled", label: tr("Scheduled") }]} />
+        <UiBadge tone="warn" className="ib-head-beta">{tr("Experimental beta")}</UiBadge>
+        <Segmented as="nav" tabs className="ib-views" label={tr("Views")} value={view} onChange={setView} options={[{ value: "inbox", label: tr("Inbox") }, { value: "done", label: tr("Archived") }, { value: "snoozed", label: tr("Later") }, { value: "scheduled", label: tr("Scheduled") }]} />
         <span className="ib-sp" />
         {sources.some((x) => x.channel === "email" && x.connector) && (
           <IconButton label={tr("New mail")} tip={tr("New mail · C")} onClick={() => act("compose")}>
@@ -996,44 +853,30 @@ export function InboxList(props: {
           <I.gear /> <span className="ib-chan-label">{tr("Channels and style")}</span>
         </Button>
       </header>
+      <Notice tone="warn" className="ib-beta-note">
+        <strong>{tr("Experimental beta — not ready to use.")}</strong>{" "}
+        {tr("Inbox is still in early development and may change or break. You can turn it off in Settings › App › Advanced.")}
+      </Notice>
       <div className="ib-cols">
         <div className="ib-colmain">
           {searching && view !== "channels" && (
             <div className="ib-search">
-              <I.search />
-              <Input
-                bare
+              <SearchField
+                className="ib-search-field"
+                size="sm"
                 ref={searchBox}
                 // Back from a result: the results keep the keys (J/K); a new search starts in the field.
                 autoFocus={!q}
                 value={query ?? ""}
-                onChange={(e) => (setQuery(e.target.value), setScur(null))}
+                onChange={(value) => (setQuery(value), setScur(null))}
                 onKeyDown={onSearchKey}
-                placeholder={tr("Search: words, from:, subject:, is:unread, has:attachment…")}
-                aria-label={tr("Search the Inbox")}
-                spellCheck={false}
+                placeholder={tr("Search Inbox")}
+                shortcut="/"
               />
               {asking === q && !!q && <Shimmer className="ib-search-wait">{tr("Searching…")}</Shimmer>}
-              {!!q && (
-                <Button size="sm" tip={tr("Keep this search as a tab of the Inbox")} onClick={() => splitFromSearch(q)}>
-                  <I.split /> {tr("Make a split")}
-                </Button>
-              )}
               <CloseX label={tr("Close the search")} tip={tr("Close the search · Esc")} onClick={closeSearch} />
             </div>
           )}
-          {view === "inbox" && !searching && !!sources.length && (
-            <SplitTabs
-              splits={splits}
-              lists={lists}
-              cur={split.id}
-              onPick={goSplit}
-              editing={editSplits}
-              onEdit={() => setEditSplits(!editSplits)}
-              onSearch={openSearch}
-            />
-          )}
-          {view === "inbox" && !searching && editSplits && <SplitEditor splits={splits} save={saveSplits} onClose={() => setEditSplits(false)} onSearch={openSearch} />}
           {view !== "channels" && !searching && sources.length > 1 && (
             <div className="ib-filter">
               <Chip on={!src} onClick={() => setSource(null)}>
@@ -1042,13 +885,14 @@ export function InboxList(props: {
               {sources.map((s) => (
                 <Chip on={src === s.id} key={s.id} onClick={() => setSource(src === s.id ? null : s.id)}>
                   <SrcBadge s={s} small /> {s.label || s.account}
-                  {!!counts.get(s.id) && <span className="ib-n">{counts.get(s.id)}</span>}
+                  {!!counts.get(s.id) && <Count n={counts.get(s.id)} />}
                 </Chip>
               ))}
             </div>
           )}
-          {!data ? (
-            <SkeletonRows rows={8} className="ib-loading" label={tr("Loading…")} />
+          {/* The Inbox view also waits for the outbox: its "No reply yet" rows go on top, and would jump there later. */}
+          {!data || (view === "inbox" && !outbox && outboxPending()) ? (
+            <InboxListSkeleton label={tr("Loading…")} />
           ) : !sources.length ? (
             <SetupCard flash={flash} />
           ) : view === "channels" ? (
@@ -1061,7 +905,7 @@ export function InboxList(props: {
             <Empty
               page
               icon={view === "inbox" && sources.length ? <I.check /> : view === "snoozed" ? <I.clock /> : <I.tray />}
-              title={view === "inbox" ? (sources.length ? (splits.length > 1 ? tr("{split} is empty", { split: splitLabel(split, tr) }) : tr("Inbox zero")) : tr("No channel yet")) : view === "done" ? tr("Nothing archived yet") : tr("Nothing for later")}
+              title={view === "inbox" ? (sources.length ? tr("Inbox zero") : tr("No channel yet")) : view === "done" ? tr("Nothing archived yet") : tr("Nothing for later")}
             >
               {view !== "inbox" ? "" : sources.length ? tr("New messages come in here by themselves, every 2 minutes.") : tr("Add a channel under Channels and style.")}
             </Empty>
@@ -1082,7 +926,6 @@ export function InboxList(props: {
         <span>{tn("{key} open", { key: <Kbd>↵</Kbd> })}</span>
         <span>{tn("{key} archive", { key: <Kbd>E</Kbd> })}</span>
         <span>{tn("{key} later", { key: <Kbd>H</Kbd> })}</span>
-        {view === "inbox" && splits.length > 1 && <span>{tn("{keys} splits", { keys: <><Kbd>Tab</Kbd><Kbd>⇧Tab</Kbd></> })}</span>}
         <span>{tn("{key} search", { key: <Kbd>/</Kbd> })}</span>
         <span>{tn("{key} new mail", { key: <Kbd>C</Kbd> })}</span>
         <span>{tn("{key} send later", { key: <Kbd>⌘⇧↵</Kbd> })}</span>
@@ -1110,7 +953,7 @@ function useOffers(): [Offer[] | null, () => void] {
   return [offers, load];
 }
 
-/** One click adds a connector as a channel: Taskdesk reads it at once and every 2 minutes after. */
+/** One click adds a connector as a channel: Dreamshift reads it at once and every 2 minutes after. */
 function Offers({ offers, reload, flash }: { offers: Offer[] | null; reload: () => void; flash: Flash }) {
   const tr = useT();
   const tn = useTN();
@@ -1128,7 +971,7 @@ function Offers({ offers, reload, flash }: { offers: Offer[] | null; reload: () 
       {offers.length > 0 && (
         <div className="ib-offers">
           {offers.map((o) => (
-            <Button key={`${o.connector}|${o.account}`} disabled={busy === o.connector} onClick={() => add(o)}>
+            <Button key={`${o.connector}|${o.account}`} busy={busy === o.connector} disabled={!!busy} onClick={() => add(o)}>
               <Badge channel={o.channel} connector={o.connector} account={o.account} small /> {o.label}
               {o.account !== o.label && <span className="muted">{o.account}</span>}
             </Button>
@@ -1136,10 +979,10 @@ function Offers({ offers, reload, flash }: { offers: Offer[] | null; reload: () 
         </div>
       )}
       <p className="muted">
-        {offers.length ? tr("Another account?") : tr("No Gmail or Slack connector to add.")} {tn("Connect Gmail or Slack under Connectors ({key}); it shows here then.", { key: <Kbd>⇧M</Kbd> })}
+        {offers.length ? tr("Another account?") : tr("No Gmail or Slack connector to add.")} {tn("Connect Gmail or Slack under Connectors {key}; it shows here then.", { key: <span className="ib-keep">(<Kbd>⇧M</Kbd>)</span> })}
       </p>
       <p className="muted">
-        {tn("These are your own accounts. To write with your personal assistant itself (its own WhatsApp, Telegram, Slack, Discord or mailbox), see {link}.", { link: <a href="#/settings/whatsapp">{tr("Settings › Chat apps")}</a> })}
+        {tn("These are your own accounts. To write with your personal assistant itself (its own WhatsApp, Telegram, Slack, Discord or mailbox), see {link}.", { link: <a href="#/settings/whatsapp">{tr("Settings › Messenger apps")}</a> })}
       </p>
     </>
   );
@@ -1152,21 +995,21 @@ function SetupCard({ flash }: { flash: Flash }) {
     <div className="ib-setup">
       <h2>{tr("Set up your Inbox")}</h2>
       <p className="muted">
-        {tr("Add your mail and Slack. Taskdesk reads them every 2 minutes and keeps each conversation here with its whole thread. Every new message gets its own agent, which writes a reply draft in your style for that channel. You read, edit and press Send.")}
+        {tr("Add your mail and Slack. Dreamshift reads them every 2 minutes and keeps each conversation here with its whole thread. Every new message gets its own agent, which writes a reply draft in your style for that channel. You read, edit and press Send.")}
       </p>
       <Offers offers={offers} reload={reload} flash={flash} />
     </div>
   );
 }
 
-/** When Taskdesk last read a channel, or why it could not. */
+/** When Dreamshift last read a channel, or why it could not. */
 function SyncLine({ s }: { s: InboxSource }) {
   const tr = useT();
   const y = s.sync;
-  if (!s.connector || !["email", "slack"].includes(s.channel)) return <span className="muted">{tr("Not read by Taskdesk (no Gmail or Slack connector)")}</span>;
+  if (!s.connector || !["email", "slack"].includes(s.channel)) return <span className="muted">{tr("Not read by Dreamshift (no Gmail or Slack connector)")}</span>;
   if (!y?.at) return <span className="muted">{tr("Not read yet")}</span>;
   if (y.ok) return <span className="muted">{tr("Read {t} ago", { t: ago(y.at) })}</span>;
-  return <span className="ib-sync-err">{y.unsupported ? tr("Taskdesk cannot read this connector") : tr("Could not read: {error}", { error: y.error ?? tr("failed") })} · {tr("{t} ago", { t: ago(y.at) })}</span>;
+  return <span className="ib-sync-err">{y.unsupported ? tr("Dreamshift cannot read this connector") : tr("Could not read: {error}", { error: y.error ?? tr("failed") })} · {tr("{t} ago", { t: ago(y.at) })}</span>;
 }
 
 // ---------------- Channels and their writing style ----------------
@@ -1174,14 +1017,15 @@ function SyncLine({ s }: { s: InboxSource }) {
 /** The Inbox manager: on or off, and the model it runs on (default: the cheaper model of your provider). */
 function DraftSettings({ auto, flash }: { auto?: InboxAuto; flash: Flash }) {
   const tr = useT();
-  const [providers, setProviders] = useState<ProviderStatus[]>([]);
+  // null: not read yet; the two pickers shimmer meanwhile (else they offer only the defaults and lose a saved pick).
+  const [providers, setProviders] = useState<ProviderStatus[] | null>(null);
   const [open, setOpen] = useState(false);
   useEffect(() => {
-    if (open && !providers.length) api.providers().then((r) => setProviders(r.providers), () => {});
-  }, [open, providers.length]);
+    if (open && providers === null) api.providers().then((r) => setProviders(r.providers), () => setProviders([]));
+  }, [open, providers]);
   const on = auto?.on === true;
   const r = auto?.resolved;
-  const prov = providers.find((p) => p.id === (auto?.provider ?? r?.provider));
+  const prov = providers?.find((p) => p.id === (auto?.provider ?? r?.provider));
   const set = (f: { on?: boolean; provider?: string; model?: string }) => {
     const before = { on, provider: auto?.provider ?? "", model: auto?.model ?? "" };
     const what = f.on !== undefined ? (f.on ? tr("Turned the Inbox manager on") : tr("Turned the Inbox manager off")) : tr("Changed the Inbox manager's model");
@@ -1191,14 +1035,14 @@ function DraftSettings({ auto, flash }: { auto?: InboxAuto; flash: Flash }) {
     <section className="ib-src ib-auto">
       <div className="ib-src-head">
         <span className="ib-auto-ico" aria-hidden>
-          ✦
+          <I.sparkle />
         </span>
         <div className="ib-src-name">
           <b>{tr("Inbox manager")}</b>
           <span className="muted">
             {on
               ? tr("A Bot of its own goes through every new message: it archives what your sorting rules say, writes drafts where a reply makes sense and sums up what you need to know. Find it under Bots. Runs on {model}.", { model: r ? (auto?.model ? niceModel(r.model) : tr("{model} (the cheaper model)", { model: niceModel(r.model) })) : tr("the cheaper model") })
-              : tr("Off: nothing works on your messages by itself. Draft it for me and Open a chat still work on one conversation.")}
+              : tr("Off: nothing works on your messages by itself. Draft it for me and the chat next to a conversation still work.")}
           </span>
         </div>
         <span className="ib-sp" />
@@ -1207,7 +1051,13 @@ function DraftSettings({ auto, flash }: { auto?: InboxAuto; flash: Flash }) {
         </Button>
         <Switch checked={on} onCheckedChange={(v) => set({ on: v })} aria-label={tr("Inbox manager")} />
       </div>
-      {open && (
+      {open && providers === null && (
+        <div className="row ib-auto-model" role="status" aria-busy="true" aria-label={tr("Loading…")}>
+          <Skeleton shape="block" className="sk-btn" />
+          <Skeleton shape="block" className="sk-btn" />
+        </div>
+      )}
+      {open && providers !== null && (
         <div className="row ib-auto-model">
           <Select value={auto?.provider ?? ""} onChange={(v) => set({ provider: v })} ariaLabel={tr("Provider")} options={[{ value: "", label: tr("Your default provider") }, ...providers.map((p) => ({ value: p.id, label: p.name }))]} />
           <Select value={auto?.model ?? ""} onChange={(v) => set({ model: v })} ariaLabel={tr("Model")} options={[{ value: "", label: r ? tr("Cheaper model ({model})", { model: r.model }) : tr("Cheaper model") }, ...(prov?.models ?? []).map((m) => ({ value: m, label: m }))]} />
@@ -1279,7 +1129,9 @@ function Channels({ sources, auto, rules, flash }: { sources: InboxSource[]; aut
   const [adding, setAdding] = useState({ channel: "email", account: "", connector: "" });
   const [editing, setEditing] = useState<string | null>(null);
   const [text, setText] = useState("");
-  const [removing, setRemoving] = useState<string | null>(null);
+  const [confirmUi, ask] = useConfirm();
+  // The button whose call runs (add, "remove:<id>", "study:<id>"): it shimmers until the answer comes.
+  const [working, setWorking] = useState<string | null>(null);
   const [offers, reload] = useOffers();
   const [syncing, setSyncing] = useState(false);
   const syncNow = () => {
@@ -1292,13 +1144,15 @@ function Channels({ sources, auto, rules, flash }: { sources: InboxSource[]; aut
   const add = () => {
     if (!adding.account.trim()) return flash(tr("Name the account: the address, workspace or number."));
     const account = adding.account.trim();
+    if (working) return;
+    setWorking("add");
     addSource(tr("Added the channel {name}", { name: quote(account) }), { channel: adding.channel, account, connector: adding.connector.trim() || undefined }).then(
       (r) => {
         setAdding({ ...adding, account: "", connector: "" });
         flash(r.created ? (r.studying ? tr("Added. The agent studies your writing style there now.") : tr("Added.")) : tr("That channel is there already."), { undo: r.created });
       },
       (e: Error) => flash(e.message),
-    );
+    ).finally(() => setWorking(null));
   };
   return (
     <div className="ib-channels">
@@ -1306,17 +1160,18 @@ function Channels({ sources, auto, rules, flash }: { sources: InboxSource[]; aut
         {tr("Each channel has its own writing style: people write differently in mail and in Slack. With automatic drafts on, adding a channel makes the agent read your own sent messages there and write a profile; every draft for that channel follows it. Read it, change it, or let the agent study again.")}
       </p>
       <Notice tone="info" as="p" className="pa-note">
-        <b>{tr("Your own accounts.")}</b> {tn("Here agents read your mail and Slack and write drafts for you. The personal assistant's own channels, where you write with it (WhatsApp, Telegram, Slack, Discord, Email), are in {link}.", { link: <a href="#/settings/whatsapp">{tr("Settings › Chat apps")}</a> })}
+        <b>{tr("Your own accounts.")}</b> {tn("Here agents read your mail and Slack and write drafts for you. The personal assistant's own channels, where you write with it (WhatsApp, Telegram, Slack, Discord, Email), are in {link}.", { link: <a href="#/settings/whatsapp">{tr("Settings › Messenger apps")}</a> })}
       </Notice>
       <DraftSettings auto={auto} flash={flash} />
       <SortRules rules={rules} flash={flash} />
       <div className="row ib-sync-row">
-        <span className="muted">{tr("Taskdesk reads your mail and Slack every 2 minutes, with each connector's own sign-in.")}</span>
+        <span className="muted">{tr("Dreamshift reads your mail and Slack every 2 minutes, with each connector's own sign-in.")}</span>
         <span className="ib-sp" />
         <Button busy={syncing} size="sm" disabled={syncing} onClick={syncNow} title={tr("Read every channel now")}>
           <I.refresh /> {syncing ? tr("Reading…") : tr("Sync now")}
         </Button>
       </div>
+      {confirmUi}
       {sources.map((s) => (
         <section key={s.id} className="ib-src">
           <div className="ib-src-head">
@@ -1344,25 +1199,25 @@ function Channels({ sources, auto, rules, flash }: { sources: InboxSource[]; aut
             />
             <Button
               size="sm"
-              variant={removing === s.id ? "danger" : "ghost"}
-              onClick={() => {
-                if (removing !== s.id) return setRemoving(s.id);
-                setRemoving(null);
+              variant="ghost"
+              busy={working === `remove:${s.id}`}
+              onClick={async () => {
+                if (!(await ask({ title: tr("Remove {name}?", { name: quote(s.label || s.account) }), body: tr("Its threads in the Inbox are removed too."), action: tr("Remove") }))) return;
+                setWorking(`remove:${s.id}`);
                 api.inboxRemoveSource(s.id).then(
                   () => flash(tr("Channel removed with its threads")),
                   (e: Error) => flash(e.message),
-                );
+                ).finally(() => setWorking(null));
               }}
-              onBlur={() => setRemoving(null)}
             >
-              {removing === s.id ? tr("Click again to remove") : tr("Remove")}
+              {working === `remove:${s.id}` ? tr("Removing…") : tr("Remove")}
             </Button>
           </div>
           <div className="ib-style">
             <div className="ib-style-head">
-              <span className={`ib-tag ${s.styleState === "ready" ? "auto" : s.styleState === "failed" ? "urg" : s.styleState === "studying" ? "draft" : "need"}`}>
+              <Tag tone={s.styleState === "ready" ? "ok" : s.styleState === "failed" ? "bad" : s.styleState === "studying" ? "outline" : "warn"}>
                 {s.styleState === "ready" ? tr("Style ready") : s.styleState === "studying" ? <span className="td-shimmer-text">{tr("Studying your style…")}</span> : s.styleState === "failed" ? tr("Could not study") : tr("Style not studied")}
-              </span>
+              </Tag>
               {s.style && (
                 <span className="muted">
                   {s.style.by === "person" ? tr("edited by you") : tr("from {n} of your messages", { n: s.style.samples })} · {ago(s.style.at)}
@@ -1378,12 +1233,14 @@ function Channels({ sources, auto, rules, flash }: { sources: InboxSource[]; aut
               <Button
                 size="sm"
                 disabled={s.styleState === "studying"}
-                onClick={() =>
+                busy={working === `study:${s.id}`}
+                onClick={() => {
+                  setWorking(`study:${s.id}`);
                   api.inboxStudyStyle(s.id).then(
                     () => flash(tr("The agent studies your writing style now.")),
                     (e: Error) => flash(e.message),
-                  )
-                }
+                  ).finally(() => setWorking(null));
+                }}
               >
                 <I.refresh /> {s.style ? tr("Study again") : tr("Study my style")}
               </Button>
@@ -1428,11 +1285,11 @@ function Channels({ sources, auto, rules, flash }: { sources: InboxSource[]; aut
           <Select value={adding.channel} onChange={(v) => setAdding({ ...adding, channel: v })} ariaLabel={tr("Channel")} options={ADD_CHANNELS.map((c) => ({ value: c, label: channelName(c) }))} />
           <Input placeholder={tr("Account (address, workspace, number)")} aria-label={tr("Account (address, workspace, number)")} value={adding.account} onChange={(e) => setAdding({ ...adding, account: e.target.value })} onKeyDown={(e) => e.key === "Enter" && add()} />
           <Input placeholder={tr("Connector (optional)")} aria-label={tr("Connector (optional)")} value={adding.connector} onChange={(e) => setAdding({ ...adding, connector: e.target.value })} onKeyDown={(e) => e.key === "Enter" && add()} />
-          <Button variant="primary" size="sm" onClick={add}>
+          <Button variant="primary" size="sm" onClick={add} busy={working === "add"}>
             {tr("Add")}
           </Button>
         </div>
-        <p className="muted">{tr("Taskdesk reads only Gmail and Slack by itself; a channel added here gets its threads from an agent or your own script through POST /api/inbox/threads.")}</p>
+        <p className="muted">{tr("Dreamshift reads only Gmail and Slack by itself; a channel added here gets its threads from an agent or your own script through POST /api/inbox/threads.")}</p>
         </Disclosure>
       </section>
     </div>
@@ -1450,6 +1307,8 @@ export function InboxThreadPane(props: {
   flash: Flash;
   /** Opened from the task list (not the Inbox): J/K, E and Esc stay the list's keys, for the session. */
   inList?: boolean;
+  /** Set next to a session in the task list: hides the message and leaves a normal session. */
+  onHide?: () => void;
   /** Its session has an open question card (shown in its chat on the right). */
   asking?: boolean;
 }) {
@@ -1459,8 +1318,9 @@ export function InboxThreadPane(props: {
   const brief = data.threads.find((t) => t.id === id);
   const [full, setFull] = useState<InboxThread | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [draft, setDraft] = useState("");
-  const [dirty, setDirty] = useState(false);
+  const [reply, setReply] = useState({ text: "", dirty: false });
+  const { text: draft, dirty } = reply;
+  const editReply = (text: string) => setReply({ text, dirty: true });
   const [snoozing, setSnoozing] = useState(false);
   const hiddenVer = useHiddenVersion();
   // Messages the person clicked open (folded ones), per thread.
@@ -1486,6 +1346,18 @@ export function InboxThreadPane(props: {
   const outbox = useOutbox();
   // The thread's Gmail labels (STARRED, Label_…) from the mail read, changed at once by S and L; and their names.
   const [labels, setLabels] = useState<Set<string> | null>(null);
+  // The conversation on screen: a star or label that changes later (Z, a failure) after J/K changes only its own.
+  const shownId = useRef(id);
+  shownId.current = id;
+  const toggleLabel = useCallback((thread: string, lid: string, on: boolean) => {
+    if (shownId.current !== thread) return;
+    setLabels((l) => {
+      const n = new Set(l ?? []);
+      if (on) n.add(lid);
+      else n.delete(lid);
+      return n;
+    });
+  }, []);
   const [labelNames, setLabelNames] = useState<MailLabel[]>([]);
   const [labeling, setLabeling] = useState(false);
   const [details, setDetails] = useState<string | null>(null);
@@ -1500,19 +1372,14 @@ export function InboxThreadPane(props: {
     const raw =
       k !== "inbox" && k !== "channels" && k !== "scheduled"
         ? viewThreads(data.threads, k, now, src)
-        : (() => {
-            // The Inbox: the split picked in the list (inboxsplits.ts).
-            const splits = splitsOf(data.splits, data.sources);
-            const lists = splitLists(data.threads, splits, data.sources, now, src);
-            return noReplyFirst(lists.get(currentSplit(splits, readKept<string | null>("inbox:split", null), lists).id) ?? [], outbox?.followups ?? []);
-          })();
+        : noReplyFirst(viewThreads(data.threads, "inbox", now, src), outbox?.followups ?? []);
     return raw.filter((x) => x.id === id || !isThreadHidden(x));
-  }, [data.threads, data.sources, data.splits, now, outbox, id, hiddenVer]);
+  }, [data.threads, data.sources, now, outbox, id, hiddenVer]);
   const source = data.sources.find((s) => s.id === (full ?? brief)?.source);
   const slackEmoji = useSlackEmoji(source?.channel === "slack");
 
   useEffect(() => {
-    setDirty(false);
+    setReply({ text: "", dirty: false });
     setFull(null);
     setError(null);
     setOpened(new Set());
@@ -1530,19 +1397,13 @@ export function InboxThreadPane(props: {
     setRemindOpen(false);
     setLaterOpen(false);
   }, [id]);
-  // Undo of a send (Z, the toast's Undo, Edit of a send later): the compose comes back exactly as it was at Send.
+  // Undo of a send (Z, the toast's Undo, Edit of a send later, a failure): the compose comes back as it was at Send.
+  // It waits for the conversation to load, so a newer draft (or text typed since) is known and kept (`givenBack` below).
+  const [back, setBack] = useState<{ id: string; body: OutBody; snap?: Snapshot } | null>(null);
   useEffect(() => {
     const restore = () => {
       const r = takeRestore(id);
-      if (!r) return;
-      const snap = (r.snap ?? {}) as { compose?: Compose; text?: string; fwdText?: string; remind?: Remind | null; broadcast?: boolean };
-      const c: Compose = snap.compose ?? { mode: r.body.mode ?? "all", msg: r.body.msg, ...(r.body.to || r.body.cc ? { to: r.body.to, cc: r.body.cc, edited: true } : {}) };
-      setCompose(c);
-      if (c.mode === "forward") setFwdText(snap.fwdText ?? r.body.text ?? "");
-      else (setDraft(snap.text ?? r.body.text ?? ""), setDirty(true));
-      setRemind(snap.remind ?? null);
-      setBroadcast(!!snap.broadcast);
-      window.setTimeout(() => box.current?.focus(), 0);
+      if (r) setBack({ id, ...r });
     };
     restore();
     window.addEventListener(INBOX_RESTORE, restore);
@@ -1550,10 +1411,14 @@ export function InboxThreadPane(props: {
   }, [id]);
   const isMail = source?.channel === "email" && !!source.connector;
   const msgCount = full?.messages.length ?? 0;
+  // The conversation whose Gmail read has answered (or failed): until then the thread shows plain text, so the
+  // "Loading the whole conversation…" line stays up while it turns into the mail itself (HTML, attachments, labels).
+  const [mailRead, setMailRead] = useState<string | null>(null);
+  const mailWaiting = isMail && msgCount > 0 && mailRead !== id;
   useEffect(() => {
     if (!isMail || !msgCount) return;
     let live = true;
-    api.inboxMail(id).then(
+    api.inboxMail(id).finally(() => live && setMailRead(id)).then(
       (r) => {
         if (!live || !r.ok) return;
         setMail(new Map((r.messages ?? []).map((m) => [m.id, m])));
@@ -1634,8 +1499,23 @@ export function InboxThreadPane(props: {
     };
   }, [id, brief?.updatedAt]);
   useEffect(() => {
-    if (!dirty) setDraft(full?.draft?.text ?? "");
-  }, [full?.draft?.text, full?.draft?.at, dirty]);
+    setReply((current) => current.dirty ? current : { text: full?.draft?.text ?? "", dirty: false });
+  }, [full?.id, full?.draft?.text, full?.draft?.at]);
+  // After the effect above, so the text given back is the last word in this render.
+  useEffect(() => {
+    if (!back || back.id !== id || (full?.id !== id && !error)) return;
+    setBack(null);
+    const snap = (back.snap ?? {}) as { compose?: Compose; text?: string; fwdText?: string; remind?: Remind | null; broadcast?: boolean };
+    const b = back.body;
+    const c: Compose = snap.compose ?? { mode: b.mode ?? "all", msg: b.msg, ...(b.to || b.cc ? { to: b.to, cc: b.cc, edited: true } : {}) };
+    setCompose(c);
+    // What the box holds now (text typed since, or a newer draft) stays under the text given back (givenBackText).
+    if (c.mode === "forward") setFwdText(givenBackText(snap.fwdText ?? b.text ?? "", fwdText));
+    else editReply(givenBackText(snap.text ?? b.text ?? "", dirty ? draft : (full?.draft?.text ?? "")));
+    setRemind(snap.remind ?? null);
+    setBroadcast(!!snap.broadcast);
+    window.setTimeout(() => box.current?.focus(), 0);
+  }, [back, id, full, error, dirty, draft, fwdText]);
   // Opening marks it read.
   useEffect(() => {
     if (brief?.unread) void api.inboxEditThread(id, { unread: false }).catch(() => {});
@@ -1667,13 +1547,15 @@ export function InboxThreadPane(props: {
   const sendIt = useCallback((at?: number) => {
     if (!t) return;
     const name = quote(t.subject || who(t));
-    const snapshot = { compose, text: draft, fwdText, remind, broadcast };
+    // Fixed at Send: the message the page shows as answered. The server cannot choose it when the reply goes out, since a
+    // newer one may be there by then (docs/inbox.md).
+    const ms = threadOrder(full?.messages ?? t.messages);
+    const of = isSlackDm(source?.channel, t.ext) ? slackDmTarget(ms, compose.msg) : answeredMessage(ms, compose.msg);
+    const snapshot = { compose: { ...compose, msg: of?.id }, text: draft, fwdText, remind, broadcast };
     if (compose.mode === "forward") {
       const to = (compose.to ?? "").trim();
       if (!to.includes("@")) return flash(tr("Name who to forward it to.")), toBox.current?.focus();
-      // The message forwarded (as shown in the compose) and its attachments the person kept.
-      const ms = threadOrder(full?.messages ?? t.messages);
-      const of = (compose.msg && ms.find((m) => m.id === compose.msg)) || [...ms].reverse().find((m) => !m.fromMe) || ms.at(-1);
+      // The forwarded message's attachments the person kept.
       const files = (of && mail?.get(of.id)?.files ? mail.get(of.id)!.files : []).map((_, i) => i).filter((i) => !compose.drop?.includes(i));
       const body = { text: fwdText, mode: "forward" as const, msg: of?.id, to, cc: compose.cc, files };
       const rem = remind;
@@ -1689,13 +1571,12 @@ export function InboxThreadPane(props: {
     }
     const text = draft.trim();
     if (!text) return flash(tr("Nothing to send: write a reply or ask the agent for a draft."));
-    const how = isMail ? { mode: compose.mode, msg: compose.msg, ...(compose.edited ? { to: compose.to, cc: compose.cc } : {}) } : isSlack && broadcast ? { broadcast: true } : {};
+    if (isMail && compose.edited && !compose.to?.trim()) return flash(tr("Name who it goes to.")), toBox.current?.focus();
+    const how = isMail ? mailReplyFields(compose, of) : isSlack ? { msg: of?.id, ...(broadcast ? { broadcast: true } : {}) } : {};
     // Slack: "@Name" of a known person goes out as a real mention, &, < and > escaped as Slack wants.
-    const people = [...Object.entries(slack?.people ?? {}).map(([id, p]) => ({ id, name: p.name, full: p.full })), ...slackMembers.current];
-    const body = { text: isSlack ? toSlackText(text, people) : text, ...how };
+    const body = { text: isSlack ? toSlackText(text, mentionPool(slack, slackMembers.current)) : text, ...how };
     const rem = remind;
-    setDirty(false);
-    setDraft("");
+    setReply({ text: "", dirty: false });
     setCompose({ mode: "all" });
     setBroadcast(false);
     setRemind(null);
@@ -1705,14 +1586,17 @@ export function InboxThreadPane(props: {
       (e: Error) => (unhideThread(t.id), flash(tr("Not sent: {error}", { error: e.message }))),
     );
     goNext();
-  }, [t, draft, flash, tr, compose, fwdText, isMail, full, mail, isSlack, broadcast, slack, remind, goNext]);
+  }, [t, draft, flash, tr, compose, fwdText, isMail, full, mail, source?.channel, isSlack, broadcast, slack, remind, goNext]);
   const saveDraft = useCallback(() => {
     if (!t || !dirty) return;
     const old = t.draft?.text ?? null;
     undoable(tr("Edited the draft of {name}", { name: quote(t.subject || who(t)) }), () => api.inboxEditThread(t.id, { draft: draft.trim() ? draft : null }), () =>
       api.inboxEditThread(t.id, { draft: old }),
-    ).then(() => setDirty(false), (e: Error) => flash(e.message));
-  }, [t, dirty, draft, flash, tr]);
+    ).then(
+      (saved) => setReply((current) => replyAfterSave(current, reply, saved.draft?.text ?? "")),
+      (e: Error) => flash(e.message),
+    );
+  }, [t, reply, dirty, draft, flash, tr]);
   const done = useCallback(() => {
     if (!t) return;
     hideThread(t);
@@ -1720,6 +1604,8 @@ export function InboxThreadPane(props: {
     putAway(t, tr("Archived"), { state: "done", unread: false }, () => (unhideThread(t.id), reopen(t.id)())).catch((e: Error) => (unhideThread(t.id), flash(e.message)));
     goNext();
   }, [t, flash, goNext, reopen, tr]);
+  // Which of the draft's buttons waits for its call (Shorter, More formal, Draft it for me): it shimmers until then.
+  const [acting, setActing] = useState<string | null>(null);
   // A: put the cursor into this conversation's own session (on the right), made when it has none yet.
   const ask = useCallback(
     (what = "") => {
@@ -1731,12 +1617,14 @@ export function InboxThreadPane(props: {
   // Shorter, More formal: straight to the session, which rewrites the draft.
   const tell = useCallback(
     (what: string) => {
-      if (!t) return;
+      if (!t || acting) return;
+      setActing(what);
       sessionOf(t)
         .then((task) => api.reply(task, what, "continue"))
-        .then(() => (cant(tr("Asked for a new draft of {name}", { name: quote(t.subject || who(t)) }), tr("The agent already has the message.")), flash(tr("The agent rewrites the draft"))), (e: Error) => flash(e.message));
+        .then(() => (cant(tr("Asked for a new draft of {name}", { name: quote(t.subject || who(t)) }), tr("The agent already has the message.")), flash(tr("The agent rewrites the draft"))), (e: Error) => flash(e.message))
+        .finally(() => setActing(null));
     },
-    [t, flash, tr],
+    [t, flash, tr, acting],
   );
   // Reply (R), Reply all (↵), Forward (F), from the thread or one message's own buttons.
   const startCompose = useCallback((mode: Compose["mode"], msg?: string) => {
@@ -1748,20 +1636,14 @@ export function InboxThreadPane(props: {
   const star = useCallback(() => {
     if (!t || !labels) return;
     const on = !labels.has("STARRED");
-    const set = (v: boolean) =>
-      setLabels((l) => {
-        const n = new Set(l ?? []);
-        if (v) n.add("STARRED");
-        else n.delete("STARRED");
-        return n;
-      });
+    const set = (v: boolean) => toggleLabel(t.id, "STARRED", v);
     set(on);
     const name = quote(t.subject || who(t));
     flash(on ? tr("Starred") : tr("Star removed"), { undo: true });
     undoable(on ? tr("Starred {name}", { name }) : tr("Unstarred {name}", { name }), () => api.inboxGmail(t.id, on ? "star" : "unstar"), () => (set(!on), api.inboxGmail(t.id, on ? "unstar" : "star"))).catch(
       (e: Error) => (set(!on), flash(e.message)),
     );
-  }, [t, labels, flash, tr]);
+  }, [t, labels, flash, tr, toggleLabel]);
   // #: into Gmail's trash and out of the Inbox (Z brings it back from the trash).
   const trash = useCallback(() => {
     if (!t) return;
@@ -1780,13 +1662,7 @@ export function InboxThreadPane(props: {
   const setLabel = useCallback(
     (lid: string, add: boolean) => {
       if (!t) return;
-      const set = (v: boolean) =>
-        setLabels((l) => {
-          const n = new Set(l ?? []);
-          if (v) n.add(lid);
-          else n.delete(lid);
-          return n;
-        });
+      const set = (v: boolean) => toggleLabel(t.id, lid, v);
       set(add);
       const name = labelNames.find((l) => l.id === lid)?.name ?? "";
       undoable(
@@ -1795,7 +1671,7 @@ export function InboxThreadPane(props: {
         () => (set(!add), api.inboxGmail(t.id, "labels", add ? { remove: [lid] } : { add: [lid] })),
       ).catch((e: Error) => (set(!add), flash(e.message)));
     },
-    [t, flash, tr, labelNames],
+    [t, flash, tr, labelNames, toggleLabel],
   );
   const openLabels = useCallback(() => {
     setLabeling(true);
@@ -1808,27 +1684,28 @@ export function InboxThreadPane(props: {
     props.onBack();
   }, [t, flash, reopen, props, tr]);
   const researchNow = useCallback(() => {
-    if (!t) return;
-    api.inboxResearch(t.id).then(
-      () => flash(tr("The agent researches it and writes a draft")),
-      (e: Error) => flash(e.message),
-    );
-  }, [t, flash, tr]);
+    if (!t || acting) return;
+    setActing("research");
+    api.inboxResearch(t.id)
+      .then(
+        () => flash(tr("The agent researches it and writes a draft")),
+        (e: Error) => flash(e.message),
+      )
+      .finally(() => setActing(null));
+  }, [t, flash, tr, acting]);
 
   // ⌘K's commands (inboxcommands.ts) for this conversation, the same as its keys.
   const runAct = useCallback(
     (a: InboxAct) => {
       if (!t) return;
       if (a === "compose") return void window.dispatchEvent(new Event(INBOX_COMPOSE));
-      if (a.startsWith("view:") || a.startsWith("source:") || a.startsWith("split") || a === "search") {
-        // The list's views, channels and splits: back to the list, which takes them.
+      if (a.startsWith("view:") || a.startsWith("source:") || a === "search") {
+        // The list's views and channels: back to the list, which takes them.
         if (a.startsWith("view:")) writeKept("inbox:view", a.slice(5));
-        if (a.startsWith("split:")) (writeKept("inbox:view", "inbox"), writeKept("inbox:split", a.slice(6)));
-        if (a === "splits:edit") writeKept("inbox:view", "inbox");
         if (a === "source:all") writeKept("inbox:source", null);
         else if (a.startsWith("source:")) (writeKept("inbox:view", "inbox"), writeKept("inbox:source", a.slice(7)));
         props.onBack();
-        if (a === "search" || a === "splits:edit") window.setTimeout(() => window.dispatchEvent(new CustomEvent(INBOX_ACT, { detail: a })), 0);
+        if (a === "search") window.setTimeout(() => window.dispatchEvent(new CustomEvent(INBOX_ACT, { detail: a })), 0);
         return;
       }
       if (a === "done") return done();
@@ -1939,8 +1816,8 @@ export function InboxThreadPane(props: {
   const chat = !!source && source.channel !== "email";
   const dm = isSlackDm(source?.channel, t.ext);
   const fold = dm ? focusDm(shown, unfold) : foldThread(shown, chat, opened, unfold);
-  // A Slack DM: the reply goes into the thread of the newest message from the other side.
-  const target = dm ? slackDmTarget(shown) : undefined;
+  // A Slack DM: the reply goes into the thread of the newest message from the other side (after Undo: the one it answered).
+  const target = dm ? slackDmTarget(shown, compose.msg) : undefined;
   const sending = t.draft?.state === "sending";
   const openIds = (ids: string[]) => setOpened((o) => new Set([...o, ...ids]));
   const toWho = (() => {
@@ -1959,7 +1836,7 @@ export function InboxThreadPane(props: {
       const rcpt = recipientsLine(mm?.to ?? m.to, mm?.cc, me, tr("Me"));
       const open = details === m.id;
       return (
-        <article key={m.id} className={`ib-msg ib-mail ${m.fromMe ? "me" : ""}`}>
+        <article key={m.id} className={`ib-item ib-msg ib-mail ${m.fromMe ? "me" : ""}`}>
           <div className="ib-msg-main">
             <header className="ib-mh">
               <button /* design-lint: allow the message head itself opens the addresses */ type="button" className="ib-mh-who" onClick={() => setDetails(open ? null : m.id)} aria-expanded={open} data-tip={tr("Show the addresses")}>
@@ -2039,7 +1916,7 @@ export function InboxThreadPane(props: {
           m={sm}
           view={slack}
           emoji={slackEmoji}
-          className={`ib-msg ${m.fromMe ? "me" : ""} ${m.depth ? "reply" : ""} ${target?.id === m.id ? "target" : ""}`}
+          className={`ib-item ib-msg ${m.fromMe ? "me" : ""} ${m.depth ? "reply" : ""} ${target?.id === m.id ? "target" : ""}`}
           time={timeFull(m.at, now)}
           title={new Date(m.at).toLocaleString(loc())}
           fallback={<Avatar name={m.from} me={m.fromMe} />}
@@ -2048,7 +1925,7 @@ export function InboxThreadPane(props: {
         />
       );
     return (
-    <article key={m.id} className={`ib-msg ${m.fromMe ? "me" : ""} ${m.depth ? "reply" : ""} ${target?.id === m.id ? "target" : ""}`}>
+    <article key={m.id} className={`ib-item ib-msg ${m.fromMe ? "me" : ""} ${m.depth ? "reply" : ""} ${target?.id === m.id ? "target" : ""}`}>
       <Avatar name={m.from} me={m.fromMe} />
       <div className="ib-msg-main">
         <header>
@@ -2079,9 +1956,10 @@ export function InboxThreadPane(props: {
     </article>
     );
   };
-  // The compose's recipients: what the person typed, else the answered message's sender (Reply) or everyone (Reply all).
-  const answered = (compose.msg && shown.find((m) => m.id === compose.msg)) || [...shown].reverse().find((m) => !m.fromMe) || shown.at(-1);
-  const worked = answered && compose.mode !== "forward" ? replyRecipients(mailMsg(answered)?.from || answered.from, mailMsg(answered)?.to ?? answered.to, mailMsg(answered)?.cc, me, compose.mode === "all") : { to: "", cc: "" };
+  // The compose's recipients: what the person typed, else the answered message's sender, its Reply-To when it has one
+  // (Reply), or everyone (Reply all).
+  const answered = answeredMessage(shown, compose.msg);
+  const worked = answered && compose.mode !== "forward" ? replyRecipients(mailMsg(answered)?.from || answered.from, mailMsg(answered)?.to ?? answered.to, mailMsg(answered)?.cc, me, compose.mode === "all", mailMsg(answered)?.replyTo) : { to: "", cc: "" };
   const cTo = compose.edited || compose.mode === "forward" ? (compose.to ?? "") : worked.to;
   const cCc = compose.edited || compose.mode === "forward" ? (compose.cc ?? "") : worked.cc;
   const editRcpt = (f: { to?: string; cc?: string }) => setCompose((c) => ({ ...c, to: cTo, cc: cCc, ...f, edited: true }));
@@ -2093,6 +1971,11 @@ export function InboxThreadPane(props: {
         <Button variant="ghost" size="sm" className="ib-back" onClick={props.onBack} tip={tr("Back to the Inbox · Esc")} kbd="Esc">
           <I.back /> <span className="ib-btn-label">{tr("Inbox")}</span></Button>
         <span className="ib-sp" />
+        {props.onHide && (
+          <IconButton label={tr("Hide the Inbox message")} tip={tr("Hide the Inbox message and continue as a normal chat")} onClick={props.onHide}>
+            <I.eyeOff />
+          </IconButton>
+        )}
         {t.url && (
           <UiButton asChild variant="ghost" size="icon">
             <a href={t.url} target="_blank" rel="noreferrer" data-tip={tr("Open the original")} aria-label={tr("Open the original")}>
@@ -2135,7 +2018,7 @@ export function InboxThreadPane(props: {
         </IconButton>
         {/* Like a session's Later and Archive (Chat.tsx): they act on the conversation and its session together
             (routes/inbox.ts pairSessions). */}
-        <Button variant="ghost" size="sm" onClick={() => setSnoozing((x) => !x)} tip={tr("Later: hide until a time · H")} kbd="H">
+        <Button variant="ghost" size="sm" onClick={() => setSnoozing((x) => !x)} tip={tr("Remind me later… · H")} kbd="H">
           <I.clock /> <span className="ib-btn-label">{tr("Later")}</span></Button>
         <Button variant="ghost" size="sm" onClick={done} tip={tr("Archive · E")} kbd="E">
           <I.archive /> <span className="ib-btn-label">{tr("Archive")}</span></Button>
@@ -2175,21 +2058,21 @@ export function InboxThreadPane(props: {
               {labelNames
                 .filter((l) => labels.has(l.id))
                 .map((l) => (
-                  <span key={l.id} className="ib-label-chip">
-                    <span className="ib-label-dot" style={l.color ? { background: l.color } : undefined} />
+                  <UiBadge key={l.id}>
+                    <Dot size="sm" color={l.color || undefined} />
                     {l.name}
-                  </span>
+                  </UiBadge>
                 ))}
             </span>
           )}
         </div>
         {t.summary && (
           <div className="ib-summary">
-            <span className="ib-spark" aria-hidden>✦</span> {readable(t.summary)}
+            <span className="ib-spark" aria-hidden><I.sparkle /></span> {readable(t.summary)}
           </div>
         )}
         {slack && <SlackPlace view={slack} thread={t.ext.includes(":")} />}
-        {!full && <Shimmer className="ib-known">{tr("Loading the whole conversation…")}</Shimmer>}
+        {(!full || mailWaiting) && <Shimmer className="ib-known">{tr("Loading the whole conversation…")}</Shimmer>}
         {isSlack && slackWait && !slack ? (
           <div className="sl-wait" role="status" aria-label={tr("Loading the conversation from Slack…")}>
             {[0, 1, 2].map((i) => (
@@ -2208,13 +2091,13 @@ export function InboxThreadPane(props: {
             f.kind === "open" ? (
               msg(f.m)
             ) : f.kind === "line" ? (
-              <button key={f.m.id} type="button" className="ib-fold" onClick={() => openIds([f.m.id])}>
+              <button key={f.m.id} type="button" className="ib-item ib-fold" onClick={() => openIds([f.m.id])}>
                 <b>{f.m.fromMe ? tr("You") : f.m.from.replace(/\s*<.*>$/, "")}</b>
                 <span className="ib-fold-text">{readable(f.m.text).replace(/\s+/g, " ").slice(0, 200)}</span>
                 <span className="ib-at">{timeFull(f.m.at, now)}</span>
               </button>
             ) : (
-              <button key={`more-${f.ids[0]}`} type="button" className="ib-more" onClick={() => setUnfold(true)}>
+              <button key={`more-${f.ids[0]}`} type="button" className="ib-item ib-more" onClick={() => setUnfold(true)}>
                 <span>{dm ? (f.ids.length > 1 ? tr("↑ Show {n} earlier messages", { n: f.ids.length }) : tr("↑ Show {n} earlier message", { n: f.ids.length })) : tr("{n} more messages", { n: f.ids.length })}</span>
               </button>
             ),
@@ -2224,7 +2107,7 @@ export function InboxThreadPane(props: {
         <ThreadTiming thread={t.id} outbox={outbox} flash={flash} />
         <div className={`ib-draft ${t.draft?.state === "failed" ? "failed" : ""} ${t.draft ? "" : "empty"}`}>
           <div className="ib-draft-head">
-            {(t.draft || !isMail) && <span className="ib-tag draft">{t.draft ? (t.draft.by === "person" ? tr("Your draft") : tr("Draft")) : tr("Reply")}</span>}
+            {(t.draft || !isMail) && <Tag tone="outline">{t.draft ? (t.draft.by === "person" ? tr("Your draft") : tr("Draft")) : tr("Reply")}</Tag>}
             {t.draft?.by === "agent" && (
               <span className="ib-by">
                 {tr("by its agent")}
@@ -2296,7 +2179,7 @@ export function InboxThreadPane(props: {
                       <span key={`${f.name}-${i}`} className={`ib-file ${out ? "out" : ""}`} title={f.mime}>
                         <I.clip /> {f.name}
                         {f.size ? <span className="muted"> · {fileSize(f.size)}</span> : null}
-                        <IconButton size="xs" className="ib-file-x" onClick={flip} label={out ? tr("Attach {name} again", { name: f.name }) : tr("Leave out {name}", { name: f.name })} tip={out ? tr("Attach again") : tr("Leave out")}>
+                        <IconButton size="sm" className="ib-file-x" onClick={flip} label={out ? tr("Attach {name} again", { name: f.name }) : tr("Leave out {name}", { name: f.name })} tip={out ? tr("Attach again") : tr("Leave out")}>
                           {out ? <I.plus /> : <I.close />}
                         </IconButton>
                       </span>
@@ -2313,7 +2196,7 @@ export function InboxThreadPane(props: {
             value={draft}
             disabled={sending}
             placeholder={t.draft ? "" : t.researching ? tr("Or write it yourself…") : tr("Write a reply yourself, or let the agent draft it…")}
-            onChange={(e) => (setDraft(e.target.value), setDirty(true))}
+            onChange={(e) => editReply(e.target.value)}
             onBlur={saveDraft}
             rows={Math.min(18, Math.max(3, draft.split("\n").length + 1))}
           />
@@ -2322,7 +2205,7 @@ export function InboxThreadPane(props: {
             <SlackCompose
               box={box}
               text={draft}
-              setText={(v) => (setDraft(v), setDirty(true))}
+              setText={editReply}
               threadId={t.id}
               view={slack}
               emoji={slackEmoji}
@@ -2345,17 +2228,17 @@ export function InboxThreadPane(props: {
               </Button>
             ) : t.draft ? (
               <>
-                <Button variant="ghost" size="sm" onClick={() => tell("Make the draft shorter, same style.")}>
+                <Button variant="ghost" size="sm" busy={acting === "Make the draft shorter, same style."} disabled={!!acting} onClick={() => tell("Make the draft shorter, same style.")}>
                   {tr("Shorter")}
                 </Button>
-                <Button variant="ghost" size="sm" onClick={() => tell("Make the draft a bit more formal, same style otherwise.")}>
+                <Button variant="ghost" size="sm" busy={acting === "Make the draft a bit more formal, same style otherwise."} disabled={!!acting} onClick={() => tell("Make the draft a bit more formal, same style otherwise.")}>
                   {tr("More formal")}
                 </Button>
                 <Button variant="ghost" size="sm" onClick={() => ask(tr("Rewrite the draft: "))} tip={tr("Ask for other changes · A")} kbd="A">
                   {tr("Other changes")}</Button>
               </>
             ) : (
-              <Button variant="ghost" size="sm" onClick={researchNow} disabled={!!t.researching}>
+              <Button variant="ghost" size="sm" onClick={researchNow} busy={acting === "research"} disabled={!!t.researching || !!acting}>
                 {t.waits ? tr("Draft anyway") : tr("Draft it for me")}
               </Button>
             )}
@@ -2364,7 +2247,7 @@ export function InboxThreadPane(props: {
             <SnippetBox
               box={box}
               text={fwd ? fwdText : draft}
-              setText={fwd ? setFwdText : (v) => (setDraft(v), setDirty(true))}
+              setText={fwd ? setFwdText : editReply}
               to={isMail ? cTo : answered && !answered.fromMe ? answered.from : ""}
               onApply={isMail ? (a) => (a.to || a.cc) && editRcpt({ to: addRecipients(cTo, a.to), cc: addRecipients(cCc, a.cc) }) : undefined}
             />
@@ -2373,12 +2256,11 @@ export function InboxThreadPane(props: {
                 className="ib-discard"
                 title={tr("Discard the draft")} label={tr("Discard the draft")}
                 onClick={() => {
-                  setDirty(false);
+                  setReply({ text: t.draft?.text ?? "", dirty: false });
                   const old = t.draft?.text ?? null;
-                  undoable(tr("Discarded the draft of {name}", { name: quote(t.subject || who(t)) }), () => api.inboxEditThread(t.id, { draft: null }), () => api.inboxEditThread(t.id, { draft: old })).then(
-                    () => flash(tr("Draft discarded"), { undo: true }),
-                    (e: Error) => flash(e.message),
-                  );
+                  // Said at once; the draft leaves with the server's update, and a refusal shows instead.
+                  flash(tr("Draft discarded"), { undo: true });
+                  undoable(tr("Discarded the draft of {name}", { name: quote(t.subject || who(t)) }), () => api.inboxEditThread(t.id, { draft: null }), () => api.inboxEditThread(t.id, { draft: old })).catch((e: Error) => flash(e.message));
                 }}
               >
                 <I.trash />
@@ -2399,58 +2281,107 @@ export function InboxThreadPane(props: {
   );
 }
 
-/** The right side of a conversation without its own chat: the person opens one (Open a chat) or asks for a draft. */
+/** The right side of a conversation without its own chat: the normal chat view, empty. The chat (a session) starts
+ *  only with the person's first message there; until then nothing runs. "Draft it for me" goes to the Inbox manager. */
 export function InboxNoSession({ id, data, flash }: { id: string; data: InboxState; flash: Flash }) {
   const tr = useT();
   const t = data.threads.find((x) => x.id === id);
   const slackEmoji = useSlackEmoji(data.sources.some((x) => x.id === t?.source && x.channel === "slack"));
-  const [busy, setBusy] = useState(false);
+  const [messages, update] = useReducer(firstMessages, new Map());
+  const { draft, sent } = messages.get(id) ?? { draft: "", sent: null };
+  const setDraft = (text: string) => update({ id, value: { draft: text, sent: null } });
+  const [drafting, setDrafting] = useState(false);
+  const box = useRef<HTMLTextAreaElement | null>(null);
+  useEffect(() => {
+    setDrafting(false);
+  }, [id]);
   const model = data.auto?.resolved?.model;
+  const title = (t?.subject ? emojify(t.subject, slackEmoji) : "") || t?.people.join(", ") || tr("Conversation");
+  const send = () => {
+    const text = draft.trim();
+    if (!t || !text || sent !== null) return;
+    update({ id, value: { draft: "", sent: text } });
+    api.inboxSession(t.id, text).then(
+      // Show the chat now: the thread's link comes with the next Inbox load too, but that load can take seconds.
+      (r) => {
+        update({ id, value: null });
+        window.dispatchEvent(new CustomEvent(INBOX_LINK_EVENT, { detail: { thread: t.id, task: r.task } }));
+      },
+      (e: Error) => {
+        setDraft(text);
+        flash(e.message);
+      },
+    );
+  };
   return (
-    <div className="ib-nosession-wrap">
-      <header className="ib-nosession-head">{(t?.subject ? emojify(t.subject, slackEmoji) : "") || t?.people.join(", ") || tr("Conversation")}</header>
-      <div className="ib-nosession">
-      <div className="empty-ico">
-        <I.message />
+    <div className="chat ib-prechat">
+      <header className="chat-head">
+        <div className="chat-title">
+          <span className="ib-prechat-title">{title}</span>
+        </div>
+      </header>
+      <div className="chat-scroll">
+        <div className="chat-body-wrap">
+          <div className="chat-body">
+            {sent !== null ? (
+              <>
+                <div className="msg-user">
+                  <div className="msg-body">
+                    <Md text={sent} />
+                  </div>
+                </div>
+                <div className="ib-prechat-status muted">
+                  <Shimmer>{tr("Starting the chat…")}</Shimmer>
+                </div>
+              </>
+            ) : (
+              <div className="ib-prechat-empty">
+                <div className="empty-ico">
+                  <I.message />
+                </div>
+                <h3>{tr("Ask about this conversation")}</h3>
+                <p className="muted">{tr("An agent reads the whole thread and can research, draft and send. It starts with your first message.")}</p>
+                <Button
+                  size="sm"
+                  disabled={drafting || !t}
+                  onClick={() => {
+                    if (!t) return;
+                    setDrafting(true);
+                    api.inboxResearch(t.id).then(
+                      () => (setDrafting(false), flash(tr("The Inbox manager researches it and writes a draft"))),
+                      (e: Error) => (setDrafting(false), flash(e.message)),
+                    );
+                  }}
+                >
+                  {tr("Draft it for me")}
+                </Button>
+                {model && <p className="muted ib-model-line">{tr("Runs on {model}. Change it in Inbox › Channels and style.", { model: niceModel(model) })}</p>}
+              </div>
+            )}
+          </div>
+        </div>
       </div>
-      <h3>{tr("No chat on this conversation yet")}</h3>
-      <p className="muted">
-        {data.auto?.on
-          ? tr("The Inbox manager sorts new messages and drafts replies. Open a chat to talk about this conversation with an agent of its own: it reads the whole thread and can research, draft and send.")
-          : tr("Open a chat to talk about this conversation with an agent of its own: it reads the whole thread and can research, draft and send. Or turn on the Inbox manager in Channels and style.")}
-      </p>
-      <div className="row">
-        <Button
-          variant="primary" size="sm"
-          disabled={busy || !t}
-          onClick={() => {
-            if (!t) return;
-            setBusy(true);
-            api.inboxResearch(t.id).then(
-              () => (setBusy(false), flash(tr("The Inbox manager researches it and writes a draft"))),
-              (e: Error) => (setBusy(false), flash(e.message)),
-            );
-          }}
-        >
-          {tr("Draft it for me")}
-        </Button>
-        <Button
-          size="sm"
-          disabled={busy || !t}
-          onClick={() => {
-            if (!t) return;
-            setBusy(true);
-            api.inboxSession(t.id).then(
-              () => {},
-              (e: Error) => (setBusy(false), flash(e.message)),
-            );
-          }}
-        >
-          {tr("Open a chat")}
-        </Button>
-      </div>
-      {model && <p className="muted ib-model-line">{tr("Runs on {model}. Change it in Inbox › Channels and style.", { model: niceModel(model) })}</p>}
-      </div>
+      <ChatComposer
+        framed
+        className={draft.trim() ? "can-send" : undefined}
+        textareaRef={box}
+        value={draft}
+        disabled={sent !== null || !t}
+        placeholder={tr("Ask about this conversation…")}
+        rows={Math.min(10, Math.max(1, draft.split("\n").length))}
+        onChange={(e) => setDraft(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+            e.preventDefault();
+            send();
+          }
+        }}
+        right={
+          <IconButton className="send" disabled={!draft.trim() || sent !== null || !t} onClick={send} tip={tr("Send · ↵ (⇧↵ new line)")} label={tr("Send")}>
+            <I.arrowUp />
+          </IconButton>
+        }
+      />
     </div>
   );
 }
@@ -2459,20 +2390,28 @@ export function InboxNoSession({ id, data, flash }: { id: string; data: InboxSta
 export function useInbox(on: boolean): [InboxState | null, () => void] {
   const [data, setData] = useState<InboxState | null>(null);
   const load = useCallback(() => {
-    api.inbox().then(setData, () => {});
+    api.inbox().then((d) => inboxLoaded(d) && setData(d), () => {});
   }, []);
   useEffect(() => {
     if (!on) return;
     load();
     const h = () => load();
+    // A conversation's chat just started (InboxNoSession): link it here at once, before the next full load.
+    const link = (e: Event) => {
+      const { thread, task } = (e as CustomEvent<{ thread: string; task: string }>).detail;
+      setData((d) => (d ? { ...d, threads: d.threads.map((x) => (x.id === thread ? { ...x, task } : x)) } : d));
+    };
     window.addEventListener(INBOX_EVENT, h);
+    window.addEventListener(INBOX_LINK_EVENT, link);
     const iv = setInterval(load, 120_000);
     return () => {
       window.removeEventListener(INBOX_EVENT, h);
+      window.removeEventListener(INBOX_LINK_EVENT, link);
       clearInterval(iv);
     };
   }, [on, load]);
   return [data, load];
 }
 export const INBOX_EVENT = "taskdesk:inbox";
+const INBOX_LINK_EVENT = "taskdesk:inbox-link";
 export type { InboxData };

@@ -3,7 +3,8 @@
 // /api/tasks?archived=none, slim and with an ETag, so most reads are a 304) every minute, longer after failures, and
 // shows a system notification when a task newly needs the person there. A click switches to that server and opens the
 // task. The rule of "needs the person" is the server's badge rule (server/push.ts badgeFor: web/view.ts viewOf,
-// quietAway, needsPerson), written again here for CommonJS and run against web/view.cases.json (watch.test.cjs).
+// quietAway, needsPerson, and a teammate's task offered to the person, offeredTo), written again here for CommonJS and
+// run against web/view.cases.json (watch.test.cjs).
 
 /** The task waits for the person: an open card, or a stop not yet put away (web/view.ts needsYou). */
 const needsYou = (t) => !!t.asking || (!t.busy && t.status !== 'working' && !!t.pending && t.pending !== 'reply');
@@ -15,7 +16,8 @@ function viewOf(t, now = Date.now()) {
   if (!t.asking && (t.busy || t.status === 'working')) return 'working';
   if (t.remindAt && t.remindAt > now) return 'reminders';
   if (needsYou(t)) return 'input';
-  if (workflow && !(t.status === 'input' && t.pending === 'reply')) return 'workflows';
+  // A Bot that is not ended counts like a schedule even without routines (web/view.ts viewOf, rule 5).
+  if ((workflow || !!t.bot) && !(t.status === 'input' && t.pending === 'reply')) return 'workflows';
   return 'input';
 }
 
@@ -31,9 +33,17 @@ function needsPerson(t, person) {
   return (b.manager || t.owner) === person;
 }
 
-/** The tasks of a server's list that need the person now (the server's own badge count). */
+/** A teammate's task offered to the person, not taken yet (web/view.ts offeredTo): it waits for their Take it over. */
+const offeredTo = (t, person) => person !== null && person !== undefined && t.owner !== person && !!t.ownerOffer && t.ownerOffer.to === person && !t.ownerOffer.taken;
+
+/** A task the lists hide (server/store.ts isHiddenTask): the assistant's chat, the Inbox's sessions. The server counts one
+ *  only as a fixed Bot with a row (server/fixedbots.ts: it works or needs the person). Which Inbox session is the
+ *  manager is in the server's inbox.json, not in this list, so here a hidden task counts while it needs the person. */
+const hiddenTask = (t) => t.channel === 'whatsapp' || (t.channel === 'inbox' && !t.listed);
+
+/** The tasks of a server's list that need the person now (the server's own badge count, also the offers to them). */
 function needing(tasks, person, now = Date.now()) {
-  return (Array.isArray(tasks) ? tasks : []).filter((t) => t && typeof t.id === 'string' && viewOf(t, now) === 'input' && !quietAway(t) && needsPerson(t, person));
+  return (Array.isArray(tasks) ? tasks : []).filter((t) => t && typeof t.id === 'string' && (!hiddenTask(t) || needsYou(t)) && (offeredTo(t, person) || (viewOf(t, now) === 'input' && !quietAway(t) && needsPerson(t, person))));
 }
 
 /**
@@ -55,14 +65,15 @@ function notifyText(server, fresh, L = (s, v) => s.replace(/\{(\w+)\}/g, (m, k) 
   const why =
     t.pending === 'ask' || t.asking ? L('Has a question') : t.pending === 'done' ? L('Is done') : t.pending === 'limit' ? L('Hit a usage limit') : t.pending === 'error' ? L('Stopped with an error') : t.pending === 'stopped' ? L('Stopped') : L('Needs you');
   const more = fresh.length > 1 ? ` ${L('(+{n} more)', { n: fresh.length - 1 })}` : '';
-  return { title: `${server}: ${String(t.title || L('A task')).slice(0, 120)}`, body: `${why}${more}` };
+  return { title: `${server}: ${String(t.title || L('A chat')).slice(0, 120)}`, body: `${why}${more}` };
 }
 
 /**
- * One watcher: reads the list of `base` with `headers` through `fetchImpl` and reports {count, fresh} after each read
- * that worked. start/stop; nothing runs after stop. `person` comes from GET /api/me once.
+ * One watcher: reads the list of `base` with `headers` through `fetchImpl` and reports {count, fresh, seen} after each read
+ * that worked. start/stop; nothing runs after stop. `person` comes from GET /api/me once. `seen` (the last watcher's for this
+ * server) carries what it saw, so a watcher made again notifies what began to wait in between.
  */
-function createWatcher({ base, headers = {}, fetchImpl, onRead, log = () => {}, delay = nextDelay, setTimer = setTimeout, clearTimer = clearTimeout }) {
+function createWatcher({ base, headers = {}, seen: seenBefore = null, fetchImpl, onRead, log = () => {}, delay = nextDelay, setTimer = setTimeout, clearTimer = clearTimeout }) {
   let timer = null;
   let stopped = false;
   let inFlight = false;
@@ -71,26 +82,30 @@ function createWatcher({ base, headers = {}, fetchImpl, onRead, log = () => {}, 
   let etag = '';
   let tasks = [];
   let person;
-  let seen = null;
+  let seen = seenBefore;
   const get = (p, extra = {}) => fetchImpl(`${base}${p}`, { headers: { 'x-taskdesk': '1', ...headers, ...extra }, cache: 'no-store', signal: AbortSignal.timeout(20_000) });
   async function read() {
     if (person === undefined) {
       const r = await get('/api/me');
+      if (stopped) return;
       if (!r.ok) throw new Error(`me ${r.status}`);
       const me = await r.json();
+      if (stopped) return;
       person = me?.multiplayer && me.person ? String(me.person) : null;
     }
     const r = await get('/api/tasks?archived=none', etag ? { 'if-none-match': etag } : {});
+    if (stopped) return;
     if (r.status !== 304) {
       if (!r.ok) throw new Error(`tasks ${r.status}`);
       const list = await r.json();
+      if (stopped) return;
       tasks = Array.isArray(list) ? list : Array.isArray(list?.tasks) ? list.tasks : [];
       etag = r.headers?.get?.('etag') || '';
     }
     const now = needing(tasks, person);
     const { fresh, ids } = freshOf(seen, now);
     seen = ids;
-    onRead({ count: now.length, fresh });
+    onRead({ count: now.length, fresh, seen });
   }
   async function tick() {
     timer = null;
@@ -139,11 +154,10 @@ function createWatcher({ base, headers = {}, fetchImpl, onRead, log = () => {}, 
 
 /**
  * Which saved servers get a watcher: every one but the current. `local` (this computer's own service) only where it
- * runs while a server is shown (the Mac: the private side) and not while its own window is open (that window tells
- * itself). A server on the Taskdesk network needs its own node running (main.cjs starts it in the background).
+ * runs while a server is shown (the Mac). A server on the Dreamshift network needs its own node running (main.cjs starts it in the background).
  */
-function watchPlan(entries, currentId, { localRuns = false, privateOpen = false } = {}) {
-  return entries.filter((e) => e.id !== currentId && (e.id !== 'local' || (localRuns && !privateOpen)));
+function watchPlan(entries, currentId, { localRuns = false } = {}) {
+  return entries.filter((e) => e.id !== currentId && (e.id !== 'local' || localRuns));
 }
 
 /** The pending "open this task" after a click switched servers: kept only for that server and for 2 minutes. */

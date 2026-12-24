@@ -1,19 +1,26 @@
 // The phone apps' hidden web view for "Create my server" (TAS-291, docs/phone-setup.md): a small CommonJS require for
 // electron/phonesetup.cjs and the desktop app's files it uses (cloudcreate, createflow, createdlist, setupwatch,
 // setupclaim), with the little of Node they touch (Buffer for base64 and hex, crypto.randomBytes, process.env), and the
-// bridge to the app. The app puts the files' text into `TaskdeskPhone.files` before this runs (iOS: a user script,
-// Android: an asset page), then calls `TaskdeskPhone.receive(msg)`; this page posts its messages back with `post`.
+// bridge to the app. The app puts the files' text into `DreamshiftPhone.files` before this runs (iOS: a user script,
+// Android: an asset page), then calls `DreamshiftPhone.receive(msg)`; this page posts its messages back with `post`.
+// `TaskdeskPhone` is the same object under its old name: the phone apps still call `TaskdeskPhone.receive`.
 //
 // From the app: {type: 'start', saved, tz, channel, raw} | {type: 'act', action, params, token?} | {type: 'reply', id,
-// status, body, error?} | {type: 'forget', joined} | {type: 'stop'}.
+// status, body, error?} | {type: 'setupStart'} | {type: 'forget', joined} | {type: 'stop'}.
 // To the app: {type: 'request', id, url, method, headers, body} | the messages of phonesetup.cjs (model, watch, join,
-// end, persist) | {type: 'state', state} | {type: 'ready'} | {type: 'error', message}.
+// end, persist, texts) | {type: 'state', state} | {type: 'ready'} | {type: 'error', message}.
 // The provider token comes in only with an `act` of action `token` and lives in phonesetup.cjs's memory only.
 // Tested in phonesetup.test.cjs (runs this file in a vm with the real files).
 (function (root) {
   'use strict';
-  const T = (root.TaskdeskPhone = root.TaskdeskPhone || {});
+  const old = root.TaskdeskPhone;
+  const T = root.DreamshiftPhone || old || {};
   T.files = T.files || {};
+  if (old && old !== T && old.files) for (const k of Object.keys(old.files)) if (!(k in T.files)) T.files[k] = old.files[k];
+  if (old && old !== T && typeof old.post === 'function' && typeof T.post !== 'function') T.post = old.post;
+  root.DreamshiftPhone = T;
+  // Old name kept until 2027-06-30 (the iPhone and Android apps call TaskdeskPhone.receive; electron/phonesetup.test.cjs).
+  root.TaskdeskPhone = T;
 
   // ---------- the little of Node the files use ----------
   const B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
@@ -137,6 +144,12 @@
       if (msg.type === 'act') {
         Promise.resolve(setup.act(String(msg.action), msg.params || {}, msg.action === 'token' ? String(msg.token || '') : ''))
           .then((r) => post({ type: 'state', state: setup.state(), ...(r === 'leave' ? { leave: true } : {}) }))
+          .catch((e) => post({ type: 'error', message: String((e && e.message) || e) }));
+        return;
+      }
+      if (msg.type === 'setupStart') {
+        Promise.resolve(setup.setupStart())
+          .then(() => post({ type: 'state', state: setup.state() }))
           .catch((e) => post({ type: 'error', message: String((e && e.message) || e) }));
         return;
       }

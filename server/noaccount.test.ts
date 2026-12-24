@@ -55,7 +55,7 @@ function assertWaitingNoModel(taskId: string) {
   assert.ok(!after.limitLogin, 'nothing expired either');
   const said = store.getEvents(taskId).filter((e) => e.kind === 'status').map((e) => (e.kind === 'status' ? e.text : '')).join('\n');
   assert.ok(said.includes(NO_MODEL_TEXT), said);
-  assert.match(said, /Settings › AI models/);
+  assert.match(said, /Settings › AI providers/);
   assert.doesNotMatch(said, /usage limit|usage cap|all limited/i);
   assert.ok(!fs.existsSync(path.join(log, 'started')), 'no session started');
 }
@@ -109,7 +109,7 @@ test('the model connected after that: the task goes on without a word about a us
     const notes = () => store.getEvents(task.id).filter((e) => e.kind === 'user' && e.by === 'system').map((e) => (e.kind === 'user' ? e.text : '')).join('\n');
     for (let i = 0; i < 100 && !notes(); i++) await new Promise((r) => setTimeout(r, 50));
     const note = notes();
-    assert.match(note, /moved this task to OpenRouter\. Continue where you stopped\./, note);
+    assert.match(note, /moved this chat to OpenRouter\. Continue where you stopped\./, note);
     assert.doesNotMatch(note, /usage limit/i);
   } finally {
     fs.rmSync(path.join(data, 'providers.json'), { force: true });

@@ -3,6 +3,7 @@
 // whose answer was lost while the service got the message shows as sent; a send that really did not get through shows
 // "Not sent" with Retry. Pure, tested in unsent.test.ts.
 import type { ChatEvent } from "./api.ts";
+import { isOutboxEcho, matchesEchoText } from "./outbox.ts";
 
 /** `sending`: the call runs. `sent`: the service answered OK, its copy of the event is not here yet. `failed`: the call
  *  did not get through (network, timeout, the service restarting): the bubble shows Retry. */
@@ -15,6 +16,9 @@ export type PendingMsg = {
   state: SendState;
   /** when the state last changed */
   at: number;
+  /** A message kept across a reload (the outbox, optimistic.ts): the event ids of then are gone, only the time of the
+   *  newest event the chat had when it was sent is known (the service's clock); its copy is newer. */
+  after?: number;
 };
 
 /** A sent message the service answered for but whose event did not come stays at most this long (a full load of the
@@ -23,13 +27,11 @@ export const SENT_KEEP_MS = 15_000;
 /** A full load of the chat that finished this long after the service's OK is the truth: the event is in it, or the
  *  service shows it under another text (a note, files). */
 export const SYNC_GRACE_MS = 2_000;
-/** The longest the reply call may run before it counts as not sent (api.ts `reply`): the service answers at once. */
-export const SEND_TIMEOUT_MS = 30_000;
 
-const same = (a: string, b: string) => a.trim() === b.trim();
+
 
 /** The service's copy of a local message: a new event (not there when it was sent) from the person with the same text. */
-export function isEcho(e: ChatEvent, l: Pick<PendingMsg, "ev" | "seen">): boolean {
+export function isEcho(e: ChatEvent, l: Pick<PendingMsg, "ev" | "seen"> & { state?: SendState }): boolean {
   if (l.seen.has(e.id) || e.kind !== "user" || e.by !== "person") return false;
   // In a team task the service's copy names its author: another person's text or voice message is never the copy
   // of mine, also not of a dictated message sent as text before its transcript was ready.
@@ -37,9 +39,13 @@ export function isEcho(e: ChatEvent, l: Pick<PendingMsg, "ev" | "seen">): boolea
   // A voice message: the first new voice event (its text changes once the transcript is ready). Dictated text sent
   // before it was ready (`asText`): with Apple Speech the app sends the finished text as a plain message, so the
   // first new message of the person counts too (its text was not known when the bubble showed).
-  if (l.ev.voice) return !!e.voice || !!l.ev.voice.asText;
+  if (l.ev.voice) {
+    // After an upload failed, an unrelated later message must not discard the only copy of the recording.
+    if (l.state === "failed") return !!e.voice && e.voice.id === l.ev.voice.id;
+    return !!e.voice || !!l.ev.voice.asText;
+  }
   const t = l.ev.text.trim();
-  return same(e.text, t) || e.text.startsWith(`${t}\n\nAttached files`) || e.text.startsWith(`${t}\n\nElements picked in the preview`);
+  return matchesEchoText(e.text, t);
 }
 
 /**
@@ -49,8 +55,19 @@ export function isEcho(e: ChatEvent, l: Pick<PendingMsg, "ev" | "seen">): boolea
  */
 export function isLost(e: unknown): boolean {
   if (!(e instanceof Error)) return false;
-  if (e.name === "TypeError" || e.name === "AbortError" || e.name === "TimeoutError" || e.name === "NetworkError") return true;
+  // LostError: the request rule (connection.ts) used up the send's budget without an answer of the service.
+  if (e.name === "LostError" || e.name === "TypeError" || e.name === "AbortError" || e.name === "TimeoutError" || e.name === "NetworkError") return true;
   return /^HTTP (0|502|503|504)$/.test(e.message);
+}
+
+/** The time of the newest event the chat had when a message was sent: the service adds its copy later (event times are
+ *  the service's clock, store.ts addEvent). An older page of the chat (scrolling up, Show earlier items, ⌘F, a quote)
+ *  brings events that were never in `seen`, all older than that: an earlier message of mine with the same text, or any
+ *  earlier voice message, is not the copy. */
+function sentAfter(evs: ChatEvent[], seen: Set<string>): number {
+  let at = -Infinity;
+  for (const e of evs) if (seen.has(e.id) && e.at > at) at = e.at;
+  return at;
 }
 
 /**
@@ -62,7 +79,12 @@ export function isLost(e: unknown): boolean {
 export function settle(msgs: PendingMsg[], evs: ChatEvent[], now: number, synced: number | null, online: boolean): PendingMsg[] {
   const consumed = new Set<string>();
   const remaining = msgs.filter((m) => {
-    const echo = evs.find((e) => !consumed.has(e.id) && isEcho(e, m));
+    // Kept across a reload: the outbox rule of every app (outbox.ts, outbox.cases.json).
+    const kept = !m.seen.size && m.after !== undefined && !m.ev.voice;
+    const after = sentAfter(evs, m.seen);
+    const echo = kept
+      ? evs.find((e) => !consumed.has(e.id) && isOutboxEcho({ text: m.ev.text, person: m.ev.person ?? null, after: m.after! }, e))
+      : evs.find((e) => !consumed.has(e.id) && e.at >= after && isEcho(e, m));
     if (echo) {
       consumed.add(echo.id);
       return false;

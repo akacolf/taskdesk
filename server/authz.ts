@@ -1,20 +1,21 @@
-// Who may do what to a task (multiplayer). Single-user Taskdesk (no people.json): everything, as before.
+// Who may do what to a task (multiplayer). Single-user Dreamshift (no people.json): everything, as before.
 //
 // Both people see all tasks. A teammate may read a task, reply, answer its question cards, pick a next step, tick a
-// to-do, stop and resume it, and refresh its brief; what they did is recorded with their name. Everything that
+// to-do, stop and resume it, and refresh its brief; what they did is recorded with their name. What would start or
+// feed a turn (a reply, an answer, a next step, Resume, …) waits for the owner's OK first (teammatemsg.ts). Everything that
 // changes the task itself or runs code in the owner's account is the owner's alone: archive, unarchive, delete,
 // rename, remind, schedule, model and place, command cards, terminals and "Open in Claude Code".
 // A task without an owner (written before multiplayer and not migrated yet) is shared; its owner-only actions are
 // the admin's.
 //
-// Also here: the per-task tokens of the /mcp endpoint (Codex tasks reach the Taskdesk tools over HTTP on 127.0.0.1;
+// Also here: the per-task tokens of the /mcp endpoint (Codex tasks reach the Dreamshift tools over HTTP on 127.0.0.1;
 // any local user can connect there, so the request must carry the token of its task), the terminals' owners, and
 // which live messages a WebSocket client gets.
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Ctx } from './ctx.ts';
-import { getPerson, isMultiplayer, type Person } from './people.ts';
+import { getPerson, type Person } from './people.ts';
 
 export type Action =
   | 'read'
@@ -44,11 +45,15 @@ const SHARED: ReadonlySet<Action> = new Set<Action>(['read', 'reply', 'answer', 
 
 export const isShared = (action: Action) => SHARED.has(action);
 
-export function can(ctx: Ctx, task: { owner?: string; channel?: string }, action: Action): boolean {
+export function can(ctx: Ctx, task: { owner?: string; channel?: string; bot?: { team?: string[]; manager?: string | null } | null }, action: Action): boolean {
   if (ctx.person === null) return true;
   // The WhatsApp chat (the Personal Assistant) is its owner's alone: a teammate neither reads nor writes it.
   if (task.channel && task.owner) return task.owner === ctx.person;
   if (SHARED.has(action)) return true;
+  // A Bot's manager and team see it in Needs you and can send it back to Bots (and undo that).
+  if ((action === 'archive' || action === 'unarchive') && task.bot && !task.channel) {
+    if (task.bot.manager === ctx.person || task.bot.team?.includes(ctx.person)) return true;
+  }
   if (task.owner) return task.owner === ctx.person;
   return getPerson(ctx.person)?.admin === true;
 }
@@ -73,20 +78,20 @@ export const ctxPerson = (ctx: Ctx): Person | undefined => (ctx.person ? getPers
 export const isAdmin = (ctx: Ctx): boolean => ctx.person === null || ctxPerson(ctx)?.admin === true;
 
 const VERBS: Partial<Record<Action, string>> = {
-  'open-claude': 'open this task in Claude Code',
-  command: 'run commands of this task',
-  terminal: 'open a terminal of this task',
-  model: 'change the model of this task',
-  place: 'move this task',
-  schedule: 'change the schedule of this task',
-  remind: 'set a reminder on this task',
-  rewind: 'rewind or fork this task',
+  'open-claude': 'open this chat in Claude Code',
+  command: 'run commands of this chat',
+  terminal: 'open a terminal of this chat',
+  model: 'change the model of this chat',
+  place: 'move this chat',
+  schedule: 'change the schedule of this chat',
+  remind: 'set a reminder on this chat',
+  rewind: 'rewind or fork this chat',
 };
 
 /** The refusal for the person, e.g. "Only Alice can archive this task." */
 export function deniedMessage(task: { owner?: string }, action: Action): string {
   const who = task.owner ? (getPerson(task.owner)?.name ?? task.owner) : 'the admin';
-  return `Only ${who} can ${VERBS[action] ?? `${action} this task`}.`;
+  return `Only ${who} can ${VERBS[action] ?? `${action} this chat`}.`;
 }
 
 /** The home folder of a person's Linux user (their code, worktrees and media live there). */
@@ -118,7 +123,7 @@ export function realPlace(dir: string): string | null {
 }
 
 /** A folder inside the person's home (where their tasks may run), by where it really is: a symlink in the home that
- *  points out of it (another home, Taskdesk's data) is outside. */
+ *  points out of it (another home, Dreamshift's data) is outside. */
 export const insideHome = (p: Pick<Person, 'linuxUser'>, dir: string): boolean => insideReal(personHome(p), dir);
 
 /** `p` really is `root` or below it (both by realPlace). */
@@ -208,11 +213,9 @@ export function turnMcpTokenOk(taskId: string, given: unknown): boolean {
   return ok;
 }
 
-/** Multiplayer needs the token on /mcp; single-user keeps the loopback trust of before (a token, when sent, must fit). */
-export function mcpAllowed(taskId: string, given: unknown): boolean {
-  if (given !== undefined) return mcpTokenOk(taskId, given);
-  return !isMultiplayer();
-}
+/** A request to the task's /mcp or /vaultmcp endpoint carries the task's token, on every install: any local process
+ *  can connect to 127.0.0.1, and the token is what makes it that chat's session (its tools, its vault approvals). */
+export const mcpAllowed = (taskId: string, given: unknown): boolean => mcpTokenOk(taskId, given);
 
 // --- terminals ----------------------------------------------------------------------------------------------------
 

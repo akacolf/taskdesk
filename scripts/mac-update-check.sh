@@ -3,7 +3,7 @@
 # its dmg into /Applications, sets the update channel, lets the app find and download its update (Squirrel.Mac), quits
 # it and checks what a person's Mac needs:
 #   1. ShipIt installs it: "Installation completed successfully", never "App Still Running" (#926), and nothing starts
-#      the app again while ShipIt swaps the bundle (a start then shows macOS's "Taskdesk is damaged" dialog);
+#      the app again while ShipIt swaps the bundle (a start then shows macOS's "Dreamshift is damaged" dialog);
 #   2. the installed app is the new version, and every piece of code in it is valid: `codesign --verify --deep
 #      --strict`, `spctl -a -t exec` (notarized Developer ID), each Mach-O file signed with the hardened runtime by a
 #      Developer ID Application certificate, no quarantine flag left inside;
@@ -11,12 +11,17 @@
 #
 #   scripts/mac-update-check.sh <from-tag> <channel> [--update-now] [--mesh] [--expect <version>]
 #
-# <from-tag>: the release whose Taskdesk-<arch>.dmg is installed first (desktop-vX.Y.Z, a pointer release
-# desktop-stable / desktop-beta: its build, or `previous`: the Mac build before the newest one). <channel>: stable, beta or edge (the channel file the app reads,
-# ~/.taskdesk/update-channel: a channel switch in Settings › Maintenance writes the same file). <expected-version>: the version
-# it must end on; without it, the newest build of that channel (no newer one: the check only verifies the app as is).
+# <from-tag>: what is installed first, its release's Taskdesk-<arch>.dmg: `previous` (the build before the channel's
+# newest), `edge`, `beta` or `stable` (that channel's build now; desktop-beta / desktop-stable say the same), a release
+# (desktop-edge, vX.Y.Z-beta.N, vX.Y.Z, a desktop-v<version> from before) or a build desktop-v<version> (the release
+# that carries it). Releases are picked as in the desktop smoke test (desktop-smoke-lib.mjs selectReleasePair).
+# <channel>: stable, beta or edge (the channel file the app reads, ~/.taskdesk/update-channel: a channel switch in
+# Settings › Maintenance writes the same file). --expect <version>: the build it must end on; without it, the channel's
+# newest build as that app looks for it (no newer one: the check only verifies the app as is). An app from before the
+# v… releases carried the desktop files reads the old way (desktop-v releases, the pointers desktop-beta /
+# desktop-stable, which name the bridge until 2027-03-31), so it is expected to end there.
 # --update-now: the app installs through its own menu item Update Now (⇧U: quitAndInstall; ShipIt starts
-# the new app afterwards), not by a plain quit. --mesh: the app is set to a Taskdesk network server (a fake one: its
+# the new app afterwards), not by a plain quit. --mesh: the app is set to a Dreamshift network server (a fake one: its
 # helper never connects), and the moment the quit stops the helper, another program takes the helper's port. Before the
 # fix (#926, #929) any network check during the quit then moved the app to another port and started it again; a "from"
 # build without the fix (no `portPlan` in its mesh.cjs) is reported as known failing, not as a failure.
@@ -38,7 +43,7 @@ while [ $# -gt 0 ]; do
   esac
   shift
 done
-REPO="${GITHUB_REPOSITORY:-taskdeskdev/taskdesk}"
+REPO="${GITHUB_REPOSITORY:-dreamshiftdev/dreamshift}"
 APP=/Applications/Taskdesk.app
 ID=dev.taskdesk.app
 CACHE="$HOME/Library/Caches/$ID.ShipIt"
@@ -60,35 +65,50 @@ fail() {
 ok() { echo "ok: $*"; }
 [ "$(uname)" = Darwin ] || fail "macOS only"
 
-# A pointer release names its build in its body (<!-- desktop: desktop-vX.Y.Z -->, electron/updater.cjs pointerTag).
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+num() { sort -t. -k1,1n -k2,2n -k3,3n; }
+# "<target release> <its build> <kind> <previous release> <its build> <kind>" for a channel (and an explicit release).
+pick() {
+  node "$ROOT/scripts/desktop-smoke.mjs" --resolve-only --platform darwin --arch "$ARCH" --channel "$1" ${2:+--tag "$2"} |
+    node -e 'let d = ""; process.stdin.on("data", (x) => (d += x)).on("end", () => {
+      const { target: t, previous: p } = JSON.parse(d);
+      console.log([t.tag, t.technical, t.kind, p?.tag ?? "", p?.technical ?? "", p?.kind ?? ""].join(" "));
+    })'
+}
+# The old way, for an app from before (the releases list and the pointers, as its updater.cjs read them).
 tagOf() {
-  case "$1" in
-    desktop-v*) echo "$1" ;;
-    *) gh release view "$1" -R "$REPO" --json body -q .body | sed -n 's/.*<!-- desktop: \(desktop-v[0-9.]*\) -->.*/\1/p' | head -1 ;;
-  esac
+  gh release view "$1" -R "$REPO" --json body -q .body | sed -n 's/.*<!-- desktop: \(desktop-v[0-9.]*\) -->.*/\1/p' | head -1
 }
-# The Mac builds, oldest first: only releases that carry this architecture's zip and feed count, as for the app
-# (updater.cjs pickMacRelease; a release whose Mac part failed has none).
-macBuilds() {
-  gh api "repos/$REPO/releases?per_page=40" -q ".[] | select(.draft | not) | select(.prerelease | not) | select(.tag_name | test(\"^desktop-v[0-9]+\\\\.[0-9]+\\\\.[0-9]+$\")) | select([.assets[].name] | (index(\"Taskdesk-darwin-$ARCH.zip\") and index(\"RELEASES-darwin-$ARCH.json\") and index(\"Taskdesk-$ARCH.dmg\"))) | .tag_name" |
-    sed 's/^desktop-v//' | sort -t. -k1,1n -k2,2n -k3,3n
+legacyNewest() {
+  gh api "repos/$REPO/releases?per_page=100" -q ".[] | select(.draft | not) | select(.prerelease | not) | select(.tag_name | test(\"^desktop-v[0-9]+\\\\.[0-9]+\\\\.[0-9]+$\")) | select([.assets[].name] | (index(\"Taskdesk-darwin-$ARCH.zip\") and index(\"RELEASES-darwin-$ARCH.json\"))) | .tag_name" |
+    sed 's/^desktop-v//' | num | tail -1
 }
-[ "$FROM" = previous ] && FROM="desktop-v$(macBuilds | tail -2 | head -1)"
-FROM_TAG=$(tagOf "$FROM")
-[ -n "$FROM_TAG" ] || fail "no build for $FROM"
-FROM_V=${FROM_TAG#desktop-v}
+case "$FROM" in desktop-stable) FROM=stable ;; desktop-beta) FROM=beta ;; esac
+case "$CHANNEL" in edge|beta|stable) ;; *) fail "unknown channel $CHANNEL" ;; esac
+read -r T_TAG T_V _ P_TAG P_V P_KIND <<<"$(pick "$CHANNEL")" || fail "no $CHANNEL build"
+case "$FROM" in
+  previous) FROM_TAG=$P_TAG FROM_V=$P_V FROM_KIND=$P_KIND ;;
+  edge|beta|stable) read -r FROM_TAG FROM_V FROM_KIND _ <<<"$(pick "$FROM")" || true ;;
+  *) read -r FROM_TAG FROM_V FROM_KIND _ <<<"$(pick "$CHANNEL" "$FROM")" || true ;;
+esac
+[ -n "${FROM_TAG:-}" ] || fail "no build for $FROM"
 if [ -z "$EXPECT" ]; then
-  case "$CHANNEL" in
-    edge) EXPECT=$(macBuilds | tail -1) ;;
-    beta) EXPECT=$(printf '%s\n%s\n' "$(tagOf desktop-beta)" "$(tagOf desktop-stable)" | sed 's/^desktop-v//' | sort -t. -k1,1n -k2,2n -k3,3n | tail -1) ;;
-    stable) EXPECT=$(tagOf desktop-stable | sed 's/^desktop-v//') ;;
-    *) fail "unknown channel $CHANNEL" ;;
-  esac
+  if [ "$FROM_KIND" = legacy ]; then
+    case "$CHANNEL" in
+      edge) EXPECT=$(legacyNewest) ;;
+      beta) EXPECT=$(printf '%s\n%s\n' "$(tagOf desktop-beta)" "$(tagOf desktop-stable)" | sed 's/^desktop-v//' | num | tail -1) ;;
+      stable) EXPECT=$(tagOf desktop-stable | sed 's/^desktop-v//') ;;
+    esac
+  else
+    EXPECT=$T_V
+  fi
 fi
+[ -n "$EXPECT" ] || fail "no $CHANNEL build to expect"
+echo "the channel's build: $T_V ($T_TAG)"
 # No channel goes back (updater.cjs): an older build on the channel means no update.
-newest=$(printf '%s\n%s\n' "$FROM_V" "$EXPECT" | sort -t. -k1,1n -k2,2n -k3,3n | tail -1)
+newest=$(printf '%s\n%s\n' "$FROM_V" "$EXPECT" | num | tail -1)
 UPDATE=$([ "$newest" != "$FROM_V" ] && echo yes || echo no)
-echo "from $FROM_V ($FROM), channel $CHANNEL, expect $([ $UPDATE = yes ] && echo "an update to $EXPECT" || echo "no update")"
+echo "from $FROM_V ($FROM: $FROM_TAG), channel $CHANNEL, expect $([ $UPDATE = yes ] && echo "an update to $EXPECT" || echo "no update")"
 
 # 1. Install the dmg like a person (drag to /Applications).
 gh release download "$FROM_TAG" -R "$REPO" -p "Taskdesk-$ARCH.dmg" -D "$WORK"
@@ -101,7 +121,7 @@ echo "$CHANNEL" > "$HOME/.taskdesk/update-channel"
 MESH_PORT=47123
 SUPPORT="$HOME/Library/Application Support/Taskdesk"
 if [ $MESH = 1 ]; then
-  # A server on the Taskdesk network (electron/server.cjs writeMesh): 192.0.2.1 is a documentation address, so the
+  # A server on the Dreamshift network (electron/server.cjs writeMesh): 192.0.2.1 is a documentation address, so the
   # helper never connects and the app keeps checking the network, as an offline Mac does.
   mkdir -p "$SUPPORT"
   printf '{"url":"http://127.0.0.1:%s","mesh":{"control":"https://192.0.2.1","target":"taskdesk.mesh.internal:80","port":%s}}\n' "$MESH_PORT" "$MESH_PORT" > "$SUPPORT/server.json"
@@ -163,10 +183,10 @@ while time.time() < end:
   HOLDER=$!
 fi
 if [ $UPDATE_NOW = 1 ]; then
-  # Update Now from the app's own menu (Taskdesk › Update Now, ⇧U: with a downloaded update quitAndInstall), as the person does.
+  # Update Now from the app's own menu (Dreamshift › Update Now, ⇧U: with a downloaded update quitAndInstall), as the person does.
   clicked=$(osascript <<'APPLESCRIPT' 2>&1 || true
 tell application "System Events"
-  tell process "Taskdesk"
+  tell (first application process whose bundle identifier is "dev.taskdesk.app")
     repeat with mb in menu bar items of menu bar 1
       try
         repeat with mi in menu items of menu 1 of mb
@@ -237,7 +257,7 @@ while IFS= read -r -d '' f; do
 done < <(find "$APP/Contents" -type f -perm -u+x -print0)
 [ $n -gt 10 ] || fail "found only $n executables"
 ok "$n executables: each signed with Developer ID and the hardened runtime"
-if xattr -r -l "$APP" 2>/dev/null | grep -q com.apple.quarantine; then fail "a quarantine flag inside the app"; fi
+if grep -q com.apple.quarantine <<<"$(xattr -r -l "$APP" 2>/dev/null)"; then fail "a quarantine flag inside the app"; fi
 ok "no quarantine flag inside"
 
 # 4. The new app starts, its service answers, it quits.

@@ -28,7 +28,7 @@ export type ReportOpen = {
 };
 
 const desktop = () =>
-  !!(window as Window & { taskdeskApp?: unknown }).taskdeskApp;
+  !!(window as Window & { dreamshiftApp?: unknown }).dreamshiftApp;
 
 export function BugReport({
   open,
@@ -73,8 +73,8 @@ export function BugReport({
     if (!onGithub) return;
     void api
       .bugReports()
-      .then((r) => setGh({ repo: r.repo ?? "taskdeskdev/taskdesk", login: r.github ?? null }))
-      .catch(() => setGh({ repo: "taskdeskdev/taskdesk", login: null }));
+      .then((r) => setGh({ repo: r.repo ?? "dreamshiftdev/dreamshift", login: r.github ?? null }))
+      .catch(() => setGh({ repo: "dreamshiftdev/dreamshift", login: null }));
   }, [onGithub]);
 
   useEffect(() => {
@@ -173,6 +173,35 @@ export function BugReport({
     }
   };
 
+  // The fallback when neither way goes (sending off, offline, no GitHub sign-in): the report as an issue text to copy,
+  // or GitHub's new-issue page filled in, opened in the person's own browser. Built from the masked preview.
+  const [copied, setCopied] = useState(false);
+  const asIssue = async () => (await api.bugPreview(body())).issue;
+  const copyReport = async () => {
+    setError("");
+    try {
+      const i = await asIssue();
+      await navigator.clipboard.writeText(`${i.title}\n\n${i.body}`);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  };
+  const openIssue = async () => {
+    setError("");
+    // Opened first, filled in after: a window opened after an await is blocked as a popup.
+    const w = window.open("about:blank", "_blank");
+    try {
+      const { url } = await asIssue();
+      if (w) w.location.href = url;
+      else window.open(url, "_blank", "noopener");
+    } catch (e) {
+      w?.close();
+      setError((e as Error).message);
+    }
+  };
+
   const toggle = (k: keyof Parts) => setParts((p) => ({ ...p, [k]: !p[k] }));
   return (
     <Dialog className="bug-dialog" data-no-shot aria-label={kind === "bug" ? tr("Report a bug") : tr("Share an idea")} onClose={onClose}>
@@ -183,8 +212,8 @@ export function BugReport({
         </div>
         <p className="dialog-lede">
           {open.task
-            ? tr("Goes to the Taskdesk team. Keys, emails, names and addresses are masked; nothing you or the agent wrote in the task goes along.")
-            : tr("Goes to the Taskdesk team. Keys, emails, names and addresses are masked.")}
+            ? tr("Goes to the Dreamshift team. Keys, emails, names and addresses are masked; nothing you or the agent wrote in the chat goes along.")
+            : tr("Goes to the Dreamshift team. Keys, emails, names and addresses are masked.")}
         </p>
         {(summary ?? open.crash) && (
           <p className="bug-summary">{summary ?? open.crash}</p>
@@ -200,7 +229,7 @@ export function BugReport({
               ? open.task || open.offer
                 ? tr("What were you doing? (optional)")
                 : tr("What happened, and what did you expect?")
-              : tr("What would make Taskdesk better for you?")
+              : tr("What would make Dreamshift better for you?")
           }
           maxLength={5000}
           rows={5}
@@ -244,7 +273,7 @@ export function BugReport({
             {open.task && (
               <div className="bug-part">
                 <Checkbox id={`${uid}-steps`} checked={parts.steps} onCheckedChange={() => toggle("steps")} />
-                <Label htmlFor={`${uid}-steps`}>{tr("This task’s steps")}</Label>
+                <Label htmlFor={`${uid}-steps`}>{tr("This chat’s steps")}</Label>
               </div>
             )}
           </div>
@@ -258,16 +287,24 @@ export function BugReport({
         {showPreview && (
           <pre className="bug-preview">{preview ?? tr("Building…")}</pre>
         )}
-        {onGithub && (
-          <p className="bug-github">
-            {tn(
-              gh && !gh.login
-                ? "{pref} A new task opens a public issue in {repo} and, when it can, a pull request with the fix; you see the text first and sign in to GitHub. The screenshot only goes along privately."
-                : "{pref} A new task opens a public issue in {repo} and, when it can, a pull request with the fix; you see the text first. The screenshot only goes along privately.",
-              { pref: <b>{tr("Preferred: GitHub.")}</b>, repo: <code>{gh?.repo ?? "taskdeskdev/taskdesk"}</code> }, // i18n-ignore
-            )}
-          </p>
-        )}
+        <div className="bug-fallback">
+          <Button variant="ghost" size="sm" disabled={!canSend(text, open.task, open.offer, !!open.crash)} onClick={() => void copyReport()} data-testid="bug-copy">
+            {copied ? tr("Copied") : tr("Copy report")}
+          </Button>
+          <Button variant="ghost" size="sm" disabled={!canSend(text, open.task, open.offer, !!open.crash)} onClick={() => void openIssue()} data-testid="bug-open-issue">
+            {tr("Open a prefilled GitHub issue in my browser")}
+          </Button>
+        </div>
+        <p className="bug-github">
+          {onGithub
+            ? tn(
+                gh && !gh.login
+                  ? "Via GitHub, a new chat writes a public issue in {repo} and shows it to you first; it signs you in to GitHub and changes no code. Via Email, it goes to {mail}, not public, with the screenshot."
+                  : "Via GitHub, a new chat writes a public issue in {repo} and shows it to you first; it changes no code. Via Email, it goes to {mail}, not public, with the screenshot.",
+                { repo: <code>{gh?.repo ?? "dreamshiftdev/dreamshift"}</code>, mail: <code>support@dreamshift.dev</code> }, // i18n-ignore
+              )
+            : tn("Via Email, it goes to {mail}, not public.", { mail: <code>support@dreamshift.dev</code> }) /* i18n-ignore */}
+        </p>
         {!sending && (
           <p className="hint">
             {desktop()
@@ -279,7 +316,7 @@ export function BugReport({
         <div className="dialog-bar">
           <span className="composer-hint">
             <Kbd>⌘</Kbd>
-            <Kbd>↵</Kbd> {onGithub ? "GitHub" : tr("send")}
+            <Kbd>↵</Kbd> {onGithub ? "GitHub" : tr("email")}
           </span>
           <Button variant="ghost" onClick={onClose}>
             {tr("Cancel")}
@@ -289,18 +326,18 @@ export function BugReport({
             disabled={!ready}
             onClick={() => void send()}
             data-testid="bug-send"
-            title={onGithub ? tr("Only to the Taskdesk team, not public (⌘⇧↵)") : tr("Send (⌘↵)")}
+            title={onGithub ? tr("To support@dreamshift.dev, not public (⌘⇧↵)") : tr("To support@dreamshift.dev, not public (⌘↵)")}
           >
-            {busy ? tr("Sending…") : onGithub ? tr("Send privately") : tr("Send")}
+            {busy ? tr("Sending…") : tr("Report it (via Email)")}
           </Button>
           {onGithub && (
             <Button variant="primary"
               disabled={!canSend(text, open.task, open.offer, !!open.crash) || busy}
               onClick={() => void github()}
               data-testid="bug-github"
-              title={tr("An agent opens the issue and, when it can, the fix (⌘↵)")}
+              title={tr("A new chat writes a public issue for you to review (⌘↵)")}
             >
-              {tr("Take it to GitHub")}
+              {tr("Report it (via GitHub)")}
             </Button>
           )}
         </div>

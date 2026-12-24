@@ -3,11 +3,14 @@
 // like the reply box: to the open card), ⌘⇧J puts it away until the task needs the person again.
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, type ChatEvent, type Task } from "./api.ts";
+import { CHAT_TAIL } from "./chattail.ts";
 import { isPriority } from "./priority.ts";
 import { viewOf } from "./view.ts";
 import { getLang, translate, useT } from "./i18n.ts";
-import { Button } from "./ui.tsx";
+import { noMarks } from "./headline.ts";
+import { Count, Button } from "./ui.tsx";
 import { Input } from "./components/ui/input.tsx";
+import { I } from "./icons.tsx";
 
 /** The priority tasks that need the person now, newest first, without the one open and the ones put away. */
 export function waiting(tasks: Task[], selected: string | null, away: Set<string>, now = Date.now()): Task[] {
@@ -29,7 +32,7 @@ function openCard(events: ChatEvent[]): Open | null {
   return null;
 }
 // Markdown marks out (emphasis, code, heading and quote marks at a line start); a "#channel" in the text stays.
-const plain = (s: string) => s.replace(/^\s*(#{1,6}|>)\s+/gm, "").replace(/[*_`]/g, "").replace(/\s+/g, " ").trim();
+const plain = (s: string) => noMarks(s.replace(/^\s*(#{1,6}|>)\s+/gm, "")).replace(/\s+/g, " ").trim();
 
 export function Peek({ tasks, selected, now, onOpen, flash }: { tasks: Task[]; selected: string | null; now: number; onOpen: (id: string) => void; flash: (text: string) => void }) {
   const tr = useT();
@@ -47,7 +50,8 @@ export function Peek({ tasks, selected, now, onOpen, flash }: { tasks: Task[]; s
     setText("");
     if (!top) return;
     let live = true;
-    api.events(top.id).then((ev) => live && setCard(openCard(ev))).catch(() => {});
+    // The chat's end is enough (it brings the newest card along): a Bot's whole chat is tens of MB.
+    api.eventsTail(top.id, CHAT_TAIL).then((p) => live && setCard(openCard(p.events))).catch(() => {});
     return () => {
       live = false;
     };
@@ -90,14 +94,14 @@ export function Peek({ tasks, selected, now, onOpen, flash }: { tasks: Task[]; s
     <div className="peek" role="alert" aria-live="assertive" key={topKey ?? ""}>
       <div className="peek-card">
         <div className="peek-head">
-          <span aria-hidden="true" style={{ color: "var(--prio)" }}>⚡</span>
+          <span className="peek-prio" aria-hidden="true"><I.zap /></span>
           <b>{top.title}</b>
           <span>{tr("· Priority")}</span>
-          {list.length > 1 && <span className="peek-n">{tr("{n} waiting", { n: list.length })}</span>}
+          {list.length > 1 && <Count className="peek-n" tone="strong" label={tr("{n} waiting", { n: list.length })} n={list.length} />}
         </div>
         <div className="peek-body">{question}</div>
         <div className="peek-acts">
-          <Button variant="primary" size="sm" onClick={open} tip={tr("Open the task · ⌘J")} kbd="⌘J">
+          <Button variant="primary" size="sm" onClick={open} tip={tr("Open the chat · ⌘J")} kbd="⌘J">
             {tr("Open")}
           </Button>
           {card?.askId && (

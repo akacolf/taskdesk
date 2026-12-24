@@ -4,4 +4,13 @@ paths:
   - "server/relogin.test.ts"
 ---
 
-`server/relogin.ts` (multiplayer): automatic re-login. When Claude rejects an account's login (`onAccountRejected` in `accounts.ts`: "Not logged in", expired or revoked token), the tasks already go on with the next account, and a "Claude account re-login" task gets a run (the task of the person whose task hit it or who asked, else of the owner, else of the first admin; `reloginRunPrompt` in `prompts.ts`): the "Sign in again" flow, the claude.ai sign-in in a plain Chrome on the person's Mac (`~/.taskdesk/relogin-chrome`, via `run_on_mac` + cua_mac; claude.ai shows a captcha in the server browser), the sign-in mail from the Gmail connectors, the code back to Taskdesk. At most one run per account per 6 h (`relogin.json`); `POST /api/accounts/:id/relogin` starts one now; `TASKDESK_RELOGIN=off` turns it off. Tests `server/relogin.test.ts`.
+Automatic agent-driven re-login tasks and prompts (Chrome accessibility for Claude, device-code for Codex) are retired.
+Logins are kept fresh by `server/auth/refresh.ts` (`claudelogin.ts`, `codexfresh.ts`, `agyfresh.ts`). When a refresh
+token approaches expiry (`EXPIRING_SOON_MS` = 7 days) or hits a terminal refusal (`refreshService.refusedNow`), the AI
+providers page, Account Switcher, and in-chat banner show a proactive warning and a one-click browser "Sign in again"
+button.
+
+`server/relogin.ts` retains only the read-only target exclusion helpers (`codexReloginTargets`, `blocksReloginProvider`,
+`reloginRunner`) for historical recovery tasks already in a user's store. Both phone apps now open the Claude sign-in
+form (`POST /api/accounts/add`) from the Account Switcher; `POST /api/accounts/:id/relogin` remains on the mobile
+allowlist only for older app builds and returns a clear message pointing to Settings › AI providers.

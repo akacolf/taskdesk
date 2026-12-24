@@ -1,4 +1,4 @@
-// What Taskdesk installs, as an inline list where it is needed (server/installer.ts): the AI account step installs
+// What Dreamshift installs, as an inline list where it is needed (server/installer.ts): the AI account step installs
 // Claude Code when Claude is picked, the GitHub step the GitHub CLI (and on a Mac offers Apple's Command Line Tools).
 // One calm list instead of a terminal. Each item shows a spinner while it installs and a tick when it is there; items already there are ticked at
 // once. A progress bar and one line say what happens now; the installers' own output stays behind "Details". An item
@@ -7,9 +7,8 @@
 // Claude Code was being installed, and the sign-in failed because it was not there yet.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, type InstallItem, type InstallStatus } from './api.ts';
-import { I } from './icons.tsx';
-import { Button } from './ui/parts.tsx';
-import { Skeleton } from './components/ui/skeleton.tsx';
+import { Button, StatusMark } from './ui/parts.tsx';
+import { Shimmer } from './components/ui/shimmer.tsx';
 import { TourMore } from './TourChoice.tsx';
 import { serverText, t, useT } from './i18n.ts';
 
@@ -90,7 +89,7 @@ export function InstallList({ only, onStatus, onReady, autoStart = false, enterS
     return () => window.removeEventListener('keydown', onKey, true);
   }, [shown, ready, start, enterStarts, extra, startExtra, extraKey]);
 
-  if (!shown) return err ? <p className="tm-note" role="alert">{err}</p> : <p className="muted">{tr('Checking this computer…')}</p>;
+  if (!shown) return err ? <p className="tm-note" role="alert">{err}</p> : <Shimmer className="muted">{tr('Checking this computer…')}</Shimmer>;
   const needed = counted(shown.items);
   const failed = needed.some((i) => i.state === 'failed');
   const missing = needed.filter((i) => i.state === 'missing' || i.state === 'failed').length;
@@ -98,11 +97,11 @@ export function InstallList({ only, onStatus, onReady, autoStart = false, enterS
   const apple = needed.find((i) => i.id === 'clt' && i.state === 'running');
   return (
     <div className="ti">
-      <ul className="tour-checks" aria-label={tr('What Taskdesk needs')}>
+      <ul className="tour-checks" aria-label={tr('What Dreamshift needs')}>
         {shown.items.map((i) => (
           <li key={i.id} className={`tour-check ${markOf(i)}`}>
             <span className="tour-check-mark">
-              {i.state === 'running' ? <Skeleton shape="circle" role="status" aria-hidden={false} aria-label={tr('Installing {name}', { name: i.title })} /> : i.state === 'present' || i.state === 'done' ? <I.check /> : i.state === 'failed' ? '!' : null}
+              {i.state === 'running' ? <StatusMark state="working" size={20} label={tr('Installing {name}', { name: i.title })} /> : <StatusMark state={i.state === 'present' || i.state === 'done' ? 'ok' : i.state === 'failed' ? 'error' : 'todo'} size={20} />}
             </span>
             <span className="tour-check-text">
               <b>{i.title}</b>
@@ -142,7 +141,7 @@ export function InstallList({ only, onStatus, onReady, autoStart = false, enterS
   );
 }
 
-const markOf = (i: InstallItem) => (i.state === 'present' || i.state === 'done' ? 'ok' : i.state === 'failed' ? 'bad' : 'warn');
+const markOf = (i: InstallItem) => (i.state === 'present' || i.state === 'done' ? 'ok' : i.state === 'failed' ? 'bad' : i.state === 'running' ? 'running' : 'warn');
 function lineOf(i: InstallItem): string {
   if (i.state === 'present') return t('Already on this computer');
   if (i.state === 'done') return t('Installed');

@@ -41,8 +41,15 @@ export type ConnectorRow = {
   keys?: string[];
   /** The account it signs in to. */
   email?: string;
+  /** Its account name, so two accounts of one service tell apart (linear-work → work). */
+  account?: string;
+  /** Rename gives it another account name (POST /api/connectors/rename): every connector but GitHub's one sign-in
+   *  and a sign-in still on the phone. */
+  canRename?: true;
   /** Its sign-in lives on the person's phone: the provider (google, microsoft). */
   provider?: string;
+  /** "Sign in again on the server" goes with a code (a Microsoft account; POST /api/logins/device), not a page. */
+  codeLogin?: true;
   /** A Google account signed in for at most this many days (then expiresAt is when it ends or ended). */
   maxAgeDays?: number;
   /** Its level, as for passwords and secrets: Fills at once, Asks you, Never for agents (levelOf). */
@@ -82,13 +89,16 @@ export type SecretRow = SecretItem;
 export type Broken = { kind: 'connector' | 'secret'; id: string; name: string; reason: string };
 export type Logins = { connectors: ConnectorRow[]; secrets: SecretRow[]; broken: Broken[]; at: string };
 
+/** The start of a sealed connector's row error when its last "Sign in again" failed (noteSignin). */
+export const SIGNIN_FAILED = 'Sign in again failed: ';
+
 /** Why a phone-held account needs the person (its row's line and "Needs you"). */
 export const PHONE_HELD = `Sign in again on the server: its sign-in on your phone works until ${PHONE_ACCOUNTS_UNTIL}`;
 
-export function groupOf(c: { kind: string; keys?: string[]; email?: string; protected?: string }): ConnectorGroup {
+export function groupOf(c: { kind: string; keys?: string[]; email?: string; protected?: string; loginable?: boolean; codeLogin?: boolean }): ConnectorGroup {
   if (c.protected) return 'protected';
   if (c.kind === 'login') return 'login';
-  if (c.email) return 'account';
+  if (c.email || c.loginable || c.codeLogin) return 'account';
   if (c.kind === 'key' || c.keys?.length) return 'key';
   return 'server';
 }
@@ -98,31 +108,41 @@ export function summarize(status: GatewayStatus, secrets: SecretItem[], now = ne
   const connectors: ConnectorRow[] = status.connectors
     .map((c) => {
       const login = c.kind === 'login';
-      // A Google account whose sign-in the kit keeps here (kit/lib/signin.mjs): not signed in (never, or past its
-      // maximum age, when the kit deleted the token) is broken too, and Taskdesk signs it in again (googlesignin.ts).
-      const account = c.loginable === true && !c.protected;
+      // A Google or Microsoft account whose sign-in the kit keeps here (kit/lib/signin.mjs): not signed in (never, or
+      // past its maximum age, when the kit deleted the token) is broken too; Google signs in via googlesignin.ts and
+      // Microsoft with a device code (`codeLogin`, POST /api/logins/device).
+      const google = c.loginable === true && !c.protected;
+      const msCode = c.codeLogin === true && !c.protected;
+      const account = google || msCode;
       // A phone-held account (until PHONE_ACCOUNTS_UNTIL in vault.ts): it still works, but the person signs it in
-      // again on the server (`protect move` keeps its name and "Asks you"). Google's way works from every device, so
-      // "Sign in again" is offered everywhere; Microsoft's (a code in a terminal) in the computer's app.
+      // again on the server (`protect move` keeps its name and "Asks you"). Google signs in on its page ("Sign in
+      // again"), Microsoft with a code the server gets (`codeLogin`, POST /api/logins/device); both in every app.
       const phone = !!c.protected;
+      const code = msCode || (phone && c.protected === 'microsoft');
       // Sealed to devices of which none is linked now (connseal.ts): nothing opens it, a new sign-in is the way.
       const locked = !!c.locked;
-      const state: LoginState = phone || locked ? 'needs-login' : login ? (c.state ?? (c.signedIn ? 'ok' : 'needs-login')) : account && c.signedIn === false ? 'needs-login' : 'ok';
+      // Its "Sign in again" failed (googlesignin.ts): the old seal still answers, but the person must see that the new
+      // sign-in did not happen, until one succeeds (withSeal).
+      const failed = c.signinFailed;
+      const state: LoginState = phone || locked || failed ? 'needs-login' : login ? (c.state ?? (c.signedIn ? 'ok' : 'needs-login')) : account && c.signedIn === false ? 'needs-login' : 'ok';
       return {
         name: c.name,
         kind: c.kind,
         state,
-        ...(phone ? { error: PHONE_HELD } : locked ? { error: LOCKED } : c.error ? { error: c.error } : {}),
-        ...(c.errorAt && !phone ? { errorAt: c.errorAt } : {}),
+        ...(phone ? { error: PHONE_HELD } : locked ? { error: LOCKED } : failed ? { error: `${SIGNIN_FAILED}${failed.error}` } : c.error ? { error: c.error } : {}),
+        ...(failed ? { errorAt: failed.at } : c.errorAt && !phone ? { errorAt: c.errorAt } : {}),
         ...(c.expiresAt ? { expiresAt: c.expiresAt } : {}),
         ...(c.refreshedAt ? { refreshedAt: c.refreshedAt } : {}),
-        ...(account && c.maxAgeDays ? { maxAgeDays: c.maxAgeDays } : {}),
+        ...(google && c.maxAgeDays ? { maxAgeDays: c.maxAgeDays } : {}),
         // An open server (no sign-in needed) can still be signed in, e.g. for a higher rate limit: optional, never broken.
-        canLogin: login || account || c.kind === 'open' || locked || (phone && c.protected === 'google'),
+        canLogin: login || google || c.kind === 'open' || (locked && !code) || (phone && c.protected === 'google'),
         group: groupOf(c),
         ...(c.keys?.length ? { keys: c.keys.map((k) => `${KIT_SERVICE}/${k}`) } : {}),
         ...(c.email ? { email: c.email } : {}),
+        ...(c.account ? { account: c.account } : {}),
+        ...(c.name !== 'github' && !c.protected ? { canRename: true as const } : {}),
         ...(c.protected && c.protected !== 'yes' ? { provider: c.protected } : {}),
+        ...(code ? { codeLogin: true as const } : {}),
         ...(c.sealed && !locked ? { sealed: true as const } : {}),
         ...(c.unsealing ? { unsealing: true as const } : {}),
         ...levelOf(c, isMultiplayer(), device),
@@ -142,12 +162,30 @@ export function summarize(status: GatewayStatus, secrets: SecretItem[], now = ne
   return { connectors, secrets, broken, at: now.toISOString() };
 }
 
+/**
+ * The connectors that need the person (Settings › Connectors' "Needs you"): broken (not signed in, sign-in broken or
+ * expired, key missing) or using a stored key whose check failed. The catalog shows none of them as "Connected".
+ */
+export function needsYou(l: Pick<Logins, 'connectors' | 'broken'>): Set<string> {
+  const badSecrets = new Set(l.broken.filter((b) => b.kind === 'secret').map((b) => b.id.replace(/^secret:/, '')));
+  const names = new Set(l.broken.filter((b) => b.kind === 'connector').map((b) => b.name));
+  for (const c of l.connectors) if (c.keys?.some((k) => badSecrets.has(k))) names.add(c.name);
+  return names;
+}
+
+/** "Connected" only by connectors that work: one that is not signed in or misses its key is not connected yet, and its
+ *  Connect (the same service's name, kit/lib/connectors.mjs addConnector; `added` keeps them all for titles and icons) finishes that one. */
+export function onlyWorking<T extends { connected: string[] }>(entries: T[], needs: Set<string>): T[] {
+  return needs.size ? entries.map((e) => (e.connected.some((n) => needs.has(n)) ? { ...e, connected: e.connected.filter((n) => !needs.has(n)), added: e.connected } : e)) : entries;
+}
+
 export const secretLabel = (s: Pick<SecretItem, 'service' | 'name'>) => (s.service === 'taskdesk' ? s.name : `${s.service}/${s.name}`);
 
 export function reasonOf(c: Pick<ConnectorRow, 'state' | 'error' | 'expiresAt' | 'maxAgeDays'>, now = Date.now()): string {
   if (c.state === 'needs-login' && c.maxAgeDays && c.expiresAt && Date.parse(c.expiresAt) <= now) return `Sign-in ended (${c.maxAgeDays} days)`;
   if (c.state === 'error') return c.error ? `Sign-in broken: ${c.error.replace(/^[^:]*: /, '')}` : 'Sign-in broken';
   if (c.state === 'expired') return 'Sign-in expired';
+  if (c.state === 'needs-login' && c.error?.startsWith(SIGNIN_FAILED)) return c.error;
   if (c.state === 'needs-login') return c.error === PHONE_HELD ? 'Sign in again on the server' : c.error === LOCKED ? 'Sign in again: no linked device opens its sign-in' : 'Not signed in';
   return 'OK';
 }
@@ -166,12 +204,12 @@ export function noticeText(list: Broken[]): string {
   return list.length === 1 ? first : `${first} (and ${list.length - 1} more)`;
 }
 
-/** The WhatsApp line: what broke and where to fix it (the app's public address when the server has one). A tailnet or
- *  Taskdesk network name is no address for a messenger: a phone with only the Taskdesk network cannot open it. */
+/** The WhatsApp line: what broke and where to fix it (the app's public address when the server has one). A Dreamshift network
+ *  name is no address for a messenger: a phone with only the Dreamshift network cannot open it. */
 export function chatText(list: Broken[], host?: string): string {
-  if (host && /(^|\.)(ts\.net|internal|invalid|localhost)$/i.test(host)) host = undefined;
+  if (host && /(^|\.)(internal|invalid|localhost)$/i.test(host)) host = undefined;
   const where = host ? `https://${host}/` : 'Connectors';
-  return `🔑 ${noticeText(list)}. Sign in again in Taskdesk › Connectors${host ? `: ${where}` : '.'}`;
+  return `🔑 ${noticeText(list)}. Sign in again in Settings › Connectors${host ? `: ${where}` : '.'}`;
 }
 
 // ---- State per person ----
@@ -200,7 +238,7 @@ export const lastLogins = (person: string) => last.get(person);
 type Reader = (p: KitPerson) => Promise<Logins>;
 const readKit: Reader = async (p) => {
   let [status, secrets] = await Promise.all([gatewayStatus(p), secretItems(p).catch(() => [] as SecretItem[])]);
-  // The connectors at "Asks you" whose key or sign-in the kit keeps: Taskdesk hands them to tasks (vault.ts kitAsks),
+  // The connectors at "Asks you" whose key or sign-in the kit keeps: Dreamshift hands them to tasks (vault.ts kitAsks),
   // also when the level was set in a terminal (`taskdesk level <name> approval`).
   settleMoved(p.id, status.connectors);
   syncKitAsks(p.id, status.connectors.filter((c) => !c.protected && c.level === 'approval').map((c) => c.name));
@@ -209,7 +247,55 @@ const readKit: Reader = async (p) => {
   return summarize(withSeal(withVaultLevels(status, accountsOf(p.id)), p.id), secrets, new Date(), hasDevice(p.id));
 };
 
-/** Taskdesk's own side of the seal (connseal.ts): sealed to no linked device (locked), an unseal waiting. */
+// A sealed connector reports signed in while its seal opens on a device, so a "Sign in again" that failed (Google's
+// pages, the server browser, the kit) would change nothing the person sees. Its error is kept here (by person and
+// connector, across restarts) until a sign-in succeeds: the job's own, or any newer one the kit records (signedInAt).
+const FAILED = () => path.join(DATA_DIR, 'signin-failed.json');
+type Failed = Record<string, Record<string, { error: string; at: string }>>;
+function loadFailed(): Failed {
+  try {
+    const j = JSON.parse(fs.readFileSync(FAILED(), 'utf8'));
+    return j && typeof j === 'object' ? j : {};
+  } catch {
+    return {};
+  }
+}
+/** The end of a "Sign in again" job (googlesignin.ts): an error is kept for the row, a success forgets it. */
+export function noteSignin(person: string, name: string, error: string | null, now = new Date()): void {
+  const all = loadFailed();
+  const mine = { ...all[person] };
+  if (error) mine[name] = { error: error.slice(0, 300), at: now.toISOString() };
+  else if (!mine[name]) return;
+  else delete mine[name];
+  if (Object.keys(mine).length) all[person] = mine;
+  else delete all[person];
+  try {
+    fs.writeFileSync(FAILED(), `${JSON.stringify(all)}\n`, { mode: 0o600 });
+  } catch {
+    // not kept: the row is honest again at the next failed try
+  }
+}
+/** A renamed connector takes its failed "Sign in again" along; nothing stays under the old name for a new one. */
+export function renameSigninFailed(person: string, from: string, to: string): void {
+  const all = loadFailed();
+  const mine = all[person];
+  if (!mine?.[from]) return;
+  mine[to] = mine[from];
+  delete mine[from];
+  try {
+    fs.writeFileSync(FAILED(), `${JSON.stringify(all)}\n`, { mode: 0o600 });
+  } catch {
+    // not kept: the row is honest again at the next failed try
+  }
+}
+/** The failed "Sign in again" of this connector, unless a sign-in recorded after it succeeded. */
+export function signinFailedOf(person: string, name: string, signedInAt?: string): { error: string; at: string } | null {
+  const f = loadFailed()[person]?.[name];
+  if (!f) return null;
+  return signedInAt && Date.parse(signedInAt) > Date.parse(f.at) ? null : f;
+}
+
+/** Dreamshift's own side of the seal (connseal.ts): sealed to no linked device (locked), an unseal waiting. */
 export function withSeal(status: GatewayStatus, person: string): GatewayStatus {
   return {
     ...status,
@@ -217,7 +303,8 @@ export function withSeal(status: GatewayStatus, person: string): GatewayStatus {
       if (c.protected) return c;
       const seal = sealOf(person, c.name);
       const locked = seal !== 'sealed' && !!c.sealed;
-      return { ...c, ...(locked ? { locked: true } : {}), ...(unsealing(person, c.name) ? { unsealing: true } : {}) };
+      const failed = !locked && (c.sealed || (c.loginable && !c.signedIn)) ? signinFailedOf(person, c.name, c.signedInAt) : null;
+      return { ...c, ...(locked ? { locked: true } : {}), ...(failed ? { signinFailed: failed } : {}), ...(unsealing(person, c.name) ? { unsealing: true } : {}) };
     }),
   };
 }
@@ -287,7 +374,7 @@ export function startLogins(people: () => KitPerson[] = () => listPeople()) {
 // ---- A login started from the iPhone app: the callback sends the browser back into the app ----
 
 /** The app's own address an in-app sign-in (ASWebAuthenticationSession) ends on. */
-export const APP_RETURN = 'taskdesk://logins';
+export const APP_RETURN = 'taskdesk://logins'; // the scheme the phone apps give their sign-in session; stays taskdesk (web/deeplink.ts LINK_SCHEME)
 const APP_MS = 15 * 60_000;
 const appLogins = new Map<string, number>();
 const appKey = (person: string, connector: string) => `${person}/${connector}`;

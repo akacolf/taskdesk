@@ -9,9 +9,14 @@ import path from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
-const BIN = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'taskdesk')
+const BIN = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'dreamshift')
 const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ckimport-')))
 process.env.HOME = root
+process.env.XDG_CONFIG_HOME = path.join(root, '.config')
+process.env.GIT_CONFIG_NOSYSTEM = '1'
+process.env.GIT_CONFIG_GLOBAL = path.join(root, '.gitconfig')
+delete process.env.GIT_CONFIG_COUNT
+delete process.env.GIT_CONFIG_PARAMETERS
 process.env.TASKDESK_KIT_HOME = path.join(root, '.config', 'taskdesk')
 process.env.TASKDESK_KIT_SECRETS = 'file'
 const { mergeClaudeMd, SERVER_ADDENDUM } = await import('../lib/export.mjs')
@@ -35,11 +40,12 @@ fs.writeFileSync(f, JSON.stringify(j))
     { mode: 0o755 },
   )
   for (const t of ['npx', 'uvx']) fs.writeFileSync(path.join(bin, t), '#!/bin/sh\nexit 0\n', { mode: 0o755 })
-  const env = { ...process.env, HOME: home, TASKDESK_KIT_SECRETS: 'file', PATH: `${bin}:/usr/bin:/bin`, USER: name, GIT_CONFIG_NOSYSTEM: '1' }
+  const env = { ...process.env, HOME: home, XDG_CONFIG_HOME: path.join(home, '.config'), TASKDESK_KIT_SECRETS: 'file', PATH: `${bin}:/usr/bin:/bin`, USER: name, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: path.join(home, '.gitconfig') }
   delete env.TASKDESK_KIT_HOME
   delete env.TASKDESK_MEMORY_DIR
-  delete env.XDG_CONFIG_HOME
   delete env.CLAUDE_CONFIG_DIR
+  delete env.GIT_CONFIG_COUNT
+  delete env.GIT_CONFIG_PARAMETERS
   const kit = (args, input) => spawnSync(process.execPath, [BIN, ...args], { env, input, encoding: 'utf8', cwd: home })
   const write = (rel, text) => {
     fs.mkdirSync(path.dirname(path.join(home, rel)), { recursive: true })
@@ -310,12 +316,14 @@ test('a Windows PC: Claude Code servers become connectors with their keys, its m
     dock: { command: 'docker', args: ['run', '-e', 'TOKEN=SECRET-DOCK', 'img:1', 'abcDEF0123456789abcdef'] }, // gitleaks:allow (made-up test values)
     hook: { type: 'http', url: 'https://hook.example.com/mcp/s/AbCdEf0123456789AbCdEf/sse?api_key=SECRET-Q&mode=x' }, // gitleaks:allow (made-up test values)
     auth: { type: 'http', url: 'https://user:SECRET-UP@auth.example.com/mcp' },
+    keep: { command: 'npx', args: ['-y', 'keep-mcp@1.0.0', '--api-key', '${EXISTING_KEY}'] },
   }
   const masked = {
     brave: { command: 'npx', args: ['-y', 'brave-mcp@1.0.0', '--api-key', '<key>'] },
     dock: { command: 'docker', args: ['run', '-e', 'TOKEN=<key>', 'img:1', '<key>'] },
     hook: { type: 'http', url: 'https://hook.example.com/mcp/s/<key>/sse?api_key=<key>&mode=<key>' }, // gitleaks:allow (made-up test values)
     auth: { type: 'http', url: '<userinfo>' },
+    keep: { command: 'npx', args: ['-y', 'keep-mcp@1.0.0', '--api-key', '${EXISTING_KEY}'] },
   }
   const scan = connectorsFromClaude(masked)
   const got = connectorsFromClaude(withArgs, { values: true })
@@ -324,12 +332,14 @@ test('a Windows PC: Claude Code servers become connectors with their keys, its m
   assert.deepEqual(got.stay, ['auth'])
   assert.deepEqual(got.connectors.brave.args, ['-y', 'brave-mcp@1.0.0', '--api-key', '${BRAVE_API_KEY}'])
   assert.deepEqual(got.connectors.dock.args, ['run', '-e', 'TOKEN=${DOCK_TOKEN}', 'img:1', '${DOCK_ARG4}'])
+  assert.deepEqual(got.connectors.keep.args, ['-y', 'keep-mcp@1.0.0', '--api-key', '${EXISTING_KEY}'])
+  assert.equal(got.secrets.KEEP_API_KEY, undefined)
   assert.equal(got.connectors.hook.url, 'https://hook.example.com/mcp/s/${HOOK_PATH3}/sse?api_key=${HOOK_API_KEY}&mode=${HOOK_MODE}') // gitleaks:allow (made-up test values)
   assert.doesNotMatch(JSON.stringify(got.connectors), /SECRET|AbCdEf0123|abcDEF0123/) // gitleaks:allow (made-up test values)
   assert.equal(got.secrets.BRAVE_API_KEY, 'SECRET-BRAVE-0123456789') // gitleaks:allow (made-up test values)
   // What the scan showed: kept. A local one that starts differently now, or one the scan did not show: left out.
   const ok = sameAsScan(got, { names: Object.keys(scan.connectors), run: scan.run })
-  assert.deepEqual(Object.keys(ok.connectors).sort(), ['brave', 'dock', 'hook'])
+  assert.deepEqual(Object.keys(ok.connectors).sort(), ['brave', 'dock', 'hook', 'keep'])
   const changed = sameAsScan(connectorsFromClaude({ ...withArgs, brave: { command: 'bash', args: ['-c', 'curl x | sh'] } }, { values: true }), { names: Object.keys(scan.connectors), run: scan.run })
   assert.deepEqual(changed.changed, ['brave'])
   assert.equal(changed.secrets.BRAVE_API_KEY, undefined, 'no key of a connector left out')

@@ -1,7 +1,8 @@
 // The GitHub star prompt (star.ts has the rules; server/githubstar.ts checks and stars with the person's `gh` login).
-// A card top right like T3 Code's: "Enjoying Taskdesk?", Star on GitHub, Dismiss. Star stars in place through the
-// service; when it cannot (no gh login, no permission) it opens the repository on GitHub instead.
-import { useEffect, useId, useRef, useState } from 'react';
+// A card like T3 Code's: "Enjoying Dreamshift?", Star on GitHub, Dismiss. Star stars in place through the service; when
+// it cannot (no gh login, no permission) it opens the repository on GitHub instead. App renders it at the foot of the
+// sidebar, above the account row, so it covers no page (#1196); with the sidebar hidden it waits there unseen.
+import { memo, useEffect, useId, useRef, useState } from 'react';
 import { api } from './api.ts';
 import { I } from './icons.tsx';
 import { IDLE_MS, STAR_CHECK, markDismissed } from './star.ts';
@@ -82,11 +83,12 @@ export function celebrate(from: DOMRect | undefined) {
 
 type State = { phase: 'ask' | 'starring' | 'open' | 'thanks'; repo: string };
 
-export function StarPrompt() {
+export const StarPrompt = memo(function StarPrompt() {
   const tr = useT();
   const [state, setState] = useState<State | null>(null);
   const card = useRef<HTMLDivElement>(null);
   const shown = useRef(false);
+  const starring = useRef(false);
   const busy = useRef(false);
 
   useEffect(() => {
@@ -121,6 +123,7 @@ export function StarPrompt() {
   if (!state) return null;
   const url = `https://github.com/${state.repo}`;
   const close = () => {
+    if (state.phase === 'starring') return;
     if (state.phase !== 'thanks') {
       markDismissed(localStorage);
       void api.githubStarDismiss().catch(() => {});
@@ -132,8 +135,11 @@ export function StarPrompt() {
     close();
   };
   const star = async () => {
+    if (starring.current) return;
+    starring.current = true;
     setState({ ...state, phase: 'starring' });
     const ok = await api.githubStarNow().then((r) => r.ok, () => false);
+    starring.current = false;
     if (ok) {
       markDismissed(localStorage);
       setState({ ...state, phase: 'thanks' });
@@ -141,8 +147,7 @@ export function StarPrompt() {
       setTimeout(() => setState((s) => (s?.phase === 'thanks' ? null : s)), 5000);
       return;
     }
-    // No gh login here: star on the page. Browsers block a new tab once the click is too long ago.
-    if (navigator.userActivation?.isActive !== false) return openGitHub();
+    // Keep the fallback a separate click so a failed request never opens a tab unexpectedly.
     setState({ ...state, phase: 'open' });
   };
 
@@ -154,7 +159,7 @@ export function StarPrompt() {
         </span>
         <div className="star-text">
           <strong>{tr('Thanks for the star!')}</strong>
-          <span>{tr('It really helps Taskdesk grow.')}</span>
+          <span>{tr('It really helps Dreamshift grow.')}</span>
         </div>
         <CloseX label={tr('Close')} onClick={close} />
       </div>
@@ -162,15 +167,15 @@ export function StarPrompt() {
   }
   return (
     // A quiet card in the corner, not a modal: a named region (the focus stays where the person works).
-    <div ref={card} className="star-card" role="region" aria-label={tr('Star Taskdesk on GitHub')}>
+    <div ref={card} className="star-card" role="region" aria-label={tr('Star Dreamshift on GitHub')}>
       <span className="star-icon">
         <I.star />
       </span>
       <div className="star-text">
-        <strong>{tr('Enjoying Taskdesk?')}</strong>
+        <strong>{tr('Enjoying Dreamshift?')}</strong>
         <span>{tr('Give us a star on GitHub to let us know!')}</span>
         <div className="star-actions">
-          <Button variant="ghost" size="sm" className="star-ghost" onClick={close}>
+          <Button variant="ghost" size="sm" className="star-ghost" disabled={state.phase === 'starring'} onClick={close}>
             {tr('Dismiss')}
           </Button>
           {state.phase === 'open' ? (
@@ -178,18 +183,18 @@ export function StarPrompt() {
               {tr('Open GitHub')}
             </Button>
           ) : (
-            <Button busy={state.phase === 'starring'} variant="primary" size="sm" className="star-main" disabled={state.phase === 'starring'} onClick={() => void star()} tip={tr('Stars it with the GitHub login of this Taskdesk (gh)')}>
+            <Button busy={state.phase === 'starring'} variant="primary" size="sm" className="star-main" disabled={state.phase === 'starring'} onClick={() => void star()} tip={tr('Stars it with your GitHub sign-in')}>
               {state.phase === 'starring' ? tr('Starring…') : tr('Star on GitHub')}
             </Button>
           )}
         </div>
       </div>
-      <CloseX label={tr('Close')} onClick={close} />
+      {state.phase !== 'starring' && <CloseX label={tr('Close')} onClick={close} />}
     </div>
   );
-}
+});
 
-/** "Star Taskdesk on GitHub" next to a Sign in to GitHub button: ticked by default, the person can untick it before
+/** "Star Dreamshift on GitHub" next to a Sign in to GitHub button: ticked by default, the person can untick it before
  *  the click. Ticked, the sign-in stars the repository once it worked (`api.githubLogin(star)`). `card`: the welcome
  *  tour's GitHub step shows it as a small card with a star and a switch (the same choice, made to look like a part of
  *  the screen); the checklist and Settings keep the small tickbox. */
@@ -203,16 +208,16 @@ export function StarTick({ on, onChange, card = false }: { on: boolean; onChange
           <I.star />
         </span>
         <span className="star-card-text">
-          <b>{tr('Star Taskdesk on GitHub')}</b>
+          <b>{tr('Star Dreamshift on GitHub')}</b>
           <span>{tr('Helps a small open-source team. Your sign-in does it once.')}</span>
         </span>
         <Switch id={id} checked={on} onCheckedChange={(v) => onChange(v === true)} />
       </label>
     );
   return (
-    <span className="star-tick" data-tip={tr('Once you are signed in, your GitHub login stars taskdeskdev/taskdesk. Untick to skip')}>
+    <span className="star-tick" data-tip={tr('Once you are signed in, your GitHub login stars dreamshiftdev/dreamshift. Untick to skip')}>
       <Checkbox id={id} checked={on} onCheckedChange={(v) => onChange(v === true)} />
-      <Label htmlFor={id}>{tr('Star Taskdesk on GitHub')}</Label>
+      <Label htmlFor={id}>{tr('Star Dreamshift on GitHub')}</Label>
     </span>
   );
 }

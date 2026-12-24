@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { stderrTail, withStderrTail } from './stderrtail.ts';
 
-test('a bare exit of a session Taskdesk spawned gets its stderr, in the SDK format', () => {
+test('a bare exit of a session Dreamshift spawned gets its stderr, in the SDK format', () => {
   const t = stderrTail();
   t.add('\x1b[31mError: EACCES: permission denied, open \'/x/.claude.json\'\x1b[0m\n');
   assert.equal(
@@ -10,6 +10,12 @@ test('a bare exit of a session Taskdesk spawned gets its stderr, in the SDK form
     "Claude Code process exited with code 1. stderr: Error: EACCES: permission denied, open '/x/.claude.json'",
   );
   assert.equal(withStderrTail('Claude Code process terminated by signal SIGKILL', 'Killed'), 'Claude Code process terminated by signal SIGKILL. stderr: Killed');
+});
+
+test('the reason between two window titles stays, the titles go', () => {
+  const t = stderrTail();
+  t.add('\x1b]0;claude\x1b\\Error: no space left on device\n\x1b]0;shell\x1b\\');
+  assert.equal(t.text(), 'Error: no space left on device');
 });
 
 test('nothing changes without stderr or when the error already names its cause', () => {
@@ -32,4 +38,10 @@ test('the tail keeps the last part and never a key', () => {
   assert.ok(text.startsWith('…'));
   assert.doesNotMatch(text, /sk-ant-oat01|abc\.def|ghp_Z/);
   assert.match(text, /\[hidden\]/);
+});
+
+test('an emoji across the tail cut drops its half instead of keeping a lone surrogate', () => {
+  const t = stderrTail(10);
+  t.add('a'.repeat(10) + '😀' + 'b'.repeat(9));
+  assert.equal(t.text(), '…bbbbbbbbb');
 });

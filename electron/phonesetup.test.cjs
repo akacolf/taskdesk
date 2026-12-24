@@ -22,8 +22,11 @@ const TYPES = [
   { name: 'cx33', cores: 4, memory: 8, disk: 80, architecture: 'x86', cpu_type: 'shared', locations: [{ name: 'fsn1' }], prices: [price('fsn1', 7.73)] },
 ];
 
-/** The phone: the web view (a vm with only what a browser has) and the app around it. */
-function phone({ relay }) {
+/**
+ * The phone: the web view (a vm with only what a browser has) and the app around it. `name`: the bridge object the app
+ * fills (DreamshiftPhone, or TaskdeskPhone as the phone apps still call it); `call`: the name the app answers through.
+ */
+function phone({ relay, name = 'DreamshiftPhone', call = name }) {
   const seen = [];
   const msgs = [];
   const saved = {};
@@ -41,20 +44,20 @@ function phone({ relay }) {
     btoa,
   };
   ctx.globalThis = ctx;
-  ctx.TaskdeskPhone = { files: Object.fromEntries(FILES.map((f) => [f, fs.readFileSync(path.join(__dirname, f), 'utf8')])) };
+  ctx[name] = { files: Object.fromEntries(FILES.map((f) => [f, fs.readFileSync(path.join(__dirname, f), 'utf8')])) };
   vm.createContext(ctx);
   // The app's side of the bridge.
-  ctx.TaskdeskPhone.post = (text) => {
+  ctx[name].post = (text) => {
     const msg = JSON.parse(text);
     msgs.push(msg);
     if (msg.type === 'persist') saved[msg.key] = msg.value;
     if (msg.type === 'request') {
       seen.push(msg);
-      Promise.resolve(answer(msg, relay)).then((r) => ctx.TaskdeskPhone.receive(JSON.stringify({ type: 'reply', id: msg.id, ...r })));
+      Promise.resolve(answer(msg, relay)).then((r) => ctx[call].receive(JSON.stringify({ type: 'reply', id: msg.id, ...r })));
     }
   };
   vm.runInContext(fs.readFileSync(path.join(__dirname, 'phoneloader.js'), 'utf8'), ctx);
-  const send = (m) => ctx.TaskdeskPhone.receive(JSON.stringify(m));
+  const send = (m) => ctx[call].receive(JSON.stringify(m));
   const last = (type) => msgs.filter((m) => m.type === type).at(-1);
   return { ctx, seen, msgs, saved, send, last };
 }
@@ -79,11 +82,11 @@ function answer(msg, relay) {
 
 test('the loader gives the files what they need of Node: base64 and hex Buffers, random bytes', () => {
   const p = phone({ relay: { get: () => ({ status: 404, body: '' }) } });
-  const cc = p.ctx.TaskdeskPhone.require('cloudcreate.cjs');
+  const cc = p.ctx.DreamshiftPhone.require('cloudcreate.cjs');
   assert.match(cc.newRequestId(), /^[0-9a-f]{16}$/);
   assert.equal(p.msgs[0].type, 'ready');
   // Vultr and Akamai send the user data base64 encoded: the same bytes as Node's Buffer.
-  const { Buffer: B } = p.ctx.TaskdeskPhone.node;
+  const { Buffer: B } = p.ctx.DreamshiftPhone.node;
   for (const text of ['#cloud-config\nwrite_files: [äöü ✓]\n', '', 'a', 'ab', 'abc']) {
     const b64 = B.from(text, 'utf8').toString('base64');
     assert.equal(b64, Buffer.from(text, 'utf8').toString('base64'));
@@ -93,7 +96,33 @@ test('the loader gives the files what they need of Node: base64 and hex Buffers,
   assert.equal(B.from(Uint8Array.from([0xfb, 0xff, 0x00, 0xfe])).toString('base64url'), '-_8A_g');
   assert.deepEqual(Array.from(B.from('-_8A_g', 'base64url')), [0xfb, 0xff, 0x00, 0xfe]);
   assert.match(cc.randomPassword(), /^Td-[A-Za-z0-9_-]{32}-9a$/);
-  assert.equal(p.ctx.TaskdeskPhone.node.crypto.randomBytes(8).length, 8);
+  assert.equal(p.ctx.DreamshiftPhone.node.crypto.randomBytes(8).length, 8);
+});
+
+test('the bridge answers under both names: DreamshiftPhone and its old name TaskdeskPhone (kept until 2027-06-30)', () => {
+  const relay = { get: () => ({ status: 404, body: '' }) };
+  for (const [name, call] of [['DreamshiftPhone', 'TaskdeskPhone'], ['TaskdeskPhone', 'TaskdeskPhone'], ['TaskdeskPhone', 'DreamshiftPhone']]) {
+    const p = phone({ relay, name, call });
+    assert.equal(p.ctx.DreamshiftPhone, p.ctx.TaskdeskPhone, `${name}: one object under both names`);
+    assert.equal(p.msgs[0].type, 'ready', name);
+    assert.match(p.ctx.TaskdeskPhone.require('cloudcreate.cjs').newRequestId(), /^[0-9a-f]{16}$/);
+    p.send({ type: 'start', saved: {}, tz: 'Europe/Berlin', channel: 'beta', raw: { provider: 'hetzner' } });
+    assert.equal(p.last('model').model.step, 'token', `${name} filled, answered through ${call}`);
+    p.send({ type: 'stop' });
+  }
+});
+
+test('files under the new name and the post of an older app under the old one end up on the one bridge object', () => {
+  const sent = [];
+  const ctx = { TextEncoder, TextDecoder, crypto: globalThis.crypto, console };
+  ctx.globalThis = ctx;
+  ctx.DreamshiftPhone = { files: { 'a.cjs': 'module.exports = 1;' } };
+  ctx.TaskdeskPhone = { files: { 'b.cjs': 'module.exports = 2;' }, post: (t) => sent.push(JSON.parse(t).type) };
+  vm.createContext(ctx);
+  vm.runInContext(fs.readFileSync(path.join(__dirname, 'phoneloader.js'), 'utf8'), ctx);
+  assert.equal(ctx.TaskdeskPhone, ctx.DreamshiftPhone);
+  assert.deepEqual([ctx.DreamshiftPhone.require('a.cjs'), ctx.DreamshiftPhone.require('b.cjs')], [1, 2]);
+  assert.deepEqual(sent, ['ready']);
 });
 
 test('Hetzner from the phone: token only to the provider, nothing kept with it, the setup watched to its join code', async (tt) => {
@@ -123,7 +152,7 @@ test('Hetzner from the phone: token only to the provider, nothing kept with it, 
   const made = JSON.parse(p.seen.find((r) => r.method === 'POST' && r.url.endsWith('/v1/servers')).body);
   assert.ok(made.user_data.includes(`TASKDESK_CLAIM=${p.saved.setup.claim}`));
   assert.ok(made.user_data.includes('TASKDESK_UPDATE_CHANNEL=beta'));
-  assert.deepEqual(p.saved.setup.server, { provider: 'hetzner', id: '4711', name: 'taskdesk', ip: '203.0.113.9', consoleUrl: 'https://console.hetzner.com/projects' });
+  assert.deepEqual(p.saved.setup.server, { provider: 'hetzner', id: '4711', name: 'dreamshift', ip: '203.0.113.9', consoleUrl: 'https://console.hetzner.com/projects' });
   assert.deepEqual(p.saved.created.map((e) => [e.provider, e.id]), [['hetzner', '4711']]);
   assert.equal(p.saved.pending, null);
   assert.equal(p.last('watch').view.phase, 'waiting');
@@ -135,7 +164,8 @@ test('Hetzner from the phone: token only to the provider, nothing kept with it, 
   const code = `taskdesk://join?control=${encodeURIComponent(`https://${host}`)}&target=taskdesk%3A80&key=${'k'.repeat(48)}`;
   report = await claim.seal({ v: 1, id: t.id, seq: 3, server: { ip: '203.0.113.9', meshHost: host, provider: 'hetzner' }, steps: [{ id: 'join', status: 'done' }], join: { code, until: Date.now() + 600_000 } }, keys);
   await until('the join code', () => p.last('join'), 5000);
-  assert.deepEqual({ ...p.last('join') }, { type: 'join', code, control: host, ip: '203.0.113.9' });
+  // A server this flow created joins at once (`auto`): the person already chose it and paid for it.
+  assert.deepEqual({ ...p.last('join') }, { type: 'join', code, control: host, ip: '203.0.113.9', auto: true });
 
   // Joined: the setup and the server leave the lists.
   p.send({ type: 'forget', joined: true });
@@ -154,4 +184,43 @@ test('a setup the app kept is watched again at start; only https goes out', asyn
   const { fetchVia } = require('./phonesetup.cjs');
   await assert.rejects(fetchVia(async () => ({ status: 200, body: '' }))('http://api.hetzner.cloud/v1/locations'), /https/);
   p.send({ type: 'stop' });
+});
+
+test('another hosting company, one command or a coding agent: one setup token watched, its texts for every way', async (tt) => {
+  const p = phone({ relay: { get: () => ({ status: 404, body: '' }) } });
+  tt.after(() => p.send({ type: 'stop' }));
+  p.send({ type: 'start', saved: {}, tz: 'UTC', channel: 'beta' });
+  p.send({ type: 'setupStart' });
+  await until('the texts', () => p.last('texts') && p.saved.setup, 5000);
+  const { texts } = p.last('texts');
+  const token = p.saved.setup.claim;
+  assert.equal(p.saved.setup.server, null);
+  // The same texts as the desktop wizard's (electron/main.cjs tourSetupModel), for this token.
+  assert.equal(texts.line, claim.oneLine(token, 'beta'));
+  assert.equal(texts.prompt, claim.anyPrompt(token, 'beta'));
+  assert.deepEqual(texts.providers.map((x) => x.id), claim.CREATE.map((x) => x.id));
+  const hostinger = texts.providers.find((x) => x.id === 'hostinger');
+  assert.equal(hostinger.userData, claim.pasteFor(token, 'hostinger', 'beta'));
+  assert.deepEqual(hostinger.steps, claim.createSteps('hostinger'));
+  assert.ok(texts.providers.find((x) => x.id === 'lightsail').prompt.includes('AWS Lightsail'));
+  await until('the relay asked', () => p.seen.some((r) => r.url.startsWith(claim.RELAY)), 5000);
+  // Asked again (Back and on): the same token, no second setup.
+  p.send({ type: 'setupStart' });
+  await until('the texts again', () => p.msgs.filter((m) => m.type === 'texts').length === 2, 5000);
+  assert.equal(p.saved.setup.claim, token);
+  // A fresh start with the kept setup (no server yet): watched again, its texts at once.
+  const q = phone({ relay: { get: () => ({ status: 404, body: '' }) } });
+  tt.after(() => q.send({ type: 'stop' }));
+  q.send({ type: 'start', saved: { setup: p.saved.setup, created: [] }, tz: 'UTC', channel: 'beta' });
+  assert.equal(q.last('texts').texts.line, claim.oneLine(token, 'beta'));
+});
+
+test('the phone engine speaks as a phone: Vultr’s key help asks for Any IPv4', (tt) => {
+  const p = phone({ relay: { get: () => ({ status: 404, body: '' }) } });
+  tt.after(() => p.send({ type: 'stop' }));
+  p.send({ type: 'start', saved: {}, tz: 'UTC', raw: { provider: 'vultr' } });
+  const m = p.last('model').model;
+  assert.equal(m.step, 'token');
+  assert.match(m.tokenHelp, /Any IPv4/);
+  assert.doesNotMatch(m.tokenHelp, /computer/);
 });

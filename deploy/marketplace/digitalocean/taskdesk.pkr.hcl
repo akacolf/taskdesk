@@ -1,13 +1,13 @@
-# Packer template for Taskdesk's 1-Click image in the DigitalOcean Marketplace (the layout of DigitalOcean's
+# Packer template for Dreamshift's 1-Click image in the DigitalOcean Marketplace (the layout of DigitalOcean's
 # marketplace-partners repository: install at build time, then their cleanup and image check).
 #
 #   export DIGITALOCEAN_TOKEN=…        # a token of the team that publishes the image
 #   packer init deploy/marketplace/digitalocean
 #   packer build deploy/marketplace/digitalocean
 #
-# The image has everything installed (Taskdesk, Claude Code, Chrome, Docker, the Tailscale client) but sets up no
+# The image has everything installed (Dreamshift, Claude Code, Chrome, Docker, the Dreamshift network's engine) but sets up no
 # network and holds no person, key or data. The first root SSH login (files/taskdesk-first-login.sh) finishes the server
-# with scripts/server/mesh-first.sh (the Taskdesk network and an invite link). A droplet made with user data from
+# with scripts/server/mesh-first.sh (the Dreamshift network and an invite link). A droplet made with user data from
 # deploy/cloud-init.yaml finishes by itself instead. README.md in this folder has the steps to submit it.
 
 packer {
@@ -42,7 +42,7 @@ locals {
 source "digitalocean" "taskdesk" {
   image         = "ubuntu-24-04-x64"
   region        = var.region
-  size          = "s-4vcpu-8gb"
+  size          = "s-2vcpu-4gb"
   ssh_username  = "root"
   snapshot_name = "taskdesk-${local.stamp}"
 }
@@ -65,11 +65,25 @@ build {
       "cloud-init status --wait || true",
       "curl -fsSL https://taskdesk.dev/install.sh | bash",
       "chmod 0644 /etc/profile.d/taskdesk-first-login.sh",
-      "printf '%s\\n' 'Taskdesk is installed. Log in as root over SSH once: it puts the server on your tailnet.' > /etc/taskdesk/motd",
+      "printf '%s\\n' 'Dreamshift is installed. Log in as root over SSH once: it sets up the Dreamshift network and shows your invite link.' > /etc/taskdesk/motd",
       # Nothing of the build machine stays in the image: no tasks, people, sign-ins or tokens.
       "systemctl stop taskdesk taskdesk-browser || true",
       "rm -rf /srv/taskdesk/data/* /home/taskdesk/.claude/.credentials.json",
+      # The system tailscaled the install stopped again may have written a machine key: no two droplets share one.
       "rm -rf /var/lib/tailscale/tailscaled.state",
+      # DigitalOcean Marketplace 99-img-check.sh requires removing droplet-agent (/opt/digitalocean) and enabling ufw.
+      "apt-get purge -y droplet-agent || true",
+      "rm -rf /opt/digitalocean",
+      "command -v ufw >/dev/null || (apt-get update -qq && apt-get install -y -qq ufw)",
+      "ufw --force default deny incoming",
+      "ufw --force default allow outgoing",
+      "ufw --force default deny routed",
+      "ufw allow 22/tcp comment 'SSH'",
+      "ufw allow 443/tcp comment 'Dreamshift network (Headscale)'",
+      "ufw allow 3478/udp comment 'Dreamshift network (STUN)'",
+      "ufw allow 41642/udp comment 'Dreamshift network (direct connections)'",
+      "ufw allow 8444/tcp comment 'Dreamshift sign-in'",
+      "ufw --force enable",
     ]
   }
 
@@ -83,6 +97,8 @@ build {
       "echo '${local.sha_check}  99-img-check.sh' | sha256sum -c -",
       "install -m 0755 99-img-check.sh /root/99-img-check.sh",
       "bash 90-cleanup.sh",
+      # Re-truncate /var/log/*.log after 90-cleanup.sh's zero-fill so stray SSH probe lines do not warn in 99-img-check.sh.
+      "find /var/log -maxdepth 1 -type f -name '*.log' -exec truncate -s 0 {} +",
       "bash /root/99-img-check.sh",
       "rm -f /root/99-img-check.sh",
     ]

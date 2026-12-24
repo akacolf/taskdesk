@@ -1,12 +1,15 @@
-// Shared sounds for "Sound when a task needs you" (web/sound.ts): anyone on this Taskdesk adds an audio file once and
+// Shared sounds for "Sound when a task needs you" (web/sound.ts): anyone on this Dreamshift adds an audio file once and
 // everyone here can pick it (on a shared server the whole team, on a Mac this Mac). Files in <data>/sounds/, the list
 // in <data>/sounds/index.json. Who picked which sound stays on each device.
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { DATA_DIR } from './store.ts';
+import { setAside } from './setaside.ts';
+import { clip } from '../web/imagerefs.ts';
 
 export const SOUND_MAX = 1_000_000;
-export type Sound = { id: string; name: string; type: string; by?: string; at: number };
+export type Sound = { id: string; name: string; type: string; sha256?: string; by?: string; at: number };
 
 // The audio types a browser plays, by the first bytes of the file (the upload's own content-type is not trusted).
 export function audioType(b: Buffer): string | null {
@@ -21,8 +24,11 @@ export function audioType(b: Buffer): string | null {
 
 /** A file name as a sound's name: without its extension, dashes and underscores as spaces. */
 export function soundName(file: string): string {
-  const base = path.basename(file).replace(/\.[a-z0-9]{1,5}$/i, '').replace(/[-_]+/g, ' ').replace(/[^\p{L}\p{N} .'!?()]+/gu, '').trim();
-  return (base || 'My sound').slice(0, 40);
+  // NFC first (a Mac may name a file with a separate accent, "cafe" + U+0301), and vowel signs (\p{M}: Hindi, Tamil,
+  // Thai) belong to their letters: without them "डार्क" read "डरक".
+  const base = path.basename(file).normalize('NFC').replace(/\.[a-z0-9]{1,5}$/i, '').replace(/[-_]+/g, ' ').replace(/[^\p{L}\p{M}\p{N} .'!?()]+/gu, '').trim();
+  // clip, not slice: the name goes to the phone apps, and half an emoji is invalid text for their decoders.
+  return clip(base || 'My sound', 40);
 }
 
 const dir = (data = DATA_DIR) => path.join(data, 'sounds');
@@ -34,13 +40,11 @@ export function listSounds(data?: string): Sound[] {
   let list: unknown;
   try {
     list = JSON.parse(fs.readFileSync(indexFile(data), 'utf8'));
+    if (!Array.isArray(list)) throw new SyntaxError('not a list');
   } catch (e) {
-    // Only a missing list starts empty; a list that does not read must not be overwritten by the next add or remove,
-    // which would drop every sound the others added.
-    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return [];
-    throw new Error(`The list of sounds does not read: ${(e as Error).message}`);
+    if ((e as NodeJS.ErrnoException).code !== 'ENOENT') setAside(indexFile(data), e);
+    return [];
   }
-  if (!Array.isArray(list)) throw new Error('The list of sounds does not read: it is not a list.');
   return list.filter((s) => s && ID.test(s.id));
 }
 
@@ -57,7 +61,21 @@ export function addSound(bytes: Buffer, name: string, by: string | undefined, da
   if (!type) throw new Error('That file is not a sound this app can play (try MP3, WAV, M4A or OGG).');
   // The list first: when it does not read, nothing is written (no audio file without an entry).
   const list = listSounds(data);
-  const sound: Sound = { id: `s-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, name: soundName(name), type, at: Date.now(), ...(by ? { by } : {}) };
+  const cleanName = soundName(name);
+  const sameName = list.find((s) => s.name.toLowerCase() === cleanName.toLowerCase());
+  if (sameName) throw new Error(`A sound named "${sameName.name}" is already there.`);
+  const sha256 = createHash('sha256').update(bytes).digest('hex');
+  const hashOf = (s: Sound): string | null => {
+    if (s.sha256) return s.sha256;
+    try {
+      return createHash('sha256').update(fs.readFileSync(fileOf(s.id, data))).digest('hex');
+    } catch {
+      return null;
+    }
+  };
+  const sameHash = list.find((s) => hashOf(s) === sha256);
+  if (sameHash) throw new Error(`This sound is already there as "${sameHash.name}".`);
+  const sound: Sound = { id: `s-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, name: cleanName, type, sha256, at: Date.now(), ...(by ? { by } : {}) };
   fs.mkdirSync(dir(data), { recursive: true });
   fs.writeFileSync(fileOf(sound.id, data), bytes);
   save([...list, sound], data);

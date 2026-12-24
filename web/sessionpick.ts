@@ -24,6 +24,16 @@ export function recentKeys(rows: Row[], now = Date.now(), days = 3): Set<string>
 
 export const picksOf = (rows: Row[], keys: Set<string>): SessionPick[] => rows.filter((r) => keys.has(r.key)).map((r) => ({ from: r.from, engine: r.engine, id: r.id }));
 
+/** Picks per request: the server brings in at most 100 at once (`MAX_PICKS` in server/sessionimport.ts). */
+export const PICKS_PER_REQUEST = 100;
+
+/** The picks in requests of at most `n` each, in order, so "Bring in all" brings in all of them. */
+export function batches<T>(list: T[], n = PICKS_PER_REQUEST): T[][] {
+  const out: T[][] = [];
+  for (let i = 0; i < list.length; i += n) out.push(list.slice(i, i + n));
+  return out;
+}
+
 /** Count local dates for both the heading and the row, even when a day lasts 23 or 25 hours. */
 function daysAgo(at: number, now: number): number {
   const midnight = (ms: number) => new Date(ms).setHours(0, 0, 0, 0);
@@ -40,7 +50,9 @@ export function ago(at: number, now = Date.now()): string {
   // Rounded hours can reach 24 before midnight. Show only completed hours while it is still today.
   if (d === 0) return t('{n} h ago', { n: Math.floor((now - at) / 3600_000) });
   if (d < 14) return d === 1 ? t('yesterday') : t('{n} days ago', { n: d });
-  return new Date(at).toLocaleDateString(uiLocale(), { day: 'numeric', month: 'short' });
+  // Another year's date names its year, as agoText does: "5 Jan" seen in a later year would read as a recent session.
+  const year = new Date(at).getFullYear() !== new Date(now).getFullYear();
+  return new Date(at).toLocaleDateString(uiLocale(), { day: 'numeric', month: 'short', ...(year ? { year: 'numeric' } : {}) });
 }
 
 /** The folder's last part, for the row (the whole path is its tooltip). */

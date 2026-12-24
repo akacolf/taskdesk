@@ -127,7 +127,9 @@ test('drain: ends sessions after their tool call, cuts off one past the limit, k
   // A message for a task without a session while the service stops: it waits for the start.
   await send(idle.id, 'later please', 'continue', 'person', undefined, { person: 'sam' });
   assert.ok(!fs.existsSync(path.join(log, `${unitForTask(idle.id)}.pid`)), 'no new session starts');
-  assert.deepEqual(store.getTask(idle.id)!.queue, [{ text: 'later please', mode: 'continue' }]);
+  // With its chat row, so the turn after the start marks it queued and then read.
+  const later = store.getEvents(idle.id).findLast((e) => e.kind === 'user')!;
+  assert.deepEqual(store.getTask(idle.id)!.queue, [{ text: 'later please', mode: 'continue', evIds: [later.id] }]);
   assert.equal(store.getTask(idle.id)!.busy, true);
 
   // An option click on a question card while the service stops: the card is answered now (it does not stay open

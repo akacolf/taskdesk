@@ -24,6 +24,7 @@ test('folderLabel and homePath', () => {
   assert.equal(homePath('/home/td-alice/Source/app'), '~/Source/app');
   assert.equal(homePath('/Users/alice'), '~');
   assert.equal(homePath('/srv/app'), '/srv/app');
+  assert.equal(homePath('/Users/Shared/projects/site'), '/Users/Shared/projects/site');
 });
 
 test('matchFolders: every word, name starts first, then shallow', () => {
@@ -33,4 +34,10 @@ test('matchFolders: every word, name starts first, then shallow', () => {
   assert.deepEqual(matchFolders(all, 'web comp'), ['web/components', 'web/components/routes-old']);
   assert.deepEqual(matchFolders(all, 'web/comp'), ['web/components', 'web/components/routes-old']);
   assert.deepEqual(matchFolders(all, 'zzz'), []);
+});
+
+test('matchFolders: a name typed in plain letters finds a folder with accents or a Turkish i (#2898)', () => {
+  const all = ['Çalışma', 'Documents/Café', 'Belgeler'];
+  assert.deepEqual(matchFolders(all, 'calisma'), ['Çalışma']);
+  assert.deepEqual(matchFolders(all, 'cafe'), ['Documents/Café']);
 });

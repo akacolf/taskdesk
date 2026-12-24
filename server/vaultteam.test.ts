@@ -59,7 +59,7 @@ test('a Bot sees its manager’s and team’s connectors, under names of their o
 
 test('protected_access for a teammate’s account asks that teammate, not the owner', () => {
   const t = store.createTask({ prompt: 'p', cwd: '/tmp', model: 'm', owner: 'ann' });
-  assert.throws(() => askAhead(t.id, 'bob@acme.example', 'Read the AWS sign-up code', {}), /not a connector of this task that asks you/);
+  assert.throws(() => askAhead(t.id, 'bob@acme.example', 'Read the AWS sign-up code', {}), /not a connector of this chat that asks you/);
   store.updateTask(t.id, { bot: { ...bot, manager: 'bob', team: ['bob'] } });
   const r = askAhead(t.id, 'bob@acme.example', 'Read the AWS sign-up code', {});
   assert.equal(r.grant.person, 'bob');
@@ -74,6 +74,25 @@ test('protected_access for a teammate’s account asks that teammate, not the ow
   // The owner's own account is still asked of the owner.
   assert.equal(askAhead(t.id, 'google-acme', 'Own mail', {}).grant.person, 'ann');
   assert.equal(annMail.connector, 'google-acme');
+});
+
+test('a teammate kit connector at "Asks you" never reuses the owner grant', () => {
+  v.syncKitAsks('ann', ['linear']);
+  v.syncKitAsks('bob', ['linear']);
+  const t = store.createTask({ prompt: 'p', cwd: '/tmp', model: 'm', owner: 'ann' });
+  store.updateTask(t.id, { bot: { ...bot, team: ['bob'] } });
+  assert.deepEqual(taskVaults(t).filter((c) => c.account.kind === 'connector').map((c) => [c.name, c.person, c.account.id]), [['linear', 'ann', 'kit_linear'], ['linear_bob', 'bob', 'kit_linear']]);
+  const own = askAhead(t.id, 'linear', 'Read Ann', {});
+  v.approve('ann', own.grant.id, 'x'.repeat(40), 3600);
+  assert.equal(v.activeGrant(t.id, 'kit_linear', 'read', 'ann')?.id, own.grant.id);
+  assert.equal(v.activeGrant(t.id, 'kit_linear', 'read', 'bob'), undefined);
+  const theirs = askAhead(t.id, 'linear_bob', 'Read Bob', {});
+  assert.equal(theirs.already, false);
+  assert.equal(theirs.grant.person, 'bob');
+  assert.notEqual(theirs.grant.id, own.grant.id);
+  // A pending request for Bob is Bob's too, not Ann's open one.
+  assert.equal(v.pendingGrant(t.id, 'kit_linear', 'read', 'bob')?.id, theirs.grant.id);
+  assert.equal(v.pendingGrant(t.id, 'kit_linear', 'read', 'ann'), undefined);
 });
 
 test('a teammate’s request says whose Bot asks; leaving the team ends the access', async () => {

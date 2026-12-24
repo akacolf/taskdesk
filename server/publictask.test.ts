@@ -21,7 +21,7 @@ fs.writeFileSync(path.join(data, 'people.json'), JSON.stringify({ people: [perso
 const store = await import('./store.ts');
 const { callApi } = await import('./tools.ts');
 const { INTERNAL_TASK_FIELDS, publicTask, toWire } = await import('./publictask.ts');
-const { slimTask } = await import('./tasklist.ts');
+const { slimTask, phoneTask } = await import('./tasklist.ts');
 
 const SECRET = 'S3CRET_mcp_token_0123456789abcdefghijklmnopqrstuv';
 const ctx = (p: string) => ({ person: p, actor: { kind: 'person' as const, person: p } });
@@ -29,7 +29,7 @@ const agent = (p: string, taskId: string) => ({ person: p, actor: { kind: 'agent
 
 function relayed(owner = 'bob') {
   const t = store.createTask({ prompt: 'x', cwd: path.join(dir, 'home', `td-${owner}`), model: 'opus', owner });
-  store.updateTask(t.id, { relay: { unit: 'u', offset: 1, pending: [], at: 1, run: {}, engine: { kind: 'codex' }, token: SECRET } });
+  store.updateTask(t.id, { relay: { unit: 'u', offset: 1, pending: [], at: 1, run: {}, engine: { kind: 'codex' }, token: SECRET }, judgingStop: 123456 });
   assert.equal(store.getTask(t.id)!.relay?.token, SECRET, 'the runner still has it');
   return store.getTask(t.id)!;
 }
@@ -37,6 +37,7 @@ const clean = (body: unknown, what: string) => {
   const text = typeof body === 'string' ? body : JSON.stringify(body);
   assert.ok(!text.includes(SECRET), `${what} carries the token`);
   assert.ok(!text.includes('"relay"'), `${what} carries relay`);
+  assert.ok(!text.includes('"judgingStop"'), `${what} carries judgingStop`);
 };
 
 test('GET /api/tasks/<id> leaves the internal fields out, for the owner, another person and an agent', async () => {
@@ -61,6 +62,14 @@ test('the list and the archive pages leave them out', async () => {
   store.updateTask(t.id, { status: 'archived', archivedAt: Date.now() });
   const page = await callApi(ctx('bob'), 'GET', '/api/tasks/archive');
   assert.equal(page.status, 200);
+  assert.ok((page.body as { total: number }).total >= 1);
+  const counts = await callApi(ctx('bob'), 'GET', '/api/tasks/archive?counts=1&limit=1');
+  assert.equal(counts.status, 200);
+  assert.ok((counts.body as { mine: number }).mine >= 1);
+  assert.equal('tasks' in (counts.body as object), false);
+  store.updateTask(t.id, { status: 'working' });
+  const next = await callApi(ctx('bob'), 'GET', '/api/tasks/archive?counts=1');
+  assert.equal((next.body as { mine: number }).mine, (counts.body as { mine: number }).mine - 1);
   clean(page.body, 'the archive page');
 });
 
@@ -82,6 +91,7 @@ test('a live message of the task leaves them out (what the WebSocket sends)', ()
 test("the phone listener's task (slim row, also a copy with extra fields) leaves them out", () => {
   const t = relayed();
   clean(toWire(slimTask(t)), 'the slim row');
+  clean(toWire(phoneTask(t)), 'the phone list row without sessionId');
   clean(toWire({ ...t, preview: { url: 'x' } }), 'a copy of the whole task');
   clean(toWire({ tasks: [t], next: null }), 'a page of tasks');
 });
@@ -93,6 +103,25 @@ test('publicTask keeps everything else and does not touch objects that are not t
   assert.ok(store.getTask(t.id)!.relay, 'the stored task is unchanged');
   const notTask = { relay: { token: 'x' }, id: 'a' };
   assert.equal(publicTask(notTask), notTask);
+});
+
+test('half an emoji in a saved text goes out as U+FFFD, the rest unchanged', async () => {
+  const saved = '😀 \\ud83d \ud83d';
+  const sent = '😀 \\ud83d \ufffd';
+  const live: unknown[] = [];
+  const off = store.onChange((m) => live.push(m));
+  const t = store.createTask({ prompt: saved, title: saved, cwd: path.join(dir, 'home', 'td-bob'), model: 'opus', owner: 'bob' });
+  off?.();
+  store.addEvent(t.id, { kind: 'user', text: saved, by: 'person', mode: 'continue' });
+  const get = async (url: string) => (await callApi(ctx('bob'), 'GET', url)).body;
+  const texts = (list: unknown) => (list as { id: string; title: string; prompt: string }[]).filter((x) => x.id === t.id).map((x) => [x.title, x.prompt]);
+
+  assert.deepEqual(texts(await get('/api/tasks?archived=none')), [[sent, sent]], 'the list');
+  assert.deepEqual(((await get(`/api/tasks/${t.id}/events`)) as { text: string }[]).map((e) => e.text), [sent], 'the chat');
+  assert.deepEqual(texts(live.map((m) => (JSON.parse(toWire(m)) as { task: unknown }).task)), [[sent, sent]], 'the live message');
+  store.updateTask(t.id, { status: 'archived', archivedAt: Date.now() });
+  assert.deepEqual(texts(((await get('/api/tasks/archive')) as { tasks: unknown }).tasks), [[sent, sent]], 'the archive page');
+  assert.equal(store.getTask(t.id)!.title, saved, 'the saved text stays');
 });
 
 test('guard: every Task field whose type names a token, secret, password or key is internal', () => {

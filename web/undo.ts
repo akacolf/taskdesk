@@ -6,6 +6,7 @@
 // Pure apart from the shared `history` instance; tested in undo.test.ts.
 
 import { t as tr } from './i18n.ts';
+import { clip } from './imagerefs.ts';
 
 export const UNDO_MAX = 100;
 
@@ -54,6 +55,7 @@ export function makeHistory(max = UNDO_MAX, now: () => number = Date.now): Histo
 
 /** The app's one history. */
 export const history = makeHistory();
+const pending = new WeakSet<UndoStep>();
 
 // While an undo runs (and inside quiet()), actions record nothing: taking a step back must not add a new step.
 let muted = 0;
@@ -83,30 +85,43 @@ export function recordCant(what: string, why: string): UndoStep | null {
 }
 
 /** Runs an action and records its step; the step goes again when the action fails (nothing happened to take back). */
-export function undoable<T>(what: string, run: () => Promise<T>, inverse: (result: T) => unknown): Promise<T> {
+export async function undoable<T>(what: string, run: () => Promise<T>, inverse: (result: T) => unknown): Promise<T> {
   let result: { v: T } | null = null;
   const step = record(what, () => {
     if (!result) throw new Error(tr("It has not finished yet."));
     return inverse(result.v);
   });
-  return run().then(
-    (v) => {
-      result = { v };
-      return v;
-    },
-    (e) => {
-      if (step) history.drop(step);
-      throw e;
-    },
-  );
+  if (step) pending.add(step);
+  try {
+    const v = await run();
+    result = { v };
+    return v;
+  } catch (e) {
+    if (step) history.drop(step);
+    throw e;
+  } finally {
+    if (step) pending.delete(step);
+  }
+}
+
+/** Keeps `step` in the history while `run` is still going: Z says it has not finished and leaves it for a later Z
+ *  (as `undoable` does). For callers that record their own step (undoapi.ts withUndo). */
+export function pendingWhile<T>(step: UndoStep | null, run: Promise<T>): Promise<T> {
+  if (!step) return run;
+  pending.add(step);
+  return run.finally(() => pending.delete(step));
 }
 
 export type UndoOutcome = { ok: true; text: string } | { ok: false; text: string } | { ok: null; text: string };
 
 /** Z: takes the newest step off and runs it. The text is what the toast says. */
 export async function undoLast(h: History = history): Promise<UndoOutcome> {
-  const step = h.pop();
+  const step = h.peek();
   if (!step) return { ok: null, text: tr("Nothing to undo.") };
+  if (pending.has(step)) {
+    return { ok: false, text: tr("Can't undo: {what}. {why}", { what: step.what, why: tr("It has not finished yet.") }) };
+  }
+  h.pop();
   if (step.cant || !step.undo) return { ok: false, text: tr("Can't undo: {what}. {why}", { what: step.what, why: step.cant ?? "" }).trim() };
   muted++;
   let p: unknown;
@@ -129,5 +144,6 @@ export async function undoLast(h: History = history): Promise<UndoOutcome> {
 export function quote(s: string | undefined | null, max = 40): string {
   const t = (s ?? "").replace(/\s+/g, " ").trim();
   if (!t) return "it";
-  return `“${t.length > max ? `${t.slice(0, max - 1)}…` : t}”`;
+  // clip, not slice: the toast's quote never holds half an emoji.
+  return `“${t.length > max ? `${clip(t, max - 1)}…` : t}”`;
 }

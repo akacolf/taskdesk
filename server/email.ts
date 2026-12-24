@@ -1,6 +1,6 @@
-// Email: the person talks to their Taskdesk agent by email (channels.ts is the chat). The agent gets a mailbox of its
+// Email: the person talks to their Dreamshift agent by email (channels.ts is the chat). The agent gets a mailbox of its
 // own (any provider with IMAP and SMTP and an app password: Gmail, iCloud, Fastmail, GMX, …), set up in Settings ›
-// Email. Taskdesk watches its inbox over IMAP (IDLE), so nothing needs a public address, and answers over SMTP in the
+// Email. Dreamshift watches its inbox over IMAP (IDLE), so nothing needs a public address, and answers over SMTP in the
 // same thread. Only addresses on the allowlist reach the agent, and only when the receiving provider confirmed the
 // sender (DMARC, or DKIM/SPF of the From domain, in its Authentication-Results header): a From line alone is easy to
 // fake. A new address joins by sending a one-time code. Every other mail stays unread and unanswered; auto-replies,
@@ -10,14 +10,18 @@
 // mail seen) and secret.json (the password and the servers), 0600 in a 0700 folder. Routes: routes/channels.ts.
 import path from 'node:path';
 import dns from 'node:dns/promises';
+import { getDomain, getPublicSuffix } from 'tldts';
 import { internalAddress } from './netaddr.ts';
+import { outlookHeadAt, quoteHeadAt, WHEN } from '../kit/lib/quotehead.mjs';
+import { clip } from '../web/imagerefs.ts';
+import { isSignoff } from '../web/mailview.ts';
 import { ImapFlow } from 'imapflow';
 import { simpleParser, type ParsedMail } from 'mailparser';
 import nodemailer from 'nodemailer';
 import { readMediaFor } from './routes/media.ts';
 import { addChannelApi } from './routes/channels.ts';
 import { getPerson, isMultiplayer } from './people.ts';
-import { botTaken, claimCode, dropCodes, inOrder, inbound, keyOf, linkCode, personOfKey, registerChannel, saveFile, say, store, type Channel } from './channels.ts';
+import { botTaken, claimCode, dropCodes, inOrder, inbound, keyOf, linkCode, ownWords, personOfKey, registerChannel, saveFile, say, store, type Channel } from './channels.ts';
 
 type Server = { host: string; port: number; secure: boolean };
 /**
@@ -50,8 +54,18 @@ const ADDRESS = /^[^\s@<>"]{1,64}@[a-z0-9-]+(\.[a-z0-9-]+)+$/i;
 export const isAddress = (a: unknown): a is string => typeof a === 'string' && ADDRESS.test(a.trim());
 const lower = (a: string) => a.trim().toLowerCase();
 const domainOf = (a: string) => lower(a).split('@')[1] ?? '';
-/** The last two labels of a host name (imap.example.org → example.org). */
-const baseDomain = (h: string) => h.toLowerCase().split('.').slice(-2).join('.');
+/** The registrable domain of a host name (imap.example.org → example.org, imap.example.co.uk → example.co.uk), never a
+ *  public suffix: the last two labels of imap.example.co.uk are co.uk, and every server under co.uk would then count as
+ *  the provider's own. A host with none (an IP address, a suffix itself) stays whole. */
+const baseDomain = (h: string) => getDomain(h.toLowerCase(), { allowPrivateDomains: true }) ?? h.toLowerCase();
+/** A public suffix itself (co.uk, com.au, github.io): no one provider's domain. */
+const isSuffix = (d: string) => getPublicSuffix(d, { allowPrivateDomains: true }) === d;
+/** The saved domains whose headers count, without a public suffix: a setup before this check saved co.uk for an IMAP
+ *  server under it; that one is its server's own domain again. */
+function trustedOf(sec: Secret): string[] {
+  const own = (sec.authserv ?? []).filter((d) => !isSuffix(d));
+  return own.length || !sec.authserv?.length ? own : [baseDomain(sec.imap.host)].filter((d) => !isSuffix(d));
+}
 
 /** The servers of the common providers, so the person types only the address and the app password. */
 const PRESETS: { domains: RegExp; imap: string; smtp: Server; authserv: string[] }[] = [
@@ -78,27 +92,34 @@ export function serversFor(address: string, body: Record<string, unknown> = {}):
     const sp = num(body.smtpPort, 465);
     // Another provider: its own Authentication-Results headers carry its domain (as given, a known provider's
     // when the IMAP server is one of theirs, e.g. a Google Workspace domain on imap.gmail.com, else the IMAP server's).
-    const given = typeof body.authserv === 'string' && /^[a-z0-9.-]{3,253}$/i.test(body.authserv.trim()) ? body.authserv.trim().toLowerCase() : '';
+    const typed = typeof body.authserv === 'string' && /^[a-z0-9.-]{3,253}$/i.test(body.authserv.trim()) ? body.authserv.trim().toLowerCase() : '';
+    const given = typed && !isSuffix(typed) ? typed : '';
     const known = PRESETS.find((x) => x.imap === host(body.imapHost).toLowerCase());
     const authserv = given ? [given] : known ? known.authserv : [baseDomain(host(body.imapHost))];
     return { imap: { host: host(body.imapHost), port: num(body.imapPort, 993), secure: num(body.imapPort, 993) !== 143 }, smtp: { host: host(body.smtpHost), port: sp, secure: sp === 465 }, authserv };
   }
   if (NO_PASSWORDS.test(d)) throw new Error('Outlook and Hotmail no longer allow app passwords for mail programs. Use a mailbox at another provider (Gmail, iCloud, Fastmail, GMX, …).');
   const p = PRESETS.find((x) => x.domains.test(d));
-  if (!p) throw new Error(`Taskdesk does not know the mail servers of ${d}. Add the IMAP and SMTP server (your provider's help pages name them).`);
+  if (!p) throw new Error(`Dreamshift does not know the mail servers of ${d}. Add the IMAP and SMTP server (your provider's help pages name them).`);
   return { imap: { host: p.imap, port: 993, secure: true }, smtp: p.smtp, authserv: p.authserv };
 }
 
 // ---------- text ----------
 
-/** Markdown as a plain-text mail: kept as it reads; links as "label (url)", images as their address. */
+/** Markdown as a plain-text mail: kept as it reads; links as "label (url)", images as their address. Fenced and inline
+ *  code stay as written (set aside as `toChatText` does): a link, an image or blank lines in it are part of the code. */
 export function toEmail(md: string): string {
+  const code: string[] = [];
+  const aside = (m: string) => `\u0000${code.push(m) - 1}\u0000`;
   return md
-    .replace(/\r/g, '')
-    .replace(/!\[[^\]]*\]\(([^)]+)\)/g, '$1')
-    .replace(/\[([^\]]+)\]\((https?:[^)\s]+)\)/g, (_m, label: string, url: string) => (label === url ? url : `${label} (${url})`))
+    .replace(/[\r\u0000]/g, '')
+    .replace(/```[\s\S]*?```/g, aside)
+    .replace(/`([^`\n]+)`/g, aside)
+    .replace(/!\[[^\]]*\]\(((?:[^()\s]|\([^()\s]*\))+)\)/g, '$1')
+    .replace(/\[([^\]]+)\]\((https?:(?:[^()\s]|\([^()\s]*\))+)\)/gi, (_m, label: string, url: string) => (label === url ? url : `${label} (${url})`))
     .replace(/\n{3,}/g, '\n\n')
-    .trim();
+    .trim()
+    .replace(/\u0000(\d+)\u0000/g, (m, i: string) => code[Number(i)] ?? m);
 }
 
 // What reaches the agent is never cut, only marked (#1953): the person's own words first, then the rest of the mail
@@ -106,23 +127,41 @@ export function toEmail(md: string): string {
 // agent sent in the same thread is left out: the agent wrote it and has it already. Commands and link codes read the
 // own words alone.
 
-/** "On Mon, 7 Dec 2026 at 22:01, Taskdesk <…> wrote:" (may wrap onto the next line), German "Am … schrieb …:": how many lines. */
+/**
+ * "On Mon, 7 Dec 2026 at 22:01, Dreamshift <…> wrote:" (may wrap onto the next line), German "Am … schrieb …:": how many lines.
+ * Other languages by the header's shape, right above the quote: "El lun, 7 dic 2026 a las 22:01, Dreamshift (<…>) escribió:",
+ * "Le lun. 7 déc. 2026 à 22:01, Dreamshift <…> a écrit :", "În lun., 7 dec. 2026 la 22:01, Dreamshift <…> a" / "scris:".
+ */
 function attribAt(lines: string[], i: number): number {
   const l = lines[i] ?? '';
   const n = lines[i + 1] ?? '';
   if (/^On .{4,200} wrote:\s*$/.test(l) || /^Am .{4,200} schrieb .{0,200}:\s*$/.test(l)) return 1;
   if (/^On .{4,200}$/.test(l) && /^[^>].{0,200}wrote:\s*$/.test(n)) return 2;
   if (/^Am .{4,200}$/.test(l) && /^[^>].{0,200}schrieb.{0,200}:\s*$/.test(n)) return 2;
-  return 0;
+  return quoteHeadAt(lines, i);
 }
 /** A line below which the mail is no longer the person's message: a signature ("-- "), an earlier or forwarded mail. */
 const SIG = /^-- ?$/;
-const SEPARATOR = /^(-{2,}\s*(Original Message|Ursprüngliche Nachricht|Forwarded message|Weitergeleitete Nachricht)\s*-{2,}|_{10,}|Begin forwarded message:|Anfang der weitergeleiteten Nachricht:)\s*$/i;
+/** In any language a phrase between dashes is one too: "-----Mensaje original-----", "---------- Mesaj redirecționat ---------". */
+const SEPARATOR = /^(-{2,}\s*(Original Message|Ursprüngliche Nachricht|Forwarded message|Weitergeleitete Nachricht)\s*-{2,}|-{4,}\s*\p{L}[^-]{0,60}?\s*-{4,}|_{10,}|Begin forwarded message:|Anfang der weitergeleiteten Nachricht:)\s*$/iu;
 const isQuote = (l: string) => /^>/.test(l);
-/** "Sent from my iPhone" and the like, that mail apps add at the end. */
-const SENT_FROM = /^(sent from (my )?|von meinem |gesendet von |get outlook for )/i;
-/** Outlook's header fields of a quoted or forwarded mail. */
-const FIELD = /^(from|sent|to|cc|subject|date|von|gesendet|an|betreff|datum):\s/i;
+/** "Sent from my iPhone" and the like, that mail apps add at the end, in the app's languages. */
+const SENT_FROM = /^(sent from (my )?|von meinem |gesendet von |enviado desde mi |envoyé (de|depuis) mon |get outlook for )/i;
+/** Outlook's header fields of a quoted or forwarded mail, in any language by their shape: a short label and ":" ("From:", "Asunto:", "De :"). */
+const FIELD = /^\p{L}[\p{L} ]{0,20}\s?:\s/u;
+/**
+ * Apple Mail's forward in any language by its shape: a short line ending with ":" ("Begin forwarded message:", and the
+ * same in French or Spanish), then the forwarded mail's header fields, at least three, the first naming an <address>
+ * and one with a date and a time (`WHEN`). Its words are only known in English and German (`SEPARATOR`).
+ */
+function forwardAt(lines: string[], i: number): boolean {
+  if (!/^\p{L}[\p{L}\p{M}' ]{2,60}\s?:\s*$/u.test(lines[i] ?? '')) return false;
+  let k = i + 1;
+  if (k < lines.length && !lines[k].trim()) k++;
+  const fields: string[] = [];
+  while (k < lines.length && fields.length < 8 && FIELD.test(lines[k])) fields.push(lines[k++]);
+  return fields.length >= 3 && /<[^\s<>@]+@[^\s<>]+>/.test(fields[0]) && fields.some((f) => WHEN.test(f.slice(0, 200)));
+}
 /** Whitespace and line wrapping do not count, nor the <…> a mail app puts around links. */
 const norm = (s: string) => s.replace(/[<>]/g, '').replace(/\s+/g, ' ').trim();
 const tidy = (lines: string[]) => lines.join('\n').replace(/\n{3,}/g, '\n\n').trim();
@@ -134,7 +173,7 @@ const tidy = (lines: string[]) => lines.join('\n').replace(/\n{3,}/g, '\n\n').tr
  */
 function dropOwnQuote(rest: string[], sent: string[]): string[] {
   if (!sent.length) return rest;
-  const q = rest.findIndex((l, i) => SEPARATOR.test(l) || attribAt(rest, i) > 0 || isQuote(l));
+  const q = rest.findIndex((l, i) => SEPARATOR.test(l) || attribAt(rest, i) > 0 || isQuote(l) || outlookHeadAt(rest, i));
   if (q < 0) return rest;
   let i = q;
   while (i < rest.length) {
@@ -181,7 +220,9 @@ function dropOwnQuote(rest: string[], sent: string[]): string[] {
  */
 export function splitMail(mail: string, sent: string[] = []): { text: string; own: string; rest: string } {
   const lines = mail.replace(/\r/g, '').split('\n');
-  const hard = lines.findIndex((l) => SIG.test(l) || SEPARATOR.test(l));
+  // Outlook's header of the earlier mail without a separator above it (`outlookHeadAt`, as the Inbox reads it): the
+  // earlier mail starts there.
+  const hard = lines.findIndex((l, i) => SIG.test(l) || SEPARATOR.test(l) || forwardAt(lines, i) || outlookHeadAt(lines, i));
   const head = hard < 0 ? lines : lines.slice(0, hard);
   const tail = hard < 0 ? [] : lines.slice(hard);
   // The person's text ends with its last typed line: quotes and attributions below it belong to the rest, the ones
@@ -217,12 +258,10 @@ const REST_MAX = 8000;
 /** The message for the agent: the person's words, then the rest of the mail as one marked block. */
 export function withRest(text: string, rest: string): string {
   if (!rest) return text;
-  const r = rest.length > REST_MAX ? `${rest.slice(0, REST_MAX)}\n… (${rest.length - REST_MAX} more characters)` : rest;
+  const r = rest.length > REST_MAX ? `${clip(rest, REST_MAX)}\n… (${rest.length - REST_MAX} more characters)` : rest;
   return `${text ? `${text}\n\n` : ''}[The rest of the mail, below what they wrote: quoted or forwarded text, signature]\n${r}\n[End of the rest of the mail]`;
 }
 
-/** A sign-off line ("Best regards," "Mit freundlichen Grüßen", "LG"), English and German, alone on its line. */
-const SIGNOFF = /^((with |many |warm |kind |best |warmest |kindest )?(regards|wishes)|best|cheers|thanks( again| a lot)?|thank you|many thanks|all the best|sincerely( yours)?|yours( sincerely| truly)?|take care|(mit )?(freundlichen|besten|herzlichen|lieben|vielen|sonnigen) gr(ü|ue)(ß|ss)en|(viele|beste|liebe|herzliche|schöne) gr(ü|ue)(ß|ss)e|gr(ü|ue)(ß|ss)e|gruß|lg|vg|mfg|bg|danke( dir| euch| schön)?|vielen dank|beste|bis (bald|dann|später))[\s,.!]*$/i;
 const COMMAND = /^\/?(new|neu|stop|help|start)$/i;
 
 /**
@@ -233,16 +272,59 @@ export function commandOf(own: string): string | null {
   const lines = own.split('\n').map((l) => l.trim()).filter(Boolean);
   if (!lines.length || !COMMAND.test(lines[0])) return null;
   const after = lines.slice(1);
-  if (after.length && !(after.length <= 3 && SIGNOFF.test(after[0]) && after.every((l) => l.length <= 40))) return null;
+  // The same sign-offs the Inbox folds (`isSignoff`, web/mailview.ts), one list for both.
+  const signoff = isSignoff(after[0] ?? '');
+  if (after.length && !(after.length <= 3 && signoff && after.every((l) => l.length <= 40))) return null;
   return `/${lines[0].replace(/^\//, '').toLowerCase()}`;
 }
 
-/** A header without its RFC 5322 comments, "(…)", which the sender can partly fill. */
-const noComments = (h: string) => {
-  let t = h;
-  for (let k = 0; k < 10 && /\([^()]*\)/.test(t); k++) t = t.replace(/\([^()]*\)/g, ' ');
-  return t.replace(/\s+/g, ' ').trim().toLowerCase();
-};
+/**
+ * An Authentication-Results header as its clauses, each a list of words in lower case (RFC 8601 §2.2 with the lexical
+ * rules of RFC 5322 §3.2): a ";" or a space splits only outside a quoted string and outside a comment, comments "(…)"
+ * are dropped (also nested ones), and a backslash escapes the next character in both (a quoted-pair), so "\)" never
+ * ends a comment and "\"" never ends a quoted string. A quoted string stays one word with its quotes, also with a ";"
+ * or a space inside, and spaces around "=" are left out. Everything in a header that the sender could fill (a local part, a comment) thus stays inside its
+ * own word and can never read as a result or a property of its own.
+ */
+export function resultClauses(h: string): string[][] {
+  const clauses: string[][] = [[]];
+  let word = '';
+  let inQuote = false;
+  let comment = 0;
+  const flush = () => {
+    const c = clauses[clauses.length - 1];
+    // Spaces around "=" are allowed (RFC 8601 "dkim = pass"): such parts are one word, "dkim=pass".
+    if (word && c.length && (word.startsWith('=') || c[c.length - 1].endsWith('='))) c[c.length - 1] += word.toLowerCase();
+    else if (word) c.push(word.toLowerCase());
+    word = '';
+  };
+  for (let i = 0; i < h.length; i++) {
+    const ch = h[i];
+    if (ch === '\\' && (inQuote || comment > 0)) {
+      // A quoted-pair: the next character is taken as it is (and left out with the comment it is in).
+      if (inQuote) word += h[i + 1] ?? '';
+      i++;
+    } else if (comment > 0) {
+      if (ch === '(') comment++;
+      else if (ch === ')') comment--;
+    } else if (inQuote) {
+      word += ch;
+      if (ch === '"') inQuote = false;
+    } else if (ch === '"') {
+      word += ch;
+      inQuote = true;
+    } else if (ch === '(') {
+      flush();
+      comment = 1;
+    } else if (ch === ';') {
+      flush();
+      clauses.push([]);
+    } else if (/\s/.test(ch)) flush();
+    else word += ch;
+  }
+  flush();
+  return clauses;
+}
 
 /**
  * Whether the receiving provider confirmed that this mail comes from the From address's domain. Only the
@@ -250,22 +332,37 @@ const noComments = (h: string) => {
  * one of `trusted` or a host under it (RFC 8601 says a provider removes such headers that come from outside). Each
  * result counts only with the properties of its own clause: dmarc=pass for header.from, dkim=pass for header.d/i,
  * spf=pass for smtp.mailfrom, each for the From domain or a domain under it.
+ * Of those, only the topmost with a dmarc, dkim or spf result (or "none") counts (`headers` are in mail order, top first): the
+ * provider adds its verdict above the headers the mail came with, so one below it that names the provider was written
+ * by the sender. iCloud and Fastmail write others (bimi, arc, x-csa) above their verdict.
  */
 export function senderVerified(headers: string[], from: string, trusted: string[]): boolean {
   const d = domainOf(from);
   if (!d || !trusted.length) return false;
   const under = (x: string, base: string) => x === base || x.endsWith(`.${base}`);
-  const sameOrSub = (x: string) => x.includes('.') && (under(x, d) || under(d, x));
+  const sameOrSub = (x: string) => x.includes('.') && d.includes('.') && (under(x, d) || under(d, x));
   for (const raw of headers) {
-    const [id, ...clauses] = noComments(raw).split(';').map((c) => c.trim());
-    const authserv = id.split(' ')[0];
-    if (!trusted.some((t) => under(authserv, t))) continue;
-    for (const c of clauses) {
-      const prop = (k: string) => new RegExp(`(?:^|\\s)${k.replace('.', '\\.')}=@?(?:[^@\\s]*@)?([a-z0-9.-]+)`).exec(c)?.[1];
-      if (/^dmarc=pass\b/.test(c) && sameOrSub(prop('header.from') ?? '')) return true;
-      if (/^dkim=pass\b/.test(c) && sameOrSub(prop('header.d') ?? prop('header.i') ?? '')) return true;
-      if (/^spf=pass\b/.test(c) && sameOrSub(prop('smtp.mailfrom') ?? '')) return true;
+    const [id = [], ...clauses] = resultClauses(raw);
+    const authserv = id[0] ?? '';
+    if (!trusted.some((t) => !isSuffix(t) && under(authserv, t))) continue;
+    // A result of dmarc, dkim or spf, or "none" (RFC 8601: the provider checked nothing), is the provider's verdict.
+    if (!clauses.some((c) => /^(dmarc|dkim|spf)\b/.test(c[0] ?? '') || c[0] === 'none')) continue;
+    for (const [result = '', ...props] of clauses) {
+      // A property is a whole word of its own clause. Its value (a quoted one without its quotes), its domain after the
+      // last "@": a value with anything else in it (header.d=example.com_x.evil.test) is no domain, never its first
+      // part, and an empty one (''), so a header.d that is no domain does not fall back to header.i.
+      const prop = (k: string) => {
+        const w = props.find((x) => x.startsWith(`${k}=`));
+        if (w === undefined) return undefined;
+        const dom = w.slice(k.length + 1).replace(/^"(.*)"$/, '$1').replace(/^.*@/, '');
+        return /^[a-z0-9.-]+$/.test(dom) ? dom : '';
+      };
+      if (result === 'dmarc=pass' && sameOrSub(prop('header.from') ?? '')) return true;
+      if (result === 'dkim=pass' && sameOrSub(prop('header.d') ?? prop('header.i') ?? '')) return true;
+      if (result === 'spf=pass' && sameOrSub(prop('smtp.mailfrom') ?? '')) return true;
     }
+    // Checks on first trusted header did not confirm the sender. headers further down cannot overrule it.
+    return false;
   }
   return false;
 }
@@ -275,7 +372,8 @@ export function isAutomatic(mail: Pick<ParsedMail, 'headers'>, from: string): bo
   const h = (k: string) => String(mail.headers.get(k) ?? '').toLowerCase();
   if (h('auto-submitted') && h('auto-submitted') !== 'no') return true;
   if (/^(bulk|list|junk|auto_reply)$/.test(h('precedence'))) return true;
-  if (h('list-id') || h('list-unsubscribe') || h('x-autoreply') || h('x-autorespond') || mail.headers.has('x-auto-response-suppress') && /all|oof|autoreply/.test(h('x-auto-response-suppress'))) return true;
+  // mailparser keeps every List-* header under one key, `list`.
+  if (mail.headers.has('list') || h('list-id') || h('list-unsubscribe') || h('x-autoreply') || h('x-autorespond') || mail.headers.has('x-auto-response-suppress') && /all|oof|autoreply/.test(h('x-auto-response-suppress'))) return true;
   return /^(mailer-daemon|postmaster|no-?reply|do-?not-?reply)@/i.test(from);
 }
 
@@ -293,7 +391,7 @@ export function emailStatus(person: string | null): EmailStatus {
 
 const live = (person: string | null) => conns.get(keyOf(person))?.state === 'connected' && isLinked(person) && !!files.read(person).to;
 
-/** An address on this machine, a private network, link-local or the tailnet (100.64.0.0/10): never a mail server. */
+/** An address on this machine, a private network, link-local or the CGNAT range of the Dreamshift network (100.64.0.0/10): never a mail server. */
 export { internalAddress };
 
 /** The server's address, looked up once and checked, so the connection goes where the check looked. */
@@ -321,7 +419,7 @@ const smtpClient = async (sec: Secret) => {
 function why(e: unknown, what: 'IMAP' | 'SMTP'): Error {
   const err = e as Error & { authenticationFailed?: boolean; responseCode?: number; code?: string };
   if (err.authenticationFailed || err.responseCode === 535 || err.code === 'EAUTH') return new Error(`The mailbox refused the password (${what}). Use an app password: your provider makes one in its security settings.`);
-  if (err.code === 'ENOTFOUND' || err.code === 'ECONNREFUSED' || err.code === 'ETIMEDOUT' || err.code === 'ESOCKET') return new Error(`Taskdesk cannot reach the ${what} server (${err.code}). Check its name and port.`);
+  if (err.code === 'ENOTFOUND' || err.code === 'ECONNREFUSED' || err.code === 'ETIMEDOUT' || err.code === 'ESOCKET') return new Error(`Dreamshift cannot reach the ${what} server (${err.code}). Check its name and port.`);
   if (err.code === 'EINTERNAL') return new Error(`The ${what} server is on this server's own network. Use your provider's mail server.`);
   if (/tls|ssl|certificate|starttls/i.test(err.message)) return new Error(`The ${what} server offers no safe connection (TLS). Check the server name and port.`);
   // Never the server's own words: they could tell about other services.
@@ -342,6 +440,7 @@ export async function setMailbox(person: string | null, body: Record<string, unk
   let c: ImapFlow | null = null;
   try {
     c = await imapClient(sec);
+    c.on('error', () => {});
     await c.connect();
   } catch (e) {
     throw why(e, 'IMAP');
@@ -375,7 +474,11 @@ export function emailLink(person: string | null): EmailStatus {
 export function setEmailAllow(person: string | null, ids: unknown): EmailStatus {
   const list = (Array.isArray(ids) ? ids : [ids]).map((x) => String(x ?? '').trim());
   if (list.some((x) => !isAddress(x))) throw new Error('Type email addresses, like you@example.com.');
-  files.write(person, { allow: [...new Set(list.map(lower))] });
+  const allow = [...new Set(list.map(lower))];
+  // The chat's reply address follows the list: an address taken off it gets nothing more (scheduled runs included)
+  // until an allowed address writes.
+  const { to } = files.read(person);
+  files.write(person, { allow, ...(to && !allow.includes(lower(to)) ? { to: null, thread: null } : {}) });
   return emailStatus(person);
 }
 
@@ -500,7 +603,7 @@ function allowed(person: string | null, mail: ParsedMail, from: string, text: st
   if (from === cfg.address) return 'no';
   const results = ([] as unknown[]).concat(mail.headers.get('authentication-results') ?? []).filter((x): x is string => typeof x === 'string');
   const sec = files.secret(person);
-  if (!senderVerified(results, from, sec?.authserv ?? (sec ? serversFor(cfg.address ?? '', {}).authserv : []))) return 'no';
+  if (!senderVerified(results, from, sec?.authserv ? trustedOf(sec) : sec ? serversFor(cfg.address ?? '', {}).authserv : [])) return 'no';
   const name = mail.from?.value[0]?.name ?? '';
   if (cfg.allow.includes(from)) {
     if (name && cfg.names?.[from] !== name) files.write(person, { names: { ...cfg.names, [from]: name } });
@@ -532,8 +635,8 @@ async function onMail(person: string | null, mail: ParsedMail) {
   }
   const id = mail.messageId ?? '';
   const refs = [...([] as string[]).concat(mail.references ?? []), ...(id ? [id] : [])].slice(-20);
-  files.write(person, { to: from, thread: id ? { id, refs, subject: subject.replace(/^((re|aw|fwd?|wg)\s*:\s*)+/i, '') || 'Taskdesk' } : files.read(person).thread });
-  if (who === 'joined') return say(person, 'Linked. This mail thread is your Taskdesk agent now: write or reply to start. "help" lists the commands.', [], { via: emailChannel });
+  files.write(person, { to: from, thread: id ? { id, refs, subject: subject.replace(/^((re|aw|fwd?|wg)\s*:\s*)+/i, '') || 'Dreamshift' } : files.read(person).thread });
+  if (who === 'joined') return say(person, ownWords(person, 'Linked. This mail thread is your Dreamshift agent now: write or reply to start. "help" lists the commands.'), [], { via: emailChannel });
   // A new thread's subject is part of what the person says; a reply's "Re: …" is not.
   const fresh = !mail.inReplyTo && subject && !/^TD-[0-9A-F]{8}$/i.test(subject);
   const command = commandOf(parts.own) ?? (fresh && !parts.own ? commandOf(subject) : null);
@@ -552,6 +655,9 @@ async function onMail(person: string | null, mail: ParsedMail) {
 
 // ---------- the adapter ----------
 
+/** The largest file that goes out with a mail. */
+const ATTACHMENT_MAX = 20_000_000;
+
 export const emailChannel: Channel = {
   id: 'email',
   label: 'Email',
@@ -560,19 +666,24 @@ export const emailChannel: Channel = {
   linked: isLinked,
   format: toEmail,
   maxLen: 60_000,
+  mediaMax: ATTACHMENT_MAX,
   commands: '"new" (as the whole mail) starts a fresh chat, "stop" stops what I am doing, "help" shows this',
   async send(person, msg) {
     const sec = files.secret(person);
     const cfg = files.read(person);
     if (!sec || !cfg.to || !cfg.address) return;
+    // A card's text lists its choices already, numbered, with the hint in the person's language (no buttons here). Only a
+    // card the agent's mail right before already asked comes without them (`repeatsAsk`): they go above its hint.
+    // Compared as the mail shows them (`toEmail`), put in as written, so an image's label stays.
+    const choices = msg.choices ?? [];
     let text = msg.parts.join('\n\n');
-    if (msg.choices?.length) text += `\n\n${msg.choices.map((c, n) => `${n + 1}. ${c.label}`).join('\n')}\n\nAnswer with the number.`;
+    if (choices.length && !choices.every((c, n) => text.includes(`${n + 1}. ${toEmail(c.label)}`))) text = `${choices.map((c, n) => `${n + 1}. ${c.label}`).join('\n')}\n\n${text}`;
     const attachments = msg.media.map((f) => readAttachment(person, f)).filter((a): a is { filename: string; content: Buffer } => !!a);
     const t = cfg.thread;
     const info = await (await smtpClient(sec)).sendMail({
       from: cfg.address,
       to: cfg.to,
-      subject: t ? `Re: ${t.subject}` : 'Your Taskdesk agent',
+      subject: t ? `Re: ${t.subject}` : 'Your Dreamshift agent',
       text,
       attachments,
       // Answers stay in one thread; and they are marked as sent by a program, so the person's auto-reply stays quiet.
@@ -590,7 +701,7 @@ registerChannel(emailChannel);
 /** An outgoing attachment of `person`'s chat, read once and checked on what was opened (`readMediaFor`), so a file
  *  swapped for a link after the check cannot go out instead (nodemailer would open the path again later). */
 function readAttachment(person: string | null, f: string): { filename: string; content: Buffer } | null {
-  const content = readMediaFor(person, f, 20_000_000);
+  const content = readMediaFor(person, f, ATTACHMENT_MAX);
   return content ? { filename: path.basename(f), content } : null;
 }
 

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { FAV, SHOWN, foldAccounts, foldPicks, initialTab, kindTags, rowsFor, score } from './modelpicker.ts';
+import { FAV, SHOWN, foldAccounts, foldPicks, forPlace, initialTab, kindTags, rowsFor } from './modelpicker.ts';
 
 const providers = [
   { id: 'claude', name: 'Claude', kind: 'claude' as const, ready: true },
@@ -42,13 +42,15 @@ test('search: across every provider, best match first, a typed id on a provider 
   assert.deepEqual(ids(rowsFor({ ...base, tab: 'claude', q: 'auto', auto: true })).slice(0, 1), ['auto/auto']);
 });
 
-test('score: exact before prefix before word start before anywhere; every word must match; favourites rank higher', () => {
-  const s = (q: string, f: string[], fav = false) => score(q.split(' '), f, fav);
-  assert.ok(s('opus', ['opus'])! < s('opus', ['opus 5.5'])!);
-  assert.ok(s('opus', ['opus 5.5'])! < s('5', ['opus 5.5'])!);
-  assert.ok(s('5', ['opus 5.5'])! < s('pus', ['opus 5.5'])!);
-  assert.equal(s('opus haiku', ['opus 5.5']), null);
-  assert.ok(s('opus', ['opus 5.5'], true)! < s('opus', ['opus 5.5'])!);
+test('model search uses folded terms across fields and favourites break ties between equally good matches', () => {
+  const models = [
+    m('claude', 'first', 'Opus 5.5'),
+    m('claude', 'fav', 'Opus 5.5'),
+    m('claude', 'exact', 'Opus'),
+  ];
+  const favs = [{ provider: 'claude', model: 'fav' }];
+  assert.deepEqual(ids(rowsFor({ ...base, tab: 'claude', models, favs, q: 'ÓPUS' })), ['claude/exact', 'claude/fav', 'claude/first']);
+  assert.deepEqual(ids(rowsFor({ ...base, tab: 'claude', models, favs, q: '5.5 CLAUDE opus' })), ['claude/fav', 'claude/first']);
 });
 
 test('kindTags: only providers that share a kind get a number', () => {
@@ -134,4 +136,16 @@ test('foldPicks: favourites of other accounts move onto the shown one, no double
     { provider: 'codex', model: 'gpt-6.2' },
     { provider: 'claude', model: 'opus' },
   ]);
+});
+
+test('forPlace: a provider whose agent is not on the task\'s computer shows as not ready there, with the reason', () => {
+  const ps = [
+    { id: 'claude', ready: true, status: 'Ready' },
+    { id: 'agy', ready: true, status: 'Signed in', places: { 'my-mac': 'Google Antigravity is not installed on anns-laptop: install it and sign in there.' } },
+  ];
+  assert.equal(forPlace(ps, undefined), ps);
+  assert.deepEqual(forPlace(ps, 'mac'), ps);
+  const there = forPlace(ps, 'my-mac');
+  assert.equal(there[0], ps[0]);
+  assert.deepEqual(there[1], { ...ps[1], ready: false, status: 'Google Antigravity is not installed on anns-laptop: install it and sign in there.' });
 });

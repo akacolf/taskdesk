@@ -4,6 +4,7 @@
 // do itself (Reply, Star, Label, Trash, …) opens the conversation and runs there (`queueAct` / `takeAct`).
 // The command list is pure and tested (inboxcommands.test.ts).
 import { t } from "./i18n.ts";
+import { clip } from "./imagerefs.ts";
 import { channelName, type InboxSource, type InboxThread } from "./inbox-rules.ts";
 
 /** Runs one Inbox command in the list or the open thread: `detail` is the command's `act`. */
@@ -35,12 +36,6 @@ export type InboxAct =
   | "view:channels"
   | "source:all"
   | `source:${string}`
-  // Split inbox (inboxsplits.ts): one split, the next or previous one (Tab, ⇧Tab), a split from the search, edit them.
-  | `split:${string}`
-  | "splits:next"
-  | "splits:prev"
-  | "splits:search"
-  | "splits:edit"
   | "snippet:insert"
   | "snippet:save"
   | "snippet:new"
@@ -59,9 +54,7 @@ export type InboxSel = {
   /** Its Gmail labels are known (the open thread read them): star and labels work; null in the list. */
   starred?: boolean | null;
   sources: InboxSource[];
-  /** The list's split tabs (Inbox view only), with their shown names. */
-  splits?: { id: string; name: string }[];
-  /** The search typed in the list (a split can be made of it). */
+  /** The search typed in the list. */
   query?: string;
   /** The calendar pane shows (the list only). */
   calendar?: boolean;
@@ -106,10 +99,12 @@ export function inboxCommands(s: InboxSel | null): InboxCommand[] {
   const out: InboxCommand[] = [];
   if (th) {
     const name = th.subject || th.people.join(", ");
-    const hint = name ? t("The selected conversation: {name}", { name: name.slice(0, 60) }) : undefined;
+    // clip, not slice: the hint never holds half an emoji.
+    // clip, not slice: the hint never holds half an emoji.
+    const hint = name ? t("The selected conversation: {name}", { name: clip(name, 60) }) : undefined;
     const c = (act: InboxAct, label: string, keys?: string) => out.push({ act, label, keys, hint });
     c("done", th.state === "done" ? t("Back to the Inbox") : t("Done: archive"), "E");
-    c("snooze", t("Snooze: remind me later"), "H");
+    c("snooze", t("Remind me later…"), "H");
     c("reply", mail ? t("Reply to the sender") : t("Reply"), "R");
     if (mail) c("all", t("Reply all"), "↵");
     if (mail) c("forward", t("Forward the mail"), "F");
@@ -126,15 +121,9 @@ export function inboxCommands(s: InboxSel | null): InboxCommand[] {
   if (!s.open) out.push({ act: "search", label: t("Search the Inbox"), keys: "/" });
   if (!s.open) out.push({ act: "calendar", label: s.calendar ? t("Hide the calendar") : t("Show the calendar"), keys: "0" });
   if (!s.open && s.calendar) out.push({ act: "calendar:prev", label: t("Calendar: previous day"), keys: "←" }, { act: "calendar:next", label: t("Calendar: next day"), keys: "→" }, { act: "calendar:today", label: t("Calendar: today"), keys: "T" });
-  if (!s.open && s.query) out.push({ act: "splits:search", label: t("Make a split from this search"), hint: s.query.slice(0, 60) });
-  if (!s.open && s.splits) {
-    if (s.splits.length > 1) out.push({ act: "splits:next", label: t("Next split"), keys: "Tab" }, { act: "splits:prev", label: t("Previous split"), keys: "⇧Tab" });
-    for (const x of s.splits) out.push({ act: `split:${x.id}`, label: t("Go to the split {name}", { name: x.name }) });
-    out.push({ act: "splits:edit", label: t("Edit splits: add, rename, reorder, remove") });
-  }
   // Snippets (Snippets.tsx): App runs these itself (insert and save go to the compose typed in last).
   out.push({ act: "snippet:insert", label: t("Insert snippet"), keys: "⌘;" }, { act: "snippet:save", label: t("Save as snippet") }, { act: "snippet:new", label: t("New snippet") }, { act: "snippet:manage", label: t("Manage snippets") });
-  out.push({ act: "view:inbox", label: t("Go to the Inbox") }, { act: "view:done", label: t("Go to the Archive") }, { act: "view:snoozed", label: t("Go to Later") }, { act: "view:scheduled", label: t("Go to Scheduled sends") }, { act: "view:channels", label: t("Go to Channels and style") });
+  out.push({ act: "view:inbox", label: t("Go to the Inbox") }, { act: "view:done", label: t("Go to Archived") }, { act: "view:snoozed", label: t("Go to Later") }, { act: "view:scheduled", label: t("Go to Scheduled sends") }, { act: "view:channels", label: t("Go to Channels and style") });
   if (s.sources.length > 1) {
     out.push({ act: "source:all", label: t("Go to all channels") });
     for (const x of s.sources) out.push({ act: `source:${x.id}`, label: t("Go to the channel {name}", { name: x.label || x.account }), hint: channelName(x.channel) });

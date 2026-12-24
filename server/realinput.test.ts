@@ -43,11 +43,13 @@ test('two agents click two tabs at once: each click is a real one on its own tab
     await withChrome(['--window-size=1280,800', '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding'], async ({ mux }) => {
       const real = new RealInput(display, () => mux);
       mux.realInput = real.handle;
-      const page = (n: number) => 'data:text/html,' + encodeURIComponent(`<title>T${n}</title><script>window.log=[];document.addEventListener('click',e=>log.push([e.isTrusted,e.clientX,e.clientY,e.screenX,e.screenY]))</script>`);
+      // Agents open only http(s) pages and about:blank (cdpmux.ts webUrl): the test page is written into a blank tab.
+      const page = (n: number) => `<title>T${n}</title><script>window.log=[];document.addEventListener('click',e=>log.push([e.isTrusted,e.clientX,e.clientY,e.screenX,e.screenY]))</script>`;
       const agent = async (n: number) => {
         const { cdp } = await mux.caller('agent');
-        const { targetId } = await cdp.call<{ targetId: string }>('Target.createTarget', { url: page(n) });
+        const { targetId } = await cdp.call<{ targetId: string }>('Target.createTarget', { url: 'about:blank' });
         const { sessionId } = await cdp.call<{ sessionId: string }>('Target.attachToTarget', { targetId, flatten: true });
+        await cdp.call('Runtime.evaluate', { expression: `document.open();document.write(${JSON.stringify(page(n))});document.close()` }, sessionId);
         await new Promise((r) => setTimeout(r, 800));
         for (let k = 0; k < 2; k++) {
           const x = 200 + n * 50 + k * 10;

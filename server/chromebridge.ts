@@ -1,11 +1,12 @@
-// Built-in Chrome extension bridge (server mode): lets the person's own Chrome connect over Taskdesk's existing
-// HTTPS/WSS endpoint (/chromebridge, behind tailscale serve) so agents use it via `browser_mac` with all real tabs,
-// background-only, several agents at once, and per-tab claims.
+// Built-in Chrome extension bridge (server mode): lets the person's own Chrome connect to Dreamshift (/chromebridge,
+// through the desktop app's loopback relay on the Dreamshift network, or the service on this machine itself at
+// 127.0.0.1) so agents use it via `browser_mac` with all real tabs, background-only, several agents at once, and
+// per-tab claims.
 //
 // Security:
 // - One secret 24-byte token per person, stored 0600 in DATA_DIR/chrome-bridge.json, checked with timingSafeEqual.
-// - In multiplayer mode, /chromebridge also goes through ctxOf(req) (Tailscale-User-Login on the serve socket), so one
-//   person's devices can never reach another person's bridge.
+// - In multiplayer mode, /chromebridge also goes through ctxOf(req) (the Dreamshift network login on the serve socket), so
+//   one person's devices can never reach another person's bridge.
 // - Only empty Origin or chrome-extension://<32-char-id> may upgrade; normal web pages are refused.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -14,9 +15,12 @@ import type http from 'node:http';
 import type { Duplex } from 'node:stream';
 import { WebSocketServer, WebSocket } from 'ws';
 import type { Ctx } from './ctx.ts';
+import { viaUnixSocket } from './identity.ts';
+import { clip } from '../web/imagerefs.ts';
 import { DATA_DIR, broadcast } from './store.ts';
-import { macFocusFilter } from './macfocus.ts';
+import { macAgentFilter } from './macrules.ts';
 import { TabClaims } from './tabclaims.ts';
+import { CHROME_BETA_ID, CHROME_STORE_ID, LEGACY_STORE_ID, type StoreChannel } from './chromestore.ts';
 import { CdpCaller, Redactor, USES_TAB } from './cdpmux.ts';
 import { fillTab, type FillRequest, type FillResult } from './loginfill.ts';
 
@@ -248,6 +252,10 @@ export type BridgeStatus = {
   connected: boolean;
   version: string;
   extensionVersion: string;
+  /** The connected extension's id (its WebSocket Origin); '' for a non-browser client. */
+  extensionId: string;
+  /** The connected extension is the first store item, gone from the store: the app asks for the new one. */
+  legacyExtension: boolean;
   connectedAt: number | null;
   tabCount: number | null;
   clients: number;
@@ -264,7 +272,7 @@ type ClientEntry = {
   pending: Map<number | string, { method: string; targetId?: string }>;
   /** Session id -> targetId of its tab (child sessions map to their tab's target too). Only these sessions may be used. */
   sessions: Map<string, string>;
-  /** targetId -> the tab's own (top) session id, without the child sessions: Taskdesk's login fill runs in it. */
+  /** targetId -> the tab's own (top) session id, without the child sessions: Dreamshift's login fill runs in it. */
   tops: Map<string, string>;
   /** Targets this client may see and use besides its task's shares: the tabs it created and their popups. */
   own: Set<string>;
@@ -281,6 +289,7 @@ type PersonBridge = {
   version: string;
   userAgent: string;
   extensionVersion: string;
+  extensionId: string;
   connectedAt: number | null;
   tabCount: number | null;
   clients: Map<number, ClientEntry>;
@@ -297,12 +306,12 @@ type PersonBridge = {
   nextCtl: number;
   /** Control requests to the extension waiting for its {ctlReply}. */
   ctl: Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void; timer: NodeJS.Timeout }>;
-  /** Values Taskdesk filled into this Chrome (website logins): scrubbed from every frame to an agent client. */
+  /** Values Dreamshift filled into this Chrome (website logins): scrubbed from every frame to an agent client. */
   redactor: Redactor;
   /** When a task's agent last really used each of its tabs (USES_TAB): task id -> (targetId -> time). login_fill's
    *  default tab. */
   used: Map<string, Map<string, number>>;
-  /** Taskdesk's own calls in flight (the login fill): string id -> its answer. Their answers never reach a client. */
+  /** Dreamshift's own calls in flight (the login fill): string id -> its answer. Their answers never reach a client. */
   internal: Map<string, (m: Record<string, unknown>) => void>;
 };
 
@@ -319,6 +328,7 @@ function bridgeOf(person: string | null | undefined): PersonBridge {
       version: '',
       userAgent: '',
       extensionVersion: '',
+      extensionId: '',
       connectedAt: null,
       tabCount: null,
       clients: new Map(),
@@ -380,6 +390,15 @@ function sharedWith(b: PersonBridge, c: ClientEntry, targetId: string | undefine
   return false;
 }
 
+/** `c` owns `targetId`: a tab it created or a popup of one; remembered for its task across reconnects. */
+function ownTarget(b: PersonBridge, c: ClientEntry, targetId: string) {
+  c.own.add(targetId);
+  if (!c.taskId) return;
+  let ids = b.created.get(c.taskId);
+  if (!ids) b.created.set(c.taskId, (ids = new Set()));
+  ids.add(targetId);
+}
+
 type Frame = Record<string, unknown>;
 type Info = { targetId?: string; openerId?: string; type?: string };
 
@@ -387,7 +406,7 @@ type Info = { targetId?: string; openerId?: string; type?: string };
  *  announces every tab), then sent. Session ids and claims are tracked here for the checks on the client's requests. */
 function toClient(b: PersonBridge, c: ClientEntry, m: Frame) {
   const send = (f: Frame) => {
-    // Every frame to an agent goes through the scrub: a password Taskdesk filled never comes back (bridgeFill).
+    // Every frame to an agent goes through the scrub: a password Dreamshift filled never comes back (bridgeFill).
     if (c.ws.readyState === WebSocket.OPEN) c.ws.send(b.redactor.scrub(JSON.stringify(strip(f))));
   };
   if (m.id !== undefined && (typeof m.id === 'number' || typeof m.id === 'string')) {
@@ -404,8 +423,7 @@ function toClient(b: PersonBridge, c: ClientEntry, m: Frame) {
     } else if (pend.method === 'Target.createTarget') {
       c.creating = Math.max(0, c.creating - 1);
       if (res && typeof res.targetId === 'string') {
-        c.own.add(res.targetId);
-        if (c.taskId) (b.created.get(c.taskId) ?? b.created.set(c.taskId, new Set()).get(c.taskId)!).add(res.targetId);
+        ownTarget(b, c, res.targetId);
         touchTab(b, c, res.targetId);
         b.claims.acquire(res.targetId, c.cid, c.label, { targetId: res.targetId });
       }
@@ -437,8 +455,10 @@ function toClient(b: PersonBridge, c: ClientEntry, m: Frame) {
     if (t.type && t.type !== 'page') return send(m);
     if (!mayUse(b, c, t.targetId)) {
       if (t.targetId && t.openerId && mayUse(b, c, t.openerId)) {
-        // A popup: of its own tab it is its own; of a shared tab it lasts as long as that share (OAuth, payment windows).
-        if (c.own.has(t.openerId)) c.own.add(t.targetId);
+        // A popup: of its own tab (or one remembered for its task) it is its own; of a shared tab it lasts as long as
+        // that share (OAuth, payment windows).
+        const ownOpener = c.own.has(t.openerId) || (!!c.taskId && !!b.created.get(c.taskId)?.has(t.openerId));
+        if (ownOpener) ownTarget(b, c, t.targetId);
         else c.via.set(t.targetId, c.via.get(t.openerId) ?? t.openerId);
       }
       else if (c.creating && method !== 'Target.targetInfoChanged') return void c.held.push(m);
@@ -478,7 +498,7 @@ const strip = (m: Record<string, unknown>) => {
 };
 
 /** Attaches an authenticated extension WebSocket for `person` (exported for tests and upgrade handler). */
-export function attachBridgeExtension(person: string | null, ws: WebSocket) {
+export function attachBridgeExtension(person: string | null, ws: WebSocket, origin = '') {
   const b = bridgeOf(person);
   if (b.ext && b.ext.readyState === WebSocket.OPEN) {
     try {
@@ -487,6 +507,7 @@ export function attachBridgeExtension(person: string | null, ws: WebSocket) {
   }
   b.ext = ws;
   b.alive = true;
+  b.extensionId = /^chrome-extension:\/\/([a-p]{32})$/.exec(origin)?.[1] ?? '';
   b.connectedAt = Date.now();
   b.extClaims = [];
   b.claims.clear();
@@ -508,6 +529,7 @@ export function attachBridgeExtension(person: string | null, ws: WebSocket) {
     } catch {
       return;
     }
+    if (!m) return; // the JSON `null`: reading a field of it here would end the service
     if (m.ping) {
       if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ pong: 1 }));
       return;
@@ -542,7 +564,7 @@ export function attachBridgeExtension(person: string | null, ws: WebSocket) {
       notify(person);
       return;
     }
-    // The answer to one of Taskdesk's own calls (bridgeFill) goes to Taskdesk only, never to the client it ran as.
+    // The answer to one of Dreamshift's own calls (bridgeFill) goes to Dreamshift only, never to the client it ran as.
     // A late one (the fill gave up on it already) is dropped too: it never reaches an agent.
     if (typeof m.id === 'string' && m.id.startsWith(INTERNAL_ID)) {
       b.internal.get(m.id)?.(m);
@@ -605,10 +627,11 @@ export function bridgeProof(token: string, nonce: string, hostPort: string): str
 const AUTH_MS = 10_000;
 
 /**
- * Upgrades a /chromebridge WebSocket from the person's Chrome extension. v1 (Tailscale, https): the token in the
- * address, over TLS. v2 (`?v=2`, only through the desktop app's relay on the Taskdesk network): no token on the wire; the
- * server sends {challenge}, the extension answers {auth: bridgeProof(token, challenge, 127.0.0.1:<relay port>)}, and
- * only then it is attached ({authed: true}).
+ * Upgrades a /chromebridge WebSocket from the person's Chrome extension. v2 (`?v=2`, through the desktop app's relay on
+ * the Dreamshift network): no token on the wire; the server sends {challenge}, the extension answers
+ * {auth: bridgeProof(token, challenge, 127.0.0.1:<relay port>)}, and only then it is attached ({authed: true}). v1 (the
+ * token in the address) only on this machine's own TCP port (a Chrome next to the service, ws://127.0.0.1), never
+ * over a network: a request through the network node's serve socket must use v2.
  */
 export function handleChromeBridgeUpgrade(req: http.IncomingMessage, socket: Duplex, head: Buffer, ctx: Ctx) {
   const origin = req.headers.origin ?? '';
@@ -645,24 +668,25 @@ export function handleChromeBridgeUpgrade(req: http.IncomingMessage, socket: Dup
         } catch {}
         if (got.length !== want.length || !crypto.timingSafeEqual(got, want)) return void ws.close(4001, 'unauthorized');
         ws.send(JSON.stringify({ authed: true }));
-        attachBridgeExtension(ctx.person, ws);
+        attachBridgeExtension(ctx.person, ws, origin);
       });
       ws.send(JSON.stringify({ challenge: nonce }));
     });
     return;
   }
-  if (!verifyBridgeToken(ctx.person, params.get('token') ?? '')) {
+  if (viaUnixSocket(req) || !verifyBridgeToken(ctx.person, params.get('token') ?? '')) {
     socket.end('HTTP/1.1 401 Unauthorized\r\nconnection: close\r\ncontent-length: 0\r\n\r\n');
     return;
   }
-  extWss.handleUpgrade(req, socket, head, (ws) => attachBridgeExtension(ctx.person, ws));
+  extWss.handleUpgrade(req, socket, head, (ws) => attachBridgeExtension(ctx.person, ws, origin));
 }
 
 /** Connects one CDP client (e.g. chrome-devtools-mcp for a task) to `person`'s live Chrome extension bridge. */
 export function attachBridgeClient(person: string | null, ws: WebSocket, opts: { taskId?: string; label?: string } = {}) {
   const b = bridgeOf(person);
   const cid = b.nextCid++;
-  const label = (opts.label || opts.taskId || `agent #${cid}`).slice(0, 80);
+  // clip, not slice: the label the extension shows never ends in half an emoji.
+  const label = clip(opts.label || opts.taskId || `agent #${cid}`, 80);
   const entry: ClientEntry = { cid, ws, label, taskId: opts.taskId, pending: new Map(), sessions: new Map(), tops: new Map(), own: new Set(), via: new Map(), creating: 0, held: [] };
   b.clients.set(cid, entry);
   if (b.ext?.readyState === WebSocket.OPEN) {
@@ -675,7 +699,7 @@ export function attachBridgeClient(person: string | null, ws: WebSocket, opts: {
   };
 
   ws.on('message', (raw) => {
-    const f = macFocusFilter(raw.toString());
+    const f = macAgentFilter(raw.toString());
     if (f.reply) {
       if (ws.readyState === WebSocket.OPEN) ws.send(f.reply);
       return;
@@ -687,19 +711,20 @@ export function attachBridgeClient(person: string | null, ws: WebSocket, opts: {
     } catch {
       return;
     }
+    if (!m) return;
     if (!b.ext || b.ext.readyState !== WebSocket.OPEN) {
-      fail(m.id, 'Your Chrome extension is not connected. Open Settings › Your computer to connect Chrome.');
+      fail(m.id, 'Your Chrome extension is not connected. Open Settings › Agent browser › Your Chrome to connect Chrome.');
       return;
     }
 
     const method = typeof m.method === 'string' ? m.method : '';
     const params = (m.params && typeof m.params === 'object' ? m.params : {}) as Record<string, unknown>;
     const sessionId = typeof m.sessionId === 'string' ? m.sessionId : '';
-    // String ids starting with "td-" are Taskdesk's own calls (bridgeFill): a client may not use them.
+    // String ids starting with "td-" are Dreamshift's own calls (bridgeFill): a client may not use them.
     if (typeof m.id === 'string' && m.id.startsWith(INTERNAL_ID)) return fail(m.id, 'This id is reserved.');
-    // While Taskdesk's filled values are scrubbed: no debugger (it could pause the fill's function and read its
+    // While Dreamshift's filled values are scrubbed: no debugger (it could pause the fill's function and read its
     // argument) and no request interception (it could read or change the sent form).
-    if (/^(Debugger|Fetch)\./.test(method) && b.redactor.active()) return fail(m.id, `${method} is not available for a while after Taskdesk filled a login in this browser.`);
+    if (/^(Debugger|Fetch)\./.test(method) && b.redactor.active()) return fail(m.id, `${method} is not available for a while after Dreamshift filled a login in this browser.`);
 
     // Server-side checks (mirror background.js, so older extensions are covered too): a client uses only its own
     // sessions and the targets it may use (its tabs and the ones shared with its task), and claims each tab it drives.
@@ -774,7 +799,7 @@ function ctlRequest<T>(b: PersonBridge, req: Record<string, unknown>): Promise<T
   return new Promise<T>((resolve, reject) => {
     const timer = setTimeout(() => {
       b.ctl.delete(n);
-      reject(new Error('Your Chrome extension did not answer. Update it to version 1.1.0 or newer (Settings › Your computer).'));
+      reject(new Error('Your Chrome extension did not answer. Update it to version 1.1.0 or newer (Settings › Agent browser › Your Chrome).'));
     }, CTL_TIMEOUT_MS);
     timer.unref?.();
     b.ctl.set(n, { resolve: resolve as (v: unknown) => void, reject, timer });
@@ -782,7 +807,7 @@ function ctlRequest<T>(b: PersonBridge, req: Record<string, unknown>): Promise<T
   });
 }
 
-const NOT_CONNECTED = 'Your Chrome extension is not connected. Open Settings › Your computer to connect Chrome.';
+const NOT_CONNECTED = 'Your Chrome extension is not connected. Open Settings › Agent browser › Your Chrome to connect Chrome.';
 
 function replayShares(b: PersonBridge, c: ClientEntry) {
   const map = c.taskId ? b.shares.get(c.taskId) : undefined;
@@ -819,7 +844,7 @@ async function extTabs(b: PersonBridge): Promise<ExtTab[]> {
 
 const view = (b: PersonBridge, taskId: string, t: ExtTab): ChromeTabView => {
   const holder = t.claimedBy ? b.clients.get(t.claimedBy.cid) : undefined;
-  const claimedBy = t.claimedBy ? (holder?.taskId === taskId ? 'this task' : t.claimedBy.label || holder?.label || 'another agent') : undefined;
+  const claimedBy = t.claimedBy ? (holder?.taskId === taskId ? 'this chat' : t.claimedBy.label || holder?.label || 'another agent') : undefined;
   const owner = b.shareOwner.get(t.id);
   return { id: t.id, title: b.redactor.scrubValue(t.title), url: b.redactor.scrubValue(t.url), active: t.active, ...(t.asleep ? { asleep: true } : {}), shared: owner === taskId, ...(owner && owner !== taskId ? { sharedWithOtherTask: true } : {}), ...(claimedBy ? { claimedBy } : {}) };
 };
@@ -840,14 +865,20 @@ export async function shareChromeTab(person: string | null | undefined, taskId: 
   if (!t || !t.targetId) throw status(`No tab ${tabId}: it is closed, or Chrome does not let an agent control it (chrome:// and extension pages). List the tabs again.`, 404);
   const tab = view(b, taskId, t);
   const owner = b.shareOwner.get(tabId);
-  if (owner && owner !== taskId) throw status(`Tab "${tab.title || tab.url}" is shared with another task. It can use it until that task unshares it.`, 409);
-  // A tab another task's agent opened (or a popup of its shared tab) stays that task's, whatever its claim says.
+  if (owner && owner !== taskId) throw status(`Tab "${tab.title || tab.url}" is shared with another chat. It can use it until that chat unshares it.`, 409);
+  // A tab another task's agent opened (or a popup of its own tab) stays that task's, also while its client is
+  // disconnected and whatever its claim says.
   for (const c of b.clients.values()) {
     if (c.taskId !== taskId && (c.own.has(t.targetId) || c.via.has(t.targetId))) throw status(`Tab "${tab.title || tab.url}" belongs to another agent (${c.label}). Share one of the person's own tabs.`, 409);
   }
-  if (tab.claimedBy && tab.claimedBy !== 'this task') throw status(`Tab "${tab.title || tab.url}" is in use by another agent (${tab.claimedBy}). Share another tab or wait until it finishes.`, 409);
+  for (const [ownerTask, ids] of b.created) {
+    if (ownerTask !== taskId && ids.has(t.targetId)) throw status(`Tab "${tab.title || tab.url}" belongs to another agent. Share one of the person's own tabs.`, 409);
+  }
+  if (tab.claimedBy && tab.claimedBy !== 'this chat') throw status(`Tab "${tab.title || tab.url}" is in use by another agent (${tab.claimedBy}). Share another tab or wait until it finishes.`, 409);
   // A tab Chrome put to sleep runs no page script until it loads again; the extension reloads it first (1.1.1+).
   if (t.asleep) await ctlRequest(b, { wakeTab: tabId }).catch(() => {});
+  const ownerNow = b.shareOwner.get(tabId);
+  if (ownerNow && ownerNow !== taskId) throw status(`Tab "${tab.title || tab.url}" is shared with another chat. It can use it until that chat unshares it.`, 409);
   let map = b.shares.get(taskId);
   if (!map) b.shares.set(taskId, (map = new Map()));
   const had = map.has(tabId);
@@ -867,7 +898,7 @@ export async function shareChromeTab(person: string | null | undefined, taskId: 
 export async function unshareChromeTab(person: string | null | undefined, taskId: string, tabId: number): Promise<{ ok: true; wasShared: boolean }> {
   const b = bridgeOf(person);
   const owner = b.shareOwner.get(tabId);
-  if (owner && owner !== taskId) throw status('This tab is shared with another task; only that task can unshare it.', 403);
+  if (owner && owner !== taskId) throw status('This tab is shared with another chat; only that chat can unshare it.', 403);
   const targetId = b.shares.get(taskId)?.get(tabId);
   const wasShared = !!owner;
   for (const c of b.clients.values()) {
@@ -892,15 +923,15 @@ export async function unshareChromeTab(person: string | null | undefined, taskId
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// Website logins in the person's own Chrome (login_fill, login_otp; loginflow.ts). Taskdesk types the login itself,
+// Website logins in the person's own Chrome (login_fill, login_otp; loginflow.ts). Dreamshift types the login itself,
 // over the extension, into a tab of the task's own browser_mac connection: only a tab a live client of that task has
 // an open session on (a tab it opened, or one the person's tab shared with it), never another tab of the person. The
-// calls run as that client (the extension lets one client drive a tab at a time), with ids of Taskdesk's own whose
+// calls run as that client (the extension lets one client drive a tab at a time), with ids of Dreamshift's own whose
 // answers never reach the client, and from then on every frame to an agent client of this person is scrubbed of the
 // filled values (`redactor`, the same rules as the server browser's mux).
 
 const INTERNAL_ID = 'td-';
-/** The only calls Taskdesk sends into a tab for a fill (loginfill.ts fillTarget). */
+/** The only calls Dreamshift sends into a tab for a fill (loginfill.ts fillTarget). */
 const FILL_METHODS = new Set(['Page.getFrameTree', 'Page.createIsolatedWorld', 'Runtime.callFunctionOn']);
 
 function touchTab(b: PersonBridge, c: ClientEntry, targetId: string, now = Date.now()) {
@@ -917,7 +948,7 @@ function taskClients(b: PersonBridge, taskId: string, targetId: string): ClientE
 
 export type BridgeTab = { targetId: string; url: string; title: string; at: number };
 
-/** The task's tabs in `person`'s own Chrome that Taskdesk may fill: the ones a live browser_mac client of this task has
+/** The task's tabs in `person`'s own Chrome that Dreamshift may fill: the ones a live browser_mac client of this task has
  *  a session on, newest use first. Pure, tested. */
 export function rankBridgeTabs(tabs: { targetId?: string; url: string; title: string }[], mine: Map<string, number>, hint?: string): BridgeTab[] {
   const h = hint?.trim().toLowerCase();
@@ -1040,6 +1071,8 @@ export function chromeBridgeStatus(person: string | null | undefined): BridgeSta
     connected,
     version: connected ? b!.version || 'Chrome' : '',
     extensionVersion: connected ? b!.extensionVersion : '',
+    extensionId: connected ? b!.extensionId : '',
+    legacyExtension: connected && b!.extensionId === LEGACY_STORE_ID,
     connectedAt: connected ? b!.connectedAt : null,
     tabCount: connected ? b!.tabCount : null,
     clients: b?.clients.size ?? 0,
@@ -1048,14 +1081,14 @@ export function chromeBridgeStatus(person: string | null | undefined): BridgeSta
   };
 }
 
-/** Derives the extension's wss://.../chromebridge URL from the incoming request host (or TASKDESK_PUBLIC_HOSTS). */
+/** The extension's ws://127.0.0.1:<port>/chromebridge address for the service on this machine itself, or '' for any
+ *  other host (only the relay reaches a server over the network). */
 export function bridgeWsUrl(host: string): string {
   const clean = host.trim().replace(/^https?:\/\//i, '').replace(/\/+$/, '');
-  const local = /^(127\.0\.0\.1|localhost)(:\d+)?$/i.test(clean);
-  return `${local ? 'ws' : 'wss'}://${clean}/chromebridge`;
+  return /^(127\.0\.0\.1|localhost)(:\d+)?$/i.test(clean) ? `ws://${clean}/chromebridge` : '';
 }
 
-/** The header the desktop app adds to its own /api/chromebridge calls over the Taskdesk network: its Chrome relay. */
+/** The header the desktop app adds to its own /api/chromebridge calls over the Dreamshift network: its Chrome relay. */
 export const RELAY_HEADER = 'x-taskdesk-chrome-relay';
 const RELAY_URL = /^ws:\/\/127\.0\.0\.1:(\d{4,5})\/chromebridge\/v2$/;
 /** Whether `url` is the desktop app's relay address (v2: needs extension EXT_NEEDS.relayV2, server/chromestore.ts). */
@@ -1064,12 +1097,12 @@ export function isRelayUrl(url: string): boolean {
 }
 
 /**
- * The address the extension connects to, for a request on `host`. On the server's Taskdesk network name (`mesh`) Chrome
+ * The address the extension connects to, for a request on `host`. On the server's Dreamshift network name (`mesh`) Chrome
  * cannot resolve that name and the app's proxy wants a secret Chrome never gets, so the desktop app relays exactly the
  * bridge on a loopback port of its own (electron/chromerelay.cjs, ws://127.0.0.1:<port>/chromebridge/v2: the v2
  * challenge, never the token on the wire; an older extension refuses this address, so it never sends its token there)
- * and names it in RELAY_HEADER; without it (a browser,
- * an older app) there is no address: ''. Any other host: wss://<host>/chromebridge as before.
+ * and names it in RELAY_HEADER; without it (a browser, an older app) there is no address: ''. The service on this
+ * machine (127.0.0.1, localhost): ws://<host>/chromebridge. Any other host: '' (no address).
  */
 export function bridgeUrlFor(host: string, relay: string | string[] | undefined, mesh: string | null): string {
   const name = host.trim().replace(/^https?:\/\//i, '').replace(/[:/].*$/, '').toLowerCase();
@@ -1081,25 +1114,54 @@ export function bridgeUrlFor(host: string, relay: string | string[] | undefined,
   return bridgeWsUrl(host);
 }
 
-/** What the person reads when there is no address for the extension (Taskdesk network, not from the desktop app). */
+/**
+ * The address the extension connects to when the person asks from the phone app (Settings › Agent browser › Your
+ * Chrome on the phone listener, mobile.ts): the phone's own address (127.0.0.1 behind the network's node, port 5272)
+ * is not one the computer's Chrome reaches. So on the Dreamshift network it is the relay of the desktop app on the
+ * person's computer, whose loopback port that computer says in its hello (`chromePort`, macchannel.ts). '' when there
+ * is none (no network, the desktop app there is too old to say it, or the computer is offline). Pure.
+ */
+export function phoneBridgeUrl(mesh: string | null, chromePort: number | null): string {
+  if (mesh && chromePort && Number.isInteger(chromePort) && chromePort >= 1024 && chromePort <= 65535) return `ws://127.0.0.1:${chromePort}/chromebridge/v2`;
+  return '';
+}
+
+/** What the person reads when there is no address for the extension (Dreamshift network, not from the desktop app). */
 export const NO_RELAY_TEXT =
-  'Over the Taskdesk network, Chrome reaches Taskdesk through the desktop app. Connect Chrome from the desktop app on the computer with that Chrome (update the app if this stays).';
+  'Over the Dreamshift network, Chrome reaches Dreamshift through the desktop app. Connect Chrome from the desktop app on the computer with that Chrome (update the app if this stays).';
+/** The same from the phone app: it asks for the computer's Chrome, so that computer's desktop app must be open. */
+export const PHONE_NO_RELAY_TEXT =
+  'Over the Dreamshift network, Chrome reaches Dreamshift through the desktop app on your computer. Open the desktop app there (update it if this stays), then try again.';
 
 // ---------------------------------------------------------------------------------------------------------------
 // Pairing the Chrome Web Store extension (one build for every server): the person's Settings click makes a one-time
 // code; the extension's own confirm page (connect.html) trades it for the person's bridge token at /chromebridge/pair.
 // The code never gives access by itself: it is single use, lives 10 minutes, and the trade must come from a Chrome
-// extension origin with the same person (Tailscale or Taskdesk network login) as the one who made it.
+// extension origin with the same person (Dreamshift network login) as the one who made it.
 
-/** The published extension's id (Chrome Web Store); empty until it is published. TASKDESK_CHROME_EXTENSION_ID overrides. */
-export const CHROME_STORE_ID = 'jpkmdhkhpgpjgnnbnnfinhlchanjhpho';
-export function chromeStoreId(): string {
-  const id = (process.env.TASKDESK_CHROME_EXTENSION_ID ?? CHROME_STORE_ID).trim();
+/**
+ * The store item's id for `channel` (chromestore.ts has both). TASKDESK_CHROME_EXTENSION_ID replaces the stable one (a
+ * fork with its own listing); such a fork has no beta item, so beta falls back to it, as it does while CHROME_BETA_ID
+ * is '' (the beta item does not exist yet).
+ */
+export function chromeStoreId(channel: StoreChannel = 'stable'): string {
+  const own = process.env.TASKDESK_CHROME_EXTENSION_ID?.trim();
+  const id = channel === 'beta' && own === undefined && CHROME_BETA_ID ? CHROME_BETA_ID : (own ?? CHROME_STORE_ID);
   return /^[a-p]{32}$/.test(id) ? id : '';
 }
-export function chromeStoreUrl(): string {
-  const id = chromeStoreId();
+export function chromeStoreUrl(channel: StoreChannel = 'stable'): string {
+  const id = chromeStoreId(channel);
   return id ? `https://chromewebstore.google.com/detail/${id}` : '';
+}
+
+// The store extension each person paired last (its confirm page's origin): Connect opens that one's confirm page again,
+// whatever item the server points new people to (someone with the stable extension on a beta server).
+const pairedExt = new Map<string, string>();
+
+/** The store item `person` paired last, or '' (none since the server started, or a developer install). */
+export function pairedStoreId(person: string | null | undefined): string {
+  const last = pairedExt.get(keyOf(person)) ?? '';
+  return last && [chromeStoreId('stable'), chromeStoreId('beta')].includes(last) ? last : '';
 }
 
 const PAIR_MS = 10 * 60_000;
@@ -1137,13 +1199,13 @@ export function redeemPairCode(person: string | null | undefined, given: string,
 }
 
 /** What Settings shows for "Connect": the code, the extension's confirm page (when the store id is known) and a paste code. */
-export function pairOffer(person: string | null | undefined, serverWssUrl: string, now = Date.now()) {
+export function pairOffer(person: string | null | undefined, serverWssUrl: string, now = Date.now(), channel: StoreChannel = 'stable') {
   const relay = RELAY_URL.exec(serverWssUrl);
   const { code, expiresAt } = issuePairCode(person, now, relay ? Number(relay[1]) : null);
   const pasteCode = `tdc1.${Buffer.from(JSON.stringify({ s: serverWssUrl, c: code })).toString('base64url')}`;
-  const id = chromeStoreId();
+  const id = pairedStoreId(person) || chromeStoreId(channel);
   const hash = `s=${encodeURIComponent(serverWssUrl)}&c=${code}`;
-  return { code, expiresAt, server: serverWssUrl, pasteCode, connectUrl: id ? `chrome-extension://${id}/connect.html#${hash}` : '', storeUrl: chromeStoreUrl() };
+  return { code, expiresAt, server: serverWssUrl, pasteCode, connectUrl: id ? `chrome-extension://${id}/connect.html#${hash}` : '', storeUrl: chromeStoreUrl(channel) };
 }
 
 /** POST /chromebridge/pair from the extension's confirm page: {code} -> {token}. Only a Chrome extension origin. */
@@ -1155,7 +1217,7 @@ export async function handleChromeBridgePair(req: http.IncomingMessage, res: htt
     res.writeHead(code, { 'content-type': 'application/json', 'cache-control': 'no-store', ...(ext ? { 'access-control-allow-origin': origin, vary: 'Origin' } : {}) });
     res.end(JSON.stringify(body));
   };
-  if (req.method !== 'POST' || !ext) return send(403, { error: 'Only the Taskdesk Chrome extension can pair.' });
+  if (req.method !== 'POST' || !ext) return send(403, { error: 'Only the Dreamshift Chrome extension can pair.' });
   let body = '';
   for await (const chunk of req) {
     body += chunk;
@@ -1168,13 +1230,15 @@ export async function handleChromeBridgePair(req: http.IncomingMessage, res: htt
     return send(400, { error: 'bad request' });
   }
   const token = redeemPairCode(ctx.person, code, Date.now(), relayPortOf(req));
-  if (!token) return send(401, { error: 'This connect code is wrong, used or expired. Click Connect in Taskdesk again.' });
+  if (!token) return send(401, { error: 'This connect code is wrong, used or expired. Click Connect in Dreamshift again.' });
+  pairedExt.set(keyOf(ctx.person), origin.slice('chrome-extension://'.length));
   return send(200, { token });
 }
 
 /** Clears pairing codes (tests only). */
 export function _resetPairCodes() {
   pairCodes.clear();
+  pairedExt.clear();
 }
 
 /** Resets live in-memory state (tests only). */

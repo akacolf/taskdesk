@@ -13,9 +13,9 @@ export type LoginFailure = {
 };
 
 export const NO_MODEL_TEXT =
-  'No AI model is connected yet. Connect one in Settings › AI models (⇧A): a Claude account, Codex, OpenRouter or a local model. Then reply to go on.';
+  'No AI model is connected yet. Connect one in Settings › AI providers (⇧A), then reply to go on.';
 
-/** `server`: this runs on a Taskdesk server; `configured`: the task's person has a usable Claude login (`claudeConfigured`). */
+/** `server`: this runs on a Dreamshift server; `configured`: the task's person has a usable Claude login (`claudeConfigured`). */
 export function loginFailure(server: boolean, configured: boolean): LoginFailure {
   if (!configured) return { text: NO_MODEL_TEXT, login: false, noModel: true };
   if (server) return { text: 'Claude rejected the token of this Claude account (run claude setup-token again).', login: true, noModel: false };

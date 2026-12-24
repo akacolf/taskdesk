@@ -99,6 +99,16 @@ test('undo send: held 10 s on the service; leaves Inbox at once; Undo puts it an
   assert.equal(sent.length, 0, 'a cancelled send never goes');
 });
 
+test('a reply with To emptied is refused, it does not go to the sender the person took out', async () => {
+  const id = await thread('t-to');
+  const body = { text: 'Only for you, Max', mode: 'all', to: '', cc: 'max@example.com' };
+  const held = await api('POST', '/api/inbox/outbox', { key: 'empty-to-1', kind: 'reply', thread: id, body });
+  assert.deepEqual([held.status, held.body.error], [400, 'Name who it goes to.']);
+  // The way out of the outbox too: a Send later can wait there since before this rule.
+  const now = await api('POST', `/api/inbox/threads/${id}/send`, body);
+  assert.deepEqual([now.status, now.body.error], [400, 'Name who it goes to.']);
+});
+
 test('undo send: after the window it goes out once through the Inbox send path; Cancel then says it went', async () => {
   const id = await thread('t2');
   await api('POST', '/api/inbox/outbox', { key: 'send-0002', kind: 'reply', thread: id, body: { text: 'Sure.', mode: 'all' } });
@@ -255,6 +265,15 @@ test('new mail with the undo window goes out as a new thread; the same key never
   assert.equal(sent.length, before + 1);
 });
 
+test('a compose subject cut at 500 keeps a whole emoji', async () => {
+  const subject = `${'s'.repeat(499)}📅tail`;
+  const r = await api('POST', '/api/inbox/outbox', { key: 'compose-long-1', kind: 'compose', source: src.id, body: { to: 'jane@example.com', subject, text: 'x' } });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(r.body.item.body.subject.length, 499);
+  // Taken out again, so no later tick sends it.
+  await api('POST', '/api/inbox/outbox/compose-long-1/cancel');
+});
+
 test('undo window off: Send returns at once and sends in the background; only the person changes the window (agents 403)', async () => {
   assert.equal((await api('POST', '/api/inbox/outbox/settings', { undoSeconds: 7 })).status, 400);
   const byAgent = await api('POST', '/api/inbox/outbox/settings', { undoSeconds: 0 }, agentCtx);
@@ -320,6 +339,72 @@ test('a send that fails keeps the draft written while it waited', async () => {
   const t = inbox.findThread(null, id)!;
   assert.equal(t.draft?.text, 'Written while it waited.');
   assert.equal(t.state, 'needs');
+});
+
+test('a forward reports its own delivery even when the reply draft failed', async () => {
+  const id = await thread('tforward');
+  const send = async (key: string, body: Record<string, unknown>, sendAt?: number) => {
+    const r = await api('POST', '/api/inbox/outbox', { key, kind: 'reply', thread: id, body, sendAt });
+    assert.equal(r.status, 200);
+    now = r.body.item.sendAt;
+    await out.tickOut(null, now);
+    return out.readOut(null).items.find((i) => i.id === key)!;
+  };
+  const forward = { mode: 'forward', msg: 'tforward-a', to: 'team@example.com', text: 'For review' };
+  const before = sent.length;
+  failThread = 'tforward';
+  try {
+    assert.equal((await send('reply-refused', { mode: 'reply', text: 'My reply' })).state, 'failed');
+    assert.equal((await send('forward-refused', forward)).state, 'failed');
+  } finally {
+    failThread = '';
+  }
+  const draft = structuredClone(inbox.findThread(null, id)!.draft);
+  assert.equal(draft?.state, 'failed');
+  assert.equal(draft.text, 'My reply');
+  const item = await send('forward-accepted', forward, now + 60_000);
+  assert.equal(sent.length, before + 1);
+  assert.match(Buffer.from(sent.at(-1)!.raw, 'base64url').toString(), /^To: team@example\.com\r?$/m);
+  assert.equal(item.state, 'sent');
+  assert.equal(item.result?.messageId, inbox.findThread(null, id)!.messages.at(-1)!.id);
+  assert.deepEqual(inbox.findThread(null, id)!.draft, draft);
+});
+
+test('Send later never forwards a different mail when the chosen message is gone', async () => {
+  const id = await thread('tmissing');
+  const before = sent.length;
+  // The selected mail has fallen out of the local history. Gmail also has only tmissing-a left.
+  const body = { mode: 'forward', msg: 'tmissing-old', to: 'team@example.com', text: 'For review' };
+  const { item } = await out.createSend(null, { key: 'forward-missing', kind: 'reply', thread: id, body, sendAt: now + 60_000 });
+  now = item.sendAt;
+  await out.tickOut(null, now);
+  assert.equal(sent.length, before);
+  const result = out.readOut(null).items.find((i) => i.id === item.id)!;
+  assert.equal(result.state, 'failed');
+  assert.match(result.error!, /message.*forward/i);
+  assert.equal(inbox.findThread(null, id)!.messages.length, 1);
+});
+
+test('after a restart, two due replies to one thread go out in order on successive ticks', async () => {
+  const id = await thread('catchup');
+  const other = await thread('unrelated');
+  const schedule = (thread: string, key: string, minutes: number) =>
+    out.createSend(null, { key, kind: 'reply', thread, sendAt: now + minutes * 60_000, body: { text: key } });
+  await schedule(id, 'later-reply', 10);
+  await schedule(id, 'first-reply', 5);
+  await schedule(other, 'other-reply', 10);
+  out.resetOutboxCache();
+  inbox.resetInboxCache();
+  const before = sent.length;
+  now += 11 * 60_000;
+  await out.tickOut(null, now);
+  const state = (key: string) => out.readOut(null).items.find((i) => i.id === key)?.state;
+  assert.equal(state('first-reply'), 'sent');
+  assert.equal(state('later-reply'), 'waiting');
+  assert.equal(state('other-reply'), 'sent');
+  await out.tickOut(null, now);
+  assert.equal(state('later-reply'), 'sent');
+  assert.equal(sent.length, before + 3);
 });
 
 test('a send that hangs: unsure after the timeout, never sent again, and the other sends go out meanwhile', async () => {
@@ -390,4 +475,37 @@ test('a failed restore leaves a cancelled send cancelled', async () => {
   await out.tickOut(null);
   assert.equal(sent.length, before);
   assert.equal(out.readOut(null).items.find((i) => i.id === key)?.state, 'cancelled');
+});
+
+test('a failed cancel leaves the send waiting, so the retry saves the cancellation (#2446)', async () => {
+  const key = 'cancel-retry-failure';
+  const id = await thread('cancel-retry');
+  await out.createSend(null, { key, kind: 'reply', thread: id, body: { text: 'Cancel me on retry.' }, sendAt: now + 60_000 });
+  const tmp = path.join(dir, 'data', `inbox-out.json.${process.pid}.tmp`);
+  fs.mkdirSync(tmp); // the save cannot write
+  try {
+    assert.equal((await api('POST', `/api/inbox/outbox/${key}/cancel`)).status, 400);
+  } finally {
+    fs.rmdirSync(tmp);
+  }
+  assert.equal((await api('POST', `/api/inbox/outbox/${key}/cancel`)).status, 200);
+  out.resetOutboxCache();
+  assert.equal(out.readOut(null).items.find((i) => i.id === key)?.state, 'cancelled');
+});
+
+test('a send later and its reminder keep their conversation when 800 newer archived ones come in', async () => {
+  // Newer than the held conversation's last change, which is stamped with the real clock.
+  const fill = (tag: string) => { for (let i = 0; i < 800; i++) inbox.upsertThread(null, { source: src.id, ext: `${tag}-${i}`, subject: 'News', state: 'done', messages: [{ id: `${tag}-${i}-a`, from: 'Bob', at: Date.now() + 86_400_000 + i, text: 'hi' }] }); };
+  const id = await thread('kept-1');
+  const at = now + 5 * 86_400_000;
+  const r = await api('POST', '/api/inbox/outbox', { key: 'kept-0001', kind: 'reply', thread: id, sendAt: at, remind: { after: 7 * 86_400_000 }, body: { text: 'Here is the offer.' } });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  fill('k1');
+  now = at;
+  await out.tickOut(null, now);
+  assert.equal(out.readOut(null).items.find((i) => i.id === 'kept-0001')!.state, 'sent');
+  fill('k2');
+  now += 7 * 86_400_000 + 1000;
+  await out.tickOut(null, now);
+  assert.equal(out.readOut(null).followups.find((f) => f.thread === id)?.state, 'due');
 });

@@ -1,6 +1,6 @@
 // Providers: where a task's agent runs. "claude" is the Claude account (taskdesk switches it). The others are
 // added in the app: OpenRouter, Ollama, LM Studio and any Anthropic-compatible endpoint run on Claude Code with
-// another base URL (same tools, same loop), or on Taskdesk's own agent loop (agentloop.ts, `ownLoop`) when it is
+// another base URL (same tools, same loop), or on Dreamshift's own agent loop (agentloop.ts, `ownLoop`) when it is
 // turned on or Claude Code is not installed; OpenAI Codex runs on the Codex SDK, Google Antigravity on its CLI over ACP
 // (antigravity.ts), and every other ACP agent (Kiro, OpenCode, Cursor, Gemini CLI, Copilot, …) as kind `acp` with its
 // `agent` (acpagents.ts). A new provider is one entry in KINDS.
@@ -21,19 +21,24 @@ import { STATUS_OUT_CAP, capOutput } from './capout.ts';
 import { caps, isServer } from './mode.ts';
 import { getPerson, isMultiplayer, listPeople } from './people.ts';
 import { ACCOUNT_ID, runAs, wrapperHasAccounts, wrapperHasAgentKeys, wrapperHasSharedFrom } from './runas.ts';
-import { providerShares, type ProviderAccountGrant } from './providersharing.ts';
-import { Acp, AGY_SYSTEM, NOT_SIGNED_IN, agyBin, agyLoginArgs, googleModels, googleUsage, isGoogleModel, parseModels, parseUsage, rejectPermission, type UsageWindow } from './antigravity.ts';
+import { pickCredential, providerShares, type ProviderAccountGrant } from './providersharing.ts';
+import { Acp, AGY_SYSTEM, GOOGLE_VERIFICATION, agyBin, agyLoginArgs, googleModels, googleUsage, isGoogleModel, parseModels, parseUsage, rejectPermission, type UsageWindow } from './antigravity.ts';
 import { deleteProviderKey } from './tokenstore.ts';
+import { refreshService } from './auth/refresh.ts';
 import { setAside } from './setaside.ts';
 import { deleteSecret } from '../kit/lib/secrets.mjs';
-import { noteSecretCheck, putSecret, pw, removeSecret, secretKnown, serverSecret } from './secrets.ts';
-import { accountLoginCommand, activeAccount, accountOf as claudeAccountOf, claudeConfigured } from './accounts.ts';
+import { findSecret, noteSecretCheck, putSecret, pw, removeSecret, secretCheckState, secretKnown, serverSecret } from './secrets.ts';
+import { accountLoginCommand, activeAccount, accountOf as claudeAccountOf, claudeConfigured, claudeSignedInQuiet, activeCliExpired } from './accounts.ts';
 import { agentEnvOf, agentKeyNames, agentStoreKey, loginMethodsOf, type LoginMethod, type MethodCommands } from './loginmethods.ts';
-import { tierModels, type TierModel } from './fallback.ts';
+import { exhaustedUntil, tierModels, type TierModel } from './fallback.ts';
+import { AGENT_SIGNED_OUT } from './turnfailure.ts';
 import { openModel } from './openmodels.ts';
+import { displayName, learnNames } from './modelnames.ts';
 import { claudeOptions, codexOptions, type OptionDescriptor } from '../web/modeloptions.ts';
+import { clip } from '../web/imagerefs.ts';
+import { kitBin, kitCommandLine, kitDir, kitLink } from './kitcmd.ts';
 import { AGENTS, agentSpec, learnedOptions, sessionModels, sessionOptions, type AcpSession, type AcpAgentSpec } from './acpagents.ts';
-import { acpBin, acpLoginCommand, authMethodsOf, learnedAll, mayProbe, notInstalled, probe } from './acpprobe.ts';
+import { acpBin, acpLoginCommand, authMethodsOf, learnedAll, mayProbe, notInstalled, probe, recheckProbe } from './acpprobe.ts';
 
 import { ENGINES, can, type Engine, type EngineCaps } from './engines.ts';
 export type { Engine } from './engines.ts';
@@ -48,7 +53,7 @@ export type Provider = {
   key?: string;
   /** Models to offer first in the picker (any other id can be typed). */
   models: string[];
-  /** Run on Taskdesk's own agent loop instead of Claude Code (OpenRouter, local models, custom endpoints; ownLoop). */
+  /** Run on Dreamshift's own agent loop instead of Claude Code (OpenRouter, local models, custom endpoints; ownLoop). */
   loop?: boolean;
   /** A custom endpoint that takes no key (a keyless gateway on any address): the person chose "No key". */
   keyless?: boolean;
@@ -60,12 +65,31 @@ export type Model = { provider: string; id: string; label: string; isDefault?: b
 /** `usage`: the plan's limits where the provider reports them (Antigravity, Codex, OpenRouter resetting key cap).
  * `limitedUntil`: when the provider itself hit a runtime limit and is skipped until (ms; fallback.ts `LimitBook`). */
 export type ProviderStatus = Provider & {
+  cap?: import('./fallback.ts').WindowCap;
+  checkedAt?: number;
+  runningTasks?: number;
   email?: string;
+  /** The subscription the sign-in reports, in words ("ChatGPT Plus"; Codex `planType`, planName): the subtitle of an
+   *  account row, like a Claude account's plan. */
+  plan?: string;
+  /** Set when RefreshService recorded a terminal refusal for this login's refresh token (proactive re-sign-in warning). */
+  refreshRefused?: string | null;
+  /** An ACP agent signed in with a plan instead of an API key (Grok Build): it shows as an account row. */
+  subscription?: boolean;
   emailReported?: boolean;
   accountGrants?: ProviderAccountGrant[];
   accountOrder?: string[];
+  /** A provider with further accounts (Codex, Antigravity; providers.ts accountsOf): every account's own status, the
+   *  provider itself first, in the person's order, and their ids. Tasks may name an account's id as their provider. */
+  accounts?: ProviderStatus[];
+  accountIds?: string[];
   /** When ready through another member's shared account on a shared server, that member's id. */
   sharedFrom?: string;
+  /** Whose credential this status describes (a grant source). Stripped before the client sees it. Limits of a shared
+   *  credential are stored on that source, so every member who uses it is blocked together. */
+  limitOn?: string;
+  /** Other grants of this provider whose live window was already full. Stripped before the client sees it. */
+  limitHits?: { person: string; until: number }[];
   engine: Engine;
   /** What the provider's engine can do (engines.ts): the UI hides what is not there. */
   caps: EngineCaps;
@@ -73,6 +97,9 @@ export type ProviderStatus = Provider & {
   signIn?: string;
   /** The person may set the address (local servers, custom endpoints); fixed for OpenRouter, Codex, Antigravity. */
   editableUrl: boolean;
+  /** Places where its agent cannot run now, with the reason in words (the person's computer: not installed or signed
+   *  in there, agentready.ts). Missing: it can run wherever its engine may (`caps`). */
+  places?: Record<string, string>;
   ready: boolean;
   status: string;
   keyCommand?: string;
@@ -82,6 +109,8 @@ export type ProviderStatus = Provider & {
   loginMethods: LoginMethod[];
   /** The provider's own docs (the wizard's "Open docs"). */
   docs?: string;
+  /** The ChatGPT rate-limit request succeeded with this Codex sign-in. */
+  codexSessionVerified?: boolean;
   usage?: UsageWindow[];
   limitedUntil?: number | null;
 };
@@ -102,7 +131,7 @@ type KindInfo = {
 };
 
 export const KINDS: Record<Kind, KindInfo> = {
-  claude: { label: 'Claude', engine: 'claude', fixedUrl: true, models: ['opus', 'sonnet', 'haiku', 'claude-fable-5-2'], hint: 'Your Claude account (switch accounts with taskdesk).' },
+  claude: { label: 'Claude', engine: 'claude', fixedUrl: true, models: ['opus', 'sonnet', 'claude-opus-5-6', 'claude-sonnet-5-6', 'haiku', 'claude-fable-5-2'], hint: 'Claude Code agent: sign in with your Claude plan (Pro or Max).' },
   openrouter: {
     label: 'OpenRouter',
     engine: 'claude',
@@ -110,7 +139,7 @@ export const KINDS: Record<Kind, KindInfo> = {
     fixedUrl: true,
     key: 'OPENROUTER_API_KEY',
     models: ['moonshotai/kimi-k3.1-pro', 'z-ai/glm-5.4', 'deepseek/deepseek-v4-pro', 'deepseek/deepseek-v4.1-flash', 'qwen/qwen3-coder-next', 'openai/gpt-oss-120b'],
-    hint: 'Any model on OpenRouter, also open-source models. Runs on Claude Code, or on Taskdesk\'s own agent loop without it.',
+    hint: 'Any model on OpenRouter, also open-source models. Runs on Claude Code, or on Dreamshift\'s own agent loop without it.',
   },
   codex: {
     label: 'OpenAI Codex',
@@ -137,10 +166,10 @@ export const KINDS: Record<Kind, KindInfo> = {
     fixedUrl: true,
     keyOptional: true,
     models: [''],
-    hint: 'A coding agent that speaks the Agent Client Protocol (Kiro, OpenCode, Cursor, Gemini CLI, GitHub Copilot, Grok Build, Pi, goose, Qwen Code, …), signed in with its own account.',
+    hint: 'An agent that speaks the Agent Client Protocol (Kiro, OpenCode, Cursor, Gemini CLI, GitHub Copilot, Grok Build, Pi, goose, Qwen Code, …), signed in with its own account.',
   },
-  ollama: { label: 'Ollama', engine: 'claude', baseUrl: 'http://127.0.0.1:11434', keyOptional: true, models: [], hint: 'Local models in Ollama (0.14 or newer). Runs on Claude Code, or on Taskdesk\'s own agent loop without it.' },
-  lmstudio: { label: 'LM Studio', engine: 'claude', baseUrl: 'http://127.0.0.1:1234', keyOptional: true, models: [], hint: 'Local models in LM Studio (0.4.1 or newer, server on). Runs on Claude Code, or on Taskdesk\'s own agent loop without it.' },
+  ollama: { label: 'Ollama', engine: 'claude', baseUrl: 'http://127.0.0.1:11434', keyOptional: true, models: [], hint: 'Local models in Ollama (0.14 or newer). Runs on Claude Code, or on Dreamshift\'s own agent loop without it.' },
+  lmstudio: { label: 'LM Studio', engine: 'claude', baseUrl: 'http://127.0.0.1:1234', keyOptional: true, models: [], hint: 'Local models in LM Studio (0.4.1 or newer, server on). Runs on Claude Code, or on Dreamshift\'s own agent loop without it.' },
   anthropic: { label: 'Custom endpoint', engine: 'claude', baseUrl: '', keyOptional: true, models: [], hint: 'Any Anthropic-compatible API (a LiteLLM proxy, a gateway, the Anthropic API with a key).' },
 };
 
@@ -169,7 +198,7 @@ function save(list: Provider[]) {
 
 export const listProviders = (): Provider[] => [CLAUDE, ...load()];
 export const getProvider = (id: string | undefined): Provider => listProviders().find((p) => p.id === (id || 'claude')) ?? CLAUDE;
-/** Provider kinds that can run on Taskdesk's own agent loop (agentloop.ts) instead of Claude Code: they speak the
+/** Provider kinds that can run on Dreamshift's own agent loop (agentloop.ts) instead of Claude Code: they speak the
  *  OpenAI-compatible chat completions API too. A custom endpoint (`anthropic`) may speak only Anthropic's API, so it
  *  runs there only with its own `loop` setting (OPT_IN_LOOP), never by the env or because Claude Code is missing. */
 export const OPT_IN_LOOP: ReadonlySet<Kind> = new Set<Kind>(['anthropic']);
@@ -194,7 +223,7 @@ function onPath(bin: string): boolean {
 }
 
 /**
- * Does this provider run on Taskdesk's own agent loop? Only the kinds that speak chat completions, never on a shared
+ * Does this provider run on Dreamshift's own agent loop? Only the kinds that speak chat completions, never on a shared
  * server (the loop's tools would run as the service user). TASKDESK_OWN_LOOP=1 turns it on for all of them, =0 off;
  * else the provider's own setting (`loop`), and always when Claude Code is not installed (no other way to run them).
  * A custom endpoint (OPT_IN_LOOP) only by its own setting.
@@ -223,8 +252,9 @@ export function inferProvider(model: unknown, fallback: string, providers: Provi
 const LOCAL = /^http:\/\/(127\.0\.0\.1|localhost|\[::1\])(:\d+)?(\/[^\s'"`$;|&<>]*)?$/;
 const HTTPS = /^https:\/\/([a-z0-9.-]+|\[[0-9a-f:.]+\])(:\d+)?(\/[^\s'"`$;|&<>]*)?$/i;
 
-/** A host on this computer, the local network or the tailnet: loopback, private and link-local ranges (IPv4, IPv6 and
- *  IPv4-mapped), Tailscale's 100.64.0.0/10 and *.ts.net, and .local, .lan, .internal, .home.arpa names. */
+/** A host on this computer or the person's own networks: loopback, private and link-local ranges (IPv4, IPv6 and
+ *  IPv4-mapped), the CGNAT range 100.64.0.0/10, and .local, .lan, .internal, .home.arpa names, and *.ts.net (a VPN of
+ *  the person's own, e.g. a model server on their tailnet; not how Dreamshift is reached). */
 export function nearHost(host: string): boolean {
   const h = host.toLowerCase().replace(/^\[|\]$/g, '');
   if (/^(localhost|[a-z0-9.-]+\.(local|lan|internal|home\.arpa|ts\.net))$/.test(h)) return true;
@@ -242,7 +272,7 @@ export function nearHost(host: string): boolean {
   // ::1, unique local fc00::/7, link-local fe80::/10.
   return h === '::1' || /^f[cd][0-9a-f]{2}:/.test(h) || /^fe[89ab][0-9a-f]:/.test(h);
 }
-/** Is this address on this computer, the local network or the tailnet? Only there a custom endpoint goes without a key by itself. */
+/** Is this address on this computer or the person's own networks? Only there a custom endpoint goes without a key by itself. */
 export function nearAddress(url: string): boolean {
   try {
     return nearHost(new URL(url).hostname);
@@ -287,7 +317,7 @@ function checked(kind: Kind, baseUrl: string | undefined, key: string | undefine
   let name = keyless ? '' : (key ?? '').trim();
   if (name && !KEY_NAME.test(name)) throw new Error('The key name has only A-Z, 0-9 and _ (e.g. OPENROUTER_API_KEY).');
   // AGENT_… is the agents' own namespace (loginmethods.ts agentStoreKey): no other provider reads or writes a key there.
-  if (/^AGENT_/.test(name)) throw new Error('Key names that start with AGENT_ are for coding agents; pick another name.');
+  if (/^AGENT_/.test(name)) throw new Error('Key names that start with AGENT_ are for agents; pick another name.');
   if (kind === 'openrouter' && url !== info.baseUrl) throw new Error(`OpenRouter always uses ${info.baseUrl}.`);
   if ((kind === 'ollama' || kind === 'lmstudio') && !LOCAL.test(url)) throw new Error('Local models need an address on this computer (http://127.0.0.1:port).');
   if (kind === 'codex' && url && !HTTPS.test(url) && !LOCAL.test(url)) throw new Error('Give an https:// address, or leave it empty for OpenAI.');
@@ -296,6 +326,51 @@ function checked(kind: Kind, baseUrl: string | undefined, key: string | undefine
   // The default key name is not saved: it comes from the address at read time (withCustomKey).
   if (kind === 'anthropic' && name === defaultKeyName(url) && !nearAddress(url)) name = '';
   return { baseUrl: url, key: name };
+}
+
+const normProviderUrl = (u: string | undefined) => (u ?? '').trim().replace(/\/+$/, '').toLowerCase();
+
+/** Whether two non-account providers point to the exact same agent, server address, or key configuration. */
+function sameProviderTarget(a: Provider, b: Provider): boolean {
+  if (a.kind !== b.kind) return false;
+  if (a.kind === 'acp') return a.agent === b.agent;
+  if (a.kind === 'ollama' || a.kind === 'lmstudio') {
+    const def = KINDS[a.kind].baseUrl ?? '';
+    return normProviderUrl(a.baseUrl || def) === normProviderUrl(b.baseUrl || def);
+  }
+  if (a.kind === 'openrouter') {
+    const def = KINDS.openrouter.key ?? '';
+    return (a.key || def) === (b.key || def);
+  }
+  if (a.kind === 'anthropic') {
+    const ca = withCustomKey(a);
+    const cb = withCustomKey(b);
+    return normProviderUrl(ca.baseUrl) === normProviderUrl(cb.baseUrl) && !!ca.keyless === !!cb.keyless && (ca.key || '') === (cb.key || '');
+  }
+  return false;
+}
+
+/** Error sentence when adding or editing `candidate` would duplicate an existing provider; null when unique. */
+function duplicateProviderError(candidate: Provider, existing: Provider[], excludeId?: string): string | null {
+  const dup = existing.find((x) => x.id !== excludeId && sameProviderTarget(x, candidate));
+  if (!dup) return null;
+  if (candidate.kind === 'acp') return `${agentSpec(candidate.agent)?.label ?? candidate.name} is already added.`;
+  if (candidate.kind === 'openrouter') return `OpenRouter with key ${candidate.key || KINDS.openrouter.key} is already added.`;
+  if (candidate.kind === 'ollama' || candidate.kind === 'lmstudio') return `${KINDS[candidate.kind].label} at ${candidate.baseUrl || KINDS[candidate.kind].baseUrl} is already added.`;
+  if (candidate.kind === 'anthropic') return `An endpoint for ${withCustomKey(candidate).baseUrl} with the same key is already added.`;
+  return `${candidate.name} is already added.`;
+}
+
+// A numbered account owns its login folder and its settings. Keep the highest number even after removal.
+function lastAccountNumber(kind: string, list: Provider[], removing = false): number {
+  const file = path.join(DATA_DIR, `last-${kind}-account`);
+  const saved = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : 1;
+  const last = Math.max(saved, ...accountsOf(kind, list).map((p) => p.id === kind ? 1 : Number(p.id.slice(kind.length + 1))));
+  if (removing && last > saved) {
+    fs.writeFileSync(file + '.tmp', String(last));
+    fs.renameSync(file + '.tmp', file);
+  }
+  return last;
 }
 
 export function addProvider(input: { kind: string; name?: string; baseUrl?: string; key?: string; keyless?: boolean; models?: string[]; agent?: string }, person?: string | null): Provider {
@@ -311,17 +386,27 @@ export function addProvider(input: { kind: string; name?: string; baseUrl?: stri
   const base = kind === 'anthropic' ? 'custom' : spec ? spec.id : kind;
   const label = spec ? spec.label : info.label;
   let id = base;
-  for (let n = 2; list.some((p) => p.id === id); n++) id = `${base}-${n}`;
+  if ((kind === 'codex' || kind === 'antigravity') && list.some((p) => p.id === base)) {
+    let n = lastAccountNumber(kind, list) + 1;
+    // A login folder can outlive a provider removed before we remembered its number.
+    while (kind === 'codex' && !perPerson() && fs.existsSync(codexFolder(`codex-${n}`))) n++;
+    id = `${base}-${n}`;
+  } else {
+    for (let n = 2; list.some((p) => p.id === id); n++) id = `${base}-${n}`;
+  }
   const p: Provider = {
     id,
     kind,
-    name: (input.name ?? '').trim().slice(0, 40) || (id === base ? label : `${label} ${id.split('-').pop()}`),
+    // Subscription accounts (Codex, Antigravity) never get custom/numbered names: they are identified by email.
+    name: kind === 'codex' || kind === 'antigravity' ? label : clip((input.name ?? '').trim(), 40) || (id === base ? label : `${label} ${id.split('-').pop()}`),
     ...(spec ? { agent: spec.id } : {}),
     ...(baseUrl ? { baseUrl } : {}),
     ...(key ? { key } : {}),
     ...(keyless ? { keyless } : {}),
     models: (input.models?.map((m) => m.trim()).filter(Boolean) ?? []).length ? input.models!.map((m) => m.trim()).filter(Boolean) : info.models,
   };
+  const dup = duplicateProviderError(p, list);
+  if (dup) throw new Error(dup);
   save([...list, p]);
   if (DEMO) demoFresh.add(p.id);
   return withCustomKey(p);
@@ -333,13 +418,18 @@ const demoFresh = new Set<string>();
 export const demoPending = (id: string) => DEMO && demoFresh.has(id);
 export const demoSignIn = (id: string) => void demoFresh.delete(id);
 
+/** A sign-in that takes a usage cap and Check again like a Claude account: Codex, Antigravity, and an ACP agent with a
+ *  plan (Grok Build). */
+export const takesCap = (p: Pick<Provider, 'kind' | 'agent'>) => p.kind === 'codex' || p.kind === 'antigravity' || (p.kind === 'acp' && !!agentSpec(p.agent)?.plan);
+
 export function updateProvider(id: string, patch: Partial<Pick<Provider, 'name' | 'baseUrl' | 'key' | 'models' | 'loop' | 'keyless'>>, person?: string | null): Provider {
   const list = loadSaved();
   const i = list.findIndex((p) => p.id === id);
   if (i < 0) throw new Error('Unknown provider.');
-  const next: Provider = { ...list[i], ...(patch.name !== undefined ? { name: String(patch.name).trim().slice(0, 40) || list[i].name } : {}), ...(patch.models ? { models: patch.models } : {}) };
+  // clip, not slice: a rename never leaves half an emoji (the same limit as addProvider).
+  const next: Provider = { ...list[i], ...(patch.name !== undefined ? { name: clip(String(patch.name).trim(), 40) || list[i].name } : {}), ...(patch.models ? { models: patch.models } : {}) };
   if (patch.loop !== undefined) {
-    if (patch.loop && !LOOP_KINDS.has(next.kind)) throw new Error(`${next.name} cannot run on Taskdesk's own agent loop.`);
+    if (patch.loop && !LOOP_KINDS.has(next.kind)) throw new Error(`${next.name} cannot run on Dreamshift's own agent loop.`);
     if (patch.loop) next.loop = true;
     else delete next.loop;
   }
@@ -357,7 +447,9 @@ export function updateProvider(id: string, patch: Partial<Pick<Provider, 'name' 
     next.key = c.key || undefined;
   }
   if (patch.models) next.models = patch.models.map((m) => m.trim()).filter((m, j, a) => (m || next.kind === 'codex' || next.kind === 'antigravity' || next.kind === 'acp') && a.indexOf(m) === j);
-  if (next.baseUrl !== list[i].baseUrl || next.key !== list[i].key || next.keyless !== list[i].keyless) providerShares.forget(id);
+  const dup = duplicateProviderError(next, list, id);
+  if (dup) throw new Error(dup);
+  invalidateProviderStatus(id);
   list[i] = next;
   save(list);
   return withCustomKey(next);
@@ -385,21 +477,41 @@ export function agentKeyEnv(p: Provider, person: string | null | undefined): Rec
   if ((p.kind !== 'acp' && p.kind !== 'antigravity') || !p.key || (perPerson() && !wrapperHasAgentKeys())) return undefined;
   const env = agentEnvOf(p, p.key, p.agent ? authMethodsOf(p.agent, person) : []);
   if (!env) return undefined;
-  const value = readKeyFor(p.key, person);
+  // The same key the status and the turn use (readSharedKeyFor): a working own key, else a shared grant's key.
+  const value = readSharedKeyFor(p, person).key;
   return value ? { [env]: value } : undefined;
 }
 
-export function removeProvider(id: string) {
+export async function removeProvider(id: string) {
+  const list = loadSaved();
+  const p = list.find((x) => x.id === id);
+  if (p && accountOf(p)) {
+    lastAccountNumber(p.kind, list, true);
+    if (!perPerson()) {
+      if (p.kind === 'codex') fs.rmSync(codexFolder(id), { recursive: true, force: true });
+      if (p.kind === 'antigravity') fs.rmSync(agyFolder(id), { recursive: true, force: true });
+    } else {
+      // Only the owner can clear their home. Antigravity's empty directory itself has a root-owned parent.
+      const cmd = p.kind === 'codex'
+        ? '[[ $CODEX_HOME == "$HOME/.codex-accounts/$1" ]] && rm -rf --one-file-system -- "$CODEX_HOME"'
+        : '[[ $TASKDESK_AGY_HOME == "/var/lib/taskdesk-accounts/$USER/$1" ]] && find "$TASKDESK_AGY_HOME" -xdev -mindepth 1 -delete';
+      await Promise.all(listPeople().map(async (person) => {
+        const r = await cliRun('pty', null, ['-c', cmd, '_', id], person.id, 10000, undefined, id);
+        if (!r.ok) throw new Error('Could not clear the account folder.');
+      }));
+    }
+  }
   providerShares.forget(id);
+  invalidateProviderStatus(id);
+  for (const k of seenEmails.keys()) if (k.endsWith(`\0${id}`)) seenEmails.delete(k);
   save(loadSaved().filter((p) => p.id !== id));
 }
 
 // ---- Keys (Keychain, taskdesk service) ----
 
-const KIT_LINK = path.join(os.homedir(), '.local/bin/taskdesk');
-const KIT = fs.existsSync(KIT_LINK) ? KIT_LINK : undefined;
+const KIT = kitLink() ?? undefined;
 
-/** A provider key on a computer or a one-person server: from the person's vaults (secrets.ts, Settings › Keys),
+/** A provider key on a computer or a one-person server: from the person's vaults (secrets.ts, Settings › Passwords and keys › Keys),
  *  else where it was kept before (the Keychain, the kit's store, the env file) while those are still read. Never logged,
  *  never sent to the app. */
 export function readKey(name: string | undefined): string | null {
@@ -410,7 +522,9 @@ export function readKey(name: string | undefined): string | null {
 /** The command the person runs in the terminal to type a key (hidden input). */
 const KEY_NAME = /^[A-Z][A-Z0-9_]{1,63}$/;
 const shellQuote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
-const kitCommand = () => `${shellQuote(process.execPath)} ${shellQuote(path.join(ROOT, 'kit/bin/taskdesk'))}`;
+/** node and the kit: cmd.exe has no single quotes (kitcmd.ts), so a Windows terminal runs it through `kitCommandLine`. */
+const kitCommand = () =>
+  process.platform === 'win32' ? kitCommandLine() : `${shellQuote(process.execPath)} ${shellQuote(path.join(ROOT, 'kit/bin/dreamshift'))}`;
 
 /**
  * The apiKeyHelper command that hands Claude Code a provider key from where this install keeps it, per platform
@@ -427,7 +541,7 @@ export function keyHelperCommand(o: { platform: NodeJS.Platform; key: string; no
 
 export const keyCommand = (name: string) => {
   if (!KEY_NAME.test(name)) throw new Error('Bad key name.');
-  // Into the person's vaults (Settings › Keys) through the kit, on every platform.
+  // Into the person's vaults (Settings › Passwords and keys › Keys) through the kit, on every platform.
   if (process.platform !== 'darwin' || !caps.keychain) return `${kitCommand()} secret set ${name}`;
   return KIT ? `taskdesk secret set ${name}` : `security add-generic-password -U -s taskdesk -a ${name} -w`;
 };
@@ -455,18 +569,23 @@ export function storeKeyFor(person: string | null | undefined, name: string, val
 }
 
 /** Multiplayer: the key of this person (null person = nobody's). Elsewhere: readKey. */
-const perPerson = () => isServer() && isMultiplayer();
+export const perPerson = () => isServer() && isMultiplayer();
 export function readKeyFor(name: string | undefined, person?: string | null): string | null {
   if (!perPerson()) return readKey(name);
   return name && person && KEY_NAME.test(name) ? serverSecret(person, name) : null;
 }
+
+/** One sign-in a member may use: the grant's source, run as that person's Linux user when it is shared. */
+export type LoginCredential = { source: string; linuxUser: string; shared: boolean; grantId: string };
 
 /** Eligible grants for `person` on provider `p` in their preference order (shared servers, non-Claude). */
 function eligibleGrants(p: Provider, person: string | null | undefined): ProviderAccountGrant[] {
   if (!perPerson() || !person || p.kind === 'claude') return [];
   const viewer = getPerson(person);
   if (!viewer) return [];
-  const order = getSettings(person).providerAccountOrder?.[p.id] ?? [];
+  const orders = getSettings(person).providerAccountOrder ?? {};
+  const base = baseIdOf(p.id);
+  const order = [...(orders[base] ?? []), ...(base !== p.id ? orders[p.id] ?? [] : [])];
   return providerShares.orderedFor(p.id, viewer, listPeople(), order);
 }
 
@@ -476,27 +595,60 @@ export function sharedGrantFor(p: Provider, person: string | null | undefined): 
 }
 
 /**
- * When `person` runs a task on Antigravity or Codex on a shared server, returns the Linux user of the shared
- * account's source if `person` has no own recorded account or explicitly ordered a shared grant first.
+ * Sign-in grants `person` may use, in their order. A missing login or a dead stub is not a grant: it is not in this
+ * list, so it cannot hide a shared sign-in. An own grant and a shared grant are separate records.
  */
-export function sharedSourceUser(p: Provider, person: string | null | undefined): string | undefined {
-  if (!perPerson() || !person || (p.kind !== 'antigravity' && p.kind !== 'codex')) return undefined;
-  if (!wrapperHasSharedFrom()) return undefined;
-  const grants = eligibleGrants(p, person);
-  if (!grants.length || grants[0].source === person) return undefined;
-  return getPerson(grants[0].source)?.linuxUser;
+export function loginCredentials(p: Provider, person: string | null | undefined): LoginCredential[] {
+  if (!perPerson() || !person || (p.kind !== 'antigravity' && p.kind !== 'codex' && p.kind !== 'acp')) return [];
+  const out: LoginCredential[] = [];
+  for (const g of eligibleGrants(p, person)) {
+    const who = getPerson(g.source);
+    if (!who) continue;
+    out.push({ source: g.source, linuxUser: who.linuxUser, shared: g.source !== person, grantId: g.id });
+  }
+  return out;
 }
 
-/** Resolves a provider API key for `person`: their own key first, else an explicitly shared grant's key. */
+/** The credential a turn uses: the first grant that is not blocked, else the first (the page still shows that limit). */
+export function credentialToUse(p: Provider, person: string | null | undefined, blocked: (source: string) => boolean = () => false): LoginCredential | null {
+  return pickCredential(loginCredentials(p, person), (c) => blocked(c.source));
+}
+
+/** Whose sign-in a model list reads: each grant's source, or the viewer when they have no grant yet. */
+function credentialSources(p: Provider, person: string | null | undefined): (string | null | undefined)[] {
+  const creds = loginCredentials(p, person);
+  return creds.length ? creds.map((c) => c.source) : [person];
+}
+
+/**
+ * Linux user of the shared sign-in a turn copies (`--shared-from`), when the credential `person` would use is
+ * another member's and the wrapper can copy it. Undefined when they use their own sign-in.
+ */
+export function sharedSourceUser(p: Provider, person: string | null | undefined): string | undefined {
+  if (!wrapperHasSharedFrom()) return undefined;
+  const c = credentialToUse(p, person);
+  return c?.shared ? c.linuxUser : undefined;
+}
+
+/** Which key to use. A working own key stays that person's. A missing or refused own key does not hide a shared one.
+ *  With no shared key, the own key is returned even when refused, so the page can say it does not work. */
+export function pickKey(own: string | null, ownRefused: boolean, shared: { key: string; source: string; refused: boolean }[]): { key: string | null; sharedFrom?: string } {
+  if (own && !ownRefused) return { key: own };
+  const alt = shared.find((s) => s.key && !s.refused);
+  if (alt) return { key: alt.key, sharedFrom: alt.source };
+  return { key: own };
+}
+
+/** Resolves a provider API key for `person`: their own key when it works, else a shared grant's key. */
 export function readSharedKeyFor(p: Provider, person: string | null | undefined): { key: string | null; sharedFrom?: string } {
   const own = readKeyFor(p.key, person);
-  if (own) return { key: own };
+  const shared: { key: string; source: string; refused: boolean }[] = [];
   for (const g of eligibleGrants(p, person)) {
-    if (g.source === person) continue;
-    const k = readKeyFor(p.key, g.source);
-    if (k) return { key: k, sharedFrom: g.source };
+    if (g.source === person || !p.key) continue;
+    const key = readKeyFor(p.key, g.source);
+    if (key) shared.push({ key, source: g.source, refused: secretCheckState(g.source, p.key) === false });
   }
-  return { key: null };
+  return pickKey(own, !!own && !!p.key && secretCheckState(person, p.key) === false, shared);
 }
 
 /** Multiplayer: the secrets a Claude Code session of `person` on this provider needs (the run-as wrapper hands them to
@@ -558,6 +710,12 @@ const codexSystemCheck = () => process.env.TASKDESK_CODEX_SYSTEM_CHECK || CODEX_
 /** The Codex CLI this machine runs: the shared one on a shared server, else the bundled or installed one. */
 export const codexCli = (): string | null => (perPerson() ? (fs.existsSync(codexSystemCheck()) ? CODEX_SYSTEM : null) : codexBin());
 
+/** On a shared server every person without a Claude Code of their own runs the root-owned one (scripts/install-claude.sh,
+ *  the run-as wrapper's mode claude); their sign-in is their own ~/.claude. */
+export const CLAUDE_SYSTEM = '/usr/local/bin/claude';
+/** Is the shared one there (tests point the check at a stand-in)? */
+export const claudeSystemInstalled = (): boolean => fs.existsSync(process.env.TASKDESK_CLAUDE_SYSTEM_CHECK || CLAUDE_SYSTEM);
+
 /**
  * Another sign-in of Codex or Antigravity, like Claude's accounts: every provider of the kind but the first (id
  * `codex`, `antigravity`) is an account of its own, with its own folder. Codex: CODEX_HOME=~/.codex-accounts/<id>.
@@ -570,25 +728,131 @@ export function accountOf(p: { id: string; kind: string }): string | undefined {
   return (p.kind === 'codex' || p.kind === 'antigravity') && p.id.startsWith(`${p.kind}-`) && /^\d+$/.test(p.id.slice(p.kind.length + 1)) && ACCOUNT_ID.test(p.id) ? p.id : undefined;
 }
 
-/** Why another account cannot run here (null: it can): Antigravity's needs a shared server's wrapper, and both need a
- *  wrapper that knows --account. */
+/** The provider an account belongs to: `codex-3` → `codex` (accountOf), any other id itself. One provider per agent shows in
+ *  the pickers, lists and the fallback order; its accounts sit under it (`accounts` of its status), like Claude's. */
+export function baseIdOf(id: string): string {
+  const m = /^(codex|antigravity)-\d+$/.exec(id);
+  return m && accountOf({ id, kind: m[1] }) ? m[1] : id;
+}
+
+/** The accounts of provider `base` in the saved order: the provider itself first, then its further accounts by number. */
+export function accountsOf(base: string, list: Provider[] = listProviders()): Provider[] {
+  // `base` may be the head of a group whose first provider is gone (`codex-2`, headIdOf): its group is its agent's.
+  const kind = baseIdOf(base);
+  const num = (id: string) => (id === kind ? 0 : Number(id.slice(kind.length + 1)));
+  return list.filter((p) => baseIdOf(p.id) === kind).sort((a, b) => num(a.id) - num(b.id));
+}
+
+/** The provider that stands for `id`'s group in the lists: its agent's first provider (`codex`), or, when that one was
+ *  removed, the lowest-numbered account left (`codex-2`), so the further accounts stay one group. */
+export function headIdOf(id: string, list: Provider[] = listProviders()): string {
+  const kind = baseIdOf(id);
+  if (kind === id && !/^(codex|antigravity)$/.test(id)) return id;
+  return accountsOf(kind, list)[0]?.id ?? id;
+}
+
+/** The providers as the pickers and lists show them: one per agent, its further accounts folded in (an account whose
+ *  provider is gone shows by itself). */
+export function shownProviders(list: Provider[] = listProviders()): Provider[] {
+  return list.filter((p) => headIdOf(p.id, list) === p.id);
+}
+
+/** An account's place in the person's order of provider `base`'s accounts (`providerAccountOrder[base]`: account ids,
+ *  or on a shared server the ids of the grants each account has; the first named wins), else after them by number. */
+export function accountRank(order: string[], account: string, grants: string[] = []): number {
+  const at = [account, ...grants].map((id) => order.indexOf(id)).filter((i) => i >= 0);
+  return at.length ? Math.min(...at) : order.length;
+}
+
+/** Provider `base`'s accounts in `person`'s order (accountRank; a shared server also ranks by the grants of each). */
+export function orderedAccountsOf(base: string, person: string | null | undefined, list: Provider[] = listProviders()): Provider[] {
+  const accounts = accountsOf(base, list);
+  if (accounts.length < 2) return accounts;
+  const order = getSettings(person).providerAccountOrder?.[baseIdOf(base)] ?? getSettings(person).providerAccountOrder?.[base] ?? [];
+  const viewer = person && perPerson() ? getPerson(person) : undefined;
+  const grants = (id: string) => (viewer ? providerShares.list(id, viewer, listPeople()).map((g) => g.id) : []);
+  const rank = new Map(accounts.map((a, i) => [a.id, accountRank(order, a.id, grants(a.id)) * 1000 + i]));
+  return [...accounts].sort((a, b) => rank.get(a.id)! - rank.get(b.id)!);
+}
+
+/** Why another account cannot run here (null: it can): on a shared server both need a wrapper that knows --account.
+ *  On a single computer Codex uses CODEX_HOME and Antigravity uses a per-account HOME/GEMINI_HOME with forced file token storage. */
 export function accountProblem(p: { id: string; kind: string }): string | null {
   if (!accountOf(p)) return null;
   if (perPerson()) return wrapperHasAccounts() ? null : 'Another account needs the newest server update (sudo /opt/taskdesk-deploy/scripts/update-server.sh).';
-  return p.kind === 'antigravity' ? 'Another Antigravity account works on a shared Taskdesk server only: Antigravity keeps its sign-in in ~/.gemini alone.' : null;
+  return null;
 }
 
-/** The sign-in command's prefix for another Antigravity account: the wrapper gives the terminal the account's home
- *  (TASKDESK_AGY_HOME), agy alone runs with it as HOME. */
-const agyLoginPrefix = (p: { id: string; kind: string }) => (accountOf(p) ? 'HOME="$TASKDESK_AGY_HOME" ' : '');
+/** Forces Antigravity to keep OAuth tokens in its per-account token file instead of a single shared OS keychain entry. */
+export const AGY_FILE_STORAGE_ENV: Record<string, string> = {
+  AGY_CLI_FORCE_FILE_TOKEN_STORAGE: '1',
+  AGY_ACP_FORCE_FILE_STORAGE: '1',
+};
+
+const agyFolder = (account: string) => path.join(os.homedir(), '.antigravity-accounts', account);
+
+const AGY_LINKED_DOTFILES = ['.gitconfig', '.git-credentials', '.ssh', '.npmrc', '.netrc', '.docker', '.config/gh', '.config/git'] as const;
+
+/** This computer: the Antigravity home folder of another account (made when missing, linking git/ssh/npm configs to the real home). */
+function agyHomeHere(account: string): string {
+  const dir = agyFolder(account);
+  const realHome = os.homedir();
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  for (const rel of AGY_LINKED_DOTFILES) {
+    const src = path.join(realHome, rel);
+    const dst = path.join(dir, rel);
+    try {
+      if (!fs.existsSync(src)) continue;
+      fs.lstatSync(dst);
+    } catch {
+      try {
+        fs.mkdirSync(path.dirname(dst), { recursive: true, mode: 0o700 });
+        fs.symlinkSync(src, dst);
+      } catch {
+        // best-effort dotfile link
+      }
+    }
+  }
+  return dir;
+}
+
+/** The env of an Antigravity CLI on this computer: forced file token storage + GEMINI_HOME, and for extra accounts an isolated HOME. */
+export function agyAccountEnv(account: string | undefined): Record<string, string> {
+  if (perPerson()) return {};
+  const realHome = os.homedir();
+  if (!account) return { ...AGY_FILE_STORAGE_ENV, TASKDESK_AGY_HOME: realHome, GEMINI_HOME: path.join(realHome, '.gemini') };
+  const dir = agyHomeHere(account);
+  return {
+    ...AGY_FILE_STORAGE_ENV,
+    HOME: dir,
+    TASKDESK_AGY_HOME: dir,
+    TASKDESK_REAL_HOME: realHome,
+    GEMINI_HOME: path.join(dir, '.gemini'),
+    PNPM_HOME: process.env.PNPM_HOME || path.join(realHome, '.local/share/pnpm'),
+  };
+}
+
+/** The sign-in command's prefix for Antigravity: forced file token storage + per-account HOME/GEMINI_HOME. */
+const agyLoginPrefix = (p: { id: string; kind: string }) => {
+  const account = accountOf(p);
+  const force = 'AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1 AGY_ACP_FORCE_FILE_STORAGE=1 ';
+  if (perPerson()) return `${account ? 'HOME="$TASKDESK_AGY_HOME" GEMINI_HOME="$TASKDESK_AGY_HOME/.gemini" ' : 'GEMINI_HOME="$HOME/.gemini" '}${force}`;
+  if (account) {
+    const dir = agyHomeHere(account);
+    return `HOME=${shellQuote(dir)} TASKDESK_AGY_HOME=${shellQuote(dir)} GEMINI_HOME=${shellQuote(path.join(dir, '.gemini'))} ${force}`;
+  }
+  return `GEMINI_HOME=${shellQuote(path.join(os.homedir(), '.gemini'))} ${force}`;
+};
 
 /** The sign-in command's prefix for another Codex account on this computer (its CODEX_HOME); on a shared server the
  *  wrapper sets it for the terminal instead. */
 const codexLoginPrefix = (account: string | undefined) => (account && !perPerson() ? `CODEX_HOME='${codexHomeHere(account)}' ` : '');
 
+const codexFolder = (account: string) => path.join(os.homedir(), '.codex-accounts', account);
+
 /** This computer: the Codex folder of another account (made when missing). */
 function codexHomeHere(account: string): string {
-  const dir = path.join(os.homedir(), '.codex-accounts', account);
+  const dir = codexFolder(account);
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   return dir;
 }
@@ -653,6 +917,13 @@ export function codexPlanOf(raw: unknown): string | null {
   return typeof p === 'string' && /^[a-z0-9_]+$/.test(p) && p !== 'unknown' ? p : null;
 }
 
+/** A ChatGPT plan id in words: `plus` → "ChatGPT Plus", `prolite` → "ChatGPT Pro Lite". */
+export function chatgptPlanName(plan: string | null | undefined): string | undefined {
+  if (!plan) return undefined;
+  const known: Record<string, string> = { free: 'Free', go: 'Go', plus: 'Plus', pro: 'Pro', prolite: 'Pro Lite', team: 'Team', business: 'Business', enterprise: 'Enterprise', edu: 'Edu' };
+  return `ChatGPT ${known[plan] ?? plan.split('_').map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(' ')}`;
+}
+
 /** The ChatGPT plan each person's Codex last reported (`codexPlan`; the Usage page's subscriptions). */
 const codexPlans = new Map<string, { plan: string | null; at: number }>();
 
@@ -673,11 +944,12 @@ export async function codexPlan(person: string | null | undefined, account?: str
   return plan;
 }
 
-/** Reads the signed-in ChatGPT plan's rate limits from Codex's own app-server over stdio (no model call, ~100 ms). */
-async function readCodexUsage(bin: string, person: string | null | undefined, timeout = 6_000, account?: string): Promise<UsageWindow[]> {
-  const raw = await readCodexLimits(bin, person, timeout, account);
+/** One app-server startup per signed-in account. Keep partial answers if either request fails. */
+export async function readCodexStatus(bin: string, person: string | null | undefined, account?: string) {
+  const [raw, identity] = await codexRequests(bin, person, ['account/rateLimits/read', 'account/read'], 6_000, account);
   if (raw !== undefined) codexPlans.set(planKey(person, account), { plan: codexPlanOf(raw), at: Date.now() });
-  return raw ? parseCodexRateLimits(raw) : [];
+  const email = providerEmail((identity as { account?: { email?: unknown } } | null)?.account?.email);
+  return { usage: raw ? parseCodexRateLimits(raw) : null, email };
 }
 
 /** Codex app-server's `account/rateLimits/read` result; null when it answered with an error (no ChatGPT sign-in),
@@ -688,6 +960,13 @@ function readCodexLimits(bin: string, person: string | null | undefined, timeout
 
 /** One request to `codex app-server` as the person: its result, null on an error answer, undefined without an answer. */
 function codexRpc(bin: string, person: string | null | undefined, method: string, timeout = 6_000, account?: string): Promise<unknown> {
+  return codexRequests(bin, person, [method], timeout, account).then(([result]) => result);
+}
+
+/** Match replies by id, since the local identity can arrive before the network limits. */
+function codexRequests(bin: string, person: string | null | undefined, methods: string[], timeout: number, account?: string, params: Record<string, unknown>[] = []): Promise<unknown[]> {
+  const results = new Array<unknown>(methods.length);
+  const pending = new Set(methods.map((_, index) => index + 2));
   return new Promise((resolve) => {
     let settled = false;
     let buf = '';
@@ -695,19 +974,19 @@ function codexRpc(bin: string, person: string | null | undefined, method: string
     try {
       child = codexSpawn(bin, ['app-server', '--listen', 'stdio://'], person, account);
     } catch {
-      return resolve(undefined);
+      return resolve(results);
     }
-    const done = (raw: unknown) => {
+    const done = () => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
       child.stdin?.end();
       if (child.exitCode === null && child.signalCode === null) child.kill('SIGTERM');
-      resolve(raw);
+      resolve(results);
     };
-    const timer = setTimeout(() => done(undefined), timeout);
-    child.on('error', () => done(undefined));
-    child.on('exit', () => done(undefined));
+    const timer = setTimeout(done, timeout);
+    child.on('error', done);
+    child.on('close', done);
     child.stdin?.on('error', () => {});
     child.stdout?.setEncoding('utf8');
     child.stdout?.on('data', (chunk: string) => {
@@ -723,11 +1002,14 @@ function codexRpc(bin: string, person: string | null | undefined, method: string
           continue;
         }
         if (msg.id === 1) {
-          if (msg.error) return done(undefined);
+          if (msg.error) return done();
           child.stdin?.write(`${JSON.stringify({ jsonrpc: '2.0', method: 'initialized', params: {} })}\n`);
-          child.stdin?.write(`${JSON.stringify({ jsonrpc: '2.0', id: 2, method, params: {} })}\n`);
-        } else if (msg.id === 2) {
-          return done(msg.error ? null : msg.result);
+          methods.forEach((method, index) => {
+            child.stdin?.write(`${JSON.stringify({ jsonrpc: '2.0', id: index + 2, method, params: params[index] ?? {} })}\n`);
+          });
+        } else if (typeof msg.id === 'number' && pending.delete(msg.id)) {
+          results[msg.id - 2] = msg.error ? null : msg.result;
+          if (!pending.size) return done();
         }
       }
     });
@@ -735,7 +1017,53 @@ function codexRpc(bin: string, person: string | null | undefined, method: string
   });
 }
 
-/** One model of Codex's `model/list` (app-server protocol v2 `Model`, Codex 0.174): the fields Taskdesk reads. */
+/** The access token of `person`'s own Codex ChatGPT login (its `auth.json`, read as them), for the token broker
+ *  (codextokens.ts): the token, the ChatGPT account id, the plan and the token's expiry (ms, from the JWT). Null when
+ *  there is none (no file, an API key login, no access token). The token only goes back to the broker in memory:
+ *  never log it or put it into an event. */
+export async function readCodexTokens(person: string, account?: string): Promise<{ accessToken: string; chatgptAccountId: string; chatgptPlanType: string | null; exp: number | null } | null> {
+  if (!perPerson()) return null;
+  const script = `
+    const fs = require('node:fs');
+    const path = require('node:path');
+    const os = require('node:os');
+    const claims = (jwt) => { try { return JSON.parse(Buffer.from(String(jwt).split('.')[1], 'base64url').toString('utf8')); } catch { return {}; } };
+    let out = null;
+    try {
+      const d = JSON.parse(fs.readFileSync(path.join(process.env.CODEX_HOME || path.join(os.homedir(), '.codex'), 'auth.json'), 'utf8'));
+      const t = d && d.auth_mode !== 'apikey' ? d.tokens : null;
+      if (t && typeof t.access_token === 'string' && t.access_token) {
+        const a = claims(t.access_token);
+        const auth = claims(t.id_token)['https://api.openai.com/auth'] || a['https://api.openai.com/auth'] || {};
+        const id = typeof t.account_id === 'string' && t.account_id ? t.account_id : auth.chatgpt_account_id;
+        if (typeof id === 'string' && id) out = { accessToken: t.access_token, chatgptAccountId: id, chatgptPlanType: typeof auth.chatgpt_plan_type === 'string' ? auth.chatgpt_plan_type : null, exp: typeof a.exp === 'number' ? a.exp * 1000 : null };
+      }
+    } catch {}
+    process.stdout.write('\\n@@codex-tokens@@' + JSON.stringify(out) + '\\n');
+  `;
+  const r = await cliRun('pty', null, ['-c', 'exec node -e ' + shq(script)], person, 10_000, undefined, account);
+  const at = r.out.lastIndexOf('@@codex-tokens@@');
+  if (!r.ok || at < 0) return null;
+  try {
+    const line = r.out.slice(at + '@@codex-tokens@@'.length).split(/\r?\n/, 1)[0];
+    const v = JSON.parse(line) as { accessToken?: unknown; chatgptAccountId?: unknown; chatgptPlanType?: unknown; exp?: unknown } | null;
+    if (!v || typeof v.accessToken !== 'string' || typeof v.chatgptAccountId !== 'string') return null;
+    return { accessToken: v.accessToken, chatgptAccountId: v.chatgptAccountId, chatgptPlanType: typeof v.chatgptPlanType === 'string' ? v.chatgptPlanType : null, exp: typeof v.exp === 'number' ? v.exp : null };
+  } catch {
+    return null;
+  }
+}
+
+/** Has Codex renew the person's own ChatGPT login now (`account/read` with `refreshToken`: Codex's normal refresh-token
+ *  flow, written to that login's auth.json). True when Codex answered with an account. codexfresh.ts calls it. */
+export async function renewCodexLogin(person: string | null | undefined, account?: string): Promise<boolean> {
+  const bin = codexCli();
+  if (!bin) return false;
+  const [r] = await codexRequests(bin, person, ['account/read'], 30_000, account, [{ refreshToken: true }]);
+  return !!(r && typeof r === 'object' && (r as { account?: unknown }).account);
+}
+
+/** One model of Codex's `model/list` (app-server protocol v2 `Model`, Codex 0.174): the fields Dreamshift reads. */
 type CodexListed = TierModel & { supportedReasoningEfforts?: unknown; defaultReasoningEffort?: unknown; serviceTiers?: unknown; additionalSpeedTiers?: unknown };
 
 /** Codex's own model list (`model/list`, as the person): ids with their description, the default, and what each model
@@ -781,19 +1109,26 @@ export async function tierModelsFor(p: Provider, person: string | null | undefin
   if (hit && Date.now() - hit.at < 30 * 60_000) return hit.tiers;
   let list: TierModel[] = [];
   if (p.kind === 'codex') {
-    list = await codexModelList(person, accountOf(p)).catch(() => []);
-    if (!list.length && person && wrapperHasSharedFrom()) {
-      const shared = sharedGrantFor(p, person);
-      if (shared) list = await codexModelList(shared.source, accountOf(p)).catch(() => []);
+    for (const who of credentialSources(p, person)) {
+      list = await codexModelList(who, accountOf(p)).catch(() => []);
+      if (list.length) break;
     }
   } else if (p.kind === 'antigravity') {
-    let cat = await agyCatalog(p, person);
-    if (!cat.models.length && person && wrapperHasSharedFrom()) {
-      const shared = sharedGrantFor(p, person);
-      if (shared) cat = await agyCatalog(p, shared.source);
+    let cat: AgyCatalog = { models: [], current: null };
+    for (const who of credentialSources(p, person)) {
+      cat = await agyCatalog(p, who);
+      if (cat.models.length) break;
     }
     list = cat.models.map((m) => (m.id === cat.current ? { ...m, isDefault: true } : m));
-  } else list = p.models.filter(Boolean).map((id) => ({ id }));
+  } else if (p.kind === 'openrouter' && !p.models.some(Boolean)) {
+    // OpenRouter without a list of its own: the best and the cheap open coding model of the week (openmodels.ts).
+    return { strong: openModel('best'), fast: openModel('cheap') };
+  } else {
+    list = p.models.filter(Boolean).map((id) => ({ id }));
+    // An endpoint without a saved list (Ollama, LM Studio, a custom one, an ACP agent): the models it serves, so
+    // Automatic and the orchestrator get a fast tier there too.
+    if (!list.length) list = await providerModels(p, person).then((ms) => ms.filter((m) => m.id).map(({ id, label, isDefault }) => ({ id, ...(label ? { label } : {}), ...(isDefault ? { isDefault } : {}) })), () => []);
+  }
   const tiers = tierModels(p.kind, list);
   if (list.length) tierCache.set(key, { at: Date.now(), tiers });
   return tiers;
@@ -847,7 +1182,7 @@ async function probeAgyCatalog(p: Provider, person?: string | null): Promise<Agy
   try {
     const child = who && perPerson()
       ? runAs(who, 'agy', ['acp'], { cwd, secrets, account })
-      : spawn(bin, ['acp'], { cwd, env: { ...cleanEnv(), ...secrets }, stdio: ['pipe', 'pipe', 'pipe'] });
+      : spawn(bin, ['acp'], { cwd, env: { ...cleanEnv(), ...agyAccountEnv(account), ...secrets }, stdio: ['pipe', 'pipe', 'pipe'] });
     const acp = new Acp(child, () => {}, (method, params) => method === 'session/request_permission' ? rejectPermission(params) : null, 'Antigravity');
     const timer = setTimeout(() => child.kill('SIGTERM'), 10_000);
     try {
@@ -869,6 +1204,66 @@ async function probeAgyCatalog(p: Provider, person?: string | null): Promise<Agy
   }
 }
 
+/**
+ * One credential for a check: try each grant in order, as that grant's source (never the viewer's empty home when
+ * they have no grant). The first sign-in with room wins. A full window is remembered (`hits`) and skipped. When every
+ * grant is full, the first full one is the result, so the page shows that reset. When none signs in, the first
+ * grant's error is the result. No grants: check the viewer, so a new sign-in can be recorded.
+ */
+export async function firstWorking<T extends { ok: boolean; usage?: { pct: number; resetsAt?: number | null }[] }>(
+  grants: { source: string }[],
+  viewer: string | null | undefined,
+  run: (source: string | null | undefined) => Promise<T>,
+): Promise<{ source: string | null; shared: boolean; result: T; hits: { person: string; until: number }[] }> {
+  const hits: { person: string; until: number }[] = [];
+  if (!grants.length) {
+    const result = await run(viewer);
+    return { source: viewer ?? null, shared: false, result, hits };
+  }
+  let limited: { source: string; result: T } | null = null;
+  let failed: { source: string; result: T } | null = null;
+  for (const g of grants) {
+    const result = await run(g.source);
+    if (!result.ok) {
+      failed ??= { source: g.source, result };
+      continue;
+    }
+    const until = exhaustedUntil(result.usage);
+    if (until !== null) {
+      hits.push({ person: g.source, until });
+      limited ??= { source: g.source, result };
+      continue;
+    }
+    return { source: g.source, shared: g.source !== viewer, result, hits };
+  }
+  if (limited) return { source: limited.source, shared: limited.source !== viewer, result: limited.result, hits: hits.filter((h) => h.person !== limited.source) };
+  const miss = failed!;
+  return { source: miss.source, shared: miss.source !== viewer, result: miss.result, hits };
+}
+
+/** Runs `agy models` first and only then `agy -p /usage`, so two processes never race to refresh
+ *  `~/.gemini/antigravity-cli/antigravity-oauth-token` when the 1-hour access token is stale. */
+export async function probeAntigravity(
+  exec: (args: string[]) => Promise<{ ok: boolean; out: string }>,
+): Promise<{ ok: true; usage: UsageWindow[] } | { ok: false; out: string }> {
+  const r = await exec(['models']);
+  const models = googleModels(parseModels(r.out));
+  if (!r.ok || !models.length || GOOGLE_VERIFICATION.test(r.out)) return { ok: false, out: r.out };
+  const u = await exec(['-p', '/usage']);
+  if (GOOGLE_VERIFICATION.test(u.out) || AGENT_SIGNED_OUT.test(u.out)) return { ok: false, out: u.out };
+  return { ok: true, usage: u.ok ? googleUsage(parseUsage(u.out)) : [] };
+}
+
+/** Status text when `agy models` fails: only report "Not signed in" when agy actually says so (or printed nothing),
+ *  otherwise surface the first real error line (e.g. reauth/network/timeout). */
+export function antigravityErrorStatus(out: string): string {
+  const lines = out.split('\n').map((l) => l.trim()).filter(Boolean);
+  if (!lines.length || AGENT_SIGNED_OUT.test(out)) return 'Not signed in: sign in with your Google account';
+  const meaningful = lines.find((l) => !/^fetching available models\b/i.test(l)) ?? lines[0];
+  // clip, not slice: the status line never ends in half an emoji.
+  return clip(meaningful, 160);
+}
+
 /** Runs a short agy command as the person (multiplayer: through the run-as wrapper, mode agy; else this user). */
 export function agyRun(args: string[], person: string | null | undefined, timeout = 20_000, env?: Record<string, string>, account?: string): Promise<{ ok: boolean; out: string }> {
   return cliRun('agy', agyBin(), args, person, timeout, env, account);
@@ -877,6 +1272,186 @@ export function agyRun(args: string[], person: string | null | undefined, timeou
 /** Only the display address leaves the CLI account's home. Shared servers read it as its owner. */
 export function providerEmail(value: unknown): string | undefined {
   return typeof value === 'string' && value.length <= 254 && /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(value) ? value : undefined;
+}
+
+/** The email of a Codex, Antigravity or Grok sign-in as its status last reported it (or the person typed it): the
+ *  Usage page names a subscription by it, like a Claude account (routes/usage.ts). Memory only. */
+const seenEmails = new Map<string, string>();
+export const noteAccountEmail = (person: string | null | undefined, id: string, email: string) => void seenEmails.set(`${person ?? ''}\0${id}`, email);
+export const forgetAccountEmail = (person: string | null | undefined, id: string) => void seenEmails.delete(`${person ?? ''}\0${id}`);
+export const accountEmailOf = (person: string | null | undefined, id: string): string | undefined =>
+  seenEmails.get(`${person ?? ''}\0${id}`) ?? providerEmail(getSettings(person).providerEmails?.[id]);
+
+/** Known emails for provider account `id` visible to `person` (cached CLI-reported email, persisted grants on a shared
+ *  server, and optionally the manual email label). Returned lowercase without duplicates. */
+export function knownAccountEmails(id: string, person: string | null | undefined, opts: { includeManual?: boolean } = {}): string[] {
+  const out = new Set<string>();
+  const add = (v: unknown) => {
+    const e = providerEmail(typeof v === 'string' ? v.trim() : v);
+    if (e) out.add(e.toLowerCase());
+  };
+  add(seenEmails.get(`${person ?? ''}\0${id}`));
+  if (opts.includeManual !== false) add(getSettings(person).providerEmails?.[id]);
+  if (perPerson() && person) {
+    const viewer = getPerson(person);
+    if (viewer) {
+      for (const g of providerShares.list(id, viewer, listPeople())) {
+        add(g.email);
+        add(seenEmails.get(`${g.source}\0${id}`));
+      }
+    }
+  }
+  return [...out];
+}
+
+/** Existing account of the same multi-account kind (`codex` or `antigravity`) that already holds `email` for `person`. */
+export function duplicateAccountByEmail(
+  kind: 'codex' | 'antigravity',
+  email: string,
+  person: string | null | undefined,
+  excludeId?: string,
+  opts: { includeManual?: boolean } = {},
+): Provider | null {
+  const target = email.trim().toLowerCase();
+  if (!target) return null;
+  for (const a of accountsOf(kind)) {
+    if (a.id === excludeId) continue;
+    if (knownAccountEmails(a.id, person, opts).includes(target)) return a;
+  }
+  return null;
+}
+
+/** Clears a duplicate OAuth sign-in from a secondary/newly-signed-in Codex or Antigravity account slot so retrying
+ *  immediately prompts for a different account. Only deletes when the slot's stored identity matches `expectedEmail`. */
+export async function clearDuplicateAccountLogin(p: Provider, person: string | null | undefined, expectedEmail: string): Promise<boolean> {
+  const target = expectedEmail.trim().toLowerCase();
+  if (!target || (p.kind !== 'antigravity' && p.kind !== 'codex')) return false;
+  const account = accountOf(p);
+  if (p.kind === 'antigravity') {
+    const script = `
+      const fs = require('node:fs');
+      const path = require('node:path');
+      const home = process.env.TASKDESK_AGY_HOME || require('node:os').homedir();
+      const target = ${JSON.stringify(target)};
+      try {
+        const file = path.join(home, '.gemini/antigravity-cli/antigravity-oauth-token');
+        const data = JSON.parse(fs.readFileSync(file, 'utf8'));
+        if (typeof data.id_token_email === 'string' && data.id_token_email.trim().toLowerCase() === target) {
+          fs.unlinkSync(file);
+          process.stdout.write('cleared');
+        }
+      } catch { process.exitCode = 1; }
+    `;
+    const r = perPerson()
+      ? await cliRun('pty', null, ['-c', 'exec node -e ' + shq(script)], person, 4000, undefined, account)
+      : await run(process.execPath, ['-e', script], 4000, agyAccountEnv(account));
+    if (r.ok && r.out.trim() === 'cleared') {
+      invalidateProviderStatus(p.id);
+      return true;
+    }
+    return false;
+  }
+  const bin = codexCli();
+  if (!bin) return false;
+  const identity = await codexRpc(bin, person, 'account/read', 6_000, account);
+  const current = providerEmail((identity as { account?: { email?: unknown } } | null)?.account?.email);
+  if (!current || current.toLowerCase() !== target) return false;
+  const r = await cliRun('codex', bin, ['logout'], person, 10_000, undefined, account);
+  if (r.ok) invalidateProviderStatus(p.id);
+  return r.ok;
+}
+
+/** The Google AI plan of one Antigravity sign-in ("Google AI Pro"), per person and account, like a Codex account's
+ *  ChatGPT plan: the kit's `googlePlan` (kit/lib/plans.mjs, Google's own loadCodeAssist `paidTier`) run in that
+ *  account's home (the run-as wrapper's `--account` on a shared server). Cached 6 h, a failed read keeps the last one.
+ *  `googlePlanCached` is what a status shows without waiting; it starts a read when the cache is old. */
+const googlePlans = new Map<string, { plan: { id: string; name: string } | null; at: number; pending?: Promise<{ id: string; name: string } | null> }>();
+export async function googleAccountPlan(person: string | null | undefined, account?: string): Promise<{ id: string; name: string } | null> {
+  const key = `${person ?? ''}\0${account ?? ''}`;
+  const c = googlePlans.get(key);
+  if (c && Date.now() - c.at < 6 * 3_600_000) return c.plan;
+  if (c?.pending) return c.pending;
+  const read = async (): Promise<{ id: string; name: string } | null> => {
+    if (!perPerson()) {
+      if (!account) {
+        const { googlePlan } = await import('../kit/lib/plans.mjs');
+        return (await googlePlan()) as { id: string; name: string } | null;
+      }
+      const lib = JSON.stringify(path.join(kitDir(), 'lib', 'plans.mjs'));
+      const script = `import(${lib}).then((m) => m.googlePlan()).then((p) => process.stdout.write(JSON.stringify(p ?? null))).catch(() => { process.exitCode = 1; });`;
+      const r = await run(process.execPath, ['-e', script], 45_000, agyAccountEnv(account));
+      if (!r.ok) throw new Error('no plan');
+      const line = r.out.trim().split('\n').pop() ?? 'null';
+      const j = JSON.parse(line) as { id?: unknown; name?: unknown } | null;
+      return j && typeof j.id === 'string' && j.id ? { id: j.id, name: typeof j.name === 'string' && j.name ? j.name : j.id } : null;
+    }
+    const lib = JSON.stringify(path.join(kitDir(), 'lib', 'plans.mjs'));
+    const script = `import(${lib}).then((m) => m.googlePlan()).then((p) => process.stdout.write(JSON.stringify(p ?? null))).catch(() => { process.exitCode = 1; });`;
+    const r = await cliRun('pty', null, ['-c', 'exec node -e ' + shq(script)], person, 45_000, undefined, account);
+    if (!r.ok) throw new Error('no plan');
+    const line = r.out.trim().split('\n').pop() ?? 'null';
+    const j = JSON.parse(line) as { id?: unknown; name?: unknown } | null;
+    return j && typeof j.id === 'string' && j.id ? { id: j.id, name: typeof j.name === 'string' && j.name ? j.name : j.id } : null;
+  };
+  const pending = read()
+    .then((plan) => (googlePlans.set(key, { plan, at: Date.now() }), plan))
+    .catch(() => (googlePlans.set(key, { plan: c?.plan ?? null, at: Date.now() - 5 * 3_600_000 }), c?.plan ?? null));
+  googlePlans.set(key, { plan: c?.plan ?? null, at: c?.at ?? 0, pending });
+  return pending;
+}
+export function googlePlanCached(person: string | null | undefined, account?: string): string | undefined {
+  const c = googlePlans.get(`${person ?? ''}\0${account ?? ''}`);
+  if (!c || (!c.pending && Date.now() - c.at >= 6 * 3_600_000)) void googleAccountPlan(person, account);
+  return c?.plan?.name ?? undefined;
+}
+
+/**
+ * Plain facts about a Codex or Antigravity login file at the moment a turn found it signed out (authevents.ts, the
+ * sign-in log): whether it is there, its size and change time, Codex's `last_refresh`, Antigravity's expiry and whether
+ * a refresh token is present. Never a token value. Runs as the person (shared server) in the account's own home.
+ * Empty when it cannot be read (another place, no person, a shared sign-in).
+ */
+export async function loginFileFacts(p: { id: string; kind: string }, person: string | null | undefined): Promise<Record<string, string | number | boolean | null>> {
+  if (p.kind !== 'codex' && p.kind !== 'antigravity') return {};
+  const account = accountOf(p);
+  const script = `
+    const fs = require('node:fs');
+    const path = require('node:path');
+    const os = require('node:os');
+    const kind = ${JSON.stringify(p.kind)};
+    const file = kind === 'codex'
+      ? path.join(process.env.CODEX_HOME || path.join(os.homedir(), '.codex'), 'auth.json')
+      : path.join(process.env.TASKDESK_AGY_HOME || os.homedir(), '.gemini/antigravity-cli/antigravity-oauth-token');
+    const out = { file: kind === 'codex' ? 'auth.json' : 'antigravity-oauth-token' };
+    try {
+      const st = fs.statSync(file);
+      out.exists = true; out.size = st.size; out.mtime = st.mtimeMs;
+      const d = JSON.parse(fs.readFileSync(file, 'utf8'));
+      if (kind === 'codex') {
+        out.lastRefresh = typeof d.last_refresh === 'string' ? Date.parse(d.last_refresh) || null : null;
+        out.hasRefreshToken = !!(d.tokens && d.tokens.refresh_token);
+        out.apiKey = !!d.OPENAI_API_KEY;
+        out.authMode = typeof d.auth_mode === 'string' ? d.auth_mode : (d.tokens ? 'chatgpt' : (d.OPENAI_API_KEY ? 'apikey' : null));
+      } else {
+        const t = d.token && typeof d.token === 'object' ? d.token : d;
+        const exp = t.expiry || t.expiry_date || t.expires_at || t.expiresAt;
+        out.expiry = typeof exp === 'number' ? exp : (typeof exp === 'string' ? Date.parse(exp) || null : null);
+        out.hasRefreshToken = !!(t.refresh_token || t.refreshToken);
+        out.keys = Object.keys(t).sort().join(',');
+      }
+    } catch (e) { out.exists = out.exists || false; out.error = String(e && e.code || e && e.name || 'unreadable'); }
+    process.stdout.write(JSON.stringify(out));
+  `;
+  const r = perPerson()
+    ? await cliRun('pty', null, ['-c', 'exec node -e ' + shq(script)], person, 4000, undefined, account)
+    : await run(process.execPath, ['-e', script], 4000, p.kind === 'codex' ? codexAccountEnv(account) : agyAccountEnv(account));
+  if (!r.ok) return {};
+  try {
+    const facts = JSON.parse(r.out.slice(r.out.indexOf('{'))) as Record<string, unknown>;
+    return Object.fromEntries(Object.entries(facts).filter(([, v]) => v === null || ['string', 'number', 'boolean'].includes(typeof v))) as Record<string, string | number | boolean | null>;
+  } catch {
+    return {};
+  }
 }
 
 export async function googleAccountEmail(person: string | null | undefined, account?: string): Promise<string | undefined> {
@@ -892,7 +1467,7 @@ export async function googleAccountEmail(person: string | null | undefined, acco
   `;
   const r = perPerson()
     ? await cliRun('pty', null, ['-c', 'exec node -e ' + shq(script)], person, 4000, undefined, account)
-    : await run(process.execPath, ['-e', script], 4000);
+    : await run(process.execPath, ['-e', script], 4000, agyAccountEnv(account));
   return r.ok ? providerEmail(r.out.trim()) : undefined;
 }
 
@@ -900,8 +1475,8 @@ export async function googleAccountEmail(person: string | null | undefined, acco
  *  own sign-in in their home), else this user with `bin`. */
 function cliRun(mode: 'agy' | 'codex' | 'pty', bin: string | null, args: string[], person: string | null | undefined, timeout: number, env?: Record<string, string>, account?: string): Promise<{ ok: boolean; out: string }> {
   if (!perPerson()) {
-    if (account && mode === 'agy') return Promise.resolve({ ok: false, out: 'Another Antigravity account works on a shared Taskdesk server only.' });
-    return bin ? run(bin, args, timeout, { ...(env ?? {}), ...(mode === 'codex' ? codexAccountEnv(account) : {}) }) : Promise.resolve({ ok: false, out: `${mode} is not installed` });
+    const acctEnv = mode === 'codex' ? codexAccountEnv(account) : mode === 'agy' ? agyAccountEnv(account) : {};
+    return bin ? run(bin, args, timeout, { ...acctEnv, ...(env ?? {}) }) : Promise.resolve({ ok: false, out: `${mode} is not installed` });
   }
   const who = person ? getPerson(person) : undefined;
   if (!who) return Promise.resolve({ ok: false, out: 'No person to run as.' });
@@ -939,7 +1514,7 @@ export function claudeSettings(p: Provider, person?: string | null): { apiKeyHel
   if (perPerson() && p.key && readSharedKeyFor(p, person).key) return undefined;
   if (!perPerson() && p.key && KEY_NAME.test(p.key) && secretKnown(null, p.key)) {
     // The helper reads it through the kit at each start, at its level (never in the session's environment).
-    return { apiKeyHelper: keyHelperCommand({ platform: process.platform, key: p.key, node: process.execPath, kit: path.join(ROOT, 'kit/bin/taskdesk') }) };
+    return { apiKeyHelper: keyHelperCommand({ platform: process.platform, key: p.key, node: process.execPath, kit: path.join(ROOT, 'kit/bin/dreamshift') }) };
   }
   // Local servers take any token; a helper also stops Claude Code from using the Claude login.
   return { apiKeyHelper: `echo ${p.kind}` };
@@ -961,6 +1536,17 @@ export function refusedModel(error: string | null | undefined): string | null {
   if (!error) return null;
   if (error.includes('[claude-code:unrecognized_model]')) return error.match(/\[claude-code:unrecognized_model\][^\n]*?"model"\s*:\s*"([^"\\\n]+)"/)?.[1] ?? '';
   return error.match(/issue with the selected model \(([^)\n]+)\)/i)?.[1] ?? null;
+}
+
+/** Claude Code prints the same "[claude-code:unrecognized_model]" line as a mere notice for a Claude model newer than
+ *  itself, and runs it. With a model we list the line is never why a turn failed: without it the real reason shows, and a
+ *  bare crash is one again (crashRetryDelay). */
+export function dropModelNotice(error: string): string {
+  const rest = error.replace(/\[claude-code:unrecognized_model\] (\{[^\n]*\})\s*/g, (line, json: string) => {
+    const model = json.match(/"model"\s*:\s*"([^"\\\n]+)"/)?.[1];
+    return model && KINDS.claude.models.includes(model) ? '' : line;
+  });
+  return rest === error ? error : rest.replace(/\. stderr:\s*$/, '').trim();
 }
 
 /** What to tell the person about a model Claude Code cannot run on `p`: which model, why, and where to pick another
@@ -1037,8 +1623,10 @@ export const isLocalAddress = (p: Provider) => p.kind !== 'claude' && LOCAL.test
  */
 export function elsewhereProblem(p: Provider, placeName: string, here: string, ssh = false): string | null {
   if (p.kind === 'claude') return null;
-  if (!can(engineOf(p), ssh ? 'ssh' : 'elsewhere')) return `${p.name} runs only on ${here}, not on ${placeName}. Move this task to ${here} (⌘K → Run this task on…), or pick another model.`;
-  if (isLocalAddress(p)) return `${p.name} listens at ${p.baseUrl ?? KINDS[p.kind].baseUrl} on ${here}, which ${placeName} cannot reach. Move this task to ${here} (⌘K → Run this task on…), or pick another model.`;
+  // The place's name ("This server") stands in the middle of a sentence here.
+  const at = here.charAt(0).toLowerCase() + here.slice(1);
+  if (!can(engineOf(p), ssh ? 'ssh' : 'elsewhere')) return `${p.name} runs only on ${at}, not on ${placeName}. Move this chat to ${at} (⌘K → Run this chat on…), or pick another model.`;
+  if (isLocalAddress(p)) return `${p.name} listens at ${p.baseUrl ?? KINDS[p.kind].baseUrl} on ${at}, which ${placeName} cannot reach. Move this chat to ${at} (⌘K → Run this chat on…), or pick another model.`;
   return null;
 }
 
@@ -1059,7 +1647,7 @@ async function getJson(url: string, headers: Record<string, string> = {}): Promi
 }
 
 const short = (id: string) => (id.includes('/') ? id.split('/').slice(1).join('/') : id);
-const LABELS: Record<string, string> = { opus: 'Opus 5.5', sonnet: 'Sonnet 5.5', haiku: 'Haiku 5.5', 'claude-fable-5-2': 'Fable 5.2', '': 'Default model' };
+const LABELS: Record<string, string> = { opus: 'Opus 5.5', sonnet: 'Sonnet 5.5', 'claude-opus-5-6': 'Opus 5.6', 'claude-sonnet-5-6': 'Sonnet 5.6', haiku: 'Haiku 5.5', 'claude-fable-5-2': 'Fable 5.2', '': 'Default model' };
 
 /** The models a provider offers: its favourites first, then what its API lists (local models, OpenRouter's tool models).
  *  An ACP agent's are what `person`'s own sessions reported (acpprobe.ts keeps them per person). */
@@ -1073,23 +1661,35 @@ export async function providerModels(p: Provider, person?: string | null): Promi
   let agyList: AgyCatalog | undefined;
   try {
     if (p.kind === 'acp') {
-      // What the person's sessions of the agent reported (the status probe, every turn): acpprobe.ts keeps them.
-      ids.push(...acpModelsOf(p, person).map((m) => m.id));
+      // What the credential's sessions reported (the status probe, every turn): the shared source's list when that
+      // is the sign-in this member uses (acpprobe.ts keeps it per person).
+      for (const who of credentialSources(p, person)) {
+        const found = acpModelsOf(p, who);
+        if (found.length) {
+          ids.push(...found.map((m) => m.id));
+          break;
+        }
+      }
     } else if (p.kind === 'antigravity') {
-      agyList = DEMO ? undefined : await agyCatalog(p, person);
-      if (!DEMO && (!agyList || !agyList.models.length)) {
-        const shared = wrapperHasSharedFrom() ? sharedGrantFor(p, person) : null;
-        if (shared) agyList = await agyCatalog(p, shared.source);
+      if (!DEMO) {
+        for (const who of credentialSources(p, person)) {
+          agyList = await agyCatalog(p, who);
+          if (agyList.models.length) break;
+        }
       }
       if (agyList) ids.splice(0, ids.length, ...agyList.models.map((m) => m.id));
     } else if (p.kind === 'ollama') {
-      const j = (await getJson(`${p.baseUrl}/api/tags`)) as { models?: { name: string }[] };
-      ids.push(...(j.models ?? []).map((m) => m.name));
+      // Only models that can call tools: every turn sends tools (Claude Code and the own loop alike), and Ollama refuses
+      // them for any other model ("… does not support tools"), embedding models included. An Ollama that lists no
+      // capabilities keeps all its models, as before.
+      const j = (await getJson(`${p.baseUrl}/api/tags`)) as { models?: { name: string; capabilities?: unknown }[] };
+      ids.push(...(j.models ?? []).filter((m) => !Array.isArray(m.capabilities) || m.capabilities.includes('tools')).map((m) => m.name));
     } else if (p.kind === 'lmstudio') {
       const j = (await getJson(`${p.baseUrl}/v1/models`)) as { data?: { id: string }[] };
       ids.push(...(j.data ?? []).map((m) => m.id).filter((id) => !/embed/i.test(id)));
     } else if (p.kind === 'openrouter') {
-      const j = (await getJson('https://openrouter.ai/api/v1/models?supported_parameters=tools')) as { data?: { id: string }[] };
+      const j = (await getJson('https://openrouter.ai/api/v1/models?supported_parameters=tools')) as { data?: { id: string; name?: string }[] };
+      learnNames(j.data ?? []);
       ids.push(...(j.data ?? []).map((m) => m.id));
     }
   } catch {
@@ -1105,16 +1705,16 @@ export async function providerModels(p: Provider, person?: string | null): Promi
     ] as CodexListed[];
   if (p.kind === 'codex' && DEMO) ids.push(...codexListed.map((m) => m.id));
   if (p.kind === 'codex' && !DEMO) {
-    const who = person === undefined ? codexLister() : person;
-    if (who !== undefined) codexListed = await codexModelList(who, accountOf(p)).catch(() => []);
-    if (!codexListed.length && person && wrapperHasSharedFrom()) {
-      const shared = sharedGrantFor(p, person);
-      if (shared) codexListed = await codexModelList(shared.source, accountOf(p)).catch(() => []);
+    const whos = person === undefined ? [codexLister()] : credentialSources(p, person);
+    for (const who of whos) {
+      if (who === undefined) continue;
+      codexListed = await codexModelList(who, accountOf(p)).catch(() => []);
+      if (codexListed.length) break;
     }
     ids.push(...codexListed.map((m) => m.id));
   }
   if (p.kind === 'antigravity' && ids.length) ids.splice(0, ids.length, ...ids.filter(isGoogleModel));
-  const agentDefault = p.kind === 'acp' ? learnedAll(person)[p.agent ?? '']?.defaultModel : undefined;
+  const agentDefault = p.kind === 'acp' ? credentialSources(p, person).map((who) => learnedAll(who)[p.agent ?? '']?.defaultModel).find(Boolean) : undefined;
   const cliDefault = codexListed.find((m) => m.isDefault)?.id ?? agyList?.current ?? agentDefault;
   if (p.kind === 'antigravity' && cliDefault) ids.unshift('');
   const configured = ids.includes(p.models[0]) ? p.models[0] : undefined;
@@ -1123,7 +1723,7 @@ export async function providerModels(p: Provider, person?: string | null): Promi
   const optionsOf = (id: string): OptionDescriptor[] | undefined => {
     if (p.kind === 'claude') return claudeOptions(id);
     if (p.kind === 'antigravity' && id === agyList?.current) return agyList.options;
-    if (p.kind === 'acp') return DEMO ? demoAcpOptions(id) : learnedOptions(learnedAll(person), p.agent ?? '', id);
+    if (p.kind === 'acp') return DEMO ? demoAcpOptions(id) : credentialSources(p, person).map((who) => learnedOptions(learnedAll(who), p.agent ?? '', id)).find((o) => o?.length) ;
     const listed = codexListed.find((m) => id ? m.id === id : m.isDefault);
     return listed ? codexOptions(listed) : undefined;
   };
@@ -1133,8 +1733,11 @@ export async function providerModels(p: Provider, person?: string | null): Promi
     const resolved = id || cliDefault || '';
     const listed = codexListed.find((m) => m.id === resolved);
     const options = optionsOf(resolved);
-    const acpLabel = p.kind === 'acp' ? acpModelsOf(p, person).find((m) => m.id === resolved)?.label : undefined;
-    return { provider: p.id, id, ...(id === defaultId && id ? { isDefault: true } : {}), label: LABELS[resolved] ?? (p.kind === 'antigravity' ? agyLabel(resolved) : undefined) ?? acpLabel ?? listed?.label ?? (p.kind === 'openrouter' ? resolved : short(resolved)), ...(options?.length ? { options } : {}) };
+    const acpLabel = p.kind === 'acp' ? credentialSources(p, person).flatMap((who) => acpModelsOf(p, who)).find((m) => m.id === resolved)?.label : undefined;
+    const label = LABELS[resolved] ?? (p.kind === 'antigravity' ? agyLabel(resolved) : undefined) ?? acpLabel ?? listed?.label ?? displayName(resolved) ?? (p.kind === 'openrouter' ? resolved : short(resolved));
+    // An agent's default ('') next to the same model's own row: two rows with one name, so this one says it (#5802).
+    const named = p.kind === 'acp' && !id && resolved && ids.includes(resolved) ? `Default (${label})` : label; // i18n-ignore: a model's name
+    return { provider: p.id, id, ...(id === defaultId && id ? { isDefault: true } : {}), label: named, ...(options?.length ? { options } : {}) };
   });
   // A Codex list that did not answer is kept for 30 s only (MODELS_EMPTY_MS): with the usual 5 minutes, one slow start of
   // Codex left every picker with only "Default model" for that long.
@@ -1175,31 +1778,45 @@ export const dropModels = (id: string) => {
 };
 
 export function refreshSignInModels(p: Provider, person?: string | null) {
+  invalidateProviderStatus(p.id);
   modelCache.delete(scopedModelKey(p, person));
   agyCatalogs.delete(scopedModelKey(p, person));
   tierCache.delete(`${person ?? ''}\0${p.id}`);
 }
 
-/** An ACP provider's status: installed, signed in (its own check, else one short session), its models. */
-async function acpStatus(p: Provider, spec: AcpAgentSpec, base: Omit<ProviderStatus, 'ready' | 'status'>, person: string | null | undefined): Promise<ProviderStatus> {
+/** An ACP provider's status: installed, signed in (its own check, else one short session), its models.
+ *  The check runs as the credential's source. A shared grant is enough to start that check: the member does not
+ *  need their own login, and a missing login must not leave the page at "Not checked yet". */
+async function acpStatus(p: Provider, spec: AcpAgentSpec, base0: Omit<ProviderStatus, 'ready' | 'status'>, person: string | null | undefined): Promise<ProviderStatus> {
+  // A plan sign-in (Grok Build with SuperGrok or X Premium), signed in or not, shows as an account row like a Claude,
+  // Codex or Antigravity account: its plan, usage and cap (fallback.ts isSubscription). An API key keeps its card.
+  const base = { ...base0, ...(spec.plan && !agentKeyEnv(p, person) ? { subscription: true } : {}) };
   if (!acpBin(spec)) return { ...base, ready: false, status: notInstalled(spec) };
   const loginCommand = acpLoginCommand(spec);
   // The probe may have learned the agent's own sign-in methods (`initialize.authMethods`).
   const loginMethods = loginMethodsOf(p, place(), { acp: loginCommand, acpStart: acpStart(spec), acpAuth: authMethodsOf(spec.id, person) });
-  // A shared server starts the agent as a person only once they use it (signed in, added it, ran a task on it).
-  if (!mayProbe(spec, person)) return { ...base, loginMethods, ready: false, status: `Not checked yet: sign in to ${spec.label} first`, ...(loginCommand ? { loginCommand } : {}) };
-  const r = await probe(spec, person, undefined, agentKeyEnv(p, person));
-  dropModels(p.id);
-  if (r.ok) {
-    const models = r.models.length ? ` · ${r.models.length} model${r.models.length === 1 ? '' : 's'}` : '';
+  const creds = loginCredentials(p, person);
+  // No grant: a shared server starts the agent only once this person uses it. A grant: check that sign-in.
+  if (!creds.length && !mayProbe(spec, person)) return { ...base, loginMethods, ready: false, status: `Not checked yet: sign in to ${spec.label} first`, ...(loginCommand ? { loginCommand } : {}) };
+  const checked = await firstWorking(creds, person, async (source) => {
+    const r = await probe(spec, source, undefined, agentKeyEnv(p, source));
     const usage = r.plan?.usage ?? [];
-    return { ...base, loginMethods, ready: true, status: `Signed in${r.plan?.tier ? ` · ${r.plan.tier}` : ''}${models}`, ...(loginCommand ? { loginCommand } : {}), ...(usage.length ? { usage } : {}) };
+    return { ok: r.ok, usage, signedOut: r.signedOut, error: r.error, models: r.models, tier: r.plan?.tier };
+  });
+  dropModels(p.id);
+  const mark = checked.source ? { limitOn: checked.source, ...(checked.hits.length ? { limitHits: checked.hits } : {}) } : {};
+  const from = checked.shared && checked.source ? { sharedFrom: checked.source } : {};
+  if (checked.result.ok) {
+    const models = checked.result.models.length ? ` · ${checked.result.models.length} model${checked.result.models.length === 1 ? '' : 's'}` : '';
+    const usage = checked.result.usage ?? [];
+    return { ...base, ...from, ...mark, loginMethods, ready: true, status: `Signed in${checked.result.tier ? ` · ${checked.result.tier}` : ''}${models}`, ...(loginCommand ? { loginCommand } : {}), ...(usage.length ? { usage } : {}), ...(checked.result.tier ? { plan: checked.result.tier } : {}) };
   }
-  return { ...base, loginMethods, ready: false, status: r.signedOut ? `Not signed in: ${spec.hint}` : `${spec.label} does not start: ${r.error ?? 'no answer'}`, ...(loginCommand ? { loginCommand } : {}) };
+  const r = checked.result;
+  return { ...base, ...mark, loginMethods, ready: false, status: r.signedOut ? `Not signed in: ${spec.hint}` : `${spec.label} does not start: ${r.error ?? 'no answer'}`, ...(loginCommand ? { loginCommand } : {}) };
 }
 
 export async function allModels(person?: string | null): Promise<Model[]> {
-  const lists = await Promise.all(listProviders().map((p) => providerModels(p, person)));
+  const lists = await Promise.all(shownProviders().map((p) => providerModels(p, person)));
   return lists.flat();
 }
 
@@ -1247,8 +1864,182 @@ function commandsOf(p: Provider, spec: AcpAgentSpec | undefined, person: string 
   return {};
 }
 
-/** Whether the provider can run now, in one line for the switch dialog. */
-export async function providerStatus(p: Provider, person?: string | null): Promise<ProviderStatus> {
+/** A provider's sign-in commands here, from its static methods (nothing run, nothing probed): a card watch matches a
+ *  card's command against them (cardwatch.ts). */
+export function loginCommandsOf(p: Provider, person: string | null | undefined): string[] {
+  const spec = p.kind === 'acp' ? agentSpec(p.agent) : undefined;
+  try {
+    return loginMethodsOf(p, place(), commandsOf(p, spec, person)).flatMap((m) => (m.command ? [m.command] : []));
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Whether a provider is signed in for this person, for a card watch (cardwatch.ts): from what Dreamshift keeps only, no
+ * key value read, no network, no agent run, and never through another member's grant. null: cannot tell (a ChatGPT or
+ * Google sign-in of Codex, Antigravity, an ACP agent, a local server): such a card needs the agent's own `watch`.
+ */
+export function signedInQuiet(p: Provider, person: string | null): boolean | null {
+  if (p.kind === 'claude') return claudeSignedInQuiet(person);
+  const own = (name: string) => !!findSecret(pw(person), name);
+  // Signs in with an account of its own; its key is only one way in: a key there says yes, none says nothing.
+  if (p.kind === 'codex' || p.kind === 'antigravity' || p.kind === 'acp') return p.key && own(p.key) ? true : null;
+  if (!needsKey(p) || !p.key) return null;
+  return own(p.key);
+}
+
+/** Deduplicates concurrent live status checks for the same provider and person (e.g. several tasks hitting a limit at once). */
+const statusInFlight = new Map<string, Promise<ProviderStatus>>();
+/** Short TTL cache for live provider status checks (harmonized with Claude accounts: prevents spawning 20+ CLIs on every page open). */
+export const STATUS_CACHE_MS = 60_000;
+/** Keep last known usage windows briefly when a live probe succeeds (ready: true) but its optional usage sub-command times out. */
+export const USAGE_FALLBACK_MS = 15 * 60_000;
+const statusCache = new Map<string, { at: number; status: ProviderStatus }>();
+const lastGoodUsage = new Map<string, { at: number; usage: UsageWindow[] }>();
+
+/** Drop cached provider status (and in-flight dedup) after any mutation (sign-in, key, sharing, cap, edit, remove). */
+export function invalidateProviderStatus(id?: string): void {
+  if (!id) {
+    statusCache.clear();
+    statusInFlight.clear();
+    lastGoodUsage.clear();
+    return;
+  }
+  const prefix = `${id}\0`;
+  for (const k of statusCache.keys()) if (k.startsWith(prefix)) statusCache.delete(k);
+  for (const k of statusInFlight.keys()) if (k.startsWith(prefix)) statusInFlight.delete(k);
+  for (const k of lastGoodUsage.keys()) if (k.startsWith(prefix)) lastGoodUsage.delete(k);
+}
+
+const WINDOW_MS: Partial<Record<UsageWindow['window'], number>> = {
+  '5h': 5 * 3_600_000,
+  day: 24 * 3_600_000,
+  week: 7 * 24 * 3_600_000,
+};
+
+/** Synchronous snapshot of cached weekly (fallback 5h/day/month) subscription % and window start per provider kind (`codex`, `antigravity`). */
+export function cachedProviderSubPcts(person?: string | null, now = Date.now()): Partial<Record<string, { pct: number; since: number | null }>> {
+  const byKind = new Map<string, { pct: number; since: number | null }[]>();
+  const list = listProviders();
+  for (const p of list) {
+    if (p.kind !== 'codex' && p.kind !== 'antigravity') continue;
+    const entry = lastGoodUsage.get(`${p.id}\0${person ?? ''}`) ?? lastGoodUsage.get(`${p.id}\0`);
+    if (!entry?.usage.length) continue;
+    const fresh = entry.usage.filter((w) => w.resetsAt === null || w.resetsAt > now);
+    if (!fresh.length) continue;
+    const weeks = fresh.filter((w) => w.window === 'week');
+    const pool = weeks.length ? weeks : fresh;
+    let bestPct = -1;
+    let bestSince: number | null = null;
+    for (const w of pool) {
+      const pct = Math.max(0, Math.min(100, w.pct));
+      const span = WINDOW_MS[w.window];
+      const since = span && typeof w.resetsAt === 'number' && Number.isFinite(w.resetsAt) ? w.resetsAt - span : null;
+      if (pct > bestPct || (pct === bestPct && since !== null && (bestSince === null || since < bestSince))) {
+        bestPct = pct;
+        bestSince = since;
+      }
+    }
+    const arr = byKind.get(p.kind) ?? [];
+    arr.push({ pct: bestPct, since: bestSince });
+    byKind.set(p.kind, arr);
+  }
+  const out: Partial<Record<string, { pct: number; since: number | null }>> = {};
+  for (const [k, arr] of byKind) {
+    if (!arr.length) continue;
+    const sinces = arr.map((x) => x.since).filter((s): s is number => s !== null);
+    out[k] = {
+      pct: arr.reduce((a, b) => a + b.pct, 0) / arr.length,
+      since: sinces.length ? Math.min(...sinces) : null,
+    };
+  }
+  return out;
+}
+
+/** Pure helper: fall back to recent non-expired usage windows when a live probe succeeded but returned no usage (e.g. CLI timeout). */
+export function fallbackUsage(
+  live: UsageWindow[] | undefined,
+  cached: { at: number; usage: UsageWindow[] } | undefined,
+  now = Date.now(),
+): UsageWindow[] | undefined {
+  if (live?.length) return live;
+  if (!cached || now - cached.at > USAGE_FALLBACK_MS) return live;
+  const fresh = cached.usage.filter((w) => w.resetsAt === null || w.resetsAt > now);
+  return fresh.length ? fresh : live;
+}
+
+/** Run async work with bounded concurrency so probing many providers does not starve short CLI timeouts. */
+export async function mapLimit<T, R>(items: readonly T[], limit: number, fn: (item: T, index: number) => Promise<R>): Promise<R[]> {
+  const out = new Array<R>(items.length);
+  let next = 0;
+  const workers = Array.from({ length: Math.min(Math.max(1, limit), items.length) }, async () => {
+    while (next < items.length) {
+      const i = next++;
+      out[i] = await fn(items[i]!, i);
+    }
+  });
+  await Promise.all(workers);
+  return out;
+}
+
+const CACHEABLE_KINDS: ReadonlySet<Kind> = new Set(['antigravity', 'codex', 'openrouter', 'acp']);
+
+/** Whether the provider can run now, in one line for the switch dialog. Pass `{ cached: true }` on UI read endpoints to reuse a recent ready result for `STATUS_CACHE_MS`. */
+export function providerStatus(p: Provider, person?: string | null, opts?: { cached?: boolean; refresh?: boolean }): Promise<ProviderStatus> {
+  const key = `${p.id}\0${p.kind}\0${person ?? ''}`;
+  const refresh = opts?.refresh === true;
+  // Check again: a fresh probe of the agent, not the one kept 10 minutes (a sign-in outside the sign-in terminal, #5803).
+  if (refresh && p.kind === 'acp' && p.agent) recheckProbe(p.agent, person);
+  const useCache = opts?.cached === true && !refresh && CACHEABLE_KINDS.has(p.kind);
+  const cacheable = CACHEABLE_KINDS.has(p.kind);
+  if (useCache) {
+    const cached = statusCache.get(key);
+    if (cached && Date.now() - cached.at < STATUS_CACHE_MS) {
+      const cap = takesCap(p) ? getSettings(cached.status.sharedFrom ?? person).providerCaps?.[p.id] : cached.status.cap;
+      return Promise.resolve({ ...cached.status, ...(takesCap(p) ? { cap } : {}) });
+    }
+  }
+  const pending = statusInFlight.get(key);
+  if (pending && !refresh) return pending;
+  const run = computeProviderStatus(p, person).then((raw) => {
+    const now = Date.now();
+    // A mutation or a newer refresh may have superseded this run while it probed: its result goes back to its own
+    // caller, but never overwrites or repopulates the caches of the current configuration.
+    const current = statusInFlight.get(key) === run;
+    const usageKey = `${p.id}\0${raw.limitOn ?? raw.sharedFrom ?? person ?? ''}`;
+    let status = raw;
+    if (raw.ready && current) {
+      if (raw.usage?.length) {
+        lastGoodUsage.set(usageKey, { at: now, usage: raw.usage });
+        status = { ...raw, checkedAt: now };
+      } else if (cacheable) {
+        const previous = lastGoodUsage.get(usageKey);
+        const kept = fallbackUsage(raw.usage, previous, now);
+        if (previous && kept?.length) status = { ...raw, usage: kept, checkedAt: previous.at };
+      }
+    }
+    // Subscription accounts (Codex, Antigravity) are identified by email, never by legacy custom/numbered names.
+    const normalized = p.kind === 'codex' || p.kind === 'antigravity'
+      ? { ...status, name: status.email || KINDS[p.kind].label }
+      : status;
+    const finalStatus = takesCap(p)
+      ? { ...normalized, cap: getSettings(normalized.sharedFrom ?? person).providerCaps?.[p.id], checkedAt: normalized.checkedAt ?? now }
+      : normalized;
+    // Only cache ready results: a transient failure or sign-out must allow immediate retry and sign-in polling.
+    if (current) {
+      if (cacheable && finalStatus.ready) statusCache.set(key, { at: now, status: finalStatus });
+      else statusCache.delete(key);
+    }
+    return finalStatus;
+  }).finally(() => {
+    if (statusInFlight.get(key) === run) statusInFlight.delete(key);
+  });
+  statusInFlight.set(key, run);
+  return run;
+}
+
+async function computeProviderStatus(p: Provider, person?: string | null): Promise<ProviderStatus> {
   const info = KINDS[p.kind];
   const engine = engineOf(p);
   const signIn = p.kind === 'acp' ? agentSpec(p.agent)?.label : info.signIn;
@@ -1275,63 +2066,77 @@ export async function providerStatus(p: Provider, person?: string | null): Promi
           : undefined;
     return { ...base, ready: true, status: p.kind === 'codex' ? 'Signed in with ChatGPT' : p.kind === 'antigravity' ? 'Signed in · Gemini 4 Neon' : p.kind === 'ollama' ? 'Running · 3 local models' : p.kind === 'lmstudio' ? 'Server on · 2 local models' : 'Key in Keychain · $18.40 credits left', ...(usage ? { usage } : {}) };
   }
-  // Taskdesk works without a Claude account too (modelready.ts): then Claude is not ready, the other providers are.
-  if (p.kind === 'claude') return claudeConfigured(person ?? null) ? { ...base, ready: true, email: (perPerson() ? claudeAccountOf({ person: person ?? null, actor: { kind: 'system' } }) : activeAccount())?.email, status: 'Claude account' } : { ...base, ready: false, status: caps.keychain ? 'Not signed in: run claude in a terminal and sign in, or add an account (⇧A)' : 'No Claude account: add one with Add (⇧A)' };
-  const { key, sharedFrom: keySharedFrom } = readSharedKeyFor(p, person);
+  // Dreamshift works without a Claude account too (modelready.ts): then Claude is not ready, the other providers are.
+  if (p.kind === 'claude') {
+    if (!claudeConfigured(person ?? null)) return { ...base, ready: false, status: caps.keychain ? 'Not signed in: run claude in a terminal and sign in, or add an account (⇧A)' : 'No Claude account: add one with Add (⇧A)' };
+    const email = (perPerson() ? claudeAccountOf({ person: person ?? null, actor: { kind: 'system' } }) : activeAccount())?.email;
+    if (await activeCliExpired()) return { ...base, email, ready: false, status: 'Login expired: run claude in a terminal and sign in, or add an account (⇧A)' };
+    return { ...base, email, ready: true, status: 'Claude account' };
+  }
+  const openRouterOf = async (key: string, sharedFrom?: string): Promise<ProviderStatus> => {
+    const j = (await getJson('https://openrouter.ai/api/v1/key', { Authorization: `Bearer ${key}` })) as { data?: { limit?: number | null; limit_remaining?: number | null; limit_reset?: string | null; usage?: number } };
+    const left = j.data?.limit_remaining;
+    const usage = parseOpenRouterUsage(j.data);
+    if (!sharedFrom && p.key) noteSecretCheck(perPerson() ? person ?? '' : '', p.key, 'taskdesk', { ok: true, detail: 'OpenRouter accepted it' });
+    return {
+      ...base,
+      ...(sharedFrom ? { sharedFrom, limitOn: sharedFrom } : {}),
+      ready: true,
+      status: typeof left === 'number' ? `Key works · $${left.toFixed(2)} left` : typeof j.data?.usage === 'number' ? `Key works · $${j.data.usage.toFixed(2)} used` : 'Key works',
+      ...(usage.length ? { usage } : {}),
+    };
+  };
+  let { key, sharedFrom: keySharedFrom } = readSharedKeyFor(p, person);
   if (p.kind === 'openrouter') {
     if (!key) return { ...base, ready: false, status: `Key missing: ${p.key}` };
     try {
-      const j = (await getJson('https://openrouter.ai/api/v1/key', { Authorization: `Bearer ${key}` })) as { data?: { limit?: number | null; limit_remaining?: number | null; limit_reset?: string | null; usage?: number } };
-      const left = j.data?.limit_remaining;
-      const usage = parseOpenRouterUsage(j.data);
-      if (!keySharedFrom && p.key) noteSecretCheck(perPerson() ? person ?? '' : '', p.key, 'taskdesk', { ok: true, detail: 'OpenRouter accepted it' });
-      return {
-        ...base,
-        ...(keySharedFrom ? { sharedFrom: keySharedFrom } : {}),
-        ready: true,
-        status: typeof left === 'number' ? `Key works · $${left.toFixed(2)} left` : `Key works · $${(j.data?.usage ?? 0).toFixed(2)} used`,
-        ...(usage.length ? { usage } : {}),
-      };
+      return await openRouterOf(key, keySharedFrom);
     } catch (e) {
-      // Refused (401/403): the key's check on Settings › Keys says so too; a network error says nothing about it.
+      // Refused (401/403): the key's check on Settings › Passwords and keys › Keys says so too; a network error says nothing about it.
       const msg = (e as Error).message;
-      if (!keySharedFrom && p.key && /\b40[13]\b/.test(msg)) noteSecretCheck(perPerson() ? person ?? '' : '', p.key, 'taskdesk', { ok: false, detail: `OpenRouter refused it (${msg})` });
+      const refused = /\b40[13]\b/.test(msg);
+      if (!keySharedFrom && p.key && refused) noteSecretCheck(perPerson() ? person ?? '' : '', p.key, 'taskdesk', { ok: false, detail: `OpenRouter refused it (${msg})` });
+      // A refused own key must not hide a shared grant's key. The check above makes the next read skip it.
+      if (!keySharedFrom && refused) {
+        const again = readSharedKeyFor(p, person);
+        if (again.key && again.sharedFrom) {
+          try {
+            return await openRouterOf(again.key, again.sharedFrom);
+          } catch (e2) {
+            return { ...base, ready: false, status: `Key does not work (${(e2 as Error).message})` };
+          }
+        }
+      }
       return { ...base, ready: false, status: `Key does not work (${msg})` };
     }
   }
   if (p.kind === 'codex') {
     const bin = codexCli();
-    if (!bin) return { ...base, ready: false, status: perPerson() ? 'Codex is not installed on this server (scripts/install-codex.sh)' : 'Codex is not installed (pnpm install in the Taskdesk folder)' };
+    if (!bin) return { ...base, ready: false, status: perPerson() ? 'Codex is not installed on this server (scripts/install-codex.sh)' : 'Codex is not installed (pnpm install in the Dreamshift folder)' };
     // A server has no browser for the localhost callback: the device code flow (a code to type on any device). On a
     // shared server the terminal runs as the person, so the sign-in lands in their own ~/.codex.
     // Another account (accountOf): its own folder, here CODEX_HOME before the command; on a shared server the wrapper
     // sets it for the terminal (POST /api/providers/:id/login passes the account).
     const account = accountOf(p);
     const login = `${codexLoginPrefix(account)}${isServer() ? `"${bin}" login --device-auth` : `"${bin}" login`}`;
-    if (key) return { ...base, ...(keySharedFrom ? { sharedFrom: keySharedFrom } : {}), ready: true, status: `OpenAI API key (${p.key})`, loginCommand: login };
+    if (key) return { ...base, ...(keySharedFrom ? { sharedFrom: keySharedFrom, limitOn: keySharedFrom } : {}), ready: true, status: `OpenAI API key (${p.key})`, loginCommand: login };
     const problem = accountProblem(p);
     if (problem) return { ...base, ready: false, status: problem };
-    const r = await cliRun('codex', bin, ['login', 'status'], person, 15_000, undefined, account);
-    const ok = r.ok && !/not logged in/i.test(r.out);
-    if (ok) {
-      const [usage, identity] = await Promise.all([
-        readCodexUsage(bin, person, 6_000, account),
-        codexRpc(bin, person, 'account/read', 6_000, account),
-      ]);
-      const email = providerEmail((identity as { account?: { email?: unknown } } | null)?.account?.email);
-      return { ...base, email, ready: true, status: r.out.split('\n')[0], loginCommand: login, ...(usage.length ? { usage } : {}) };
-    }
-    const shared = wrapperHasSharedFrom() ? sharedGrantFor(p, person) : null;
-    if (shared) {
-      const sr = await cliRun('codex', bin, ['login', 'status'], shared.source, 15_000, undefined, account);
-      if (sr.ok && !/not logged in/i.test(sr.out)) {
-        const [usage, identity] = await Promise.all([
-          readCodexUsage(bin, shared.source, 6_000, account),
-          codexRpc(bin, shared.source, 'account/read', 6_000, account),
-        ]);
-        const email = providerEmail((identity as { account?: { email?: unknown } } | null)?.account?.email);
-        return { ...base, email, ready: true, sharedFrom: shared.source, status: sr.out.split('\n')[0], loginCommand: login, ...(usage.length ? { usage } : {}) };
-      }
+    const checked = await firstWorking(loginCredentials(p, person), person, async (source) => {
+      const r = await cliRun('codex', bin, ['login', 'status'], source, 15_000, undefined, account);
+      const signedIn = r.ok && !/not logged in/i.test(r.out);
+      if (!signedIn) return { ok: false as const, usage: [] as UsageWindow[], out: r.out, verified: false };
+      const { usage, email } = await readCodexStatus(bin, source, account);
+      return { ok: true as const, email, usage: usage ?? [], out: r.out, verified: usage != null };
+    });
+    if (checked.result.ok && (checked.source || !perPerson())) {
+      const email = checked.result.email;
+      const plan = chatgptPlanName(codexPlans.get(planKey(checked.source, account))?.plan);
+      const from = checked.shared && checked.source ? { sharedFrom: checked.source } : {};
+      const mark = checked.source ? { limitOn: checked.source, ...(checked.hits.length ? { limitHits: checked.hits } : {}) } : {};
+      const usage = checked.result.usage;
+      const refused = checked.shared ? null : refreshService.refusedNow({ provider: 'codex', account: p.id, person: checked.source ?? person ?? null });
+      return { ...base, ...from, ...mark, email, ...(plan ? { plan } : {}), ...(refused ? { refreshRefused: refused.message } : {}), ready: true, status: checked.result.out.split('\n')[0], loginCommand: login, ...(checked.result.verified ? { codexSessionVerified: true } : {}), ...(usage.length ? { usage } : {}) };
     }
     return { ...base, ready: false, status: 'Not signed in: sign in with ChatGPT, or enter an API key', loginCommand: login };
   }
@@ -1348,35 +2153,35 @@ export async function providerStatus(p: Provider, person?: string | null): Promi
     const problem = accountProblem(p);
     if (problem) return { ...base, ready: false, status: problem };
     // The plan's limits: agy's own read-only /usage (no model call, about a second). Another account: its own folder.
-    const keyEnv = agentKeyEnv(p, person);
     const account = accountOf(p);
-    const [r, u] = await Promise.all([agyRun(['models'], person, 30_000, keyEnv, account), agyRun(['-p', '/usage'], person, 30_000, keyEnv, account)]);
-    // Only Google's models: Claude runs through Taskdesk's own Claude accounts (googleModels).
-    const models = googleModels(parseModels(r.out));
-    if (r.ok && models.length) {
-      const usage = u.ok ? googleUsage(parseUsage(u.out)) : [];
-      return { ...base, email: key ? undefined : await googleAccountEmail(person, account), ready: true, status: 'Signed in with Google', loginCommand: login, ...(usage.length ? { usage } : {}) };
-    }
-    const shared = wrapperHasSharedFrom() ? sharedGrantFor(p, person) : null;
-    if (shared) {
-      const sKeyEnv = agentKeyEnv(p, shared.source);
-      const [sr, su] = await Promise.all([agyRun(['models'], shared.source, 30_000, sKeyEnv, account), agyRun(['-p', '/usage'], shared.source, 30_000, sKeyEnv, account)]);
-      const smodels = googleModels(parseModels(sr.out));
-      if (sr.ok && smodels.length) {
-        const usage = su.ok ? googleUsage(parseUsage(su.out)) : [];
-        return { ...base, email: sKeyEnv ? undefined : await googleAccountEmail(shared.source, account), ready: true, sharedFrom: shared.source, status: 'Signed in with Google', loginCommand: login, ...(usage.length ? { usage } : {}) };
-      }
+    // Each grant is checked as its source. A viewer with no grant of their own is not probed first, so a stub
+    // token cannot delay or replace the shared sign-in.
+    const checked = await firstWorking(loginCredentials(p, person), person, async (source) => {
+      const probed = await probeAntigravity((args) => agyRun(args, source, 30_000, agentKeyEnv(p, source), account));
+      return probed.ok ? { ok: true as const, usage: probed.usage } : { ok: false as const, usage: [] as UsageWindow[], out: probed.out };
+    });
+    if (checked.result.ok && (checked.source || !perPerson())) {
+      const from = checked.shared && checked.source ? { sharedFrom: checked.source } : {};
+      const mark = checked.source ? { limitOn: checked.source, ...(checked.hits.length ? { limitHits: checked.hits } : {}) } : {};
+      const email = key ? undefined : await googleAccountEmail(checked.source, account);
+      const plan = agentKeyEnv(p, checked.source) ? undefined : googlePlanCached(checked.source, account);
+      const refused = key || checked.shared ? null : refreshService.refusedNow({ provider: 'antigravity', account: p.id, person: checked.source ?? person ?? null });
+      return { ...base, ...from, ...mark, email, ...(plan ? { plan } : {}), ...(refused ? { refreshRefused: refused.message } : {}), ready: true, status: 'Signed in with Google', loginCommand: login, ...(checked.result.usage.length ? { usage: checked.result.usage } : {}) };
     }
     refreshSignInModels(p, person);
-    return { ...base, ready: false, status: NOT_SIGNED_IN.test(r.out) || !r.ok ? 'Not signed in: sign in with your Google account' : r.out.split('\n')[0].slice(0, 160), loginCommand: login };
+    const out = checked.result.ok ? '' : checked.result.out;
+    return { ...base, ready: false, status: antigravityErrorStatus(out), loginCommand: login };
   }
-  // Local servers and custom endpoints: is the server up?
+  // Local servers and custom endpoints: is the server up? A local server also needs a model: without one no task can start.
   const url = p.baseUrl ?? info.baseUrl ?? '';
   try {
+    // A local server's list must be the live one, not the picker's cached list with the favourites.
+    if (p.kind === 'ollama' || p.kind === 'lmstudio') modelCache.delete(p.id);
     const models = (await providerModels({ ...p, models: [] })).length;
     if (p.kind === 'ollama') await getJson(`${url}/api/version`);
     else if (p.kind === 'lmstudio') await getJson(`${url}/v1/models`);
-    if (p.kind === 'anthropic') return { ...base, ...(keySharedFrom ? { sharedFrom: keySharedFrom } : {}), ready: !p.key || !!key, status: p.key && !key ? `Key missing: ${p.key}` : url };
+    if (p.kind === 'anthropic') return { ...base, ...(keySharedFrom ? { sharedFrom: keySharedFrom, limitOn: keySharedFrom } : {}), ready: !p.key || !!key, status: p.key && !key ? `Key missing: ${p.key}` : url };
+    if (!models) return { ...base, ready: false, status: `Running, but no model yet: add one in ${info.label}` };
     return { ...base, ready: true, status: `Running · ${models} model${models === 1 ? '' : 's'}` };
   } catch {
     return { ...base, ready: false, status: p.kind === 'anthropic' ? url : `Not running at ${url}` };
@@ -1386,7 +2191,9 @@ export async function providerStatus(p: Provider, person?: string | null): Promi
   }
 }
 
-export const label = (p: Provider, model: string) => `${LABELS[model] ?? (model ? short(model) : 'Default model')}${p.kind === 'claude' ? '' : ` · ${p.name}`}`;
+/** A model's name alone: "Opus 5.5", "Kimi K3.1 Pro" (OpenRouter's own name, modelnames.ts), else the id's short form. */
+export const modelName = (model: string) => LABELS[model] ?? displayName(model) ?? (model ? short(model) : 'Default model');
+export const label = (p: Provider, model: string) => `${modelName(model)}${p.kind === 'claude' ? '' : ` · ${p.name}`}`;
 
 // ---- The add-provider wizard's list (web/ProviderWizard.tsx) ----
 
@@ -1398,8 +2205,13 @@ export type CatalogEntry = {
   agent?: string;
   label: string;
   hint: string;
+  /** One short line for the welcome tour's AI account picker (web/tourmodel.ts and the phone apps' copies). */
+  short?: string;
   vendor?: string;
   docs?: string;
+  /** An agent that is on this machine or that Dreamshift can install (a pinned version with its release day); the
+   *  welcome tour lists only these. */
+  installable?: boolean;
   /** Its CLI is on this machine (agents, Codex, Antigravity); missing = nothing to install. */
   installed?: boolean;
   /** Not installed: the exact command an admin runs on a server (the pinned install scripts); a computer: none. */
@@ -1425,32 +2237,47 @@ export const catalogExisting = (providers: Provider[] = listProviders()): Catalo
   providers.map((p) => ({ id: p.id, kind: p.kind, name: p.name, ...(p.agent ? { agent: p.agent } : {}) }));
 
 /** Every kind and every known ACP agent, with what the wizard needs to offer it. Admin-only parts: `install`. */
+/** The tour's one-line hints of the main kinds (the agents keep theirs in acpagents.ts `short`). */
+const KIND_SHORT: Partial<Record<Kind, string>> = {
+  claude: 'Sign in with Claude Pro or Max.',
+  codex: 'Sign in with ChatGPT Plus or Pro.',
+  antigravity: 'Sign in with Google AI Pro or Ultra.',
+  openrouter: 'Any model, pay per token with a key.',
+  anthropic: 'LiteLLM, a gateway or an API.',
+};
+const localShort = (server: boolean) => (server ? 'Free models on this server.' : 'Free models on this computer.');
+
 export function providerCatalog(): CatalogEntry[] {
   const server = isServer();
   // The demo shows both: most agents installed, two not (the admin's install command).
   const demoMissing = new Set(['muse-code', 'goose']);
   const kinds: CatalogEntry[] = (['claude', 'codex', 'antigravity', 'openrouter', 'ollama', 'lmstudio', 'anthropic'] as Kind[]).map((kind) => {
     const info = KINDS[kind];
-    const installed = kind === 'codex' ? DEMO || !!codexCli() : kind === 'antigravity' ? DEMO || !!agyBin() : undefined;
-    const script = kind === 'codex' ? 'install-codex.sh' : kind === 'antigravity' ? 'install-agy.sh' : null;
+    // Claude Code: on a shared server the one every new person runs (scripts/install-claude.sh); elsewhere the
+    // welcome tour installs it, so no admin command there.
+    const installed = kind === 'codex' ? DEMO || !!codexCli() : kind === 'antigravity' ? DEMO || !!agyBin() : kind === 'claude' && perPerson() ? DEMO || claudeSystemInstalled() : undefined;
+    const script = kind === 'codex' ? 'install-codex.sh' : kind === 'antigravity' ? 'install-agy.sh' : kind === 'claude' ? 'install-claude.sh' : null;
     return {
       kind,
       label: info.label,
       hint: info.hint,
+      short: kind === 'ollama' || kind === 'lmstudio' ? localShort(server) : KIND_SHORT[kind],
       ...(KIND_DOCS[kind] ? { docs: KIND_DOCS[kind] } : {}),
       ...(installed !== undefined ? { installed } : {}),
       ...(installed === false && server && script ? { install: `sudo ${DEPLOY}/scripts/${script}` } : {}),
-      // Codex keeps each account in its own CODEX_HOME; Antigravity's extra accounts need a shared server (its wrapper
-      // mounts the account's folder over ~/.gemini), see accountProblem.
-      multi: kind === 'openrouter' || kind === 'anthropic' || kind === 'ollama' || kind === 'lmstudio' || kind === 'codex' || (kind === 'antigravity' && (DEMO || perPerson())),
+      // Both Codex (CODEX_HOME) and Antigravity (per-account HOME/GEMINI_HOME + forced file token storage) support multiple accounts everywhere.
+      multi: kind === 'openrouter' || kind === 'anthropic' || kind === 'ollama' || kind === 'lmstudio' || kind === 'codex' || kind === 'antigravity',
       ...(kind === 'codex' || kind === 'antigravity' ? { account: true } : {}),
     };
   });
   const pins = pinnedAgents();
-  const agents: CatalogEntry[] = AGENTS.map((a) => {
+  // On a server an agent that is not installed and has no pin can never be installed there (Muse Code until its
+  // release day): no app lists it, not the welcome tour and not Settings › Add (one rule for every app, here).
+  const agents: CatalogEntry[] = AGENTS.flatMap((a) => {
     const installed = DEMO ? !demoMissing.has(a.id) : !!acpBin(a);
+    if (server && !DEMO && !installed && !pins.has(a.id)) return [];
     // Only an agent with a pin that has its release day (out 3 days) installs: install-acp-agent.sh refuses the rest.
-    return { kind: 'acp' as const, agent: a.id, label: a.label, hint: a.hint, vendor: a.vendor, ...(a.docs ? { docs: a.docs } : {}), installed, ...(!installed && server && pins.has(a.id) ? { install: `sudo ${DEPLOY}/scripts/install-acp-agent.sh ${a.id}` } : {}), multi: false };
+    return [{ kind: 'acp' as const, agent: a.id, label: a.label, hint: a.hint, short: a.short, vendor: a.vendor, ...(a.docs ? { docs: a.docs } : {}), installed, installable: installed || pins.has(a.id), ...(!installed && server && pins.has(a.id) ? { install: `sudo ${DEPLOY}/scripts/install-acp-agent.sh ${a.id}` } : {}), multi: false }];
   });
   return [...kinds, ...agents];
 }

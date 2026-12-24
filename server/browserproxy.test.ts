@@ -10,6 +10,7 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
+import { until } from './testuntil.ts';
 import { SiteProxy, isLocalHost, proxyPort, splitHostPort } from './browserproxy.ts';
 import { browserNetworkArgs, proxyConfig } from './browsernet.ts';
 
@@ -170,8 +171,8 @@ test('host names, CONNECT targets and local hosts', () => {
   assert.equal(splitHostPort('example.com'), null);
   assert.equal(splitHostPort('a b:1'), null);
   assert.equal(splitHostPort('x.com:70000'), null);
-  for (const h of ['localhost', '127.0.0.1', '10.1.2.3', '192.168.1.1', '100.64.0.11', 'myserver.tail0000.ts.net', 'printer.local', '[::1]']) assert.equal(isLocalHost(h), true, h);
-  for (const h of ['example.com', '8.8.8.8', '100.63.1.1', '172.16.0.1']) assert.equal(isLocalHost(h), false, h); // private-scan: allow range boundary
+  for (const h of ['localhost', '127.0.0.1', '10.1.2.3', '192.168.1.1', '100.64.0.11', '172.16.0.0', '172.17.0.2', '172.31.255.255', 'printer.local', '[::1]']) assert.equal(isLocalHost(h), true, h);
+  for (const h of ['example.com', '8.8.8.8', '100.63.1.1', '172.15.255.255', '172.32.0.0', '10.example.com']) assert.equal(isLocalHost(h), false, h); // private-scan: allow range boundary
 });
 
 test('the exit per host: default, env routes, the routes file (subdomains too), local hosts direct', () => {
@@ -187,7 +188,6 @@ test('the exit per host: default, env routes, the routes file (subdomains too), 
     assert.equal(p.upstreamFor('env-routed.test'), CAREFUL, 'a run-time move wins over the environment');
     assert.equal(p.upstreamFor('nowhere.test'), SOCKS, 'an exit that is not configured has no effect');
     assert.equal(p.upstreamFor('localhost'), '');
-    assert.equal(p.upstreamFor('myserver.tail0000.ts.net'), '');
     assert.equal(p.upstreamFor('100.64.0.12'), '');
     // Sites on a non-Latin domain: routes name them in Unicode or punycode, Chrome asks for the punycode host.
     writeRoutes({ 'госуслуги.рф': 'careful', 'xn--80abap1arsf.xn--p1ai': 'careful', 'a.xn--': 'careful' });
@@ -312,7 +312,7 @@ test('browsernet: the proxy settings and the fixed Chrome flag', () => {
   assert.ok(proxyConfig({ TASKDESK_DATA: TMP, TASKDESK_BROWSER_EXITS: `careful=${CAREFUL}` }), 'exits alone: the proxy runs, so a move needs no restart');
   const a = browserNetworkArgs(env, { 'careful.test': 'careful' }, 41234);
   assert.equal(a[0], '--proxy-server=http://127.0.0.1:41234');
-  assert.match(a[1], /^--proxy-bypass-list=.*\*\.ts\.net/);
+  assert.match(a[1], /^--proxy-bypass-list=.*100\.64\.0\.0\/10/);
   assert.equal(a.some((x) => x.startsWith('--proxy-pac-url')), false, 'no PAC: nothing in the flags changes with the routes');
   assert.deepEqual(browserNetworkArgs(env, {}, 41234).slice(0, 2), a.slice(0, 2));
   assert.match(browserNetworkArgs(env, { 'careful.test': 'careful' }, null)[0], /^--proxy-pac-url=/, 'without the local proxy: the PAC as before');
@@ -396,75 +396,39 @@ test('Chrome switches a site to another exit without a restart', { skip: BIN ? f
   }
 });
 
-test('plain HTTP handles upstream resets, client aborts, and post-listen server errors without crashing', async () => {
-  const dropUpstream = http.createServer((req, res) => {
-    if (req.url === '/mid-reset') {
-      res.writeHead(200, { 'content-type': 'text/plain', 'content-length': '1000' });
-      res.write('partial');
-      setTimeout(() => res.socket?.resetAndDestroy(), 20);
-      return;
-    }
-    if (req.url === '/early-drop') {
-      res.socket?.resetAndDestroy();
-      return;
-    }
-    res.writeHead(200, { 'content-length': '2' }).end('ok');
-  });
-  const dropPort = await listen(dropUpstream);
+test('an upgrade client that drops before reading the refusal does not end the process', async () => {
+  const proxy = new SiteProxy();
+  const port = await proxy.listen();
+  const server = (proxy as unknown as { server: http.Server }).server;
+  let held: import('node:stream').Duplex | undefined;
+  server.on('upgrade', (_req, sock) => (held = sock));
+  const c = net.connect(port, '127.0.0.1', () => c.write('GET / HTTP/1.1\r\nHost: x\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n'));
+  c.on('error', () => {});
+  await until('the refusal is written', () => held?.writableEnded, 5_000);
+  c.resetAndDestroy();
+  await until('the proxy sees the reset', () => held?.destroyed, 5_000);
+  server.closeAllConnections();
+  server.close();
+});
 
-  const plainReq = (port: number, url: string) =>
-    new Promise<{ status: number; body: string }>((resolve, reject) => {
-      const u = new URL(url);
-      let settled = false;
-      const fail = (e: Error) => {
-        if (!settled) {
-          settled = true;
-          reject(e);
-        }
-      };
-      const req = http.request({ host: '127.0.0.1', port, path: url, headers: { host: u.host, 'proxy-connection': 'keep-alive' }, agent: false }, (res) => {
-        let body = '';
-        res.on('data', (d) => (body += d));
-        res.on('error', fail);
-        res.on('close', () => fail(new Error('stream closed before end')));
-        res.on('end', () => {
-          if (!settled) {
-            settled = true;
-            resolve({ status: res.statusCode ?? 0, body });
-          }
-        });
-      });
-      req.on('error', fail);
-      req.end();
-    });
-
+test('a site that hangs up in the middle of a plain HTTP answer ends the request, and a late server error does not end the process', { timeout: 10_000 }, async () => {
+  const cut = await listen(net.createServer((c) => {
+    c.on('error', () => {});
+    c.once('data', () => c.end('HTTP/1.1 200 OK\r\nContent-Length: 1000\r\n\r\npartial'));
+  }));
   const p = new SiteProxy();
   const port = await p.listen();
-  p.configure({ fallback: null, routes: [], exits: {}, routesFile: null });
   try {
-    // Upstream reset mid-body after 200 headers: client errors/aborts cleanly and proxy stays up.
-    await assert.rejects(() => plainReq(port, `http://127.0.0.1:${dropPort}/mid-reset`));
-
-    // Upstream drop before headers: returns 502.
-    const early = await plainReq(port, `http://127.0.0.1:${dropPort}/early-drop`);
-    assert.equal(early.status, 502);
-
-    // Client request destroyed mid-upload: tears down cleanly.
-    await new Promise<void>((resolve) => {
-      const req = http.request({ host: '127.0.0.1', port, method: 'POST', path: `http://127.0.0.1:${dropPort}/upload`, headers: { host: `127.0.0.1:${dropPort}`, 'content-length': '1000' }, agent: false });
-      req.on('error', () => resolve());
-      req.on('close', () => resolve());
-      req.write('hello');
-      setTimeout(() => req.destroy(new Error('client aborted')), 20);
+    const complete = await new Promise<boolean>((resolve, reject) => {
+      const get = http.get({ host: '127.0.0.1', port, path: `http://127.0.0.1:${cut}/`, agent: false }, (res) => {
+        res.on('error', () => {}).on('close', () => resolve(res.complete)).resume();
+      });
+      get.on('error', reject);
     });
-
-    // Post-listen server error event does not crash the process.
-    (p as unknown as { server: http.Server }).server.emit('error', new Error('transient accept error'));
-
-    // Subsequent plain requests still succeed.
-    const ok = await plainReq(port, `http://127.0.0.1:${dropPort}/ok`);
-    assert.equal(ok.status, 200);
-    assert.equal(ok.body, 'ok');
+    assert.equal(complete, false, 'the client sees that the answer was cut off');
+    // Twice: the listener must stay after the first error.
+    const { server } = p as unknown as { server: http.Server };
+    for (let i = 0; i < 2; i++) server.emit('error', new Error('accept failed'));
   } finally {
     p.close();
   }

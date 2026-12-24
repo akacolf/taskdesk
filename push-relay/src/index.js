@@ -1,4 +1,4 @@
-// Taskdesk push relay (Cloudflare Worker). A self-hosted Taskdesk server has no Apple push key for the public iPhone
+// Dreamshift push relay (Cloudflare Worker). A self-hosted Dreamshift server has no Apple push key for the public iPhone
 // app and no Firebase key for the public Android app, so it sends through here (server/pushrelay.ts). What the relay
 // sees and keeps is the minimum to deliver:
 //   - a phone's push token (APNs or FCM), its environment and the hash of a secret (one row per server that signed the
@@ -6,8 +6,8 @@
 //     token is gone),
 //   - per send: the phone's handle, an encrypted blob only the phone can open (AES-256-GCM with a key the phone gave
 //     its own server), the badge number and an opaque collapse id. Never a task, a question or a name.
-// The notification Apple delivers always says "Taskdesk / A task needs you"; the app's notification service extension
-// (ios/TaskdeskNotify) replaces that with the decrypted text on the phone. Without the key nobody can put their own
+// The notification Apple delivers always says "Dreamshift / A chat needs you"; the app's notification service extension
+// (ios/DreamshiftNotify) replaces that with the decrypted text on the phone. Without the key nobody can put their own
 // text on the screen. Android gets a data message only (no notification of Firebase's own): `e` = the blob; the app
 // (android/: push/PushSeal.kt) opens it and shows the notification itself.
 // Limits: 20 sign-ups per network address and hour, 200 sends per phone and hour, 2000 per day.
@@ -19,30 +19,38 @@
 const BASE = '/api/taskdesk-push/v1';
 const MAX_BODY = 8 * 1024;
 export const LIMITS = { registerPerHour: 20, sendPerHour: 200, sendPerDay: 2000 };
-/** A phone may save several Taskdesk servers and each signs it up on its own: rows kept per push token. */
+/** A phone may save several Dreamshift servers and each signs it up on its own: rows kept per push token. */
 export const MAX_PER_TOKEN = 8;
+/** Only a row unused for this long (30 days) may be cleared when a token is at MAX_PER_TOKEN. */
+export const STALE_MS = 30 * 86400_000;
 const HOSTS = { production: 'https://api.push.apple.com', development: 'https://api.sandbox.push.apple.com' };
 const TOKEN_RE = /^[0-9a-f]{64,200}$/;
 const FCM_TOKEN_RE = /^[A-Za-z0-9_:-]{100,4096}$/;
 const ID_RE = /^[A-Za-z0-9_-]{16,64}$/;
 const SEALED_RE = /^[A-Za-z0-9+/]+={0,2}$/;
 const COLLAPSE_RE = /^[A-Za-z0-9_-]{1,64}$/;
-export const GENERIC = { title: 'Taskdesk', body: 'A task needs you' };
+export const GENERIC = { title: 'Dreamshift', body: 'A chat needs you' };
 
 const json = (status, body, headers = {}) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store', ...headers } });
 
 /** A sign-up: an APNs token (hex) and its environment, or an FCM registration token (`platform: 'fcm'`, case kept). */
 export function checkRegister(b) {
   if (!b || typeof b !== 'object') return { error: 'invalid' };
+  let replace;
+  if (b.handle !== undefined || b.secret !== undefined) {
+    if (typeof b.handle !== 'string' || !ID_RE.test(b.handle)) return { error: 'invalid', field: 'handle' };
+    if (typeof b.secret !== 'string' || !ID_RE.test(b.secret)) return { error: 'invalid', field: 'secret' };
+    replace = { handle: b.handle, secret: b.secret };
+  }
   if (b.platform === 'fcm') {
     const token = typeof b.token === 'string' ? b.token : '';
     if (!FCM_TOKEN_RE.test(token)) return { error: 'invalid', field: 'token' };
-    return { token, env: 'production', platform: 'fcm' };
+    return { token, env: 'production', platform: 'fcm', ...replace };
   }
   const token = typeof b.token === 'string' ? b.token.toLowerCase() : '';
   if (!TOKEN_RE.test(token)) return { error: 'invalid', field: 'token' };
   const env = b.env === 'development' ? 'development' : 'production';
-  return { token, env, platform: 'apns' };
+  return { token, env, platform: 'apns', ...replace };
 }
 
 /** A send: who (handle + secret) and what (type, the sealed blob, badge, collapse id, urgent). */
@@ -234,13 +242,26 @@ async function register(req, env) {
   const handle = randomId(18);
   const secret = randomId(24);
   const now = Date.now();
-  // One row per sign-up: a phone with several Taskdesk servers is signed up by each of them (its own handle and
-  // secret), and the other servers' handles keep working. At most MAX_PER_TOKEN rows per token: the ones used least
-  // recently (`last`, then `created`) go.
-  await env.DB.batch([
-    env.DB.prepare('INSERT INTO devices (handle, token, env, platform, secret_hash, created, last) VALUES (?, ?, ?, ?, ?, ?, ?)').bind(handle, b.token, b.env, b.platform, await sha256(secret), now, now),
-    env.DB.prepare('DELETE FROM devices WHERE token = ? AND handle NOT IN (SELECT handle FROM devices WHERE token = ? ORDER BY last DESC, created DESC LIMIT ?)').bind(b.token, b.token, MAX_PER_TOKEN),
-  ]);
+  // Authenticated rotation: a server holding its own handle + secret for this token replaces its own row.
+  if (b.handle && b.secret) {
+    const existing = await device(env, b.handle, b.secret);
+    if (!existing || existing.token !== b.token) return json(401, { ok: false, error: 'unknown' });
+    await env.DB.batch([
+      env.DB.prepare('DELETE FROM devices WHERE handle = ?').bind(existing.handle),
+      env.DB.prepare('INSERT INTO devices (handle, token, env, platform, secret_hash, created, last) VALUES (?, ?, ?, ?, ?, ?, ?)').bind(handle, b.token, b.env, b.platform, await sha256(secret), now, now),
+    ]);
+    return json(200, { ok: true, handle, secret });
+  }
+  // One row per sign-up: a phone with several Dreamshift servers is signed up by each of them (its own handle and
+  // secret), and the other servers' handles keep working. Never let an unauthenticated sign-up evict another server's
+  // active row: only rows unused for STALE_MS (30 days) may be cleared at MAX_PER_TOKEN, otherwise refuse with 429.
+  const countRow = await env.DB.prepare('SELECT COUNT(*) AS n FROM devices WHERE token = ?').bind(b.token).first();
+  if ((countRow?.n ?? 0) >= MAX_PER_TOKEN) {
+    await env.DB.prepare('DELETE FROM devices WHERE handle IN (SELECT handle FROM devices WHERE token = ? AND last < ? ORDER BY last ASC, created ASC LIMIT 1)').bind(b.token, now - STALE_MS).run();
+    const after = await env.DB.prepare('SELECT COUNT(*) AS n FROM devices WHERE token = ?').bind(b.token).first();
+    if ((after?.n ?? 0) >= MAX_PER_TOKEN) return json(429, { ok: false, error: 'too_many_registrations' });
+  }
+  await env.DB.prepare('INSERT INTO devices (handle, token, env, platform, secret_hash, created, last) VALUES (?, ?, ?, ?, ?, ?, ?)').bind(handle, b.token, b.env, b.platform, await sha256(secret), now, now).run();
   return json(200, { ok: true, handle, secret });
 }
 

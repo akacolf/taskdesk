@@ -11,6 +11,8 @@ test('bar and tokens', () => {
   assert.equal(tok(168_000), '168k');
   assert.equal(tok(1_000_000), '1M');
   assert.equal(tok(1_500_000), '1.5M');
+  assert.equal(tok(999_499), '999k');
+  assert.equal(tok(999_600), '1M');
   assert.equal(resetIn(now + 125 * 60_000, now), 'resets in 2 h 5 min');
   assert.equal(resetIn(null, now), null);
 });
@@ -27,6 +29,7 @@ test('/context: share, window and last compaction', () => {
   assert.match(t, /Compacts at: +400k/);
   assert.match(t, /Free: +232k tokens/);
   assert.match(t, /Compacted 1× · last 3 h ago \(400k → 30k\)/);
+  assert.match(t, /Compact at: Settings › AI providers › Advanced ·/);
 });
 
 test('/status: branch and session', () => {
@@ -42,12 +45,15 @@ test('/usage: limits and this task', () => {
   assert.match(t, /30% used\nresets in 1 h/);
   assert.match(t, /Current week\n.*70% used/);
   assert.match(t, /Cost: +\$1\.23 at list price/);
-  assert.doesNotMatch(slashOutput('usage', { ...base, limits: { email: 'a@example.com', fiveHour: { pct: 1, resetsAt: null }, sevenDay: null, noFiveHour: true } }, now), /Current session/);
+  const noFive = slashOutput('usage', { ...base, limits: { email: 'a@example.com', fiveHour: { pct: 1, resetsAt: null }, sevenDay: null, noFiveHour: true } }, now);
+  assert.doesNotMatch(noFive, /Current session/);
+  assert.match(noFive, /No usage known yet for this account\./);
 });
 
 test('/todos and /agents, also empty', () => {
   assert.match(slashOutput('todos', { ...base, steps: [{ content: 'Read', status: 'completed' }, { content: 'Fix', status: 'in_progress' }, { content: 'Test', status: 'pending' }] }, now), /☒ Read\n▶ Fix\n☐ Test/);
   assert.match(slashOutput('todos', base, now), /No step list/);
   assert.match(slashOutput('agents', { ...base, subagents: [{ description: 'Search the code', type: 'Explore', status: 'running', startedAt: now - 120_000, toolUses: 5 }] }, now), /● Search the code \(Explore\)\n {2}running 2 min · 5 tools/);
+  assert.match(slashOutput('agents', { ...base, subagents: [{ description: 'Find the config', type: 'Explore', status: 'completed', startedAt: now - 20_000, endedAt: now - 2_000, toolUses: 1 }] }, now), /completed · took 18 s · 1 tool$/m);
   assert.match(slashOutput('agents', base, now), /No subagents/);
 });

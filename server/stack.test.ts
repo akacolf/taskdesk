@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { applyChange, decisionsText, flushAt, GRACE_MS, BUNDLE_MAX_MS, openCards, pick, stackSummary, undo, unfinished, type Stack } from './stack.ts';
+import { applyChange, decisionsText, flushAt, GRACE_MS, BUNDLE_MAX_MS, openCards, pick, SKIP, stackSummary, undo, unfinished, type Stack } from './stack.ts';
 
 const card = (id: string, extra: Record<string, unknown> = {}) => ({ id, question: `Merge ${id}?`, options: [{ label: 'Merge' }, { label: 'Later' }, { label: 'Decline', reply: 'Decline it with a thank-you' }], ...extra });
 const empty: Stack = { title: 'PR round 2', cards: [] };
@@ -54,6 +54,18 @@ test('a new explain keeps the rev; a new question voids a decision not started y
   assert.match(r.notes!.join(), /voided/);
 });
 
+test('an update with an empty list or text clears that field', () => {
+  let s = made(['pr-1']);
+  s = applyChange(s, { add: [card('pr-2', { after: ['pr-1'], risks: ['Breaks CI'], explain: 'Plain words', context: 'Rebased on master', items: [{ label: 'a' }, { label: 'b' }] })] }).stack!;
+  s = applyChange(s, { update: [{ id: 'pr-2', after: [], risks: [], explain: '', context: '', items: [] }] }).stack!;
+  const c = s.cards[1];
+  assert.deepEqual([c.after, c.risks, c.explain, c.context, c.items], [undefined, undefined, undefined, undefined, undefined]);
+  // a field the update leaves out stays
+  s = applyChange(s, { update: [{ id: 'pr-2', risks: ['Slow build'] }] }).stack!;
+  s = applyChange(s, { update: [{ id: 'pr-2', explain: 'New words' }] }).stack!;
+  assert.deepEqual(s.cards[1].risks, ['Slow build']);
+});
+
 test('withdraw, status and back', () => {
   let s = made(['pr-1', 'pr-2', 'pr-3']);
   s = applyChange(s, { withdraw: [{ id: 'pr-3', why: 'covered by #2010' }] }).stack!;
@@ -82,14 +94,20 @@ test('undo: silent before it is sent, reopened after, a question once it runs', 
   let s = made(['a']);
   s = (pick(s, { card: 'a', option: 0, rev: 1 }) as { stack: Stack }).stack;
   const u1 = undo(s, 'a');
-  assert.ok('kind' in u1 && u1.kind === 'silent' && u1.stack.cards[0].state === 'open');
+  assert.ok('kind' in u1 && u1.kind === 'silent' && u1.stack.cards[0].state === 'open' && u1.stack.cards[0].rev === 2);
   s.cards[0].decision!.sent = true;
   const u2 = undo(s, 'a');
-  assert.ok('kind' in u2 && u2.kind === 'reopened' && u2.stack.cards[0].state === 'open');
+  assert.ok('kind' in u2 && u2.kind === 'reopened' && u2.stack.cards[0].state === 'open' && u2.stack.cards[0].rev === 2);
   s.cards[0].state = 'running';
   const u3 = undo(s, 'a');
   assert.ok('kind' in u3 && u3.kind === 'ask' && u3.stack.cards[0].state === 'running');
   assert.ok('error' in undo(made(['b']), 'b'));
+  // closed stack and withdrawn cards refuse undo; closed stack has no unsent flush
+  const closed = { ...s, closed: 'Closed by Janik' };
+  assert.ok('error' in undo(closed, 'a'));
+  assert.equal(flushAt(closed), null);
+  const w = applyChange(s, { withdraw: [{ id: 'a', why: 'gone' }] }).stack!;
+  assert.ok('error' in undo(w, 'a'));
 });
 
 test('picks go to the agent after the grace time, bundled, but never later than the bundle limit', () => {
@@ -115,6 +133,29 @@ test('the agent reads each decision with its note and what was left out', () => 
   assert.match(stackSummary(s), /\[ci\] decided → Merge \(not sent yet\)/);
 });
 
+test('the chosen option\'s description and reply reach the agent word for word, in the message and when it reads the stack', () => {
+  const draft = 'Hey Alex,\ngo ahead and remove it :)';
+  const opts = [{ label: 'Send draft', description: draft, reply: 'Send the draft to Alex in the thread' }, { label: 'Skip' }];
+  let s = applyChange(empty, { add: [{ id: 'slack-1', question: 'Reply to Alex?', options: opts }, { id: 'slack-2', question: 'Reply to Bob?', options: opts }, { id: 'plain', question: 'Merge?', options: [{ label: 'Merge' }] }] }).stack!;
+  s = (pick(s, { card: 'slack-1', option: 0, rev: 1 }) as { stack: Stack }).stack;
+  s = (pick(s, { card: 'slack-2', option: 0, rev: 1 }) as { stack: Stack }).stack;
+  s = (pick(s, { card: 'plain', option: 0, rev: 1 }) as { stack: Stack }).stack;
+  assert.equal(s.cards[0].decision?.description, draft);
+  const t = decisionsText(s, s.cards, 'Alice');
+  assert.match(t, /\[slack-1\] Reply to Alex\?\n {2}→ Send draft\n {2}Option text: Hey Alex,\n {4}go ahead and remove it :\)\n {2}Reply: Send the draft to Alex in the thread/);
+  // An option with only a label adds nothing.
+  assert.match(t, /\[plain\] Merge\?\n {2}→ Merge\n\n/);
+  // Read back: in full while the agent still has to act on it, one line once it is done.
+  const r = applyChange(s, { status: [{ id: 'slack-1', state: 'running' }, { id: 'slack-2', state: 'done', note: 'sent' }] }).stack!;
+  const sum = stackSummary(r);
+  assert.match(sum, /\[slack-1\] running → Send draft \(not sent yet\) · Reply to Alex\?\n {4}Option text: Hey Alex,\n {6}go ahead and remove it :\)\n {4}Reply: Send the draft to Alex in the thread/);
+  assert.match(sum, /\[slack-2\] done → Send draft \(not sent yet\) · sent · Reply to Bob\?\n- \[plain\]/);
+  assert.doesNotMatch(sum.split('[slack-2]')[1], /Option text/);
+  // A decision stored before the description was kept reads it from the card's option.
+  const old = { ...s, cards: s.cards.map((c) => (c.id === 'slack-1' ? { ...c, decision: { option: 0, label: 'Send draft', reply: 'Send the draft to Alex in the thread', at: 1 } } : c)) };
+  assert.match(decisionsText(old, [old.cards[0]], 'Alice'), /Option text: Hey Alex,/);
+});
+
 test('unfinished: waiting, running and unsent picks keep the task from done', () => {
   let s = made(['a', 'b']);
   assert.equal(unfinished(s).length, 2);
@@ -123,4 +164,43 @@ test('unfinished: waiting, running and unsent picks keep the task from done', ()
   s = applyChange(s, { withdraw: [{ id: 'b', why: 'gone' }] }).stack!;
   assert.equal(unfinished(s).length, 0);
   assert.equal(unfinished({ ...made(['x']), closed: 'Archived' }).length, 0);
+});
+
+test('a card text cut at its limit never ends in half an emoji (the iPhone cannot read a lone surrogate)', () => {
+  const label = `${'a'.repeat(59)}🚀 now`;
+  const r = applyChange(empty, { add: [card('e', { question: `${'q'.repeat(399)}🚀?`, options: [{ label }, { label: 'Later' }] })] });
+  assert.ok(r.stack, r.error);
+  const c = r.stack.cards[0];
+  assert.equal(c.options[0].label, 'a'.repeat(59));
+  assert.equal(c.question, 'q'.repeat(399));
+});
+
+test('skip decides a card without an option; instructions alone are the answer; undo opens it again', () => {
+  let s = made(['a', 'b']);
+  const r = pick(s, { card: 'a', option: SKIP, rev: 1 }, 1000);
+  assert.ok('stack' in r);
+  assert.equal(r.card.state, 'decided');
+  assert.equal(r.card.decision?.label, 'Skipped');
+  assert.match(decisionsText(r.stack, [r.card], 'Tim'), /Skipped: the person wants nothing done/);
+  s = r.stack;
+  const n = pick(s, { card: 'b', option: SKIP, rev: 1, note: 'Open a new task for this' }, 1000);
+  assert.ok('stack' in n);
+  assert.equal(n.card.decision?.label, 'Instructions only');
+  assert.match(decisionsText(n.stack, [n.card], 'Tim'), /follow the note[\s\S]*Open a new task for this/);
+  const u = undo(n.stack, 'a');
+  assert.ok('stack' in u);
+  assert.equal(u.stack.cards[0].state, 'open');
+  assert.ok('error' in pick(s, { card: 'b', option: -2, rev: 1 }));
+});
+
+test('a pick note and an open question in the summary keep whole characters at their limits', () => {
+  const s = made(['pr-1']);
+  const note = `${'n'.repeat(1999)}\u{1F600}tail`;
+  const r = pick(s, { card: 'pr-1', option: 0, rev: 1, note }, 1000);
+  assert.ok('stack' in r);
+  assert.equal(r.card.decision?.note, 'n'.repeat(1999));
+  const q = `${'q'.repeat(119)}\u{1F600}tail`;
+  const withQa = { ...r.stack, cards: [{ ...r.card, qa: [{ id: 'q1', q, at: 1 }] } as never] };
+  const summary = stackSummary(withQa);
+  assert.ok(summary.includes(`open question "q1": ${'q'.repeat(119)} (answer with card_answer)`), summary);
 });

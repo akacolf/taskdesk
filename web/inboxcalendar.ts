@@ -2,10 +2,13 @@
 // Inbox reads, merged and labelled by account. Pure rules shared by the service (server/inboxcalendar.ts) and the page
 // (web/InboxCalendar.tsx): the day's bounds in the person's time zone, one event's shape, the join link of a meeting,
 // the merge and sort. Tests web/inboxcalendar.test.ts.
+import { instantOf, wallOf } from './wallclock.ts';
+import { clip } from './imagerefs.ts';
 
 /** One event as the kit reads it from the Calendar API (kit/lib/inboxsync.mjs `readAgenda`), trimmed. */
 export type RawEvent = {
   id: string;
+  iCalUID?: string;
   summary?: string;
   start?: { dateTime?: string; date?: string };
   end?: { dateTime?: string; date?: string };
@@ -26,6 +29,7 @@ export type Join = { url: string; kind: JoinKind };
 
 export type CalEvent = {
   id: string;
+  iCalUID?: string;
   /** The Inbox channel (a Gmail source) it came from, and that account's name for the label. */
   source: string;
   account: string;
@@ -68,8 +72,15 @@ export function zoneOffset(at: number, tz: string): number {
 /** The instant of a wall-clock midnight in a zone (also on days that switch to or from summer time). */
 function midnight(y: number, m: number, d: number, tz: string): number {
   const guess = Date.UTC(y, m - 1, d);
+  // If midnight occurs twice, the first occurrence starts the day.
+  const first = instantOf(guess, -Infinity, tz);
+  if (first !== null && wallOf(first, tz) === guess) return first;
   let t = guess - zoneOffset(guess, tz);
   t = guess - zoneOffset(t, tz);
+  // Where the clocks jump at midnight (Chile, Cuba, the Azores) that day has no 00:00: it starts at the jump, so step
+  // forward from the hour before to the first instant that shows the day.
+  const day = `${y}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+  for (let i = 0; i < 16 && dayOf(t, tz) < day; i++) t += 15 * 60_000;
   return t;
 }
 
@@ -114,7 +125,7 @@ export function dayRange(day: string, tz: string): [number, number] {
 const MEET = /^https:\/\/meet\.google\.com\/[a-z0-9-]+/i;
 const ZOOM = /^https:\/\/([\w-]+\.)?zoom\.(us|com)\/(j|my|w|s)\/[\w.?=&%-]+/i;
 const TEAMS = /^https:\/\/teams\.(microsoft|live)\.com\/(l\/meetup-join|meet)\/\S+/i;
-const WEBEX = /^https:\/\/([\w-]+\.)?webex\.com\/\S+/i;
+const WEBEX = /^https:\/\/(?!help\.)([\w-]+\.)?webex\.com\/\S+/i;
 
 /** Which meeting service a link joins, or null when it is no meeting link. */
 export function joinKind(url: string): JoinKind | null {
@@ -125,20 +136,22 @@ export function joinKind(url: string): JoinKind | null {
   return null;
 }
 
-/** Web addresses in a text (location, description), https only, trailing punctuation cut. */
+/** Web addresses in a text (location, description), https only, trailing punctuation cut. An address also ends at the
+ *  punctuation of Chinese, Japanese, Amharic, Arabic, Urdu (its full stop, U+06D4) and Hindi (the danda, U+0964). */
 export function urlsIn(text: string | undefined): string[] {
   const out: string[] = [];
-  for (const m of String(text ?? "").matchAll(/https:\/\/[^\s<>"'()]+/g)) out.push(m[0].replace(/[.,;:!?)\]>]+$/, ""));
+  for (const m of String(text ?? "").matchAll(/https:\/\/[^\s<>"'()（），。；！？、\u1361-\u1368\u060c\u061b\u061f\u06d4\u0964\u0965]+/gi)) out.push(m[0].replace(/[.,;:!?)\]>]+$/, ""));
   return out;
 }
 
 /** The meeting link of an event: Google Meet's own, a conference add-on's video link, then a Meet, Zoom, Teams or
- *  Webex link in the location or the description. Only https; none: undefined. */
+ *  Webex link in the location or the description (trailing punctuation cut, `urlsIn`). Only https; none: undefined. */
 export function joinLink(e: Pick<RawEvent, "hangoutLink" | "video" | "location" | "urls">): Join | undefined {
   const ok = (u: unknown): u is string => typeof u === "string" && /^https:\/\//i.test(u) && u.length < 2000;
   if (ok(e.hangoutLink)) return { url: e.hangoutLink, kind: joinKind(e.hangoutLink) ?? "meet" };
   for (const v of e.video ?? []) if (ok(v)) return { url: v, kind: joinKind(v) ?? "other" };
-  for (const u of [...urlsIn(e.location), ...(e.urls ?? [])]) if (ok(u) && joinKind(u)) return { url: u, kind: joinKind(u)! };
+  // The description's links come as they stand in its text, so the full stop or comma of a sentence is cut here too.
+  for (const u of [...urlsIn(e.location), ...(e.urls ?? []).flatMap((x) => urlsIn(x))]) if (ok(u) && joinKind(u)) return { url: u, kind: joinKind(u)! };
   return undefined;
 }
 
@@ -159,20 +172,21 @@ export function toEvent(r: RawEvent, source: string, account: string, tz: string
     if (!Number.isFinite(start)) return null;
     if (!Number.isFinite(end) || end < start) end = start;
   }
-  const loc = typeof r.location === "string" ? r.location.replace(/\s+/g, " ").trim().slice(0, 300) : "";
+  const loc = typeof r.location === "string" ? clip(r.location.replace(/\s+/g, " ").trim(), 300) : "";
   const join = joinLink(r);
   return {
     id: `${source}:${r.id}`,
+    ...(typeof r.iCalUID === "string" && r.iCalUID ? { iCalUID: r.iCalUID } : {}),
     source,
     account,
-    title: (typeof r.summary === "string" && r.summary.trim().slice(0, 300)) || "",
+    title: (typeof r.summary === "string" && clip(r.summary.trim(), 300)) || "",
     start,
     end,
     allDay,
     // A location that is only the meeting link says nothing more than the Join button.
     ...(loc && !(join && loc === join.url) ? { location: loc } : {}),
     ...(join ? { join } : {}),
-    ...(typeof r.htmlLink === "string" && /^https:\/\/(www\.)?google\.com\/calendar\//.test(r.htmlLink) ? { url: r.htmlLink } : {}),
+    ...(typeof r.htmlLink === "string" && /^https:\/\/(?:(?:www|calendar)\.)?google\.com\/calendar\//.test(r.htmlLink) ? { url: r.htmlLink } : {}),
     ...(r.self === "declined" ? { declined: true } : {}),
     ...(r.self === "tentative" ? { tentative: true } : {}),
   };
@@ -182,16 +196,37 @@ export function toEvent(r: RawEvent, source: string, account: string, tz: string
 export const onDay = (e: Pick<CalEvent, "start" | "end">, [from, to]: [number, number]) => (e.end > e.start ? e.start < to && e.end > from : e.start >= from && e.start < to);
 
 /** Every account's events of one day, merged: all-day first, then by start, then by end, then by title. The same
- *  meeting in two of the person's calendars (an invite to both accounts) shows once, under the first account. */
+ *  meeting in two of the person's calendars (an invite to both accounts) shows once. When the copies share a provider
+ *  UID, one the person has not declined takes precedence over a declined copy, and a Join link either copy has stays. */
 export function mergeAgenda(lists: CalEvent[][], range: [number, number]): CalEvent[] {
-  const seen = new Set<string>();
+  const seen = new Map<string, number[]>();
   const out: CalEvent[] = [];
-  for (const e of lists.flat()) {
-    if (!onDay(e, range)) continue;
-    const key = `${e.allDay ? "d" : "t"}|${e.start}|${e.end}|${e.title.toLowerCase()}|${e.join?.url ?? ""}`;
-    if (e.title && seen.has(key)) continue;
-    seen.add(key);
-    out.push(e);
+  for (const list of lists) {
+    // Keep each account's distinct events; a copy in another account can only hide one occurrence.
+    const counts = new Map<string, number>();
+    for (const e of list) {
+      if (!onDay(e, range)) continue;
+      // Copies of an invite share its iCalUID; each occurrence of a series has its own time.
+      // Older kits omit the UID, so retain their title/time/link comparison.
+      const key = e.iCalUID ? JSON.stringify([e.iCalUID, e.allDay, e.start, e.end]) : `${e.allDay ? "d" : "t"}|${e.start}|${e.end}|${e.title.toLowerCase()}|${e.join?.url ?? ""}`;
+      const occurrence = counts.get(key) ?? 0;
+      counts.set(key, occurrence + 1);
+      const positions = seen.get(key) ?? [];
+      const previous = positions[occurrence];
+      // An untitled event is safe to match only when the provider gave it an identity.
+      if ((e.iCalUID || e.title) && previous !== undefined) {
+        const kept = out[previous]!;
+        const sameResponse = !!kept.declined === !!e.declined && !!kept.tentative === !!e.tentative;
+        if (e.iCalUID && ((kept.declined && !e.declined) || (sameResponse && !kept.join && e.join))) out[previous] = e;
+        const winner = out[previous]!;
+        const other = winner === kept ? e : kept;
+        if (!winner.join && other.join) out[previous] = { ...winner, join: other.join };
+        continue;
+      }
+      positions[occurrence] = out.length;
+      seen.set(key, positions);
+      out.push(e);
+    }
   }
   return out.sort((a, b) => Number(b.allDay) - Number(a.allDay) || a.start - b.start || a.end - b.end || a.title.localeCompare(b.title));
 }

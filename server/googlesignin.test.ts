@@ -1,4 +1,4 @@
-// "Sign in again" for a Google account (server/googlesignin.ts): what Taskdesk clicks on each of Google's pages, the
+// "Sign in again" for a Google account (server/googlesignin.ts): what Dreamshift clicks on each of Google's pages, the
 // ticket (only that person, 15 min), the job (the kit's sign-in plus the browser; a password page stops it and keeps
 // the tab), the way back into the iPhone app or the web app.
 import { test } from 'node:test';
@@ -109,8 +109,55 @@ test('job: Google wants a password → the kit is stopped, the error says what t
   await G.runJob(alice, j);
   assert.ok(stopped);
   assert.equal(j.state, 'error');
-  assert.match(j.error!, /^Google needs a sign-in in the server browser: open Taskdesk › Browser and sign in to sam@work\.example/);
+  assert.match(j.error!, /^Google needs a sign-in in the server browser: open Dreamshift › Browser and sign in to sam@work\.example/);
   assert.match(j.to!, /^taskdesk:\/\/logins\?connectorLogin=google-work&error=Google\+needs/);
+});
+
+test('job on a sealed connector: a failure shows on its row (needs-login with the error) until a sign-in succeeds', async () => {
+  // The kit's row of a sealed Google account (signed in while its seal opens), with what withSeal adds from the job.
+  const row = (signedInAt = '2026-12-12T00:00:00Z') => {
+    const failed = L.signinFailedOf('alice', 'google-sealed', signedInAt);
+    const c = { name: 'google-sealed', kind: 'local', email: EMAIL, loginable: true, signedIn: true, level: 'approval' as const, sealed: true, signedInAt, ...(failed ? { signinFailed: failed } : {}) };
+    return L.summarize({ person: 'alice', port: 1, connectors: [c] }, []).connectors[0];
+  };
+  // An earlier test's failure of another connector does not count here.
+  assert.ok(L.signinFailedOf('alice', 'google-work'));
+  assert.equal(row().state, 'ok');
+  G.setGoogleSigninIo({ login: async (_p, _n, onLine) => (onLine(URL_LINE), { ok: false, error: 'login: google-sealed: exited early (1)' }), browser: async () => null, drive: async () => 'stuck', done: () => {} });
+  const j = G.ticketJob(G.googleTicket('alice', 'google-sealed', EMAIL), 'alice', 'google-sealed')!;
+  await G.runJob(alice, j);
+  assert.equal(j.state, 'error');
+  const bad = row();
+  assert.equal(bad.state, 'needs-login');
+  assert.equal(bad.error, `${L.SIGNIN_FAILED}${j.error}`);
+  assert.ok(bad.errorAt);
+  assert.equal(bad.canLogin, true);
+  assert.equal(L.reasonOf(bad), bad.error, 'Needs you, the notice and the push say why');
+  // A sign-in the kit recorded after the failure (`taskdesk login` in a terminal) ends it; so does a job that succeeds.
+  assert.equal(row(new Date(Date.now() + 1000).toISOString()).state, 'ok');
+  G.setGoogleSigninIo({ login: async (_p, _n, onLine) => (onLine(URL_LINE), { ok: true }), drive: async () => 'done' });
+  const ok = G.ticketJob(G.googleTicket('alice', 'google-sealed', EMAIL), 'alice', 'google-sealed')!;
+  await G.runJob(alice, ok);
+  assert.equal(ok.state, 'ok');
+  assert.equal(L.signinFailedOf('alice', 'google-sealed'), null);
+  assert.equal(row().state, 'ok');
+});
+
+test('a mismatched account ends the wait and explains a signed-out connector until the next successful sign-in', async () => {
+  const name = 'google-alias';
+  const error = 'Google returned sam@work.example instead of sam@old.example. Check the access settings on the existing connector for that account.';
+  G.setGoogleSigninIo({ login: async () => ({ ok: false, error }), done: () => {} });
+  const job = G.ticketJob(G.googleTicket(alice.id, name, 'sam@old.example'), alice.id, name)!;
+  await G.runJob(alice, job);
+  assert.deepEqual(G.ownAddressEnd(job), { message: error });
+  const row = (signedIn: boolean) => {
+    const status = L.withSeal({ person: alice.id, port: 1, connectors: [{ name, kind: 'local', loginable: true, signedIn }] }, alice.id);
+    return L.summarize(status, []).connectors[0];
+  };
+  assert.equal(row(false).error, L.SIGNIN_FAILED + error);
+  assert.equal(row(true).state, 'ok', 'a working unsealed connector stays usable');
+  L.noteSignin(alice.id, name, null);
+  assert.equal(row(false).error, undefined);
 });
 
 test('the route: status only with the ticket, the page escapes the address', async () => {
@@ -131,5 +178,96 @@ test('the route: status only with the ticket, the page escapes the address', asy
   const c = res();
   G.googleRoute({ id: 'bob', linuxUser: 'td-bob' }, c as never, new URL(`https://td.example/oauth/google/google-work/status?t=${t}`));
   assert.equal(c.status, 403, 'not bob\'s');
+  const bad = res();
+  G.googleRoute(alice, bad as never, new URL('https://td.example/oauth/google/%E0%A4%A/status?t=nope'));
+  assert.equal(bad.status, 403, 'malformed percent encoding returns 403 instead of throwing URIError');
   assert.doesNotMatch(G.waitPage('<b>@x', '/s'), /<b>@x/);
+});
+
+test('job: browser or drive rejection aborts login without unhandledRejection', async () => {
+  const unhandled: unknown[] = [];
+  const onUnhandled = (e: unknown) => unhandled.push(e);
+  process.on('unhandledRejection', onUnhandled);
+  try {
+    let stopped = false;
+    G.setGoogleSigninIo({
+      login: (_p, _name, onLine, signal) =>
+        new Promise((resolve) => {
+          onLine(URL_LINE);
+          signal?.addEventListener('abort', () => ((stopped = true), resolve({ ok: false, error: 'stopped' })));
+        }),
+      browser: async () => {
+        throw new Error('CDP closed');
+      },
+      drive: async () => 'done',
+      done: () => {},
+    });
+    const t1 = G.googleTicket('alice', 'google-work', EMAIL);
+    const j1 = G.ticketJob(t1, 'alice', 'google-work')!;
+    await G.runJob(alice, j1);
+    assert.equal(stopped, true);
+    assert.equal(j1.state, 'error');
+    assert.equal(j1.error, 'CDP closed');
+
+    assert.deepEqual(unhandled, []);
+  } finally {
+    process.off('unhandledRejection', onUnhandled);
+  }
+});
+
+test('drive: tries scripted click first in background tab, and activates tab before mouse events only if stuck', async () => {
+  const calls: string[] = [];
+  const pages: import('./googlesignin.ts').Snapshot[] = [
+    page({ path: '/signin/oauth/id', text: 'Sign in to taskdesk', items: [item(0, 'Continue')] }),
+    page({ host: 'localhost', path: '/oauth2callback' }),
+  ];
+  let idx = 0;
+  const cdp = {
+    async call(method: string, params?: Record<string, unknown>) {
+      calls.push(method);
+      if (method === 'Target.createTarget') return { targetId: 't1' };
+      if (method === 'Target.attachToTarget') return { sessionId: 's1' };
+      if (method === 'Runtime.evaluate') {
+        const expr = String(params?.expression ?? '');
+        if (expr.includes('data-td-i="0"') && expr.includes('.click()')) {
+          idx++;
+          return { result: { value: true } };
+        }
+        return { result: { value: pages[Math.min(idx, pages.length - 1)] } };
+      }
+      return {};
+    },
+  };
+  let closed = false;
+  const res = await G.drive({ cdp: cdp as never, close: () => (closed = true) }, 'https://accounts.google.com/o/oauth2/auth', EMAIL, new AbortController().signal, () => {}, { pollMs: 1, afterClickMs: 1 });
+  assert.equal(res, 'done');
+  assert.equal(closed, true);
+  assert.equal(calls.includes('Input.dispatchMouseEvent'), false, 'fast path never dispatches mouse events to a background tab');
+  assert.equal(calls.includes('Target.activateTarget'), false, 'fast path stays in the background');
+
+  // If scripted click does not advance the page, the retry activates the tab and sends mouse events.
+  const retryCalls: string[] = [];
+  let advanced = false;
+  const retryCdp = {
+    async call(method: string, params?: Record<string, unknown>) {
+      retryCalls.push(method);
+      if (method === 'Target.createTarget') return { targetId: 't2' };
+      if (method === 'Target.attachToTarget') return { sessionId: 's2' };
+      if (method === 'Input.dispatchMouseEvent' && params?.type === 'mouseReleased') {
+        advanced = true;
+        return {};
+      }
+      if (method === 'Runtime.evaluate') {
+        const expr = String(params?.expression ?? '');
+        if (expr.includes('getBoundingClientRect') && expr.includes('scrollIntoView')) return { result: { value: { x: 100, y: 200 } } };
+        if (expr.includes('.click()')) return { result: { value: true } };
+        return { result: { value: advanced ? pages[1] : pages[0] } };
+      }
+      return {};
+    },
+  };
+  const retryRes = await G.drive({ cdp: retryCdp as never, close: () => {} }, 'https://accounts.google.com/o/oauth2/auth', EMAIL, new AbortController().signal, () => {}, { pollMs: 1, afterClickMs: 1 });
+  assert.equal(retryRes, 'done');
+  assert.ok(retryCalls.includes('Target.activateTarget'), 'activates tab before dispatching mouse events');
+  assert.equal(retryCalls.filter((m) => m === 'Input.dispatchMouseEvent').length, 3);
 });

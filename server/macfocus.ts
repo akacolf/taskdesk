@@ -1,4 +1,4 @@
-// The Mac's Taskdesk Chrome (`browser_mac`) is the person's own screen: agents may drive its tabs over CDP (no real
+// The Mac's Dreamshift Chrome (`browser_mac`) is the person's own screen: agents may drive its tabs over CDP (no real
 // pointer), but must never bring its window to the front and take the person's focus while they work.
 // Page.bringToFront and Target.activateTarget are answered here without reaching Chrome (a tab still gets selected
 // for the agent: chrome-devtools-mcp tracks the selected page itself), and new tabs open in the background.
@@ -16,7 +16,7 @@ export function macFocusFilter(raw: string): { forward?: string; reply?: string 
   } catch {
     return { forward: raw };
   }
-  if (typeof m.method !== 'string') return { forward: raw };
+  if (typeof m?.method !== 'string') return { forward: raw };
   if (RAISES.has(m.method)) {
     if (m.id === undefined) return {};
     return { reply: JSON.stringify({ id: m.id, result: {}, ...(m.sessionId !== undefined ? { sessionId: m.sessionId } : {}) }) };

@@ -1,4 +1,4 @@
-// The best open coding models on OpenRouter, kept current by Taskdesk itself (modelroute.ts uses them).
+// The best open coding models on OpenRouter, kept current by Dreamshift itself (modelroute.ts uses them).
 //
 // Two tiers: `best` (hard work; the default when a task runs on OpenRouter) and `cheap` (simple work). A weekly refresh
 // reads OpenRouter's models API (tool support, open weights, price), its public programming ranking and the list of
@@ -11,6 +11,7 @@ import path from 'node:path';
 import { DATA_DIR } from './store.ts';
 import { getProvider, listProviders, readKey, readKeyFor, updateProvider, type Provider } from './providers.ts';
 import { isMultiplayer, listPeople } from './people.ts';
+import { learnNames } from './modelnames.ts';
 
 export type OpenTiers = { best: string[]; cheap: string[] };
 export type OpenState = OpenTiers & { at: number; dropped?: { id: string; why: string }[]; /** Models that answered the live test; absent when no key was there to test. */ tested?: string[] };
@@ -42,15 +43,26 @@ export function openModel(tier: 'best' | 'cheap' = 'best'): string {
 
 // ---- The refresh (pure parts, tested in openmodels.test.ts) ----
 
-export type OrModel = { id: string; created?: number; hugging_face_id?: string | null; pricing?: { prompt?: string; completion?: string }; supported_parameters?: string[]; expiration_date?: string | null };
+export type OrModel = { id: string; name?: string; created?: number; hugging_face_id?: string | null; pricing?: { prompt?: string; completion?: string }; supported_parameters?: string[]; expiration_date?: string | null };
 export type ZdrEndpoint = { model_id: string; supported_parameters?: string[]; status?: number };
 
-/** "z-ai/glm-5.4" → "z-ai/glm-#": the family of a model (its version numbers as #). */
-export const familyOf = (id: string) => id.replace(/-\d{4}(\d{4})?$/, '').replace(/\d+(\.\d+)*/g, '#');
+/** A parameter count ("20b", "1.5b", "a3b", "e4b", "8x7b"): the model's size, not its version. */
+const SIZE = /^(\d+x)?[ae]?\d+(\.\d+)?b$/i;
+/** The parts of an id between - _ / and :, each with its size kept apart from the version numbers. */
+const parts = (id: string) => id.split(/([-_/:])/);
+/** "z-ai/glm-5.4" → "z-ai/glm-#": the family of a model (its version numbers as #, its size as it is). */
+export const familyOf = (id: string) =>
+  parts(baseOf(id))
+    .map((p) => (SIZE.test(p) ? p.toLowerCase() : p.replace(/\d+(\.\d+)*/g, '#')))
+    .join('');
 /** A dated snapshot ("…-1017", "…-20261017"): a pin, used only when the plain id has no ZDR endpoint. */
 const snapshotOf = (id: string) => /-\d{4}(\d{4})?$/.test(id);
 const baseOf = (id: string) => id.replace(/-\d{4}(\d{4})?$/, '');
-const versionOf = (id: string) => (baseOf(id).match(/\d+(\.\d+)*/g) ?? []).map((v) => v.split('.').map(Number));
+const versionOf = (id: string) =>
+  parts(baseOf(id))
+    .filter((p) => !SIZE.test(p))
+    .flatMap((p) => p.match(/\d+(\.\d+)*/g) ?? [])
+    .map((v) => v.split('.').map(Number));
 function newerVersion(a: string, b: string): number {
   const va = versionOf(a).flat();
   const vb = versionOf(b).flat();
@@ -155,6 +167,7 @@ export function refreshOpenModels(): Promise<OpenState> {
         getJson('https://openrouter.ai/api/v1/endpoints/zdr') as Promise<{ data?: ZdrEndpoint[] }>,
         (getJson('https://openrouter.ai/api/v1/models?category=programming') as Promise<{ data?: { id: string }[] }>).catch(() => ({ data: [] })),
       ]);
+      learnNames(models.data ?? []);
       const cur = openState();
       const next = nextTiers(cur, models.data ?? [], zdr.data ?? [], (ranking.data ?? []).map((m) => m.id));
       const router = listProviders().find((p) => p.kind === 'openrouter');
@@ -173,8 +186,8 @@ export function refreshOpenModels(): Promise<OpenState> {
           next[t] = ok;
         }
       }
-      // Never an empty best tier: keep the last good one.
-      const state: OpenState = { ...(next.best.length ? { best: next.best, cheap: next.cheap } : { best: cur.best, cheap: cur.cheap }), at: Date.now(), dropped: next.dropped, ...(tested ? { tested } : {}) };
+      // Never an empty best tier: keep the last good one, without postponing the next scheduled retry.
+      const state: OpenState = { ...(next.best.length ? { best: next.best, cheap: next.cheap } : { best: cur.best, cheap: cur.cheap }), at: next.best.length ? Date.now() : cur.at, dropped: next.dropped, ...(tested ? { tested } : {}) };
       if (!tested) console.warn('[openmodels] no OpenRouter key to test the models with: the list is not tested');
       fs.mkdirSync(DATA_DIR, { recursive: true });
       fs.writeFileSync(`${FILE}.tmp`, JSON.stringify(state, null, 2));

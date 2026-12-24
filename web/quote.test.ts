@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import { excerptOf, splitQuote, withQuote, sourceOf, whoOf, QUOTE_CHARS } from "./quote.ts";
+import { excerptOf, splitQuote, withQuote, sourceOf, whoOf, isQuotable, QUOTE_CHARS } from "./quote.ts";
 
 const cases = JSON.parse(fs.readFileSync(new URL("./quote.cases.json", import.meta.url), "utf8"));
 
@@ -10,6 +10,11 @@ for (const c of cases.split)
     const r = splitQuote(c.text);
     assert.deepEqual(r.quote, c.quote);
     assert.equal(r.body, c.body);
+  });
+
+for (const c of cases.source)
+  test(`sourceOf: ${c.name}`, () => {
+    assert.equal(sourceOf(c.events, { who: "the agent's message", excerpt: c.excerpt }, c.reply)?.id ?? null, c.source);
   });
 
 for (const c of cases.excerpt)
@@ -60,4 +65,16 @@ test("sourceOf finds the newest message with that excerpt", () => {
   ];
   assert.equal(sourceOf(evs, { who: "x", excerpt: "Shall I merge?" })?.id, "3");
   assert.equal(sourceOf(evs, { who: "x", excerpt: "nope" }), undefined);
+});
+
+test("isQuotable: the person's and the agent's messages, not the orchestrator's message the chat never shows", () => {
+  const user = (by: string) => ({ id: by, kind: "user", by, text: "Yes, add the test and run the whole suite." });
+  assert.deepEqual(["person", "orchestrator", "system"].filter((by) => isQuotable(user(by), new Set())), ["person"]);
+  assert.equal(isQuotable({ id: "a", kind: "assistant", text: "Added the test." }, new Set()), true);
+});
+
+test("isQuotable: a question on a card shows in the card, not as a quotable message (a queued one still shows)", () => {
+  const q = { id: "q1", kind: "user", by: "person", explain: true, text: "Does this delete files?", cardQ: { card: "c1", q: "q-1" } };
+  assert.equal(isQuotable(q, new Set()), false);
+  assert.equal(isQuotable({ ...q, queued: true }, new Set()), true);
 });

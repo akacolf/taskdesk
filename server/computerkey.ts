@@ -5,7 +5,7 @@
 // protected store, Windows Hello or the app's own dialog, electron/devicekey.cjs). One path here for all of them; each
 // works alone; linking them (the pairing, whose one code covers both
 // keys) gives each the other's vaults:
-// - `setUpComputer`: the person's click (Settings › Passwords and keys › This computer; never an agent): the computer's helper
+// - `setUpComputer`: the person's click (Settings › Passwords and keys › Your devices › Computers; never an agent): the computer's helper
 //   makes its logins key, the server records it (sitelogins.ts registerComputerKey). New vaults that need an approval
 //   are sealed to it from now on, also without a phone.
 // - the phone's half of linking: right after the pairing it seals its own copies to the computer key itself
@@ -36,8 +36,8 @@ export const _setCall = (fn: Call, cap: typeof macHasCap, platform?: typeof plat
  *  one that computer had (its copies go). */
 export async function setUpComputer(person: string, replace = false, macId?: string | null) {
   const node = nodeOf(person, macId);
-  if (macId && !node) throw new Error('That computer is not paired with Taskdesk.');
-  if (!hasCap(macPerson(person), 'logins-key', node)) throw new Error('That computer is not connected, or Taskdesk there is too old for this: update it (the desktop app on Windows and Linux), then try again.');
+  if (macId && !node) throw new Error('That computer is not paired with Dreamshift.');
+  if (!hasCap(macPerson(person), 'logins-key', node)) throw new Error('That computer is not connected, or Dreamshift there is too old for this: update it (the desktop app on Windows and Linux), then try again.');
   // `rebind`: with "Set up again" a signed helper swaps a key of before for one bound to it (an older computer ignores it).
   const r = await call(macPerson(person), { t: 'logins-key', rebind: replace }, 30_000, 'logins-key', node);
   if (!r.ok || !r.publicKey) throw new Error(r.error || 'The computer made no key.');

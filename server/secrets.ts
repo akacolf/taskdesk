@@ -4,24 +4,24 @@
 //
 //   - the kit (`taskdesk secret get|set|rm|list|check`, headers, run, the gateway) through /kitapi (kitapi.ts),
 //   - the service's own uses (model provider keys, voice keys, messenger bot tokens): `serverSecret`,
-//   - Settings › Keys (routes/secrets.ts).
+//   - Settings › Passwords and keys › Keys (routes/secrets.ts).
 //
 // A secret has the level of its vault, the same three as passwords: "Fills at once" (free: an agent's read gets the
 // value), "Asks you" (approval: an agent's read in a task asks for Face ID / Touch ID, sitelogins.ts requestSecret),
 // "Never for agents" (never: no agent and no program gets it; only the person's devices hold its key).
 //
 // Older stores (the kit's Keychain / secrets.json, the server's provider key files, the messengers' secret.json) are
-// read only as a fallback while the move into the vaults (secretmigrate.ts) has not run; Taskdesk never writes them
+// read only as a fallback while the move into the vaults (secretmigrate.ts) has not run; Dreamshift never writes them
 // again. They go with OLD_STORES_UNTIL.
 import { getTask } from './store.ts';
 import { isMultiplayer } from './people.ts';
 import { caps } from './mode.ts';
-import { type Level, type StoredItem, type StoredVault, LEVELS, SECRET_NAME, SECRET_SERVICE, archivedSecretOf, createVault, deleteItem, hasDevice, moveItem, noteSecret, openSecretValue, putItem, secretItemsOf, storedVaults } from './pwstore.ts';
+import { type Level, type StoredItem, type StoredVault, CRED_SERVICE, DEFAULT_SERVICE, KIT_OWN, LEVELS, OWN_SERVICES, SECRET_NAME, SECRET_SERVICE, archivedSecretOf, reservedSecret, createVault, deleteItem, hasDevice, moveItem, noteSecret, openSecretValue, putItem, secretItemsOf, storedVaults } from './pwstore.ts';
 import { activeSecretValue, requestSecret, waitForLogin, getLoginGrant } from './sitelogins.ts';
 import { readProviderKey } from './tokenstore.ts';
-import { OWN as KIT_OWN_SERVICES, keychainRead, setLocalOnly } from '../kit/lib/secrets.mjs';
+import { keychainRead, setLocalOnly } from '../kit/lib/secrets.mjs';
 import { mcpTokenOk } from './authz.ts';
-import { checkFor, headersFor } from '../kit/lib/secretcheck.mjs';
+import { checkFor, headersFor, unreachable, verdict } from '../kit/lib/secretcheck.mjs';
 
 // This process is the service: it reads its vaults itself; the kit's functions it imports must never call it back.
 setLocalOnly(true);
@@ -31,12 +31,9 @@ setLocalOnly(true);
 export const OLD_STORES_UNTIL = '2027-06-30';
 export const oldStoresRead = (now = Date.now()) => now < Date.parse(`${OLD_STORES_UNTIL}T00:00:00Z`);
 
-export const DEFAULT_SERVICE = 'taskdesk';
-/** The kit's own entries: they stay in the kit's local store (the link to this service, the gateway key). */
-export const KIT_OWN = new Set(['TASKDESK_KIT_VAULT', 'TASKDESK_KIT_GATEWAY_TOKEN', 'GITHUB_APP_TOKEN']);
-/** Services the kit and the app keep for themselves (kit/lib/secrets.mjs OWN: accounts, backups, Chrome cookies, the
- *  vaults' own keys, the Claude logins the app adds, server/accounts.ts LOCAL_TOKENS): never a secret in a vault. */
-export const OWN_SERVICES: ReadonlySet<string> = KIT_OWN_SERVICES;
+// The service of the kit's keys, the kit's own entries, Dreamshift's own services and the connector sign-ins' service
+// live in pwstore.ts (its putItem refuses them too); exported here as before.
+export { CRED_SERVICE, DEFAULT_SERVICE, KIT_OWN, OWN_SERVICES };
 /** The name a new secrets vault gets per level (the person may rename it; found again by its secrets). */
 const VAULT_NAMES: Record<Level, string> = { free: 'Keys', approval: 'Keys (asks you)', never: 'Keys (never for agents)' };
 
@@ -46,18 +43,13 @@ const meta = (f: Found) => f.item.secret!;
 /** A person's key in pwstore (single-user: ''). */
 export const pw = (person: string | null | undefined) => (isMultiplayer() ? (person ?? '') : '');
 
-/** A sealed connector's sign-in (connseal.ts): an item in the person's vault that asks, but no key: only Taskdesk
- *  writes it, no program or agent reads, lists, sets or deletes it. */
-export const CRED_SERVICE = 'taskdesk-connector';
-
 export function checkName(name: unknown, service: unknown = DEFAULT_SERVICE, own = false): { name: string; service: string } {
   const n = typeof name === 'string' ? name.trim() : '';
   const s = typeof service === 'string' && service.trim() ? service.trim() : DEFAULT_SERVICE;
   if (!SECRET_NAME.test(n)) throw new Error('A secret name has letters, digits and . _ @ - only (like LINEAR_API_KEY).');
   if (!SECRET_SERVICE.test(s)) throw new Error('Not a service name.');
-  if (s === DEFAULT_SERVICE && KIT_OWN.has(n)) throw new Error(`${n} is the kit's own and stays on its computer.`);
-  if (OWN_SERVICES.has(s)) throw new Error(`${s} is Taskdesk's own and stays on its computer.`);
-  if (s === CRED_SERVICE && !own) throw new Error(`${s} holds connector sign-ins: Taskdesk keeps them (Taskdesk › Connectors).`);
+  const reserved = reservedSecret(n, s, own);
+  if (reserved) throw new Error(reserved);
   return { name: n, service: s };
 }
 
@@ -103,7 +95,7 @@ export function putSecret(person: string, input: { name: unknown; service?: unkn
   return { vault, item, created: true };
 }
 
-/** Deletes a secret into its vault's archive (restorable in Settings › Keys). */
+/** Deletes a secret into its vault's archive (restorable in Settings › Passwords and keys › Keys). */
 export function removeSecret(person: string, name: string, service = DEFAULT_SERVICE): boolean {
   const f = findSecret(person, name, service);
   if (!f) return false;
@@ -123,7 +115,7 @@ function oldCopyChanged(person: string, service: string, name: string, why: stri
 }
 
 /** Another level: the secret moves into the person's vault of that level. Out of a free vault only (the server can
- *  read nothing else); a lower level is the phone's (Settings › Passwords on the phone, like every vault). */
+ *  read nothing else); a lower level is the phone's (Settings › Passwords and keys on the phone, like every vault). */
 export function setSecretLevel(person: string, name: string, service: string, level: unknown): Found {
   if (!LEVELS.includes(level as Level)) throw new Error('level must be "free", "approval" or "never".');
   const f = findSecret(person, name, service);
@@ -152,7 +144,7 @@ export async function readSecretFor(person: string, name: string, service: strin
   const f = findSecret(person, name, service);
   if (!f) return { ok: false, why: 'missing', message: `No secret ${name}.`, ...(archivedSecretOf(person, service, name) ? { migrated: true } : {}) };
   const v = f.vault;
-  if (v.level === 'never') return { ok: false, why: 'never', message: `${name} is never given to agents or programs (${v.name}). The person can change its level in Settings › Keys.` };
+  if (v.level === 'never') return { ok: false, why: 'never', message: `${name} is never given to agents or programs (${v.name}). The person can change its level in Settings › Passwords and keys › Keys.` };
   const task = who.task ? getTask(who.task) : undefined;
   // The task must be the person's, and the call must come from its session: the task's own key (TASKDESK_TASK_KEY in
   // its env, authz.ts mcpTokenFor), not just its id, which other tasks and programs can see.
@@ -168,7 +160,7 @@ export async function readSecretFor(person: string, name: string, service: strin
     }
   }
   // Asks you: per task, like a login of a protected vault.
-  if (!taskOk || !task) return { ok: false, why: 'no-task', message: `${name} asks you before each use (${v.name}): it works only inside a task, where the person approves it on their phone or computer.` };
+  if (!taskOk || !task) return { ok: false, why: 'no-task', message: `${name} asks you before each use (${v.name}): it works only inside a chat, where the person approves it on their phone or computer.` };
   const got = activeSecretValue(task.id, v.slug, f.item.id);
   if (got) {
     use(person, f, who.by, task);
@@ -189,9 +181,9 @@ export async function readSecretFor(person: string, name: string, service: strin
       return { ok: true, value, level: v.level };
     }
   }
-  if (now?.state === 'denied') return { ok: false, why: 'denied', message: `The person said no to ${name} for this task.`, grant: g.id };
+  if (now?.state === 'denied') return { ok: false, why: 'denied', message: `The person said no to ${name} for this chat.`, grant: g.id };
   if (now?.state === 'ended' || now?.state === 'expired') return { ok: false, why: 'error', message: now.error ?? `The approval for ${name} ended.`, grant: g.id };
-  return { ok: false, why: 'asks', message: `${name} asks the person first: Taskdesk sent the request to their phone and computer. Run the same command again once they approved.`, grant: g.id };
+  return { ok: false, why: 'asks', message: `${name} asks the person first: Dreamshift sent the request to their phone and computer. Run the same command again once they approved.`, grant: g.id };
 }
 
 /** Notes a use (metadata only), at most once a minute per secret. */
@@ -205,7 +197,7 @@ function use(person: string, f: Found, by: string, task?: { id: string; title?: 
 /**
  * The service's own use of a key (a model provider's key for its status and models, a voice key, a messenger's bot
  * token): the value from a free vault, else, while OLD_STORES_UNTIL, from where it was kept before. An "Asks you" or
- * "Never" key is not for Taskdesk itself either: null (the page says why).
+ * "Never" key is not for Dreamshift itself either: null (the page says why).
  */
 export function serverSecret(person: string | null | undefined, name: string | undefined, service = DEFAULT_SERVICE): string | null {
   if (!name) return null;
@@ -262,7 +254,7 @@ export function checkableSecret(person: string, vault: StoredVault, item: Stored
   }
 }
 
-/** One cheap read-only request with the key (Settings › Keys › Check): only a free vault's key, which the
+/** One cheap read-only request with the key (Settings › Passwords and keys › Keys › Check): only a free vault's key, which the
  *  service can open; the result is kept on the secret. `f` for tests. */
 export async function checkSecretNow(person: string, name: string, service = DEFAULT_SERVICE, f: typeof fetch = fetch): Promise<{ ok: boolean | null; detail: string; at: number }> {
   const found = findSecret(person, name, service);
@@ -274,24 +266,30 @@ export async function checkSecretNow(person: string, name: string, service = DEF
   let check: { ok: boolean | null; detail: string; at: number };
   if (!value || !c) check = { ok: null, detail: 'No check known for this key', at };
   else {
+    // The same verdict as the kit's `taskdesk secret check` (kit/lib/secretcheck.mjs).
     try {
       const r = await f(c.url, { method: c.method ?? 'GET', headers: headersFor(c, value), ...(c.body ? { body: c.body } : {}), redirect: 'manual', signal: AbortSignal.timeout(15_000) });
-      const j = (await r.json().catch(() => null)) as { ok?: boolean } | null;
-      const ok = c.slack ? r.ok && j?.ok === true : c.forbiddenOk && r.status === 403 ? true : r.status >= 200 && r.status < 300;
-      check = { ok, detail: ok ? `${c.what} accepted it` : `${c.what} refused it (${r.status})`, at };
-    } catch {
-      check = { ok: null, detail: `${c.what} not reachable`, at };
+      check = { ...verdict(c, r.status, await r.json().catch(() => null)), at };
+    } catch (e) {
+      check = { ...unreachable(c, e), at };
     }
   }
   noteSecret(person, found.vault.slug, found.item.id, { check });
   return check;
 }
 
-/** A check another part ran with the key (a model provider's readiness): kept as the key's check, so Settings › Keys
+/** A check another part ran with the key (a model provider's readiness): kept as the key's check, so Settings › Passwords and keys › Keys
  *  and the page that ran it say the same. Nothing when the key is not in the vaults. */
 export function noteSecretCheck(person: string, name: string, service: string, check: { ok: boolean | null; detail: string; at?: number }): void {
   const found = findSecret(person, name, service);
   if (found) noteSecret(person, found.vault.slug, found.item.id, { check: { ok: check.ok, detail: check.detail.slice(0, 200), at: check.at ?? Date.now() } });
+}
+
+/** The last check of this key: true, false, or null when it has not been checked. */
+export function secretCheckState(person: string | null | undefined, name: string | undefined): boolean | null {
+  if (!name || !SECRET_NAME.test(name)) return null;
+  const ok = findSecret(pw(person), name)?.item.secret?.check?.ok;
+  return ok === true || ok === false ? ok : null;
 }
 
 /** Whether the person has this key at all (any level, or an older copy): a program may ask for it (an "Asks you" key

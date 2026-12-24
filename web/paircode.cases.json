@@ -1,0 +1,42 @@
+{
+  "_": "Phone codes typed by hand (web/paircode.ts). Run by web/paircode.test.ts and Android's PairCodeTest; change them together.",
+  "codes": [
+    { "in": "ABCD-EFGH-JKMN", "out": "ABCDEFGHJKMN" },
+    { "in": "abcd efgh jkmn", "out": "ABCDEFGHJKMN" },
+    { "in": "  ABCDEFGHJKMN\n", "out": "ABCDEFGHJKMN" },
+    { "in": "abcd-efgh-jkmn", "out": "ABCDEFGHJKMN" },
+    { "in": "OOOO-IIII-LLLL", "out": "000011111111" },
+    { "in": "7Q4M.3XP9.WD2F", "out": "7Q4M3XP9WD2F" },
+    { "in": "ABCD-EFGH-JKM", "out": null },
+    { "in": "ABCD-EFGH-JKMNP", "out": null },
+    { "in": "ABCD-EFGH-JKMU", "out": null },
+    { "in": "", "out": null },
+    { "in": "taskdesk://join?control=https%3A%2F%2Fmesh.example.com", "out": null }
+  ],
+  "format": [
+    { "in": "ABCDEFGHJKMN", "out": "ABCD-EFGH-JKMN" }
+  ],
+  "display": [
+    { "host": "192.0.2.10.sslip.io", "port": 8444, "out": "192.0.2.10" },
+    { "host": "192.0.2.10.sslip.io", "port": 9444, "out": "192.0.2.10:9444" },
+    { "host": "mesh.example.com", "port": 8444, "out": "mesh.example.com" },
+    { "host": "Mesh.Example.com", "port": 443, "out": "mesh.example.com:443" },
+    { "host": "a.192.0.2.10.sslip.io", "port": 8444, "out": "a.192.0.2.10.sslip.io" }
+  ],
+  "address": [
+    { "in": "192.0.2.10", "out": { "host": "192.0.2.10.sslip.io", "port": 8444 } },
+    { "in": " 192.0.2.10:9444 ", "out": { "host": "192.0.2.10.sslip.io", "port": 9444 } },
+    { "in": "192.0.2.10.sslip.io", "out": { "host": "192.0.2.10.sslip.io", "port": 8444 } },
+    { "in": "https://Mesh.Example.com/", "out": { "host": "mesh.example.com", "port": 8444 } },
+    { "in": "mesh.example.com:443", "out": { "host": "mesh.example.com", "port": 443 } },
+    { "in": "mesh.example.com.", "out": { "host": "mesh.example.com", "port": 8444 } },
+    { "in": "192.0.2.256", "out": null },
+    { "in": "192.0.2", "out": null },
+    { "in": "localhost", "out": null },
+    { "in": "mesh..example.com", "out": null },
+    { "in": "mesh.example.com:0", "out": null },
+    { "in": "mesh.example.com:70000", "out": null },
+    { "in": "user@mesh.example.com", "out": null },
+    { "in": "", "out": null }
+  ]
+}

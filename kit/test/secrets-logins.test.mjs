@@ -9,7 +9,7 @@ import path from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
-const BIN = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'taskdesk')
+const BIN = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'dreamshift')
 const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'cksec-')))
 const KIT = path.join(root, '.config', 'taskdesk')
 process.env.HOME = root
@@ -45,6 +45,16 @@ test("the kit's own services and bad names are refused", () => {
   assert.notEqual(kit(['secret', 'set', 'x', '--service', 'example']).status, 0, 'another service needs --stdin')
 })
 
+test("the link to Dreamshift and the gateway's key are not handed out by secret get", () => {
+  sec.setSecrets({ TASKDESK_KIT_VAULT: 'LINK-VALUE-not-json', TASKDESK_KIT_GATEWAY_TOKEN: 'GATEWAY-KEY-VALUE' })
+  for (const name of ['TASKDESK_KIT_VAULT', 'TASKDESK_KIT_GATEWAY_TOKEN']) {
+    const r = kit(['secret', 'get', name])
+    assert.notEqual(r.status, 0, name)
+    assert.equal(r.stdout, '', `${name} was printed`)
+    assert.match(r.stderr, /kit's own key/)
+  }
+})
+
 test('checks: by prefix or by secret-checks.json; result recorded without the value', async () => {
   sec.setItem('example-pay', 'secret', 'sk_test_abc')
   sec.setItem('example-cdn', 'token', 'plain-token')
@@ -71,6 +81,10 @@ test('checks: by prefix or by secret-checks.json; result recorded without the va
   assert.equal(seen.length, 2)
   const down = await chk.checkSecret('example-pay', 'secret', { f: async () => { throw new Error('offline') } })
   assert.equal(down.ok, null, 'unreachable is unknown, not broken')
+  // A rate limit or an outage says nothing about the key: unknown, and the last check's failure is not made up.
+  const busy = await chk.checkSecret('example-pay', 'secret', { f: async () => new Response(JSON.stringify({ error: { message: 'Too many requests' } }), { status: 429 }) })
+  assert.deepEqual([busy.ok, busy.status, busy.detail], [null, 429, 'Stripe could not check it now (429: Too many requests); try again later'])
+  assert.equal((await chk.checkSecret('example-pay', 'secret', { f: async () => new Response('<html>Bad gateway</html>', { status: 502 }) })).ok, null)
   const items = sec.listItems()
   assert.equal(items.find(i => i.service === 'example-cdn').check.ok, false)
   assert.ok(items.find(i => i.service === 'example-cdn').updatedAt, 'a check keeps the stored date')
@@ -81,7 +95,14 @@ test('checks: the built-in ones by prefix, and hasCheck says whether a Check can
   const what = v => chk.checkFor('x', 'y', v, {})?.what ?? null
   assert.equal(what('sk-or-v1-0123456789abcdef'), 'OpenRouter')
   assert.equal(what('sk-proj-0123456789abcdefghijKLMN'), 'OpenAI')
-  assert.equal(what('sk-ant-api03-0123456789abcdefghij'), null, 'an Anthropic key is not sent to OpenAI')
+  assert.equal(what('sk-ant-api03-0123456789abcdefghij'), 'Anthropic', 'an Anthropic key goes to Anthropic, never to OpenAI')
+  assert.equal(what('sk-ant-oat01-0123456789abcdefghij'), null, "a Claude subscription's sign-in token is no API key")
+  assert.equal(what('gsk_0123456789abcdefghijKLMNOPqrst'), 'Groq')
+  assert.equal(what('xai-0123456789abcdefghijKLMNOPqrst'), 'xAI')
+  assert.equal(what('hf_0123456789abcdefghijKLMNOPqrst'), 'Hugging Face')
+  // Anthropic takes the key in x-api-key with its API version, never as a bearer token.
+  const ant = chk.checkFor('x', 'y', 'sk-ant-api03-abc', {})
+  assert.deepEqual(chk.headersFor(ant, 'sk-ant-api03-abc'), { accept: 'application/json', 'user-agent': 'taskdesk-secret-check', 'anthropic-version': '2023-06-01', 'x-api-key': 'sk-ant-api03-abc' })
   assert.equal(what('pat-eu1-0123-4567'), 'HubSpot')
   assert.equal(what('cal_live_0123abcd'), 'Cal.com')
   assert.equal(what('KEY0123456789ABCDEF0123456789_abc'), 'Telnyx')
@@ -91,6 +112,30 @@ test('checks: the built-in ones by prefix, and hasCheck says whether a Check can
   assert.equal(chk.hasCheck('example-h', 'token'), true)
   assert.equal(chk.hasCheck('example-h', 'other'), false)
   assert.equal(chk.hasCheck('example-h', 'missing'), false)
+})
+
+test('checks: an sk- key of another provider is never sent to OpenAI, an OpenAI key still is (#4728)', () => {
+  const what = v => chk.checkFor('x', 'y', v, {})?.what ?? null
+  assert.equal(what(`sk-${'0123456789abcdef'.repeat(2)}`), null, 'DeepSeek: sk- and 32 hex digits')
+  assert.equal(what('sk-proj-0123456789abcdefghijKLMN'), 'OpenAI')
+})
+
+test('verdict: what an answer says about a key, the same for the kit and the server', () => {
+  const stripe = chk.checkFor('x', 'y', 'sk_test_abc', {})
+  const resend = chk.checkFor('x', 'y', 're_abc', {})
+  const slack = chk.checkFor('x', 'y', 'xoxb-abc', {})
+  const v = (c, status, j = null) => chk.verdict(c, status, j)
+  assert.deepEqual(v(stripe, 200), { ok: true, detail: 'Stripe accepted it' })
+  assert.deepEqual(v(stripe, 401, { error: { message: 'Invalid API Key provided' } }), { ok: false, detail: 'Stripe refused it (401: Invalid API Key provided)' })
+  assert.deepEqual(v({ what: 'Hugging Face' }, 401, { error: 'Invalid credentials in Authorization header' }), { ok: false, detail: 'Hugging Face refused it (401: Invalid credentials in Authorization header)' })
+  assert.equal(v(stripe, 403).ok, true, 'a restricted Stripe key')
+  assert.equal(v(resend, 401, { name: 'restricted_api_key', message: 'This API key is restricted to only send emails' }).ok, true)
+  assert.equal(v(resend, 401, { message: 'API key is invalid' }).ok, false)
+  assert.equal(v(slack, 200, { ok: false, error: 'invalid_auth' }).detail, 'Slack refused it (200: invalid_auth)')
+  assert.equal(v(slack, 200, { ok: true }).ok, true)
+  for (const status of [429, 500, 502, 503, 529]) assert.equal(v(stripe, status).ok, null, `${status} is unknown`)
+  assert.equal(v(stripe, 404).ok, false)
+  assert.deepEqual(chk.unreachable(stripe, Object.assign(new Error('t'), { name: 'TimeoutError' })), { ok: null, detail: 'Stripe not reachable (timeout)' })
 })
 
 test('login state: a failed renewal is kept on the login and shown until it works again', async () => {
@@ -112,18 +157,60 @@ test('login state: a failed renewal is kept on the login and shown until it work
   assert.equal(store.logins().svc.error, undefined, 'a working renewal clears it')
 })
 
+test('login state: a provider blip is tried again and never marks the login broken', async () => {
+  const dir = fs.mkdtempSync(path.join(root, 'p-'))
+  fs.writeFileSync(path.join(dir, 'secrets.json'), JSON.stringify({ 'taskdesk': {} }))
+  const store = gw.storeAt(dir, 'kim')
+  const url = 'https://mcp.example.com/mcp'
+  store.saveLogin('svc', { serverUrl: url, tokenEndpoint: 'https://mcp.example.com/token', clientId: 'cid', accessToken: 'AT', refreshToken: 'RT', expiresAt: Date.now() - 1000 })
+  const slept = []
+  const sleep = async ms => void slept.push(ms)
+  let calls = 0
+  const blip = async () => (++calls === 1 ? new Response(JSON.stringify({ error: 'internal_failure' }), { status: 500 }) : new Response(JSON.stringify({ access_token: 'AT2', expires_in: 3600 }), { status: 200 }))
+  assert.equal(await gw.accessToken(store, 'svc', { url }, { f: blip, sleep }), 'AT2')
+  assert.equal(calls, 2)
+  assert.deepEqual(slept, [500])
+  store.saveLogin('svc', { ...store.logins().svc, expiresAt: Date.now() - 1000 })
+  calls = 0
+  const down = async () => (calls++, new Response(JSON.stringify({ error: 'temporarily_unavailable' }), { status: 503 }))
+  await assert.rejects(gw.accessToken(store, 'svc', { url }, { f: down, sleep }), /could not be renewed just now \(token endpoint 503 temporarily_unavailable\): the provider had a temporary problem/)
+  assert.equal(calls, 3, 'three tries')
+  assert.equal(store.logins().svc.error, undefined, 'not marked broken')
+  assert.equal(gw.loginState(store.logins().svc), 'ok')
+})
+
+test('a sign-in made at another address under the same name is none: never sent, never renewed there, shown as needs-login', async () => {
+  const dir = fs.mkdtempSync(path.join(root, 'p-'))
+  fs.writeFileSync(path.join(dir, 'secrets.json'), JSON.stringify({ 'taskdesk': {} }))
+  const store = gw.storeAt(dir, 'kim')
+  store.saveLogin('svc', { serverUrl: 'https://mcp.example.com/mcp', clientId: 'cid', accessToken: 'AT', refreshToken: 'RT', expiresAt: Date.now() - 1000 })
+  const calls = []
+  const f = async u => (calls.push(String(u)), new Response(JSON.stringify({ access_token: 'AT2', expires_in: 3600 }), { status: 200 }))
+  const other = { url: 'https://other.example.net/mcp' }
+  assert.equal(gw.loginOf(store, 'svc', other), undefined)
+  await assert.rejects(gw.accessToken(store, 'svc', other, { f }), /has no login on the server/)
+  await assert.rejects(gw.accessToken(store, 'svc', other, { force: true, f }), /has no login on the server/)
+  assert.deepEqual(calls, [], 'nothing went to either service')
+  assert.equal(store.logins().svc.accessToken, 'AT', 'the old sign-in is left as it is')
+  // The same address (a trailing slash aside) and a sign-in from before serverUrl was kept still count.
+  assert.equal(gw.loginOf(store, 'svc', { url: 'https://mcp.example.com/mcp/' })?.accessToken, 'AT')
+  store.saveLogin('old', { accessToken: 'OLD' })
+  assert.equal(gw.loginOf(store, 'old', other)?.accessToken, 'OLD')
+  assert.equal(gw.isOpen({ login: 'open', url: other.url }, gw.loginOf(store, 'svc', other)), true, 'an open server under the name stays open')
+})
+
 test('gateway status --json: state and error per login connector, never a token', () => {
   fs.writeFileSync(path.join(KIT, 'connectors.json'), JSON.stringify({ connectors: { svc: { type: 'http', url: 'https://mcp.example.com/mcp' }, gone: { type: 'http', url: 'https://other.example.com/mcp' } } }))
   fs.writeFileSync(path.join(KIT, 'gateway.json'), JSON.stringify({ person: 'kim', port: 7391 }))
-  fs.writeFileSync(path.join(KIT, 'gateway-logins.json'), JSON.stringify({ svc: { accessToken: 'TOKEN-XYZ', refreshToken: 'R', clientId: 'c', error: 'the login could not be renewed (token endpoint 400 invalid_grant)', errorAt: 1 } }))
+  fs.writeFileSync(path.join(KIT, 'gateway-logins.json'), JSON.stringify({ svc: { accessToken: 'TOKEN-XYZ', refreshToken: 'R', clientId: 'c', error: 'the login could not be renewed (token endpoint 400 invalid_grant)', errorAt: 1 }, gone: { serverUrl: 'https://mcp.example.com/mcp', accessToken: 'TOKEN-OLD' } }))
   const r = kit(['gateway', 'status', '--json'])
   assert.equal(r.status, 0, r.stderr)
   const j = JSON.parse(r.stdout)
   const svc = j.connectors.find(c => c.name === 'svc')
   assert.equal(svc.state, 'error')
   assert.match(svc.error, /invalid_grant/)
-  assert.equal(j.connectors.find(c => c.name === 'gone').state, 'needs-login')
-  assert.doesNotMatch(r.stdout, /TOKEN-XYZ/)
+  assert.equal(j.connectors.find(c => c.name === 'gone').state, 'needs-login', 'a sign-in made at another address does not count')
+  assert.doesNotMatch(r.stdout, /TOKEN-XYZ|TOKEN-OLD/)
 })
 
 test('gateway status --json: the keys a connector uses, its account and whether it is protected (names only)', () => {

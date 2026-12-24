@@ -15,11 +15,12 @@ import { randomUUID } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { isLoginToken } from './pwmanagers.ts';
 import { resolveClaude } from './claudebin.ts';
+import { homeData } from './datahome.ts';
 
-// On a computer (not server mode) the same files live under the data folder: Taskdesk's own vaults (pwstore.ts) run
-// there too, for Settings › Keys. A Mac keeps a vault's key in the Keychain instead (vaultKeychain below).
+// On a computer (not server mode) the same files live under the data folder: Dreamshift's own vaults (pwstore.ts) run
+// there too, for Settings › Passwords and keys › Keys. A Mac keeps a vault's key in the Keychain instead (vaultKeychain below).
 export const secretsDir = () =>
-  process.env.TASKDESK_SECRETS_DIR || (process.env.TASKDESK_MODE === 'server' ? '/srv/taskdesk/secrets' : path.join(process.env.TASKDESK_DATA || path.join(os.homedir(), '.taskdesk'), 'secrets'));
+  process.env.TASKDESK_SECRETS_DIR || (process.env.TASKDESK_MODE === 'server' ? '/srv/taskdesk/secrets' : path.join(process.env.TASKDESK_DATA || homeData(), 'secrets'));
 
 /** Account ids and person ids: lower case letters, digits and dashes (file names). */
 export const SAFE_ID = /^[a-z0-9][a-z0-9-]{0,62}$/;
@@ -89,7 +90,7 @@ export function writeToken(accountId: string, token: string) {
 export const deleteToken = (accountId: string) => SAFE_ID.test(accountId) && removeSecret(tokenFile(accountId));
 
 // A full Claude login (claudelogin.ts): the refresh token and the scopes next to the account's access token, which
-// stays in <accountId>.token, so everything that reads a token works unchanged. Only Taskdesk renews it.
+// stays in <accountId>.token, so everything that reads a token works unchanged. Only Dreamshift renews it.
 //   <TASKDESK_SECRETS_DIR>/claude/<accountId>.login   {"refreshToken","expiresAt","scopes"}
 export type FullLogin = { refreshToken: string; expiresAt: number; scopes: string[]; refreshTokenExpiresAt?: number | null };
 const loginFile = (accountId: string) => {
@@ -150,9 +151,13 @@ export function providerKeyNames(person: string): string[] {
 const ANSI = /\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(\x07|\x1b\\)|\x1b[()][A-Za-z0-9]|\x1b[=>]/g;
 export const stripAnsi = (s: string) => s.replace(ANSI, '').replace(/\r/g, '');
 
-/** The token in setup-token's output (the last one), as a server's token helper reads it. */
+/**
+ * The token in setup-token's output (the last one), as a server's token helper reads it. The output comes in pieces,
+ * and a piece can end inside the token: a token counts only once a character that cannot be part of it follows
+ * (setup-token prints a line end after it), so the first part of one is never saved (#2755).
+ */
 export function extractToken(out: string): string | null {
-  const all = stripAnsi(out).match(/sk-ant-oat[0-9]{2}-[A-Za-z0-9_-]{20,}/g);
+  const all = stripAnsi(out).match(/sk-ant-oat[0-9]{2}-[A-Za-z0-9_-]{20,}(?=[^A-Za-z0-9_-])/g);
   return all ? all[all.length - 1] : null;
 }
 
@@ -220,7 +225,7 @@ export function wipeDir(dir: string) {
 
 export type SetupState = 'starting' | 'url' | 'code-sent' | 'done' | 'failed' | 'cancelled';
 /** What the app sees of a flow: never the output, never the token. */
-export type SetupView = { id: string; state: SetupState; url: string | null; message: string; startedBy: string; accountId: string | null; startedAt: number };
+export type SetupView = { id: string; state: SetupState; url: string | null; message: string; startedBy: string; accountId: string | null; startedAt: number; loopback?: boolean };
 
 type Flow = SetupView & { kill: () => void; write: (s: string) => void; timer: NodeJS.Timeout; tmp: string; code: string; afterCode: string; codeTimer: NodeJS.Timeout | null };
 const flows = new Map<string, Flow>();
@@ -313,7 +318,7 @@ export async function startSetupToken(opts: { startedBy: string; onToken: (token
       out = '';
       try {
         f.accountId = opts.onToken(token);
-        endFlow(f, 'done', 'Saved. New tasks can use this account now.');
+        endFlow(f, 'done', 'Saved. New chats can use this account now.');
       } catch (e) {
         endFlow(f, 'failed', (e as Error).message);
       }
@@ -430,7 +435,7 @@ export const readLoginToken = (person: string, slug: string): string | null => {
 };
 export function writeLoginToken(person: string, slug: string, token: string) {
   const t = token.trim();
-  if (!isLoginToken(t)) throw new Error('That is not a token of a password manager Taskdesk reads.');
+  if (!isLoginToken(t)) throw new Error('That is not a token of a password manager Dreamshift reads.');
   if (vaultKeychain()) {
     // -U replaces an item there; the value goes in as hex (never cut, never shown in a process list as text).
     if (keychain(['add-generic-password', '-U', '-s', VAULT_SERVICE, '-a', keychainAccount(person, slug), '-X', Buffer.from(t, 'utf8').toString('hex')]) === null) throw new Error('The Keychain refused the vault key.');

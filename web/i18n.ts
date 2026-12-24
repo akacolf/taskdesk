@@ -3,29 +3,36 @@
 // The choice is mirrored in localStorage (instant boot, no flash) and saved per person on the server (/api/settings).
 import { Fragment, createElement, useCallback, useSyncExternalStore, type ReactNode } from 'react';
 import { DE } from './i18n/de.ts';
+import { ES } from './i18n/es.ts';
+import { FR } from './i18n/fr.ts';
 import { serverTextIn } from './i18n/server.ts';
 import { whenText } from './when.ts';
+import { keyText } from './keys.ts';
 
-export type Lang = 'en' | 'de';
+export type Lang = 'en' | 'de' | 'es' | 'fr';
 
 export const LANGUAGES: readonly { code: Lang; name: string; native: string }[] = [
   { code: 'en', name: 'English', native: 'English' },
   { code: 'de', name: 'German', native: 'Deutsch' },
+  { code: 'es', name: 'Spanish', native: 'Español' },
+  { code: 'fr', name: 'French', native: 'Français' },
 ];
 
 export const LANG_KEY = 'taskdesk-lang';
 
-export const langOf = (v: unknown): Lang => (v === 'de' ? 'de' : 'en');
+export const langOf = (v: unknown): Lang => (v === 'de' || v === 'es' || v === 'fr' ? v : 'en');
 
 export const DICTS: Record<Lang, Readonly<Record<string, string>>> = {
   en: {},
   de: DE,
+  es: ES,
+  fr: FR,
 };
 
 function readInitial(): Lang {
   try {
     const saved = typeof localStorage !== 'undefined' ? localStorage.getItem(LANG_KEY) : null;
-    if (saved === 'en' || saved === 'de') return saved;
+    if (saved === 'en' || saved === 'de' || saved === 'es' || saved === 'fr') return saved;
   } catch {
     // storage blocked
   }
@@ -46,7 +53,7 @@ applyDom(current);
 // setLanguage): told once at boot and on every change. Nothing outside the desktop app.
 function tellDesktop(lang: Lang) {
   try {
-    const app = typeof window !== 'undefined' ? (window as Window & { taskdeskApp?: { setLanguage?: (l: string) => void } }).taskdeskApp : undefined;
+    const app = typeof window !== 'undefined' ? (window as Window & { dreamshiftApp?: { setLanguage?: (l: string) => void } }).dreamshiftApp : undefined;
     app?.setLanguage?.(lang);
   } catch {
     // an older desktop app without the call
@@ -81,7 +88,7 @@ export function subscribeLang(fn: () => void): () => void {
 }
 
 export function langLocale(lang: Lang = current): string {
-  return lang === 'de' ? 'de-DE' : 'en-GB';
+  return lang === 'de' ? 'de-DE' : lang === 'es' ? 'es-ES' : lang === 'fr' ? 'fr-FR' : 'en-GB';
 }
 
 /** The locale for dates and numbers shown in the UI; undefined in English, so English keeps the system's format. */
@@ -97,10 +104,11 @@ function interpolate(text: string, vars?: Vars): string {
 }
 
 // A key may carry a context after "##" when one English word needs two German ones: t('Archive##verb') shows
-// "Archive" in English and "Archivieren" in German (the noun 'Archive' stays "Archiv").
+// "Archive" in English and "Archivieren" in German (the noun 'Archive' stays "Archiv"). A "##" at the start of a
+// line is a Markdown heading (sorting rules' placeholder), not a context.
 export function englishOf(key: string): string {
   const i = key.indexOf('##');
-  return i < 0 ? key : key.slice(0, i);
+  return i > 0 && !/\s/.test(key[i - 1]) ? key.slice(0, i) : key;
 }
 
 function rawText(lang: Lang, key: string): string {
@@ -109,7 +117,8 @@ function rawText(lang: Lang, key: string): string {
 }
 
 export function translate(lang: Lang, key: string, vars?: Vars): string {
-  const raw = rawText(lang, key);
+  // Key hints inside a text read Ctrl, Alt and Shift outside the Mac (keys.ts); the values in vars stay as they are.
+  const raw = keyText(rawText(lang, key));
   return interpolate(raw, vars);
 }
 
@@ -130,7 +139,7 @@ export function useT(): (key: string, vars?: Vars) => string {
 // A sentence with elements inside (a link, <b>, <kbd>): the whole sentence is one key, the elements fill its {marks}.
 // tNodes('Press {key} to archive', { key: <kbd>E</kbd> }) → German "Drücke <kbd>E</kbd> zum Archivieren".
 export function translateNodes(lang: Lang, key: string, vars: Record<string, ReactNode>): ReactNode {
-  const raw = rawText(lang, key);
+  const raw = keyText(rawText(lang, key));
   const parts = raw.split(/\{(\w+)\}/);
   return parts.map((part, i) => {
     if (i % 2 === 0) return part;
@@ -158,5 +167,5 @@ export function whenAt(ms: number, nowMs = Date.now()): string {
 export function serverText(s: string): string;
 export function serverText(s: string | undefined): string | undefined;
 export function serverText(s: string | undefined): string | undefined {
-  return s ? serverTextIn(current, s) : s;
+  return s ? keyText(serverTextIn(current, s)) : s;
 }

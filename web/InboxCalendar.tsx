@@ -3,10 +3,11 @@
 // account; ← / → (and the arrow buttons) step a day, T goes back to today. Read only. Below a narrow width the pane
 // leaves the row and opens over the list instead (InboxPage.tsx decides; css/inbox-calendar.css). The rules are in
 // inboxcalendar.ts.
-import { useEffect, useState, type CSSProperties } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { api } from "./api.ts";
 import { I } from "./icons.tsx";
-import { Button, CloseX, IconButton, Shimmer, SkeletonRows } from "./ui.tsx";
+import { Button, CloseX, IconButton, Shimmer } from "./ui.tsx";
+import { InboxCalendarSkeleton } from "./skeletons.tsx";
 import { avatarHue } from "./inbox-rules.ts";
 import { dayOf, dayRange, nowIndex, relativeDay, shiftDay as shift, type Agenda, type CalEvent, type JoinKind } from "./inboxcalendar.ts";
 import { getLang, langLocale, useT } from "./i18n.ts";
@@ -30,23 +31,35 @@ export function CalendarPane({ day, setDay, now, full, onClose, onChannels }: { 
   const tr = useT();
   const tz = localZone();
   const key = `${tz}|${day}`;
+  const dayRef = useRef(day);
+  dayRef.current = day;
   const [data, setData] = useState<Agenda | null>(() => kept.get(key)?.v ?? null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // The newest request owns the data, the cache and the spinner: a slow first read must not overwrite a Refresh
+  // (the same day too, which the day check alone did not tell apart).
+  const seq = useRef(0);
   const load = (fresh = false) => {
+    const reqDay = day;
+    const id = ++seq.current;
+    const newest = () => id === seq.current;
     setBusy(true);
     setError(null);
-    api.inboxCalendar(day, tz, fresh).then(
+    api.inboxCalendar(reqDay, tz, fresh).then(
       (v) => {
+        if (!newest()) return;
         kept.set(`${v.tz}|${v.day}`, { at: Date.now(), v });
-        if (v.day === day) setData(v);
+        if (v.day === dayRef.current) setData(v);
       },
-      (e) => setError((e as Error).message),
-    ).finally(() => setBusy(false));
+      (e) => { if (newest() && reqDay === dayRef.current) setError((e as Error).message); },
+    ).finally(() => { if (newest() && reqDay === dayRef.current) setBusy(false); });
   };
   useEffect(() => {
     const k = kept.get(key);
     setData(k?.v ?? null);
+    // A cached day shows only its own state.
+    setError(null);
+    setBusy(false);
     if (!k || Date.now() - k.at > KEEP_MS) load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key]);
@@ -100,7 +113,7 @@ export function CalendarPane({ day, setDay, now, full, onClose, onChannels }: { 
 
   const body = () => {
     if (error) return <p className="ib-cal-note ib-sync-err">{error}</p>;
-    if (!data) return <SkeletonRows rows={4} className="ib-cal-note" label={tr("Loading…")} />;
+    if (!data) return <InboxCalendarSkeleton rows={4} label={tr("Loading…")} />;
     if (!data.accounts.length)
       return (
         <div className="ib-cal-empty">

@@ -27,15 +27,17 @@ current_state() {
   pmset -g | awk '/SleepDisabled/ {print $2}'
 }
 
-# Start time of a process, whitespace normalized ("" when it is gone).
+# Start time of a process, whitespace normalized ("" when it is gone). Always in English (LC_ALL=C): ps prints it in
+# the caller's language, and a marker is written and checked by processes with different ones (a Terminal's hooks,
+# the service with en_US.UTF-8, the sync job with none), which would drop a marker whose session still runs.
 started() {
-  ps -o lstart= -p "$1" 2>/dev/null | awk '{$1 = $1; print}'
+  LC_ALL=C ps -o lstart= -p "$1" 2>/dev/null | awk '{$1 = $1; print}'
 }
 
 # "PID start-time" of the nearest claude (or node) ancestor, the process that runs this hook.
 owner() {
-  local p=$PPID i comm
-  for i in 1 2 3 4 5 6; do
+  local p=$PPID _ comm
+  for _ in 1 2 3 4 5 6; do
     [ -z "$p" ] || [ "$p" -le 1 ] && return 0
     comm="$(ps -o comm= -p "$p" 2>/dev/null)"
     case "${comm##*/}" in

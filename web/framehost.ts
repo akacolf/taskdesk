@@ -5,20 +5,29 @@
 
 import type { Picked } from './picker.ts';
 
-/** A /preview/ address of this server (relative as the agent's tool keeps it, or already on this origin). */
+/** A /local-browser/ (or legacy /preview/) address of this server (relative as the agent's tool keeps it, or already on this origin). */
 export function isFilePreview(url: string): boolean {
-  return url.startsWith('/preview/') || (typeof location !== 'undefined' && url.startsWith(`${location.origin}/preview/`));
+  const rel = url.startsWith('/local-browser/') || url.startsWith('/preview/');
+  if (rel) return true;
+  if (typeof location === 'undefined') return false;
+  return url.startsWith(`${location.origin}/local-browser/`) || url.startsWith(`${location.origin}/preview/`);
+}
+
+/** A widget page of a task (the agent's `widget` tool, server/widgetpage.ts): its address means nothing to a person,
+ *  so the local browser shows its title instead of an address bar. */
+export function isWidgetPreview(url: string): boolean {
+  return isFilePreview(url) && /^[^?#]*\/(?:local-browser|preview)\/[\w-]{16,40}\/[\w-]{1,64}\.widget\.html(?:[?#]|$)/.test(url);
 }
 
 /** Where the iframe loads it: a task's files always from this page's own origin (each client reaches the service at
- *  its own address); other pages (a tailnet page in a browser) as they are. */
+ *  its own address); other pages as they are. */
 export function frameSrc(url: string): string {
   return isFilePreview(url) && !url.startsWith('/') ? url.replace(/^https?:\/\/[^/]+/, '') : url;
 }
 
 /**
- * The page's own word for where it is, when it is a place of this preview: an http(s) address on this server under the
- * same /preview/<token>/. Anything else (another token, another site, javascript:) is null.
+ * The page's own word for where it is, when it is a place of this local browser page: an http(s) address on this server under the
+ * same /local-browser/<token>/ (or legacy /preview/<token>/). Anything else (another token, another site, javascript:) is null.
  */
 export function framePlace(start: string, said: string, origin: string = location.origin): string | null {
   let u: URL;
@@ -29,7 +38,7 @@ export function framePlace(start: string, said: string, origin: string = locatio
   } catch {
     return null;
   }
-  const scope = /^\/preview\/[\w-]+\//.exec(s.pathname)?.[0];
+  const scope = /^\/(?:local-browser|preview)\/[\w-]+\//.exec(s.pathname)?.[0];
   if (!scope || (u.protocol !== 'http:' && u.protocol !== 'https:') || u.origin !== s.origin || !u.pathname.startsWith(scope)) return null;
   return u.href;
 }
@@ -81,6 +90,15 @@ export class FrameHost {
     this.frame()?.focus();
     this.post({ kind: 'focus' });
   }
+  /** Asks the page to say its title and address again: the answer proves the page itself arrived (not an error page),
+   *  also when its own first word came before the frame's load event (web/framecheck.ts). */
+  hello() {
+    this.post({ kind: 'hello' });
+  }
+  /** A hidden pane's page pauses its sound; shown again, it plays on what it paused (web/quiet.ts). */
+  quiet(on: boolean) {
+    this.post({ kind: 'quiet', on });
+  }
   dispose() {
     this.stop();
     this.off();
@@ -94,7 +112,7 @@ type App = { capture?: () => Promise<string | null> };
  * In a browser there is no such picture (null): the element goes into the reply without one.
  */
 export async function frameShot(frame: HTMLIFrameElement, p: Picked, n: number): Promise<File | null> {
-  const app = (window as Window & { taskdeskApp?: App }).taskdeskApp;
+  const app = (window as Window & { dreamshiftApp?: App }).dreamshiftApp;
   const v = p.visible;
   if (!app?.capture || !v) return null;
   try {
@@ -125,12 +143,13 @@ export async function frameShot(frame: HTMLIFrameElement, p: Picked, n: number):
 
 /** Whether this window can take pictures of itself (the desktop app): the frame's screenshot button needs it. */
 export function canCapture(): boolean {
-  return !!(window as Window & { taskdeskApp?: App }).taskdeskApp?.capture;
+  return !!(window as Window & { dreamshiftApp?: App }).dreamshiftApp?.capture;
 }
 
-/** The screenshot button on a framed page: what the frame shows now, as a PNG file (null outside the desktop app). */
-export async function frameViewShot(frame: HTMLIFrameElement, name: string): Promise<File | null> {
-  const app = (window as Window & { taskdeskApp?: App }).taskdeskApp;
+/** The screenshot button on a framed page: the marked area (window coordinates) or what the frame shows, as a PNG
+ *  file (null outside the desktop app). */
+export async function frameViewShot(frame: HTMLIFrameElement, name: string, area?: { x: number; y: number; width: number; height: number }): Promise<File | null> {
+  const app = (window as Window & { dreamshiftApp?: App }).dreamshiftApp;
   if (!app?.capture) return null;
   try {
     await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
@@ -140,12 +159,12 @@ export async function frameViewShot(frame: HTMLIFrameElement, name: string): Pro
     img.src = data;
     await img.decode();
     const k = img.naturalWidth / window.innerWidth;
-    const box = frame.getBoundingClientRect();
+    const box = area ?? frame.getBoundingClientRect();
     const c = document.createElement('canvas');
     c.width = Math.round(box.width * k);
     c.height = Math.round(box.height * k);
     if (c.width < 1 || c.height < 1) return null;
-    c.getContext('2d')!.drawImage(img, box.left * k, box.top * k, c.width, c.height, 0, 0, c.width, c.height);
+    c.getContext('2d')!.drawImage(img, box.x * k, box.y * k, c.width, c.height, 0, 0, c.width, c.height);
     const blob = await new Promise<Blob | null>((r) => c.toBlob(r, 'image/png'));
     return blob ? new File([blob], name, { type: 'image/png' }) : null;
   } catch {
@@ -153,12 +172,12 @@ export async function frameViewShot(frame: HTMLIFrameElement, name: string): Pro
   }
 }
 
-/** What the address bar shows: a task's file as its path in the preview's folder (the token is no help to read), a
+/** What the address bar shows: a task's file as its path in the local browser's folder (the token is no help to read), a
  *  web page as its address. */
 export function shownAddress(url: string, start: string): string {
   try {
     const u = new URL(url, typeof location !== "undefined" ? location.href : "http://localhost/");
-    const scope = /^\/preview\/[\w-]+\//.exec(u.pathname)?.[0];
+    const scope = /^\/(?:local-browser|preview)\/[\w-]+\//.exec(u.pathname)?.[0];
     if (scope && isFilePreview(start)) return `/${decodeURIComponent(u.pathname.slice(scope.length))}${u.search}${u.hash}`;
     return u.href;
   } catch {

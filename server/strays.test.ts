@@ -31,8 +31,17 @@ test('a helper in a session of its own is found by its environment and ended', {
   await new Promise((r) => p.on('close', r));
   const pid = await readPid(`${dir}/pid`);
   assert.ok(alive(pid), 'the daemon outlives its command');
-  // Until setsid has exec'd sleep, /proc/<pid>/environ can read empty: wait for it (the real sweep runs again too).
-  await until('found by its environment', () => pidsWithEnv((e) => e === mark).includes(pid), 3000);
+  // The daemon is sh, then setsid, then sleep, and /proc/<pid>/environ reads empty while each exec is under way: seen
+  // once as sh or setsid, it is gone again at the next look. It stays found once sleep runs with its environment (the
+  // real sweep runs again too).
+  const runsSleep = () => {
+    try {
+      return fs.readFileSync(`/proc/${pid}/comm`, 'utf8').trim() === 'sleep';
+    } catch {
+      return false;
+    }
+  };
+  await until('sleep runs and is found by its environment', () => runsSleep() && pidsWithEnv((e) => e === mark).includes(pid), 3000);
   assert.deepEqual(pidsWithEnv((e) => e === mark), [pid]);
   assert.equal(pidsWithEnv((e) => e === `${mark}-other`).length, 0);
   assert.equal(killWithEnv((e) => e === mark), 1);
@@ -50,9 +59,18 @@ test('runOp ends the daemon op leaves behind, also one forked as op exits, and s
   const bin = path.join(dir, 'op');
   // A fake op: records its D-Bus address, answers, and half a second after it exited a daemon with its run's
   // OP_CONFIG_DIR appears in a session of its own (like `op daemon`). The starter itself drops that entry, so the
-  // sweep right after the run cannot end it early: only the second look can end the daemon.
-  const late = `sleep 0.5; OP_CONFIG_DIR="$1" setsid sleep 300 </dev/null >/dev/null 2>&1 & echo $! > ${dir}/pid`;
-  fs.writeFileSync(bin, `#!/bin/sh\necho "$DBUS_SESSION_BUS_ADDRESS" > ${dir}/dbus\nenv -u OP_CONFIG_DIR /bin/sh -c '${late}' late "$OP_CONFIG_DIR" </dev/null >/dev/null 2>&1 &\necho '[]'\n`, { mode: 0o755 });
+  // sweep right after the run cannot end it early: only the second look can end the daemon. The starter drops the
+  // entry only once `env -u` has exec'd its shell: until then it is op's forked child with op's environment, and the
+  // sweep would end it before it wrote the pid. So op answers only after the starter says it runs.
+  const late = `: > ${dir}/started; sleep 0.5; OP_CONFIG_DIR="$1" setsid sleep 300 </dev/null >/dev/null 2>&1 & echo $! > ${dir}/pid`;
+  const op = [
+    '#!/bin/sh',
+    `echo "$DBUS_SESSION_BUS_ADDRESS" > ${dir}/dbus`,
+    `env -u OP_CONFIG_DIR /bin/sh -c '${late}' late "$OP_CONFIG_DIR" </dev/null >/dev/null 2>&1 &`,
+    `while [ ! -e ${dir}/started ]; do sleep 0.01; done`,
+    "echo '[]'",
+  ];
+  fs.writeFileSync(bin, `${op.join('\n')}\n`, { mode: 0o755 });
   const before = process.env.TASKDESK_OP_BIN;
   process.env.TASKDESK_OP_BIN = bin;
   try {
@@ -77,16 +95,20 @@ test('startup: strays of runs that are over end, a live run of another instance 
   };
   const [a, b] = [await start(gone), await start(live)];
   try {
-    // Until setsid has exec'd sleep, /proc/<pid>/environ can read empty: wait for both before the sweep runs.
-    await until('daemons visible in /proc', () => pidsWithEnv((e) => e === `OP_CONFIG_DIR=${gone}`).includes(a) && pidsWithEnv((e) => e === `OP_CONFIG_DIR=${live}`).includes(b), 3000);
-    // The runOp test's delayed second look (3 s) may end this stray first, so count nothing here: check it is gone.
-    endOpStrays();
-    await until('stray of a finished run ended', () => !alive(a), 3000);
+    // Until setsid has exec'd sleep, /proc/<pid>/environ can read empty: wait for both before the sweep runs. A sweep of
+    // another test (the runOp test's delayed second look) may already have ended a, whose run is over: that counts too.
+    await until('daemons visible in /proc', () => (!alive(a) || pidsWithEnv((e) => e === `OP_CONFIG_DIR=${gone}`).includes(a)) && pidsWithEnv((e) => e === `OP_CONFIG_DIR=${live}`).includes(b), 3000);
+    // Another test's service or runOp's delayed sweep may end a stray first: check it is gone, not the kill count.
+    await until('stray of a finished run ended', () => {
+      endOpStrays();
+      return !alive(a);
+    }, 3000);
     assert.ok(alive(b), 'a run going on in another instance is left alone');
     fs.rmSync(live, { recursive: true, force: true }); // that run is over
-    // Another instance or test file on this machine may end b first, or have a stray of its own ended here: no count.
-    endOpStrays();
-    await until('b ended', () => !alive(b), 3000);
+    await until("the other instance's daemon ends once its run is over", () => {
+      endOpStrays();
+      return !alive(b);
+    }, 3000);
   } finally {
     for (const pid of [a, b]) try { process.kill(pid, 'SIGKILL'); } catch { /* gone */ }
     fs.rmSync(live, { recursive: true, force: true });

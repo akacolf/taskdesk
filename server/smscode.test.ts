@@ -161,9 +161,31 @@ test('at most a few requests per task in 10 minutes, and at most MAX_OPEN_PER_TA
   assert.equal(ids.filter((id) => sms.getSms(id)?.state === 'pending').length, sms.MAX_OPEN_PER_TASK);
 });
 
+test('an SMS code the person approved does not count against the 10-minute limit', () => {
+  const base = Date.now();
+  for (let i = 0; i < sms.MAX_REQUESTS_10MIN; i++) {
+    const { req } = sms.requestSms({ ...ctx, reason: 'r', site: `s${i}.de`, host: `s${i}.de` }, base + i);
+    sms.approveSms('alice', req.id, { code: CODE }, base + i);
+  }
+  assert.doesNotThrow(() => sms.requestSms({ ...ctx, reason: 'r', site: 'more.de', host: 'more.de' }, base + 10));
+});
+
+test('a chat whose SMS codes were all denied is told when it may ask again', () => {
+  const base = Date.now();
+  for (let i = 0; i < sms.MAX_REQUESTS_10MIN; i++) {
+    const { req } = sms.requestSms({ ...ctx, reason: 'r', site: `s${i}.de`, host: `s${i}.de` }, base + i);
+    sms.denySms('alice', req.id, base + i);
+  }
+  assert.throws(() => sms.requestSms({ ...ctx, reason: 'r', site: 'more.de', host: 'more.de' }, base + 4 * 60_000), /Ask again in 6 minutes\./);
+  assert.throws(() => sms.requestSms({ ...ctx, reason: 'r', site: 'more.de', host: 'more.de' }, base + 9 * 60_000 + 30_000), /Ask again in 1 minute\./);
+});
+
 test('a fill that typed nothing keeps the code for the next call', async () => {
   const out = await flow.smsCode(ctx, { reason: 'Sign in to TK' }, deps());
   sms.approveSms('alice', out.waiting!, { code: CODE });
+  // Kept, not sent again: no second "sent from the phone" row or message to the agent (tools.ts).
+  const changes: string[] = [];
+  sms.onSmsChange((_r, change) => changes.push(change));
   const none = { ...deps(), fill: async (_p: string, _t: string, req: FillRequest) => {
     fills.push(req);
     return { ok: false, host: 'login.tk.de', filled: [], fields: { username: false, password: false, otp: false }, submitted: false, error: 'nofields' as const };
@@ -172,6 +194,7 @@ test('a fill that typed nothing keeps the code for the next call', async () => {
   assert.ok(miss.isError);
   assert.match(miss.text, /still waits/);
   assert.equal(sms.smsView('alice')[0].state, 'approved');
+  assert.deepEqual(changes, ['used', 'returned']);
   const hit = await flow.smsCode(ctx, {}, deps());
   assert.ok(!hit.isError, hit.text);
   assert.equal(fills.at(-1)!.otp, CODE);
@@ -185,4 +208,30 @@ test('a returned code still ends at its time limit', () => {
   assert.equal(sms.takeCode(req.id), CODE);
   assert.equal(sms.returnCode(req.id, CODE, t0 + sms.CODE_MS + 1), false);
   assert.equal(sms.smsView('alice')[0].state, 'used');
+});
+
+test('a task that ends while a fill runs does not get its code back', async () => {
+  await flow.smsCode(ctx, { reason: 'Sign in to TK' }, deps());
+  const [req] = sms.smsView('alice');
+  sms.approveSms('alice', req.id, { code: CODE });
+  // The task is handed over (or archived) while the fill looks for a field, and the fill finds none.
+  const ends = { ...deps(), fill: async () => (sms.endTaskSms('t1'), { ok: false, filled: [], fields: { username: false, password: false, otp: false }, submitted: false }) };
+  const out = await flow.smsCode(ctx, {}, ends as never);
+  assert.ok(out.isError);
+  assert.match(out.text, /used up/);
+  assert.equal(sms.approvedSms('t1', 'tk.de'), undefined);
+  assert.deepEqual(sms.heldCodes(), []);
+});
+
+test('smsView keeps open requests ahead of 20 newer ended ones', () => {
+  const t0 = Date.now();
+  const { req: open } = sms.requestSms({ ...ctx, taskId: 'open-task', reason: 'r', site: 'tk.de', host: 'login.tk.de' }, t0);
+  for (let i = 1; i <= 20; i++) {
+    const { req } = sms.requestSms({ ...ctx, taskId: `ended-${i}`, reason: 'r', site: 'tk.de', host: 'login.tk.de' }, t0 + i);
+    sms.denySms('alice', req.id);
+  }
+  const view = sms.smsView('alice', t0 + 25);
+  assert.equal(view.length, 20);
+  assert.equal(view[0].id, open.id);
+  assert.equal(view[0].state, 'pending');
 });

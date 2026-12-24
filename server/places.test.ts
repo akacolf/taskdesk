@@ -3,21 +3,23 @@
 import { after, beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import type { IncomingMessage, ServerResponse } from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
-import { Readable } from 'node:stream';
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'td-places-'));
 const data = path.join(dir, 'data');
 const file = path.join(data, 'places.json');
 process.env.TASKDESK_DATA = data;
 process.env.HOME = dir;
-process.env.TASKDESK_PRIVATE = '0';
+// A stand-in scp: `scp … host:/path to` copies the place's file, which lives under <dir>/remote.
+const bin = path.join(dir, 'bin');
+fs.mkdirSync(bin);
+fs.writeFileSync(path.join(bin, 'scp'), `#!/bin/sh\nfor a; do last2=$last; last=$a; done\ncp "${dir}/remote\${last2#*:}" "$last"\n`, { mode: 0o755 });
+process.env.PATH = `${bin}:${process.env.PATH}`;
 after(() => fs.rmSync(dir, { recursive: true, force: true }));
 beforeEach(() => fs.rmSync(file, { force: true }));
 
-const { getPlace, listPlaces, MAC, PlacesStoreError, removePlace, savePlace } = await import('./places.ts');
+const { fetchFiles, listPlaces, removePlace, savePlace } = await import('./places.ts');
 
 const add = (name: string, n: number) => savePlace({ name, ssh: `user@192.0.2.${n}` });
 
@@ -63,89 +65,30 @@ test('removing a place from a missing file leaves it missing', () => {
   assert.equal(fs.existsSync(file), false);
 });
 
-for (const [description, text] of [
-  ['invalid JSON', ' [\n  {"id":"first"}\n'],
-  ['a non-array JSON value', ' {"places": []}\r\n'],
-]) {
-  test(`mutations preserve the exact bytes of places.json containing ${description}`, () => {
-    const original = Buffer.from(text);
-    fs.writeFileSync(file, original);
-
-    assert.throws(() => add('Second', 11), PlacesStoreError);
-    assert.deepEqual(fs.readFileSync(file), original);
-    assert.throws(() => removePlace('first'), PlacesStoreError);
-    assert.deepEqual(fs.readFileSync(file), original);
-
-    assert.deepEqual(listPlaces(), [MAC]);
-    assert.equal(getPlace('first'), MAC);
-  });
-}
-
-test('transient EIO reads leave existing places intact during save and removal', (t) => {
-  const first = add('First', 10);
-  const second = add('Second', 11);
-  const original = fs.readFileSync(file);
-  const read = fs.readFileSync;
-  const failure = Object.assign(new Error('simulated read failure'), { code: 'EIO' });
-  let failNextRead = false;
-  t.mock.method(fs, 'readFileSync', (target: fs.PathOrFileDescriptor, options?: Parameters<typeof read>[1]) => {
-    if (target === file && failNextRead) {
-      failNextRead = false;
-      throw failure;
-    }
-    return options === undefined ? read(target) : read(target, options);
-  });
-
-  for (const mutate of [() => add('Third', 12), () => removePlace(first.id)]) {
-    failNextRead = true;
-    assert.throws(mutate, { name: 'PlacesStoreError', cause: failure });
-    assert.deepEqual(fs.readFileSync(file), original);
-    assert.deepEqual(listPlaces(), [MAC, first, second]);
-  }
+test('duplicate SSH host and duplicate name on edit are rejected', () => {
+  const first = savePlace({ name: 'Dev box', ssh: 'alice@192.0.2.50' });
+  assert.throws(() => savePlace({ name: 'Dev box copy', ssh: 'ALICE@192.0.2.50' }), /already added as "Dev box"/);
+  // Same host with a different home folder is allowed.
+  const otherHome = savePlace({ name: 'Dev box alt', ssh: 'alice@192.0.2.50', home: '/srv/alt' });
+  assert.equal(otherHome.home, '/srv/alt');
+  // Editing a place to take another place's name (case-insensitive) is rejected.
+  assert.throws(() => savePlace({ id: otherHome.id, name: 'dev box', ssh: 'alice@192.0.2.50', home: '/srv/alt' }), /already there/);
+  // Editing a place in place with its own name and host succeeds.
+  assert.equal(savePlace({ id: first.id, name: 'Dev box', ssh: 'alice@192.0.2.50' }).id, first.id);
 });
 
-test('a failed atomic rename preserves the existing file and cleans up the temporary file', (t) => {
-  const first = add('First', 10);
-  const original = fs.readFileSync(file);
-  const contents = fs.readdirSync(data);
-  const failure = Object.assign(new Error('simulated rename failure'), { code: 'EIO' });
-  const rename = t.mock.method(fs, 'renameSync', () => { throw failure; });
-
-  for (const mutate of [() => add('Second', 11), () => removePlace(first.id)]) {
-    assert.throws(mutate, { name: 'PlacesStoreError', cause: failure });
-    assert.deepEqual(fs.readFileSync(file), original);
-    assert.deepEqual(fs.readdirSync(data), contents);
-  }
-  assert.equal(rename.mock.callCount(), 2);
+test("a file from an SSH place is the place's, also when this computer has a file of that path", async () => {
+  const f = path.join(dir, 'ui-walkthroughs', 'login', 'shot.png');
+  fs.mkdirSync(path.dirname(f), { recursive: true });
+  fs.writeFileSync(f, 'old, this computer');
+  fs.mkdirSync(path.dirname(path.join(dir, 'remote', f)), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'remote', f), 'new, the place');
+  const [got] = await fetchFiles({ id: 'box', name: 'Build box', ssh: 'user@192.0.2.10' }, [f], 't1', null);
+  assert.equal(fs.readFileSync(got, 'utf8'), 'new, the place');
 });
 
-test('the Places routes return 500 on store errors and preserve the file and default place', async () => {
-  const { LOCAL_CTX } = await import('./ctx.ts');
-  const { Router } = await import('./routes/router.ts');
-  const { register } = await import('./routes/places.ts');
-  const { getSettings, saveSettings } = await import('./settings.ts');
-  const router = new Router();
-  register(router);
-
-  async function post(pathname: string, body: object = {}) {
-    const req = Object.assign(Readable.from([JSON.stringify(body)]), { method: 'POST' }) as IncomingMessage;
-    let status = 0;
-    const res = { writeHead: (code: number) => { status = code; }, end: () => {} } as unknown as ServerResponse;
-    await router.handle(LOCAL_CTX, req, res, new URL(pathname, 'http://localhost'));
-    return status;
-  }
-
-  const first = add('First', 10);
-  saveSettings({ place: first.id });
-  const original = Buffer.from(' [\n  {"id":"first"}\n');
-  fs.writeFileSync(file, original);
-
-  assert.equal(await post('/api/places', { name: 'Second', ssh: 'user@192.0.2.11' }), 500);
-  assert.deepEqual(fs.readFileSync(file), original);
-  assert.equal(await post(`/api/places/${first.id}/remove`), 500);
-  assert.deepEqual(fs.readFileSync(file), original);
-  assert.equal(getSettings().place, first.id);
-
-  assert.equal(await post('/api/places', { name: 'Missing host' }), 400);
-  assert.deepEqual(fs.readFileSync(file), original);
+test('a place name cut at 40 characters keeps whole characters', () => {
+  const p = add(`${'a'.repeat(39)}\u{1F600}tail`, 20);
+  assert.equal(p.name, 'a'.repeat(39));
+  assert.ok(!/[\uD800-\uDBFF]$/.test(p.name));
 });

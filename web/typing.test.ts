@@ -1,5 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { stripTypeScriptTypes } from 'node:module';
 
 // No DOM in these tests: a tiny Element whose closest() matches by tag name, class or attribute along its parents.
 class El {
@@ -28,12 +30,30 @@ class El {
   }
 }
 (globalThis as any).Element = El;
-const doc = { activeElement: null as El | null };
+const doc = { activeElement: null as El | null, querySelector: () => null };
 (globalThis as any).document = doc;
-const { inField, inOverlay, isTyping } = await import('./typing.ts');
+const { guardComposing, inField, inOverlay, isTyping, isWebKit, ownEsc } = await import('./typing.ts');
 
 const body = new El('BODY');
 const key = (target: El) => ({ target }) as unknown as Event;
+
+test('Esc in a new group or tag field reaches the field, with the To-dos page\'s own listener active', () => {
+  // The page's real listener (Issues.tsx): it runs before the fields (capture), and a field it blurs saves.
+  const src = readFileSync(new URL('./Issues.tsx', import.meta.url), 'utf8');
+  const code = src.slice(src.indexOf('const typing = () => isTyping();'), src.indexOf('window.addEventListener("keydown", on, true)'));
+  const scope = { isTyping, inField, inOverlay, ownEsc, orderOpen: false, active: { current: true }, searchRef: { current: null }, keyState: { current: {} } };
+  const on = new Function(...Object.keys(scope), `${stripTypeScriptTypes(code)}; return on;`)(...Object.values(scope));
+  const press = (attrs: Record<string, string>) => {
+    const did: string[] = [];
+    const field = Object.assign(new El('INPUT', new El('DIV', body, 'issues-pg'), '', attrs), { blur: () => did.push('blur') });
+    doc.activeElement = field;
+    on({ key: 'Escape', target: field, preventDefault: () => {}, stopImmediatePropagation: () => did.push('stop') });
+    doc.activeElement = null;
+    return did;
+  };
+  assert.deepEqual(press({ 'data-own-esc': '' }), [], 'the field cancels by itself');
+  assert.deepEqual(press({}), ['stop', 'blur'], 'any other field: the page leaves it');
+});
 
 test('text fields, selects, editable text and the terminal are fields', () => {
   for (const el of [new El('INPUT', body), new El('TEXTAREA', body), new El('SELECT', body), new El('DIV', body, '', { contenteditable: 'true' }), new El('SPAN', new El('DIV', body, 'term'))])
@@ -79,4 +99,55 @@ test('a key inside an open dropdown, menu or popover belongs to it, not to the p
   assert.equal(inOverlay(press('j')), false, 'J still moves the page');
   assert.equal(inOverlay(press('Escape')), false);
   doc.activeElement = null;
+});
+
+// The guard as main.tsx starts it: a window that only keeps its listeners, and keys that count what stopped them.
+function guarded(webkit = false) {
+  const on: Record<string, (e: any) => void> = {};
+  let capture: unknown;
+  guardComposing({ addEventListener: (type: string, fn: (e: any) => void, c: unknown) => ((on[type] = fn), (capture = c)) }, webkit);
+  const press = (k: { key: string; isComposing?: boolean; keyCode?: number; target?: El; timeStamp?: number }) => {
+    const e = { target: new El('INPUT', body), timeStamp: 0, ...k, stopped: 0, prevented: 0, stopImmediatePropagation: () => void e.stopped++, preventDefault: () => void e.prevented++ };
+    on.keydown(e);
+    return e;
+  };
+  const end = (timeStamp: number) => on.compositionend?.({ timeStamp });
+  return { press, end, capture: () => capture };
+}
+
+test('a key the input method is composing with is its own: no handler of the app gets it', () => {
+  const { press, capture } = guarded();
+  assert.equal(capture(), true, 'capture phase on the window: before every other handler');
+  for (const k of ['Escape', 'Enter', 'Tab', 'ArrowDown']) {
+    const e = press({ key: k, isComposing: true, keyCode: 229 });
+    assert.equal(e.stopped, 1, k);
+    assert.equal(e.prevented, 0, `${k} still reaches the input method`);
+  }
+});
+
+test('keys outside a composition reach the app, and the terminal keeps its composing keys', () => {
+  const { press } = guarded();
+  for (const k of ['Escape', 'Enter', 'j']) assert.equal(press({ key: k, isComposing: false, keyCode: 13 }).stopped, 0, k);
+  // Android's on-screen keyboards send key code 229 for nearly every key, also outside a composition: those pass.
+  for (const k of ['Enter', 'Unidentified']) assert.equal(press({ key: k, isComposing: false, keyCode: 229 }).stopped, 0, k);
+  // xterm.js reads the keys of a composition itself.
+  for (const cls of ['xterm', 'term']) assert.equal(press({ key: 'Enter', isComposing: true, keyCode: 229, target: new El('TEXTAREA', new El('DIV', body, cls)) }).stopped, 0, cls);
+});
+
+test('Safari: the Enter that confirms a composition right after compositionend is still the input method\'s', () => {
+  const safari = guarded(true);
+  safari.end(1000);
+  assert.equal(safari.press({ key: 'Enter', isComposing: false, keyCode: 229, timeStamp: 1002 }).stopped, 1);
+  assert.equal(safari.press({ key: 'Enter', isComposing: false, keyCode: 13, timeStamp: 1500 }).stopped, 0, 'a later Enter sends');
+  // Chrome on Android ends Gboard's word right before a real Enter: that Enter sends.
+  const android = guarded(false);
+  android.end(1000);
+  assert.equal(android.press({ key: 'Enter', isComposing: false, keyCode: 229, timeStamp: 1002 }).stopped, 0);
+});
+
+test('only WebKit without Blink counts as Safari', () => {
+  assert.equal(isWebKit('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15'), true);
+  assert.equal(isWebKit('Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/131.0 Mobile/15E148 Safari/604.1'), true);
+  assert.equal(isWebKit('Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36'), false);
+  assert.equal(isWebKit('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Dreamshift Chrome/138.0 Electron/37.0 Safari/537.36'), false);
 });

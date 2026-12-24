@@ -1,4 +1,4 @@
-// "Asks you" for a kit connector (vaultmcp.ts): the task's session reaches it through Taskdesk's approval endpoint.
+// "Asks you" for a kit connector (vaultmcp.ts): the task's session reaches it through Dreamshift's approval endpoint.
 // Its tool list is free; each call waits for the approval on the phone (read or write by the tool's readOnlyHint) and
 // then goes to the person's gateway with the approval's headers, the key staying in the kit. A Bot reaches its team's.
 import { test, after } from 'node:test';
@@ -104,7 +104,7 @@ test('another level takes it from tasks at once', async () => {
   v.setKitAsk('ann', 'linear', false);
   assert.deepEqual(taskVaults(t), []);
   const r = (await call(t.id, 'linear', 'list_issues')) as { error?: { message: string } };
-  assert.match(r.error!.message, /not a connector of this task that asks you/);
+  assert.match(r.error!.message, /not a connector of this chat that asks you/);
   v.setKitAsk('ann', 'linear', true);
 });
 

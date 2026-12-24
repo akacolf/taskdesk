@@ -1,5 +1,6 @@
 import type { ChildProcess } from 'node:child_process';
 import { createInterface } from 'node:readline';
+import { type CodexAuth, isTokenRefresh, loginParams, tokenRefreshAnswer } from './codexauth.ts';
 
 export type ContextUsage = { used: number; capacity: number };
 
@@ -15,7 +16,7 @@ export function codexUsage(params: Record<string, unknown> | undefined, threadId
 /** A manual compaction the person asked for: `/compact`, alone or with instructions after it (what to keep). null: a
  *  plain message ("/compacting is slow" is not a command). */
 export function compactRequest(message: string): { instructions: string } | null {
-  const m = message.trim().match(/^\/compact(?:\s+([\s\S]*))?$/);
+  const m = message.trim().match(/^\/compact(?:\s+([\s\S]*))?$/i);
   return m ? { instructions: (m[1] ?? '').trim() } : null;
 }
 
@@ -34,19 +35,21 @@ type Operation =
   | { kind: 'fork'; lastTurnId: string }
   | { kind: 'revert'; beforeTurnId: string };
 
-type Result = { usage?: ContextUsage; id?: string; rollout?: string };
+type Result = { usage?: ContextUsage; id?: string; rollout?: string; completed?: boolean };
 
 export async function readCodexContext(child: ChildProcess, threadId: string) {
   return (await threadOperation(child, threadId, { kind: 'context' }))?.usage;
 }
 
-export async function compactCodexThread(child: ChildProcess, threadId: string, signal: AbortSignal) {
-  return threadOperation(child, threadId, { kind: 'compact', signal });
+/** `auth`: a teammate's shared sign-in (codextokens.ts); compacting is a model call. */
+export async function compactCodexThread(child: ChildProcess, threadId: string, signal: AbortSignal, auth?: CodexAuth) {
+  return threadOperation(child, threadId, { kind: 'compact', signal }, auth);
 }
 
+/** The thread's newest turn, however it ended. Only a `completed` one is a rewind point. */
 export async function lastCodexTurn(child: ChildProcess, threadId: string) {
   const result = await threadOperation(child, threadId, { kind: 'lastTurn' });
-  return result?.id ? { id: result.id, rollout: result.rollout } : undefined;
+  return result?.id ? { id: result.id, rollout: result.rollout, completed: !!result.completed } : undefined;
 }
 
 export async function forkCodexThread(child: ChildProcess, threadId: string, lastTurnId: string) {
@@ -57,7 +60,7 @@ export async function revertCodexThread(child: ChildProcess, threadId: string, b
   return !!await threadOperation(child, threadId, { kind: 'revert', beforeTurnId });
 }
 
-async function threadOperation(child: ChildProcess, threadId: string, operation: Operation): Promise<Result | undefined> {
+async function threadOperation(child: ChildProcess, threadId: string, operation: Operation, auth?: CodexAuth): Promise<Result | undefined> {
   const compact = operation.kind === 'compact' ? operation.signal : undefined;
   const { stdin, stdout, stderr } = child;
   if (!stdin || !stdout) {
@@ -92,8 +95,16 @@ async function threadOperation(child: ChildProcess, threadId: string, operation:
     lines.on('line', (line) => {
       try {
         const m = JSON.parse(line);
-        if (m.id === 1 && m.result) {
+        if (auth && isTokenRefresh(m)) {
+          void tokenRefreshAnswer(m, auth).then((a) => !finished && send(a));
+        } else if (auth && m.method === 'account/login/completed' && m.params?.success === false) {
+          finish();
+        } else if (m.id === 1 && m.result && auth) {
+          // A shared sign-in: Codex takes the owner's token first (account/login/start), then the operation goes on.
           send({ method: 'initialized' });
+          auth.tokens(compact).then((t) => !finished && send({ id: 9, method: 'account/login/start', params: loginParams(t) }), () => finish());
+        } else if ((m.id === 1 && m.result && !auth) || (m.id === 9 && m.result)) {
+          if (m.id === 1) send({ method: 'initialized' });
           if (operation.kind === 'fork') {
             send({ id: 3, method: 'thread/fork', params: { threadId, lastTurnId: operation.lastTurnId, excludeTurns: true } });
           } else {
@@ -110,9 +121,9 @@ async function threadOperation(child: ChildProcess, threadId: string, operation:
           finish(m.result.thread?.id === threadId ? {} : undefined);
         } else if (m.id === 3 && m.result && (operation.kind === 'lastTurn' || operation.kind === 'fork')) {
           const turn = m.result.data?.[0];
-          const id = operation.kind === 'fork' ? m.result.thread?.id : turn?.status === 'completed' ? turn.id : null;
-          finish(typeof id === 'string' && id && id !== threadId ? { id, ...(rollout && { rollout }) } : undefined);
-        } else if (m.error && (m.id === 1 || m.id === 2 || m.id === 3)) {
+          const id = operation.kind === 'fork' ? m.result.thread?.id : turn?.id;
+          finish(typeof id === 'string' && id && id !== threadId ? { id, completed: turn?.status === 'completed', ...(rollout && { rollout }) } : undefined);
+        } else if (m.error && (m.id === 1 || m.id === 2 || m.id === 3 || m.id === 9)) {
           finish();
         } else if (m.method === 'thread/tokenUsage/updated') {
           const report = codexUsage(m.params, threadId);
@@ -134,7 +145,7 @@ async function threadOperation(child: ChildProcess, threadId: string, operation:
     });
     compact?.addEventListener('abort', abort, { once: true });
     if (compact?.aborted) return finish();
-    send({ id: 1, method: 'initialize', params: { clientInfo: { name: 'taskdesk', version: '1' }, capabilities: null } });
+    send({ id: 1, method: 'initialize', params: { clientInfo: { name: 'taskdesk', version: '1' }, capabilities: auth ? { experimentalApi: true } : null } });
   });
 }
 

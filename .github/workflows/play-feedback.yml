@@ -19,7 +19,7 @@ concurrency:
 
 jobs:
   read:
-    if: github.repository == 'taskdeskdev/taskdesk'
+    if: contains(fromJSON('["taskdeskdev/taskdesk","dreamshiftdev/dreamshift"]'), github.repository)
     name: Read Play reviews and vitals
     runs-on: ubuntu-24.04
     timeout-minutes: 5

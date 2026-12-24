@@ -4,7 +4,7 @@
 //   POST /api/care/settings                {repair?, reports?, nightly?}: the person or their own agents
 //   POST /api/care/failures/<id>           {cause?, note?, fixed?, report?: {url}}: what a repair or the nightly run found
 //   GET  /api/care/failures/<id>/report    the masked report of a failure (what an upstream issue may hold)
-//   POST /api/care/failures/<id>/send      sends that report privately to the Taskdesk team (no GitHub login); only
+//   POST /api/care/failures/<id>/send      sends that report privately to the Dreamshift team (no GitHub login); only
 //                                          while upstream reports are on
 //   POST /api/care/nightly                 {summary}: what the nightly care run did
 import type { Router } from './router.ts';
@@ -15,11 +15,13 @@ import { isServer } from '../mode.ts';
 import { actingPerson } from '../authz.ts';
 import { getPerson, isMultiplayer } from '../people.ts';
 import { githubLogin } from '../github.ts';
-import { computerChannel, serverUpdate } from '../serverupdate.ts';
+import { serverUpdate } from '../serverupdate.ts';
+import { thisComputerChannel } from '../devices.ts';
 import { versionInfo } from '../serverversion.ts';
 import { nightlyStatus, setNightly } from '../retro.ts';
-import { CARE_REPORTS, loadCare, patchFailure, summary, withCare, type CareReports, type Failure } from '../care.ts';
+import { CARE_REPORTS, careReportsOf, loadCare, patchFailure, summary, withCare, type CareReports, type Failure } from '../care.ts';
 import { buildReport, overLimit, previewOf, reportRepo, reportUrl, sendReport, type Report } from '../bugreport.ts';
+import { clip } from '../../web/imagerefs.ts';
 
 /** The masked report of a failure: the task's state, steps and error, as a bug report would hold them. */
 function reportOf(person: string | null, f: Failure): Report {
@@ -44,7 +46,7 @@ export function careStatus(person: string | null, days = 7) {
   return {
     settings: { repair: s.careRepair, reports: s.careReports },
     nightly: { ...nightlyStatus(person), ...(file.nightly ? { summary: file.nightly.summary, summaryAt: file.nightly.at } : {}) },
-    update: isServer() ? { mode: 'server' as const, ...serverUpdate(), version: versionInfo(serverUpdate().channel) } : { mode: 'computer' as const, version: versionInfo(computerChannel() ?? 'edge') },
+    update: isServer() ? { mode: 'server' as const, ...serverUpdate(), version: versionInfo(serverUpdate().channel) } : { mode: 'computer' as const, version: versionInfo(thisComputerChannel()) },
     summary: summary(file, now, days),
     failures,
     repo: reportRepo(),
@@ -66,19 +68,19 @@ export function register(router: Router) {
       // The person's own Care settings; their own sessions/agents may change them too (same as /api/settings and /api/memory).
       if (isMultiplayer() && !actingPerson(ctx)) return json(res, 403, { error: 'Only the person (or their own agents) changes this.' });
       const body = await readBody(req);
-      if (body.reports !== undefined && !CARE_REPORTS.includes(body.reports as CareReports)) return json(res, 400, { error: 'reports must be issue, issue+pr or off' });
+      if (body.reports !== undefined && !CARE_REPORTS.includes(body.reports as typeof CARE_REPORTS[number])) return json(res, 400, { error: 'reports must be issue, issue+pr or off' });
       if (body.repair !== undefined && typeof body.repair !== 'boolean') return json(res, 400, { error: 'repair must be true or false' });
       if (body.nightly !== undefined && typeof body.nightly !== 'boolean') return json(res, 400, { error: 'nightly must be true or false' });
       const patch: { careRepair?: boolean; careReports?: CareReports } = {};
       if (typeof body.repair === 'boolean') patch.careRepair = body.repair;
-      if (body.reports !== undefined) patch.careReports = body.reports as CareReports;
+      if (body.reports !== undefined) patch.careReports = careReportsOf(body.reports);
       if (Object.keys(patch).length) saveSettings(patch, person);
       if (typeof body.nightly === 'boolean') setNightly(person, body.nightly);
       return json(res, 200, careStatus(person));
     }
     if (parts.length === 3 && parts[2] === 'nightly' && method === 'POST') {
       const body = await readBody(req);
-      const text = typeof body.summary === 'string' ? body.summary.trim().slice(0, 600) : '';
+      const text = typeof body.summary === 'string' ? clip(body.summary.trim(), 600) : '';
       if (!text) return json(res, 400, { error: 'summary is required' });
       withCare(person, (file) => {
         file.nightly = { at: Date.now(), summary: text };

@@ -14,7 +14,7 @@ process.env.TASKDESK_MOBILE = '0';
 process.env.TASKDESK_CLAUDE = path.join(dir, 'no-claude');
 
 const store = await import('./store.ts');
-const { taskdeskTools, callApi } = await import('./tools.ts');
+const { dreamshiftTools, callApi } = await import('./tools.ts');
 const { LOCAL_CTX } = await import('./ctx.ts');
 
 const newTask = () => {
@@ -34,7 +34,21 @@ test('the person opens an empty side chat: same folder, it waits for the first m
   assert.equal(s.title, 'Side chat 1');
   assert.equal(s.status, 'input');
   assert.equal(s.pending, null);
-  assert.match(s.notes?.[0] ?? '', new RegExp(`side chat of the task .*${main.id}`));
+  assert.match(s.notes?.[0] ?? '', new RegExp(`side chat of the chat .*${main.id}`));
+});
+
+test("a side chat's agent gets the main chat's conversation as context; the side chat starts empty", async () => {
+  const main = newTask();
+  store.addEvent(main.id, { kind: 'user', text: 'Build the login page with passkeys' } as never);
+  store.addEvent(main.id, { kind: 'assistant', text: 'The login page is in web/Login.tsx now.' } as never);
+  const r = await callApi(LOCAL_CTX, 'POST', `/api/tasks/${main.id}/side`, {});
+  const id = (r.body as { newTaskId: string }).newTaskId;
+  const note = store.getTask(id)!.notes?.[0] ?? '';
+  assert.match(note, /The main chat so far/);
+  assert.match(note, /Build the login page with passkeys/);
+  assert.match(note, /web\/Login\.tsx/);
+  assert.match(note, /Do only this side chat's part/);
+  assert.equal(store.getEvents(id).filter((e) => e.kind === 'user' || e.kind === 'assistant').length, 0);
 });
 
 test('a side chat of a side chat belongs to the main task', async () => {
@@ -46,7 +60,7 @@ test('a side chat of a side chat belongs to the main task', async () => {
 
 test('the agent tool opens a titled side chat in its own task', async () => {
   const main = newTask();
-  const tool = taskdeskTools(main.id, () => ({ ask: null, done: null }) as never).find((t) => t.name === 'open_side_chat')!;
+  const tool = dreamshiftTools(main.id, () => ({ ask: null, done: null }) as never).find((t) => t.name === 'open_side_chat')!;
   const r = await tool.handler({ title: 'Phase 5: Test calls' });
   assert.notEqual(r.isError, true);
   assert.deepEqual(sides(main.id).map((t) => t.title), ['Phase 5: Test calls']);
@@ -71,4 +85,40 @@ test('undo of an archive (restore) brings the side chats back too', async () => 
   await callApi(LOCAL_CTX, 'POST', `/api/tasks/${main.id}/archive`, {});
   await callApi(LOCAL_CTX, 'POST', `/api/tasks/${main.id}/restore`, { status: 'input', pending: 'done' });
   assert.equal(sides(main.id)[0].status, 'input');
+});
+
+test('a reply that reopens an archived main task brings its side chats back, not the one closed before', async () => {
+  const main = newTask();
+  await callApi(LOCAL_CTX, 'POST', `/api/tasks/${main.id}/side`, { title: 'kept' });
+  const early = await callApi(LOCAL_CTX, 'POST', `/api/tasks/${main.id}/side`, { title: 'closed before' });
+  const earlyId = (early.body as { newTaskId: string }).newTaskId;
+  store.updateTask(earlyId, { status: 'archived' });
+  store.updateTask(earlyId, { archivedAt: Date.now() - 60_000 });
+  await callApi(LOCAL_CTX, 'POST', `/api/tasks/${main.id}/archive`, {});
+  assert.ok(sides(main.id).every((t) => t.status === 'archived'));
+  const r = await callApi(LOCAL_CTX, 'POST', `/api/tasks/${main.id}/reply`, { text: 'one more thing' });
+  assert.equal(r.status, 200);
+  assert.notEqual(store.getTask(main.id)!.status, 'archived');
+  assert.deepEqual(sides(main.id).filter((t) => t.status !== 'archived').map((t) => t.title), ['kept']);
+  // Archiving the main task again takes the returned side chat along once more.
+  await callApi(LOCAL_CTX, 'POST', `/api/tasks/${main.id}/archive`, {});
+  assert.ok(sides(main.id).every((t) => t.status === 'archived'));
+});
+
+test("an empty side chat takes its first message's start as its title, like a new task", async () => {
+  const main = newTask();
+  const opened = await callApi(LOCAL_CTX, 'POST', `/api/tasks/${main.id}/side`, {});
+  const id = (opened.body as { newTaskId: string }).newTaskId;
+  await callApi(LOCAL_CTX, 'POST', `/api/tasks/${id}/reply`, { text: 'Fix login redirect\nDetails' });
+  await callApi(LOCAL_CTX, 'POST', `/api/tasks/${id}/reply`, { text: 'Second message' });
+  const t = store.getTask(id)!;
+  assert.deepEqual([t.prompt, t.title], ['Fix login redirect\nDetails', 'Fix login redirect']);
+});
+
+test('a side chat title cut at 90 never keeps half an emoji', async () => {
+  const main = newTask();
+  const r = await callApi(LOCAL_CTX, 'POST', `/api/tasks/${main.id}/side`, { title: `${'a'.repeat(89)}😀 and more` });
+  const title = store.getTask((r.body as { newTaskId: string }).newTaskId)!.title;
+  assert.equal(title, 'a'.repeat(89));
+  assert.ok(title.isWellFormed());
 });

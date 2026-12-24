@@ -38,12 +38,13 @@ func (s *Spool) Write(chunk []byte) []line {
 	return out
 }
 
-// Flush returns the rest of a last line without its newline (the child's stdout ended).
+// Flush returns the rest of a last line that came without its newline (the child's stdout ended). It gets one here: the
+// frames that follow (stderr, the exit code) must start a line of their own.
 func (s *Spool) Flush() []line {
 	if len(s.partial) == 0 {
 		return nil
 	}
-	l := s.add(s.partial)
+	l := s.add(append(s.partial, '\n'))
 	s.partial = nil
 	return []line{l}
 }

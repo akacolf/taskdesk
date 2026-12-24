@@ -15,6 +15,11 @@ test('only http://localhost callbacks on a free port are opened', () => {
     'http://localhost:22/x',
     'http://localhost:5270/api/tasks',
     'http://localhost:5272/x',
+    'http://localhost:5710/cb?code=1',
+    'http://localhost:9333/cb?code=1',
+    'http://localhost:9222/cb?code=1',
+    'http://localhost:7400/cb?code=1',
+    'http://localhost:50443/cb?code=1',
     'http://user:pw@localhost:54123/callback',
     'file:///etc/passwd',
     'not a url',
@@ -36,13 +41,19 @@ test('finishCallback opens the address here and says how it went, without the pa
     assert.equal(ok.ok, true);
     assert.equal(got, '/callback?code=abc');
     assert.doesNotMatch(ok.message, /secret/);
-    const bad = await finishCallback(`http://127.0.0.1:${port}/bad`);
+    const bad = await finishCallback(`http://127.0.0.1:${port}/bad?code=x`);
     assert.equal(bad.ok, false);
     assert.match(bad.message, /400/);
+    // Multiplayer: a port owned by another user / root is never fetched and returns the generic "nothing waits" message.
+    got = '';
+    const foreign = await finishCallback(`http://127.0.0.1:${port}/callback?code=x`, { person: 'bob', multi: true, checkPort: () => 'forbidden' });
+    assert.equal(foreign.ok, false);
+    assert.match(foreign.message, /Nothing waits/);
+    assert.equal(got, '');
   } finally {
     srv.close();
   }
-  const gone = await finishCallback(`http://127.0.0.1:${port}/callback`);
+  const gone = await finishCallback(`http://127.0.0.1:${port}/callback?code=x`);
   assert.equal(gone.ok, false);
 });
 
@@ -96,12 +107,12 @@ test('signinResultPage: says how a server-browser sign-in went, in the title too
 
 test('a connector sign-in never comes back to the mesh name the system browser cannot resolve', () => {
   const mesh = 'taskdesk.mesh.internal';
-  const hosts = ['taskdesk.tailxxxx.ts.net', mesh];
-  // The desktop app on the mesh: the redirect goes to the public/tailnet name instead.
-  assert.equal(signinHost('TASKDESK.mesh.internal', hosts, mesh), 'taskdesk.tailxxxx.ts.net');
+  const hosts = ['taskdesk.example.com', mesh];
+  // The desktop app on the mesh: the redirect goes to the public name instead.
+  assert.equal(signinHost('TASKDESK.mesh.internal', hosts, mesh), 'taskdesk.example.com');
   assert.equal(signinHost(mesh, [mesh, 'td.example.com'], mesh), 'td.example.com');
   // A browser on a public name keeps its own name.
-  assert.equal(signinHost('taskdesk.tailxxxx.ts.net', hosts, mesh), 'taskdesk.tailxxxx.ts.net');
+  assert.equal(signinHost('taskdesk.example.com', hosts, mesh), 'taskdesk.example.com');
   // Only the mesh name: no address a browser can open, so no sign-in (instead of a dead link).
   assert.equal(signinHost(mesh, [mesh], mesh), null);
   // No mesh: unchanged.
