@@ -106,14 +106,20 @@ export function serversFor(address: string, body: Record<string, unknown> = {}):
 
 // ---------- text ----------
 
-/** Markdown as a plain-text mail: kept as it reads; links as "label (url)", images as their address. */
+/** Markdown as a plain-text mail: kept as it reads; links as "label (url)", images as their address. Fenced and inline
+ *  code stay as written (set aside as `toChatText` does): a link, an image or blank lines in it are part of the code. */
 export function toEmail(md: string): string {
+  const code: string[] = [];
+  const aside = (m: string) => `\u0000${code.push(m) - 1}\u0000`;
   return md
-    .replace(/\r/g, '')
+    .replace(/[\r\u0000]/g, '')
+    .replace(/```[\s\S]*?```/g, aside)
+    .replace(/`([^`\n]+)`/g, aside)
     .replace(/!\[[^\]]*\]\(((?:[^()\s]|\([^()\s]*\))+)\)/g, '$1')
     .replace(/\[([^\]]+)\]\((https?:(?:[^()\s]|\([^()\s]*\))+)\)/gi, (_m, label: string, url: string) => (label === url ? url : `${label} (${url})`))
     .replace(/\n{3,}/g, '\n\n')
-    .trim();
+    .trim()
+    .replace(/\u0000(\d+)\u0000/g, (m, i: string) => code[Number(i)] ?? m);
 }
 
 // What reaches the agent is never cut, only marked (#1953): the person's own words first, then the rest of the mail
@@ -366,7 +372,8 @@ export function isAutomatic(mail: Pick<ParsedMail, 'headers'>, from: string): bo
   const h = (k: string) => String(mail.headers.get(k) ?? '').toLowerCase();
   if (h('auto-submitted') && h('auto-submitted') !== 'no') return true;
   if (/^(bulk|list|junk|auto_reply)$/.test(h('precedence'))) return true;
-  if (h('list-id') || h('list-unsubscribe') || h('x-autoreply') || h('x-autorespond') || mail.headers.has('x-auto-response-suppress') && /all|oof|autoreply/.test(h('x-auto-response-suppress'))) return true;
+  // mailparser keeps every List-* header under one key, `list`.
+  if (mail.headers.has('list') || h('list-id') || h('list-unsubscribe') || h('x-autoreply') || h('x-autorespond') || mail.headers.has('x-auto-response-suppress') && /all|oof|autoreply/.test(h('x-auto-response-suppress'))) return true;
   return /^(mailer-daemon|postmaster|no-?reply|do-?not-?reply)@/i.test(from);
 }
 

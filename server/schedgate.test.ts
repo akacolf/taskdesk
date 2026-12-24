@@ -10,9 +10,11 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'td-gate-'));
 process.env.TASKDESK_DATA = path.join(dir, 'data');
 fs.mkdirSync(process.env.TASKDESK_DATA, { recursive: true });
 
-const { gateDecision, runGate, gateFailure, isQuietEnd, workflowEnd, quietNote, doneBackToWorkflows, quietLineToHide } = await import('./schedgate.ts');
+const { gateDecision, runGate, gateFailure, isFailedEnd, isQuietEnd, workflowEnd, quietNote, doneBackToWorkflows, quietLineToHide } = await import('./schedgate.ts');
 const store = await import('./store.ts');
 const { tick } = await import('./runner.ts');
+const { cleanEnv } = await import('./env.ts');
+const { isServer } = await import('./mode.ts');
 
 const r = (code: number | null, out = '', err = '', timedOut = false) => ({ code, out, err, timedOut });
 
@@ -53,6 +55,23 @@ test('runGate runs the command in a shell with its exit code and output', async 
   assert.equal((await runGate('sleep 5', dir, null, 't1', 200)).timedOut, true);
   // A folder that is gone: the gate runs in the home folder.
   assert.equal((await runGate('pwd', path.join(dir, 'gone'), null, 't1')).out.trim(), os.homedir());
+});
+
+test('runGate gives the gate the PATH of an agent session, with the tools Dreamshift installed', async () => {
+  const tools = path.join(dir, 'tools');
+  fs.mkdirSync(tools, { recursive: true });
+  // A name no computer has, in place of the gh the welcome tour puts there.
+  fs.writeFileSync(path.join(tools, 'td-gate-tool'), '#!/bin/sh\necho found\n', { mode: 0o755 });
+  const before = process.env.TASKDESK_TOOLS;
+  process.env.TASKDESK_TOOLS = tools;
+  try {
+    assert.equal((await runGate('printf %s "$PATH"', dir, null, 't1')).out, cleanEnv().PATH);
+    // A server's sessions have no tools folder on their PATH (env.ts), so its gates have none either.
+    if (!isServer()) assert.deepEqual(await runGate('td-gate-tool', dir, null, 't1'), { code: 0, out: 'found\n', err: '', timedOut: false });
+  } finally {
+    if (before === undefined) delete process.env.TASKDESK_TOOLS;
+    else process.env.TASKDESK_TOOLS = before;
+  }
 });
 
 test('runGate: a TASKDESK_SKIP line survives a log longer than the output limit', async () => {
@@ -100,6 +119,20 @@ test('quiet end: one line that starts with "Quiet:", or no text', () => {
   assert.equal(isQuietEnd('Nothing new: the listings are unchanged.'), false);
   assert.equal(isQuietEnd('Quiet: nothing new.\nBut should I also watch the other repo?'), false);
   assert.equal(isQuietEnd('Alice asked whether Tuesday works. Should I answer yes?'), false);
+});
+
+test('quiet and failed ends count in bold, italics or code too', () => {
+  for (const t of ['**Quiet:** nothing new.', '**Quiet**: nothing new.', '**Quiet: nothing new.**', '_Quiet: nothing new._', '`Quiet: nothing new.`']) {
+    assert.equal(isQuietEnd(t), true, t);
+    assert.equal(workflowEnd(t, 0), null, t);
+    assert.equal(quietLineToHide([{ id: 'a', kind: 'assistant', text: t }], t), 'a', t);
+  }
+  for (const t of ['**Failed:** no login.', '**Failed**: no login.', '**Failed: no login.**']) assert.equal(isFailedEnd(t), true, t);
+  assert.equal(isQuietEnd('Merged #12.\n\n**Quiet:** #12 merged.', true), true);
+  // A text that only has the word in it, or more lines, is a report as before.
+  assert.equal(isQuietEnd('**Quiet** week: three mails need you.'), false);
+  assert.equal(isQuietEnd('**Quiet:** nothing new.\nShould I watch the other repo?'), false);
+  assert.equal(isFailedEnd('The deploy **failed:** please look.'), false);
 });
 
 test('a run with something for the person surfaces; only the quiet end stays in Workflows', () => {
@@ -244,6 +277,18 @@ test('two jobs due at the same time both run: the second waits for the next free
   assert.equal(job('a').tally?.checks, 1, 'the first gate was checked once');
   assert.equal(job('b').tally?.checks, 1, 'the second gate was checked once');
   assert.equal(job('a').tally?.runs ?? 0, 0, 'a skipped check is no run');
+});
+
+test('routines a sleeping computer left hours overdue wait their turn instead of being skipped', async () => {
+  const t = store.createTask({ prompt: 'x', cwd: dir, model: 'opus', title: 'Morning routines' });
+  const due = Date.now() - 3 * 3_600_000;
+  store.updateTask(t.id, { status: 'input', pending: null, workflow: { jobs: [{ id: 'a', cron: '0 7 * * *', prompt: 'a', nextRunAt: due, gate: 'exit 1', fresh: true }, { id: 'b', cron: '30 7 * * *', prompt: 'b', nextRunAt: due, gate: 'exit 1', fresh: true }] } });
+  const job = (id: string) => store.getTask(t.id)!.workflow!.jobs.find((j) => j.id === id)!;
+  tick();
+  await until("a's gate answered", () => job('a').lastCheckAt);
+  tick();
+  await until("b's gate answered", () => job('b').lastCheckAt);
+  assert.equal(job('b').tally?.checks, 1, 'the second was checked too, not planned for tomorrow');
 });
 
 test('a workflow done card with nothing to decide goes back to Workflows by itself', () => {

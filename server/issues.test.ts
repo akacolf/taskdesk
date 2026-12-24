@@ -176,6 +176,13 @@ test('labels: Bob cannot rename, recolour or remove a label on Ann\'s private is
   assert.ok(!issues.listIssues('ann').labels.some((l) => l.name === 'secret'), 'gone once nobody uses it');
 });
 
+test('labels: renaming a label into an existing one merges into it once, in its own case', () => {
+  const urgent = issues.setLabel('ann', { name: 'MergeUrgent', color: '#abcdef' });
+  const both = issues.addIssue(ann, { title: 'Both labels', labels: ['MergeUrgent', 'merge-rush'] });
+  assert.deepEqual(issues.setLabel('ann', { was: 'merge-rush', name: 'mergeurgent' }), urgent);
+  assert.deepEqual(issues.findIssue('ann', both.id)!.labels, ['MergeUrgent']);
+});
+
 test('the board: lanes and what a drop changes', () => {
   assert.equal(rules.laneOf({ status: 'backlog', assignee: null }), 'backlog');
   assert.equal(rules.laneOf({ status: 'backlog', assignee: 'ann' }), 'people');
@@ -271,6 +278,20 @@ test('a task a person starts gets its issue; it follows the task: title, folder 
   assert.ok(issues.listIssues('bob').groups.some((g) => g.name === 'Examplecorp'), "a Bot's company is a shared group");
 });
 
+test('a to-do opened again after its chat was archived stays open when the chat changes later', () => {
+  issues.watchTasks();
+  const i = issues.addIssue(ann, { title: 'Fix the invoice template' });
+  const t = store.createTask({ prompt: 'x', cwd: dir, model: 'm', owner: 'ann' } as Parameters<typeof store.createTask>[0]);
+  issues.startedByAgent('ann', i.id, t.id);
+  store.updateTask(t.id, { status: 'archived' });
+  assert.equal(issues.findIssue('ann', i.id)!.status, 'done', 'Archive is done');
+  store.getTask(t.id)!.archivedAt = Date.now() - 1000;
+  issues.updateIssue(ann, i.id, { status: 'todo' });
+  // Any later change of the archived chat (here a new title; after a restart also just opening it).
+  store.updateTask(t.id, { title: 'Invoice template' });
+  assert.equal(issues.findIssue('ann', i.id)!.status, 'todo');
+});
+
 test('done-card to-dos are issues of the task\'s person: once each, ticked both ways, a newer card keeps them, old phones see no doubles', async () => {
   issues.watchTasks();
   const task = store.createTask({ prompt: 'Plan the trip', cwd: dir, model: 'm', owner: 'ann' } as Parameters<typeof store.createTask>[0]);
@@ -340,6 +361,20 @@ test('done-card to-dos are issues of the task\'s person: once each, ticked both 
   const kept = issues.findIssue('ann', pay.id)!;
   assert.notEqual(kept.status, 'canceled');
   assert.equal(kept.card, undefined);
+});
+
+test("a done card's to-do with a due date, reminder or notes stays when a newer card leaves it out", () => {
+  issues.watchTasks();
+  const task = store.createTask({ prompt: 'Trip', cwd: dir, model: 'm', owner: 'ann' } as Parameters<typeof store.createTask>[0]);
+  store.addEvent(task.id, { kind: 'done', summary: 'Booked', links: [], todos: [{ text: 'Book the hotel' }, { text: 'Call the host' }, { text: 'Pack' }] } as never);
+  const [hotel, host, pack] = [0, 1, 2].map((i) => issues.issueOfCard(task.id, i)!);
+  issues.updateIssue(ann, hotel.id, { due: '2099-01-15T09:00', remind: [60] });
+  issues.updateIssue(ann, host.id, { notes: 'Ask about late check-in' });
+  store.addEvent(task.id, { kind: 'done', summary: 'Again', links: [], todos: [{ text: 'Print the tickets' }] } as never);
+  const kept = issues.findIssue('ann', hotel.id)!;
+  assert.deepEqual([kept.status, kept.card, kept.due, kept.remind], ['todo', undefined, '2099-01-15T09:00', [60]]);
+  assert.deepEqual([issues.findIssue('ann', host.id)!.status, issues.findIssue('ann', host.id)!.card], ['todo', undefined]);
+  assert.equal(issues.findIssue('ann', pack.id)!.status, 'canceled', "one nobody touched is still won't do");
 });
 
 test("a teammate's tick, edit and delete of a done card's to-do stay, and the owner's card follows", () => {

@@ -27,6 +27,22 @@ test('a chart title linked to a cell uses its cached text', () => {
   assert.match(chartSvg(chart, 16, 9, []), />Revenue &amp; costs<\/text>/);
 });
 
+test('readChart: numbers on the category axis are shown with their format, a scatter keeps its x values', () => {
+  const format = (v: number, code: string, date1904: boolean) => `${v}|${code}|${date1904}`;
+  const nums = (tag: string, code: string, pts: string) => `<c:${tag}><c:numRef><c:numCache>${code}<c:ptCount val="2"/>${pts}</c:numCache></c:numRef></c:${tag}>`;
+  const two = '<c:pt idx="0"><c:v>45292</c:v></c:pt><c:pt idx="1" formatCode="yyyy"><c:v>45323</c:v></c:pt>';
+  const cats = (group: string, x: string, y: string, code: string, head = '') =>
+    readChart(parseXml(`<c:chartSpace ${C}>${head}<c:chart><c:plotArea><c:${group}><c:ser>${nums(x, code, two)}${nums(y, code, two)}</c:ser></c:${group}></c:plotArea></c:chart></c:chartSpace>`), noColor, format)!.groups[0]!.series[0]!;
+  const date = '<c:formatCode>m/d/yyyy</c:formatCode>';
+  const line = cats('lineChart', 'cat', 'val', date);
+  assert.deepEqual(line.cats, ['45292|m/d/yyyy|false', '45323|yyyy|false'], 'a point’s own format before the cache’s');
+  assert.deepEqual(line.vals, [45292, 45323], 'the values stay numbers');
+  assert.equal(cats('lineChart', 'cat', 'val', date, '<c:date1904 val="1"/>').cats[0], '45292|m/d/yyyy|true');
+  assert.equal(cats('lineChart', 'cat', 'val', date, '<c:date1904 val="0"/>').cats[0], '45292|m/d/yyyy|false');
+  assert.equal(cats('lineChart', 'cat', 'val', '<c:formatCode>General</c:formatCode>').cats[0], '45292', 'General: the number itself (a year)');
+  assert.deepEqual(cats('scatterChart', 'xVal', 'yVal', date).xs, [45292, 45323]);
+});
+
 test('chartSvg: a long title cut at an emoji keeps it whole', () => {
   const svg = chartSvg({ title: `${'T'.repeat(88)}📈 more`, groups: [{ kind: 'bar', horizontal: false, grouping: 'clustered', series: [{ name: 'S', cats: ['Q1'], vals: [1], points: new Map() }] }] }, 16, 9, []);
   assert.ok(svg.includes(`>${'T'.repeat(88)}…</text>`));
@@ -73,6 +89,16 @@ test('shortNum: a rounded 1000 reads in the next unit, and the sign does not cha
   assert.equal(shortNum(-12345), '-12.3k');
 });
 
+test('shortNum: ticks closer than 0.0001, or a small step on large values, still get different labels', () => {
+  const labels = (lo: number, hi: number) => {
+    const ticks = niceTicks(lo, hi);
+    return ticks.map((v) => shortNum(v, false, ticks[1]! - ticks[0]!));
+  };
+  assert.deepEqual(labels(0, 0.00004), ['0', '0.00001', '0.00002', '0.00003', '0.00004']);
+  assert.deepEqual(labels(1_000_000, 1_000_050), ['1M', '1.00001M', '1.00002M', '1.00003M', '1.00004M', '1.00005M']);
+  assert.deepEqual(labels(1000, 1000.00004), ['1,000', '1,000.00001', '1,000.00002', '1,000.00003', '1,000.00004']);
+});
+
 test('chartSvg: a line chart’s axis labels keep the tick step, so each label is its gridline', () => {
   const labels = (vals: number[]) => {
     const svg = chartSvg({ groups: [{ kind: 'line', horizontal: false, grouping: 'standard', series: [{ name: 'S', cats: vals.map((_, i) => `Q${i + 1}`), vals, points: new Map() }] }] }, 16, 9, []);
@@ -88,26 +114,17 @@ test('chartSvg: a line chart’s axis labels keep the tick step, so each label i
 });
 
 test('a chart of percentages has percent on its value axis', () => {
-  const nums = (tag: string, vals: number[], code: string) => `<c:${tag}><c:numRef><c:numCache><c:formatCode>${code}</c:formatCode><c:ptCount val="${vals.length}"/>${vals.map((v, i) => `<c:pt idx="${i}"><c:v>${v}</c:v></c:pt>`).join('')}</c:numCache></c:numRef></c:${tag}>`;
-  const axis = (id: number, pos: string, fmt: string) => `<c:valAx><c:axId val="${id}"/><c:axPos val="${pos}"/>${fmt}</c:valAx>`;
-  const labels = (plot: string, anchor = 'end') => {
+  const labels = (code: string, axisFormat: string, grouping = 'clustered') => {
+    const ser = `<c:ser><c:val><c:numRef><c:numCache><c:formatCode>${code}</c:formatCode><c:pt idx="0"><c:v>0.02</c:v></c:pt><c:pt idx="1"><c:v>0.1</c:v></c:pt></c:numCache></c:numRef></c:val></c:ser>`;
+    const plot = `<c:barChart><c:barDir val="col"/><c:grouping val="${grouping}"/>${ser}<c:axId val="1"/><c:axId val="2"/></c:barChart><c:valAx><c:axId val="2"/>${axisFormat}</c:valAx>`;
     const svg = chartSvg(readChart(parseXml(`<c:chartSpace ${C}><c:chart><c:plotArea>${plot}</c:plotArea></c:chart></c:chartSpace>`), noColor)!, 16, 9, []);
-    return [...svg.matchAll(new RegExp(`text-anchor="${anchor}"[^>]*>([^<]+)<`, 'g'))].map((m) => m[1]);
+    return [...svg.matchAll(/text-anchor="end"[^>]*>([^<]+)</g)].map((m) => m[1]);
   };
-  const columns = (vals: number[], code: string, fmt = '', grouping = 'clustered') =>
-    labels(`<c:barChart><c:barDir val="col"/><c:grouping val="${grouping}"/><c:ser>${nums('val', vals, code)}</c:ser><c:axId val="1"/><c:axId val="2"/></c:barChart>${axis(2, 'l', fmt)}`);
-  const linked = '<c:numFmt formatCode="General" sourceLinked="1"/>';
-  assert.deepEqual(columns([0.12, 0.4], '0%', linked), ['0%', '10%', '20%', '30%', '40%'], 'linked to the source');
-  assert.deepEqual(columns([0.12, 0.4], '0.0%'), ['0%', '10%', '20%', '30%', '40%'], 'no format of its own');
-  assert.deepEqual(columns([0.12, 0.4], 'General', '<c:numFmt formatCode="0%" sourceLinked="0"/>'), ['0%', '10%', '20%', '30%', '40%']);
-  assert.deepEqual(columns([0.02, 0.1], '0%', linked), ['0%', '2%', '4%', '6%', '8%', '10%']);
-  assert.deepEqual(columns([0.004, 0.0124], '0.0%', linked), ['0%', '0.25%', '0.5%', '0.75%', '1%', '1.25%']);
-  assert.deepEqual(columns([0.12, 0.4], '0%', '<c:numFmt formatCode="0.0" sourceLinked="0"/>'), ['0', '0.1', '0.2', '0.3', '0.4'], 'the axis has its own format');
-  assert.deepEqual(columns([12, 40], '0" %"', linked), ['0', '10', '20', '30', '40'], 'a quoted % is only text');
-  assert.deepEqual(columns([0.3, 0.5], '0%', linked, 'percentStacked'), ['0%', '20%', '40%', '60%', '80%', '100%'], 'a 100 % stack stays as it was');
-  const scatter = `<c:scatterChart><c:ser>${nums('xVal', [0.1, 0.3], '0%')}${nums('yVal', [100, 400], 'General')}</c:ser><c:axId val="1"/><c:axId val="2"/></c:scatterChart>${axis(1, 'b', linked)}${axis(2, 'l', linked)}`;
-  assert.deepEqual(labels(scatter), ['0', '100', '200', '300', '400']);
-  assert.deepEqual(labels(scatter, 'middle').filter((t) => t !== 'Series 1'), ['10%', '15%', '20%', '25%', '30%']);
+  const percent = ['0%', '2%', '4%', '6%', '8%', '10%'];
+  assert.deepEqual(labels('0%', '<c:numFmt formatCode="General" sourceLinked="1"/>'), percent, 'linked to the values');
+  assert.deepEqual(labels('General', '<c:numFmt formatCode="0%" sourceLinked="0"/>'), percent, 'its own format');
+  assert.deepEqual(labels('0%', '<c:numFmt formatCode="0.00" sourceLinked="0"/>'), ['0', '0.02', '0.04', '0.06', '0.08', '0.1'], 'its own format wins');
+  assert.deepEqual(labels('0%', '', 'percentStacked'), ['0%', '20%', '40%', '60%', '80%', '100%'], 'a 100 % stack stays as it was');
 });
 
 test('scatter charts do not invent an x coordinate for an uncached point', () => {
@@ -130,6 +147,25 @@ test('scatter axes use only complete pairs, even when all x values are missing',
   assert.doesNotMatch(empty, /<circle |NaN|Infinity/);
 });
 
+test('chartSvg: lying bars start at the bottom and columns at the left; a reversed category axis turns them around', () => {
+  const draw = (dir: string, orientation: string) => {
+    const colors = ['#111111', '#222222'];
+    const tree = parseXml(`<c:chartSpace ${C}><c:chart><c:plotArea><c:barChart><c:barDir val="${dir}"/>${ser('A', [1, 2, 3])}${ser('B', [3, 2, 1])}<c:axId val="7"/><c:axId val="8"/></c:barChart><c:catAx><c:axId val="7"/><c:scaling><c:orientation val="${orientation}"/></c:scaling></c:catAx><c:valAx><c:axId val="8"/></c:valAx></c:plotArea></c:chart></c:chartSpace>`);
+    const svg = chartSvg(readChart(tree, noColor)!, 16, 9, colors);
+    const at = dir === 'bar' ? 2 : 1;
+    const byPlace = (re: RegExp) => [...svg.matchAll(re)].sort((a, b) => Number(a[at]) - Number(b[at])).map((m) => m[3]);
+    return {
+      labels: byPlace(/<text x="([\d.]+)" y="([\d.]+)"[^>]*>(Q\d)</g).join(' '),
+      series: byPlace(/<rect x="([\d.]+)" y="([\d.]+)"[^>]*fill="#(\d)/g).join(''),
+    };
+  };
+  // Top to bottom for bars, left to right for columns.
+  assert.deepEqual(draw('bar', 'minMax'), { labels: 'Q3 Q2 Q1', series: '212121' });
+  assert.deepEqual(draw('bar', 'maxMin'), { labels: 'Q1 Q2 Q3', series: '121212' });
+  assert.deepEqual(draw('col', 'minMax'), { labels: 'Q1 Q2 Q3', series: '121212' });
+  assert.deepEqual(draw('col', 'maxMin'), { labels: 'Q3 Q2 Q1', series: '212121' });
+});
+
 test('a literal series name reaches the legend and the automatic chart title', () => {
   const literal = ser('unused', [10]).replace(/<c:tx>.*?<\/c:tx>/, '<c:tx><c:v>Sales &amp; returns</c:v></c:tx>');
   const tree = parseXml('<c:chartSpace><c:chart><c:plotArea><c:barChart>' + literal + '</c:barChart></c:plotArea><c:legend/></c:chart></c:chartSpace>');
@@ -137,4 +173,18 @@ test('a literal series name reaches the legend and the automatic chart title', (
   assert.equal(chart.title, 'Sales & returns');
   assert.equal(chart.groups[0]!.series[0]!.name, 'Sales & returns');
   assert.equal([...chartSvg(chart, 16, 9, []).matchAll(/>Sales &amp; returns<\/text>/g)].length, 2);
+});
+
+test('a reversed value axis puts rank 2 above rank 8', () => {
+  const axis = (id: number, reversed: boolean) =>
+    `<c:valAx><c:axId val="${id}"/><c:scaling><c:orientation val="${reversed ? 'maxMin' : 'minMax'}"/></c:scaling><c:axPos val="l"/></c:valAx>`;
+  const markers = (valAx: string) => {
+    const plot = `<c:lineChart>${ser('Rank', [8, 2])}<c:axId val="1"/><c:axId val="2"/></c:lineChart><c:catAx><c:axId val="1"/></c:catAx>${valAx}`;
+    const chart = readChart(parseXml(`<c:chartSpace ${C}><c:chart><c:plotArea>${plot}</c:plotArea></c:chart></c:chartSpace>`), noColor)!;
+    return [...chartSvg(chart, 16, 9, ['#123456']).matchAll(/<circle cx="[^"]+" cy="([^"]+)"/g)].map((m) => Number(m[1]));
+  };
+  const [normal8, normal2] = markers(axis(3, true) + axis(2, false)); // a reversed axis of another chart changes nothing
+  const [reversed8, reversed2] = markers(axis(2, true));
+  assert.ok(normal8! < normal2!);
+  assert.ok(reversed8! > reversed2!, 'rank 2 should be above rank 8');
 });

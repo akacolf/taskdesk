@@ -95,6 +95,11 @@ test('isAutoAddress: the no_reply underscore form is automatic (#2307)', () => {
   assert.equal(s.isAutoAddress('no_reply@example.com'), true)
 })
 
+test('isAutoAddress: only the part before the @ counts (#6221)', () => {
+  assert.equal(s.isAutoAddress('jane@city-alert.example'), false)
+  assert.equal(s.isAutoAddress('alerts@city.example'), true)
+})
+
 test('bodyOf: text/plain first, html as text', () => {
   assert.equal(s.bodyOf({ mimeType: 'multipart/alternative', parts: [{ mimeType: 'text/html', body: { data: enc('<p>Hi</p>') } }, { mimeType: 'text/plain', body: { data: enc('Hi plain') } }] }), 'Hi plain')
   assert.equal(s.bodyOf({ mimeType: 'text/html', body: { data: enc('<p>Hi &amp; bye</p><br>x') } }).trim(), 'Hi & bye\n\nx')
@@ -291,6 +296,11 @@ test('slackText, slackHits, slackConversations', () => {
   assert.equal(s.slackPlain('Plan *Friday* _x_ snake_case ~old~ 2*3*4'), 'Plan Friday x snake_case old 2*3*4')
   assert.equal(s.slackText('hi <@U2> see <https://example.com|this> in <#C1|general> &amp; more', { U2: 'Tim' }), 'hi @Tim see this (https://example.com) in #general & more')
   assert.equal(s.slackText('write to <mailto:jane@example.com|jane@example.com> or <mailto:ops@example.com>'), 'write to jane@example.com or ops@example.com')
+  // User groups, dates and broadcasts read as in the thread view (web/slackview.ts `entity`), never as Slack's markup.
+  assert.equal(s.slackText('<!subteam^S1|@design> and <!subteam^S2|ops>, <!subteam^S3>: due <!date^1392734382^{date_short}|Feb 18, 2014>'), '@design and @ops, @group: due Feb 18, 2014')
+  assert.equal(s.slackText('<!here|here> <!channel|@channel> <!everyone> in <#C1> and <#C2|>'), '@here @channel @everyone in #C1 and #C2')
+  assert.equal(s.slackText('typed: &lt;!subteam^S1|@design&gt;'), 'typed: <!subteam^S1|@design>')
+  { const t = Date.now(); s.slackText('<!subteam^S'.repeat(30_000) + '<!date^1|'.repeat(30_000) + '<#C1|'.repeat(30_000)); assert.ok(Date.now() - t < 500, 'groups and dates stay linear too') }
   { const t = Date.now(); s.slackText('<@A|'.repeat(30_000) + '<https:x'.repeat(30_000)); assert.ok(Date.now() - t < 500, 'slackText stays linear without a closing >') }
   const im = { id: 'D1', is_im: true }
   const ch = { id: 'C1', name: 'eng' }
@@ -524,6 +534,15 @@ test('gmailReply: an encoded name with a comma stays one recipient', () => {
   assert.deepEqual(r.to, ['Müller, Anna <anna@example.com>'])
   assert.deepEqual(r.cc, ['bob@example.com'])
   assert.match(Buffer.from(r.raw, 'base64url').toString('utf8'), /^To: =\?UTF-8\?Q\?M=C3=BCller=2C_Anna\?= <anna@example\.com>$/m)
+})
+
+test('gmailReply: a name typed or shown in the compose is encoded in To and Cc, as in a new mail', () => {
+  const th = { messages: [{ id: 'a', labelIds: ['INBOX'], payload: { headers: [{ name: 'From', value: 'a@example.com' }, { name: 'Subject', value: 'Hi' }] } }] }
+  const r = s.gmailReply(th, 'me@example.com', 'x', '"Müller, Jürgen" <j@example.com>, Bob <bob@example.com>', { cc: 'José <jose@example.com>' })
+  const head = r.mime.split('\r\n\r\n')[0]
+  assert.match(head, /^[\x00-\x7f]*$/, 'a header is plain ASCII')
+  assert.match(head, /^To: =\?UTF-8\?B\?TcO8bGxlciwgSsO8cmdlbg==\?= <j@example\.com>, Bob <bob@example\.com>$/m)
+  assert.deepEqual([r.to[0], r.cc], ['"Müller, Jürgen" <j@example.com>', ['José <jose@example.com>']])
 })
 
 test('gmailReply modes: Reply only to the sender, Forward with its block, typed Cc, a picked message', () => {
@@ -1355,6 +1374,27 @@ test('parseUtcExpiry and googleToken: naive UTC expiry from google-auth refreshe
   }
 })
 
+test('googleToken: a new sign-in is used at once, not the token cached before it', async () => {
+  const kitDir = path.join(fs.mkdtempSync(path.join(root, 'signin-')), 'kit')
+  fs.mkdirSync(path.join(kitDir, 'google'), { recursive: true })
+  fs.writeFileSync(path.join(kitDir, 'connectors.json'), JSON.stringify({ connectors: {
+    'google-again': { recipe: 'google', type: 'stdio', email: 'again@example.com', env: { USER_GOOGLE_EMAIL: 'again@example.com', WORKSPACE_MCP_CREDENTIALS_DIR: '${TASKDESK_KIT_HOME}/google' } },
+  } }))
+  const signIn = (token, expiry) => fs.writeFileSync(path.join(kitDir, 'google', 'again@example.com.json'), JSON.stringify({ token, expiry, refresh_token: 'r', client_id: 'c', token_uri: 'https://oauth2.googleapis.com/token' }))
+  const used = []
+  const fetcher = async (url, init = {}) => {
+    if (new URL(url).hostname === 'oauth2.googleapis.com') return new Response(JSON.stringify({ access_token: 'ya29.cached', expires_in: 3600 }))
+    used.push(new Headers(init.headers).get('authorization'))
+    return new Response(JSON.stringify({ items: [] }))
+  }
+  const read = () => s.readAgenda({ connector: 'google-again', from: '2026-12-10T23:00:00Z', to: '2026-12-11T23:00:00Z' }, { fetcher, dir: kitDir })
+  signIn('ya29.old', '2020-01-01T00:00:00Z')
+  assert.equal((await read()).ok, true)
+  signIn('ya29.new', '2999-01-01T00:00:00Z')
+  assert.equal((await read()).ok, true)
+  assert.deepEqual(used, ['Bearer ya29.cached', 'Bearer ya29.new'])
+})
+
 test('readMail: blank HTML falls back to plain text and an image-only body stays HTML', async () => {
   fs.writeFileSync(path.join(dir, 'connectors.json'), JSON.stringify({ connectors: { 'google-work': { recipe: 'google', type: 'stdio', email: 'me@example.com', env: { USER_GOOGLE_EMAIL: 'me@example.com', WORKSPACE_MCP_CREDENTIALS_DIR: '${TASKDESK_KIT_HOME}/google' } } } }))
   fs.mkdirSync(path.join(dir, 'google'), { recursive: true })
@@ -1458,7 +1498,12 @@ test('Gmail uses the outer message body even when an attached message is listed 
     mimeType: 'message/rfc822',
     filename: 'original.eml',
     body: { attachmentId: 'attached-message' },
-    parts: [part('text/plain', 'The attached message'), part('text/html', '<p>The attached message</p>')],
+    parts: [
+      part('text/plain', 'The attached message'),
+      part('text/html', '<p>The attached message <img src="cid:inner-logo"></p>'),
+      { mimeType: 'application/pdf', filename: 'inner.pdf', body: { attachmentId: 'inner-pdf', size: 120 } },
+      { mimeType: 'image/png', headers: [{ name: 'Content-ID', value: '<inner-logo>' }], body: { attachmentId: 'inner-img', size: 80 } },
+    ],
   }
   const html = '<p>Please read the attachment.</p>'
   const payload = { mimeType: 'multipart/mixed', parts: [attachment, part('text/html', html)] }

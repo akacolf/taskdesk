@@ -16,7 +16,9 @@ const word = (names: string, eat: { before: string; after: string } = { before: 
 const OPENING = { before: ',?', after: '[,.]?' };
 const CLOSING = { before: '[,.]?', after: '' };
 const after = (words: string) => new RegExp(`(?:^|[^\\p{L}\\p{N}])(?:${words})[ \\t]*$`, 'iu');
-const EN_PHRASE = after('a|an|the|this|that|each|every|another|any');
+// "My new line manager", but "Oh my" can stand alone. Not "his" and "her", which can end a sentence ("I told her"), as
+// the German ones can ("das ist deine").
+const EN_PHRASE = after('a|an|the|this|that|each|every|another|any|(?<!\\boh )my|your|our|their|its');
 // Before a one-word mark only articles that never end a sentence: "this", "that", and the German "das" and "ein" do
 // ("Who did that question mark", "Was kostet das Fragezeichen", "Steigst du ein Fragezeichen"), so a German one-word
 // mark has no `named`.
@@ -79,7 +81,9 @@ export function applySnippets(text: string, snippets: { cue: string; text: strin
   const list = [...snippets].filter((s) => s.cue.trim().length >= 2).sort((a, b) => b.cue.length - a.cue.length);
   for (const s of list) if (cuePattern(s.cue).test(text)) return { text: s.text, used: [s.cue] };
   if (!list.length) return { text, used: [] };
-  const any = new RegExp(`(?<![\\p{L}\\p{N}])(?:${list.map((s) => `(${cueBody(s.cue)})`).join('|')})(?![\\p{L}\\p{N}])([.!]?)`, 'giu');
+  // Part of a word: a letter, a digit, a vowel sign or accent (\p{M}) and the invisible joiners.
+  const inWord = '[\\p{L}\\p{M}\\p{N}\\u200c\\u200d]';
+  const any = new RegExp(`(?<!${inWord})(?:${list.map((s) => `(${cueBody(s.cue)})`).join('|')})(?!${inWord})([.!]?)`, 'giu');
   const used = new Set<string>();
   const out = text.replace(any, (...m: unknown[]) => {
     const i = list.findIndex((_, k) => m[k + 1] !== undefined);

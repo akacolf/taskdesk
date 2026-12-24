@@ -17,6 +17,7 @@ import path from 'node:path';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { Readable } from 'node:stream';
 import { clip } from '../web/imagerefs.ts';
+import { readSafe } from './safefile.ts';
 import { retryAfterMs } from './turnfailure.ts';
 
 /** Lines in a text; a final newline ends the last line and starts none ("a\nb\n" is 2, as git and `wc -l` count). */
@@ -29,7 +30,13 @@ export type Msg =
   | { role: 'assistant'; content: string | null; tool_calls?: ToolCall[]; reasoning_details?: unknown[] }
   | { role: 'tool'; tool_call_id: string; content: string };
 
-export type Session = { id: string; messages: Msg[]; updatedAt: number };
+export type Session = {
+  id: string;
+  messages: Msg[];
+  updatedAt: number;
+  /** What the API counted for the last call (system prompt and tools included) and how many of the messages it had. */
+  counted?: { tokens: number; messages: number };
+};
 
 /** A tool the runner hands in (taskdesk tools, connectors). `name` is the function name the model sees. */
 export type ExternalTool = { name: string; description: string; parameters: Record<string, unknown>; call: (args: Record<string, unknown>) => Promise<ToolResult> };
@@ -122,7 +129,7 @@ export function chatUrl(base: string): string {
 export function loadSession(file: string, id: string): Session {
   try {
     const s = JSON.parse(fs.readFileSync(file, 'utf8')) as Session;
-    if (s && Array.isArray(s.messages)) return { id: s.id || id, messages: repair(s.messages), updatedAt: s.updatedAt ?? 0 };
+    if (s && Array.isArray(s.messages)) return { id: s.id || id, messages: repair(s.messages), updatedAt: s.updatedAt ?? 0, ...(s.counted ? { counted: s.counted } : {}) };
   } catch {
     /* a new session */
   }
@@ -663,6 +670,13 @@ function binaryKind(b: Buffer): string {
 
 let hasRg: boolean | null = null;
 
+/** Throws for a named pipe, socket or device: opening one can block the whole service (#7549). Gives `file` back. */
+function notSpecial(file: string): string {
+  const st = fs.statSync(file, { throwIfNoEntry: false });
+  if (st && !st.isFile() && !st.isDirectory()) throw new Error(`${file} is not a regular file.`);
+  return file;
+}
+
 export async function runBuiltin(name: string, a: Record<string, unknown>, o: { cwd: string; env?: Record<string, string>; signal?: AbortSignal }): Promise<ToolResult> {
   const abs = (p: unknown) => {
     const s = str(p);
@@ -684,7 +698,7 @@ export async function runBuiltin(name: string, a: Record<string, unknown>, o: { 
     }
     case 'Read': {
       const file = abs(a.file_path);
-      const bytes = fs.readFileSync(file);
+      const bytes = readSafe(file) ?? fs.readFileSync(notSpecial(file));
       // A binary file (a NUL byte near the start, git's test) would reach the model as thousands of characters of
       // mojibake: say what it is instead, as Claude Code's Read does for files it cannot show.
       if (bytes.subarray(0, 8000).includes(0)) return { text: `${file} is a binary file (${bytes.length} bytes${binaryKind(bytes)}): Read shows only text. Look at it with Bash (file, xxd, a converter) if you need to.`, isError: true };
@@ -716,14 +730,14 @@ export async function runBuiltin(name: string, a: Record<string, unknown>, o: { 
       if (typeof a.content !== 'string') return { text: 'Write requires content as a string.', isError: true };
       const file = abs(a.file_path);
       fs.mkdirSync(path.dirname(file), { recursive: true });
-      fs.writeFileSync(file, a.content);
+      fs.writeFileSync(notSpecial(file), a.content);
       return { text: `Wrote ${file} (${lineCount(a.content)} lines).` };
     }
     case 'Edit': {
       if (typeof a.old_string !== 'string' || typeof a.new_string !== 'string') return { text: 'Edit requires old_string and new_string as strings.', isError: true };
       if (a.replace_all !== undefined && typeof a.replace_all !== 'boolean') return { text: 'replace_all must be a boolean.', isError: true };
       const file = abs(a.file_path);
-      const bytes = fs.readFileSync(file);
+      const bytes = readSafe(file) ?? fs.readFileSync(notSpecial(file));
       if (!isUtf8(bytes)) return { text: 'Edit requires valid UTF-8. The file was left unchanged.', isError: true };
       const raw = bytes.toString('utf8');
       // A file whose every line ends in CRLF is matched and edited with LF line ends and written back with CRLF, so a
@@ -738,7 +752,7 @@ export async function runBuiltin(name: string, a: Record<string, unknown>, o: { 
       if (!count) return { text: `old_string not found in ${file}. Read the file and copy the text exactly.`, isError: true };
       if (count > 1 && !a.replace_all) return { text: `old_string is found ${count} times in ${file}: give more context, or set replace_all.`, isError: true };
       const out = a.replace_all ? text.split(old).join(neu) : text.replace(old, () => neu);
-      fs.writeFileSync(file, crlf ? out.replace(/\n/g, '\r\n') : out);
+      fs.writeFileSync(notSpecial(file), crlf ? out.replace(/\n/g, '\r\n') : out);
       return { text: `Edited ${file} (${a.replace_all ? count : 1} replacement${a.replace_all && count > 1 ? 's' : ''}).` };
     }
     case 'Glob': {
@@ -769,6 +783,15 @@ const SUMMARY_SYSTEM = 'You write the handover summary of a coding agent\'s conv
 
 /** Rough token count of messages (4 characters a token) when no usage came yet. */
 export const estimate = (messages: Msg[]) => Math.ceil(JSON.stringify(messages).length / 4);
+
+/** The context a turn starts with: what the API counted for the last call plus an estimate of the messages since. The
+ *  estimate alone is far too low for Chinese, Hindi or Urdu text, lockfiles and hashes (1 to 2 characters a token): the
+ *  chat would pass its window without a compaction. A session cut shorter than the last call (a fork) is estimated. */
+function startSize(s: Session, fixed: number): number {
+  const all = estimate(s.messages) + fixed;
+  if (!s.counted || s.counted.messages >= s.messages.length) return all;
+  return Math.max(all, s.counted.tokens + estimate(s.messages.slice(s.counted.messages)));
+}
 
 /** Messages as text for the summary, the oldest cut first when it does not fit. */
 function asText(messages: Msg[], max: number): string {
@@ -802,15 +825,19 @@ export async function compactSession(o: LoopOptions, s: Session, instructions = 
   const tail = keepTail ? s.messages.slice(last) : [];
   const text = asText(head, Math.floor(window * 0.5 * 4));
   const focus = instructions.trim() ? `Focus on: ${instructions.trim()}\n\n` : '';
-  const ans = await complete({ ...o, maxTokens: 4000 }, [
+  // No output limit of its own: a reasoning model's thinking counts against it and can leave no room for the summary.
+  const ans = await complete(o, [
     { role: 'system', content: SUMMARY_SYSTEM },
     { role: 'user', content: `The conversation so far:\n\n${text}\n\n${focus}Write the summary now.` },
   ], []);
   if (ans.usage) o.onUsage?.(uniqueUsage(ans.usage, `${s.id}:compact:${Date.now().toString(36)}`));
   const summary = ans.content.trim();
-  if (!summary) return null;
+  // Half a summary (cut at the output limit, often by a reasoning model's thinking) never replaces the conversation:
+  // the older messages would be gone for good. It counts like an empty one (#3252).
+  if (!summary || ans.finish === 'length') return null;
   const note: Msg = { role: 'user', content: `[Dreamshift: the earlier part of this conversation was compacted. Its summary:\n${summary}\n]${keepTail ? '' : '\n\nGo on with the task from where the summary ends.'}` };
   s.messages = keepTail ? [note, { role: 'assistant', content: 'Understood.' }, ...tail] : [note];
+  delete s.counted; // it counted the messages the summary replaced
   const after = estimate(s.messages) + fixed;
   o.onCompact?.(before, after, summary);
   return { before, after, summary };
@@ -858,7 +885,7 @@ export async function runLoop(o: LoopOptions, message: string, sessionId: string
   const builtinNames = new Set(builtins.map((t) => t.name));
   // The part of every call compaction cannot shrink: the system prompt and the tools.
   const fixed = Math.ceil((o.system.length + JSON.stringify(tools).length) / 4);
-  let used = estimate(s.messages) + fixed;
+  let used = startSize(s, fixed);
   // The messages' size right after the last compaction: the next one only when they grew a tenth of the window since.
   let compactedAt = -Infinity;
   let lastText = '';
@@ -884,6 +911,7 @@ export async function runLoop(o: LoopOptions, message: string, sessionId: string
     if (ans.usage) {
       o.onUsage?.(uniqueUsage(ans.usage, `${s.id}:${turn}:${step}`));
       used = ans.usage.prompt + ans.usage.completion;
+      s.counted = { tokens: ans.usage.prompt, messages: s.messages.length };
       o.onContext?.(used, window);
     } else used = estimate(s.messages) + fixed + Math.ceil(ans.content.length / 4);
     const wasCut = ans.finish === 'length';
@@ -942,7 +970,11 @@ export async function runLoop(o: LoopOptions, message: string, sessionId: string
         else if (ext.has(name)) result = await orAbort(ext.get(name)!.call(args), o.signal, stopped);
         else result = { text: `There is no tool "${name}". Use one of: ${[...builtinNames, ...ext.keys()].join(', ')}.`, isError: true };
       } catch (e) {
-        if (!started) o.onTool?.(c.id, display, args);
+        if (!started) {
+          // Strict servers (vLLM, llama.cpp) parse the arguments of earlier calls again: broken ones would fail every later request.
+          c.function.arguments = '{}';
+          o.onTool?.(c.id, display, args);
+        }
         result = { text: e instanceof SyntaxError ? `The arguments are not valid JSON (${e.message}). Call the tool again with a JSON object.` : `Error: ${(e as Error).message}`, isError: true };
       }
       o.onTool?.(c.id, display, args, result);

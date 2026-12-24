@@ -306,7 +306,7 @@ test('approved while the Mac is away, it runs when the Mac is back', async () =>
 
 test('the channel drops while a command runs: it goes on, and its result arrives after the reconnect', async () => {
   const mark = path.join(dir, 'ran-once.txt');
-  const job = mc.runOnMac('ann', task.id, { command: `echo x >> ${mark}; sleep 1.5; echo long run done` }, 'Ann');
+  const job = mc.runOnMac('ann', task.id, { command: `echo x >> ${JSON.stringify(mark)}; sleep 1.5; echo long run done` }, 'Ann');
   await until('started', () => fs.existsSync(mark));
   agent._dropChannel();
   await until('dropped', () => !mc.macConnected('ann'));
@@ -392,7 +392,7 @@ test('restart-service.sh --detached hands the restart to a one-shot launchd job'
   const bin = path.join(dir, 'fakebin');
   fs.mkdirSync(bin, { recursive: true });
   const calls = path.join(dir, 'launchctl-calls');
-  fs.writeFileSync(path.join(bin, 'launchctl'), `#!/bin/sh\necho "$@" >> ${calls}\n[ "$1" = print ] && exit 1\nexit 0\n`, { mode: 0o755 });
+  fs.writeFileSync(path.join(bin, 'launchctl'), `#!/bin/sh\necho "$@" >> ${JSON.stringify(calls)}\n[ "$1" = print ] && exit 1\nexit 0\n`, { mode: 0o755 });
   const script = path.resolve(import.meta.dirname, '..', 'scripts', 'restart-service.sh');
   const out = execFileSync('/bin/bash', [script, '--detached'], { env: { ...process.env, HOME: dir, PATH: `${bin}:${process.env.PATH}` }, encoding: 'utf8' });
   assert.match(out, /restarts in a few seconds/);
@@ -838,6 +838,10 @@ test('one computer under two names', () => {
   assert.equal(mc.sameComputer({ name: 'janes-macbook-pro' }, { name: 'janes-macbook-pro-2', hostName: 'Janes-MacBook-Pro' }), true);
   assert.equal(mc.sameComputer({ name: 'x', hostName: 'Janes-MacBook-Pro.local' }, { name: 'janes-macbook-pro-2' }), true);
   assert.equal(mc.sameComputer({ name: 'janes-macbook-pro' }, { name: 'janes-macbook-air' }), false);
+  // Numbered computers are different ones; the number a network adds to the same host name is not.
+  assert.equal(mc.sameComputer({ name: 'desktop-1', hostName: 'DESKTOP-1' }, { name: 'desktop-2', hostName: 'DESKTOP-2' }), false);
+  assert.equal(mc.sameComputer({ name: 'office-2', hostName: 'office' }, { name: 'office-3', hostName: 'office' }), true);
+  assert.equal(mc.sameComputer({ name: '小明的电脑' }, { name: '李雷的电脑' }), false);
   // The network writes a dotted host name with dashes.
   assert.equal(mc.sameComputer({ name: 'x', hostName: 'Janes-MacBook-Pro.example.box' }, { name: 'janes-macbook-pro-example-box' }), true);
 });

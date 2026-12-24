@@ -376,7 +376,11 @@ const AUTO_FROM = /(^|[.+_-])(no[-_]?reply|do[-_]?not[-_]?reply|notifications?|m
 const AUTO_DOMAIN = /@(reply\.github\.com|users\.noreply\.github\.com)$/i
 /** An address only machines write from (noreply, notifications@, GitHub's own): its mail counts as automatic, and New
  *  mail never suggests it as a recipient (routes/inbox.ts contacts). */
-export const isAutoAddress = email => AUTO_FROM.test(String(email ?? '')) || AUTO_DOMAIN.test(String(email ?? '').trim())
+export const isAutoAddress = email => {
+  const a = String(email ?? '')
+  // Only the part before the @ says who writes: jane@city-alert.example is a person.
+  return AUTO_FROM.test(a.includes('@') ? a.slice(0, a.indexOf('@') + 1) : a) || AUTO_DOMAIN.test(a.trim())
+}
 
 /** A Gmail thread's messages without the person's unsent drafts: Gmail lists them too, but a draft is no answer and
  *  nobody to reply to. A thread that is nothing but a draft (a search finds one) keeps it. */
@@ -450,7 +454,8 @@ export function parseUtcExpiry(s) {
   return Date.parse(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?$/.test(v) ? `${v}Z` : v)
 }
 
-/** A fresh access token for a Google connector: the cached one, the token file's own, or a refresh. */
+/** A fresh access token for a Google connector: the token file's own (a new sign-in counts at once), the cached one, or
+ *  a refresh. */
 async function googleToken(c, fetcher, dir) {
   const file = tokenFile(c, dir)
   if (!file) throw new Error('not a Google account connector')
@@ -459,9 +464,9 @@ async function googleToken(c, fetcher, dir) {
   const cacheFile = path.join(CACHE, `google-${path.basename(file)}`)
   const cached = readJson(cacheFile, null)
   const now = Date.now()
-  if (cached?.token && cached.exp - now > 120_000) return cached.token
   const own = parseUtcExpiry(t.expiry)
   if (t.token && Number.isFinite(own) && own - now > 120_000) return t.token
+  if (cached?.token && cached.exp - now > 120_000) return cached.token
   const r = await fetcher(t.token_uri || 'https://oauth2.googleapis.com/token', {
     method: 'POST',
     headers: { 'content-type': 'application/x-www-form-urlencoded' },
@@ -733,13 +738,16 @@ export async function slackCall(fetcher, token, method, params = {}) {
 
 const SLACK_MENTION = /<@([A-Z0-9]+)(\|[^<>]*)?>/g
 
-/** Slack's markup as plain text: mentions and channels by name, links as "label (url)", email links as the address, entities decoded. */
+/** Slack's markup as plain text: mentions, user groups and channels by name, dates by their fallback text, links as "label (url)", email links as the address, entities decoded. */
 export function slackText(text, names = {}) {
   return String(text ?? '')
     // [^<>]: without a closing '>' a match cannot run past the next '<', so a long text of '<@A' stays linear.
     .replace(SLACK_MENTION, (_, id) => `@${names[id] ?? id}`)
-    .replace(/<#[A-Z0-9]+\|([^<>]*)>/g, '#$1')
-    .replace(/<!(here|channel|everyone)>/g, '@$1')
+    .replace(/<#([A-Z0-9]+)(?:\|([^<>]*))?>/g, (_, id, name) => `#${name || id}`)
+    .replace(/<!(here|channel|everyone)(?:\|[^<>]*)?>/g, '@$1')
+    // The same words as the thread view (web/slackview.ts `entity`).
+    .replace(/<!subteam\^[^|<>]*(?:\|([^<>]*))?>/g, (_, label) => (label ? `@${label.replace(/^@/, '')}` : '@group'))
+    .replace(/<!date\^[^|<>]*(?:\|([^<>]*))?>/g, (_, label) => label ?? '')
     // A typed email address comes as <mailto:jane@example.com|jane@example.com>: the address alone.
     .replace(/<mailto:([^|<>]+)\|([^<>]+)>/g, '$2')
     .replace(/<mailto:([^|<>]+)>/g, '$1')
@@ -1014,6 +1022,11 @@ export function splitAddresses(v) {
 
 /** A header value that is not plain ASCII as an RFC 2047 word. */
 const mimeWord = s => (/^[\x20-\x7e]*$/.test(s) ? s : `=?UTF-8?B?${Buffer.from(s, 'utf8').toString('base64')}?=`)
+/** An address as a header may hold it: a name that is not plain ASCII (as the compose shows it, decoded) as an RFC 2047 word. */
+const mimeAddress = a => {
+  const { name, email } = parseAddress(a)
+  return /^[\x20-\x7e]*$/.test(a) || name.toLowerCase() === email ? a : `${mimeWord(name)} <${email}>`
+}
 const noBreaks = s => String(s ?? '').replace(/[\r\n]+/g, ' ').trim()
 
 /** An address header of the thread view: split while still encoded, as gmailReply does, and a decoded name with a comma
@@ -1103,8 +1116,8 @@ export function gmailReply(th, me, text, to, opts = {}) {
     ? [`Content-Type: multipart/mixed; boundary="${boundary}"`, '', `--${boundary}`, ...textPart, ...files.flatMap(f => [`--${boundary}`, filePart(f)]), `--${boundary}--`, '']
     : textPart
   const lines = [
-    `To: ${primary.join(', ')}`,
-    ...(cc.length ? [`Cc: ${cc.join(', ')}`] : []),
+    `To: ${primary.map(mimeAddress).join(', ')}`,
+    ...(cc.length ? [`Cc: ${cc.map(mimeAddress).join(', ')}`] : []),
     `Subject: ${mimeWord(subject)}`,
     ...(mid ? [`In-Reply-To: ${mid}`] : []),
     ...(refs ? [`References: ${refs}`] : []),
@@ -1399,6 +1412,8 @@ export function mailParts(payload) {
       if (inline) out.inline.push({ ...f, cid })
       else out.files.push(f)
     }
+    // An attached mail is one file: its own attachments and inline images are not the outer mail's.
+    if (type === 'message/rfc822' || type === 'message/global') return
     for (const c of p.parts ?? []) walk(c)
   }
   walk(payload)

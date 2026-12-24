@@ -2,6 +2,7 @@
 // a session, a failed tool, compaction near the context window, and the provider glue (loopturn.ts, ownLoop).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
@@ -14,8 +15,8 @@ import { until } from './testuntil.ts';
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'td-loop-'));
 after(() => fs.rmSync(dir, { recursive: true, force: true }));
 
-type Reply = { text?: string; calls?: { name: string; args: unknown }[]; usage?: { prompt: number; completion: number }; status?: number; plain?: boolean; raw?: unknown[]; finish?: string; hang?: boolean };
-type Req = { messages: Msg[]; tools?: { function: { name: string } }[]; model: string; stream: boolean; usage?: unknown };
+type Reply = { text?: string; calls?: { name: string; args: unknown }[]; usage?: { prompt: number; completion: number }; status?: number; plain?: boolean; raw?: unknown[]; finish?: string; hang?: boolean; thinks?: number };
+type Req = { messages: Msg[]; tools?: { function: { name: string } }[]; model: string; stream: boolean; usage?: unknown; max_tokens?: number };
 
 /** A fake chat completions server: answers from `script` in order (streamed as SSE), records every request. */
 async function fakeServer(script: Reply[]) {
@@ -26,7 +27,9 @@ async function fakeServer(script: Reply[]) {
     req.on('data', (d) => (body += d));
     req.on('end', () => {
       seen.push({ req: JSON.parse(body) as Req, auth: req.headers.authorization, url: req.url ?? '' });
-      const r = script[n++] ?? { text: 'done' };
+      let r = script[n++] ?? { text: 'done' };
+      // A reasoning model's thinking counts against the output limit: nothing is left for the answer.
+      if (r.thinks && r.thinks >= (seen.at(-1)!.req.max_tokens ?? Infinity)) r = { text: '', finish: 'length' };
       if (r.status) {
         res.writeHead(r.status, { 'content-type': 'application/json' }).end(JSON.stringify({ error: { message: 'Insufficient credits' } }));
         return;
@@ -150,6 +153,16 @@ test('resume: the next turn has the conversation; a cut-off tool call gets a res
   // repair keeps answered calls as they are.
   const ok: Msg[] = [{ role: 'assistant', content: null, tool_calls: [{ id: 'a', type: 'function', function: { name: 'Read', arguments: '{}' } }] }, { role: 'tool', tool_call_id: 'a', content: 'x' }];
   assert.deepEqual(repair(ok), ok);
+});
+
+test('arguments that are not valid JSON never go back to the server', async () => {
+  const bad = { choices: [{ delta: { tool_calls: [{ index: 0, id: 'bad', type: 'function', function: { name: 'Bash', arguments: '{"command": "echo' } }] } }] };
+  const s = await fakeServer([{ raw: [bad], finish: 'tool_calls' }, { text: 'ok' }]);
+  await runLoop(base(s.url, 'bad-args'), 'Say hi', 'loop-ba');
+  await s.close();
+  const [, , call, result] = s.seen[1].req.messages;
+  assert.equal(call.role === 'assistant' && call.tool_calls?.[0].function.arguments, '{}');
+  assert.match(String(result.content), /not valid JSON/);
 });
 
 test('a failed tool goes back to the model as an error and the turn goes on', async () => {
@@ -472,6 +485,55 @@ test('compaction: an empty summary is not asked for again at every later step (#
   assert.equal(r.lastText, 'done');
 });
 
+test('compaction: a new turn starts from the size the API counted, not from 4 characters a token', async () => {
+  const file = path.join(dir, 'counted.json');
+  // Urdu, about one token per character here: the estimate says a quarter of it.
+  const long = 'یہ ایک لمبی گفتگو ہے۔ '.repeat(100);
+  fs.writeFileSync(file, JSON.stringify({ id: 'loop-ct', updatedAt: 1, messages: [{ role: 'user', content: long }, { role: 'assistant', content: long }] }));
+  const s = await fakeServer([
+    { text: 'one', usage: { prompt: 7000, completion: 5 } },
+    { plain: true, text: 'SUMMARY: two asks.' },
+    { text: 'two', usage: { prompt: 500, completion: 5 } },
+    { text: 'three', usage: { prompt: 600, completion: 5 } },
+  ]);
+  let n = 0;
+  const o = { ...base(s.url, 'counted'), contextWindow: 8000, onCompact: () => n++ };
+  await runLoop(o, 'First', 'loop-ct');
+  assert.equal(n, 0);
+  // The next turn is over 75 % of the window before its first call: it compacts first, else the API refuses the chat.
+  await runLoop(o, 'Second', 'loop-ct');
+  assert.equal(n, 1);
+  assert.ok(!JSON.stringify(s.seen[2].req.messages).includes(long));
+  // The old count went with the messages it counted.
+  await runLoop(o, 'Third', 'loop-ct');
+  await s.close();
+  assert.equal(n, 1);
+  assert.equal(s.seen.length, 4);
+});
+
+test('compaction: a reasoning model has room for the summary after its thinking', async () => {
+  const file = path.join(dir, 'thinks.json');
+  fs.writeFileSync(file, JSON.stringify({ id: 'loop-th', updatedAt: 1, messages: [{ role: 'user', content: 'Build it' }, { role: 'assistant', content: 'Built.' }] }));
+  const s = await fakeServer([{ text: 'SUMMARY: it is built.', thinks: 6000 }]);
+  let summary = '';
+  await runLoop({ ...base(s.url, 'thinks'), onCompact: (_before, _after, text) => (summary = text) }, '/compact', 'loop-th');
+  await s.close();
+  assert.equal(summary, 'SUMMARY: it is built.');
+});
+
+test('compaction: a summary cut at its output limit never replaces the conversation', async () => {
+  const file = path.join(dir, 'cut-summary.json');
+  const old: Msg[] = [];
+  for (let i = 0; i < 6; i++) old.push({ role: 'user', content: `Earlier ask ${i} ${'x'.repeat(800)}` }, { role: 'assistant', content: `Earlier answer ${i}` });
+  fs.writeFileSync(file, JSON.stringify({ id: 'loop-cs', updatedAt: 1, messages: old }));
+  const s = await fakeServer([{ text: 'SUMMARY: the person asked for', finish: 'length' }, { text: 'Still here.' }]);
+  let n = 0;
+  await runLoop({ ...base(s.url, 'cut-summary'), contextWindow: 1000, onCompact: () => n++ }, 'New ask', 'loop-cs');
+  await s.close();
+  assert.equal(n, 0);
+  assert.ok(JSON.stringify(s.seen[1].req.messages).includes('Earlier ask 3'));
+});
+
 test('extraBody goes into every request (OpenRouter usage)', async () => {
   const s = await fakeServer([{ text: 'x' }]);
   await askOnce({ baseUrl: s.url, model: 'm', extraBody: { usage: { include: true } } }, 'sys', 'hi');
@@ -676,6 +738,16 @@ test('Edit refuses Latin-1 without changing the file', async () => {
   const result = await runBuiltin('Edit', { file_path: file, old_string: 'false', new_string: 'true' }, { cwd: dir });
   assert.equal(result.isError, true);
   assert.deepEqual(fs.readFileSync(file), before);
+});
+
+test('Read, Write and Edit refuse a FIFO and never block the service', { skip: process.platform === 'win32' }, () => {
+  const fifo = path.join(dir, 'fifo');
+  assert.equal(spawnSync('mkfifo', [fifo]).status, 0);
+  // In a child: a call that blocks would hang this process for good.
+  const code = `const { runBuiltin } = await import(${JSON.stringify(path.resolve('server/agentloop.ts'))}); for (const tool of ['Read', 'Write', 'Edit']) await runBuiltin(tool, { file_path: process.argv[1], content: 'x', old_string: 'a', new_string: 'b' }, { cwd: '/' }).catch((e) => console.log(tool, e.message));`;
+  const r = spawnSync(process.execPath, ['--import', './server/testenv.ts', '--input-type=module', '-e', code, fifo], { encoding: 'utf8', timeout: 10_000 });
+  assert.equal(r.signal, null, `the tools came back (${r.stdout.trim() || 'none did'})`);
+  assert.equal(r.stdout, ['Read', 'Write', 'Edit'].map((tool) => `${tool} ${fifo} is not a regular file.\n`).join(''));
 });
 
 test('a long command reports the whole omitted count in the text sent to the model', async () => {

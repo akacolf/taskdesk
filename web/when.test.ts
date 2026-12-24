@@ -329,6 +329,11 @@ test('an explicit zone determines today and selects a future occurrence of a rep
   assert.equal(remindAtOf('tomorrow 02:30', Date.parse('2027-03-13T20:00:00Z'), la), Date.parse('2027-03-14T10:30:00Z'));
 });
 
+test('autocomplete: a time with a dot offers that time first', () => {
+  for (const s of ['17.30', '9.30']) assert.equal(suggestWhen(s, NOW)[0].at, parseWhen(s, NOW), s);
+  assert.equal(suggestWhen('1.5', NOW)[0].at, NOW + 1.5 * H);
+});
+
 test('autocomplete: short forms complete, unclear input lists every reading', () => {
   const labels = (q: string) => suggestWhen(q, NOW).map((s) => s.label);
   assert.deepEqual(suggestWhen('2d', NOW), [{ label: 'In 2 days', at: NOW + 48 * H }]);
@@ -415,4 +420,13 @@ test('explicit 24-hour times 13:00-17:59 after an evening word keep their hour',
     const at = resolveReminder(readReminder(phrase), now, { timeZone: 'UTC' });
     assert.equal(at === null ? null : new Date(at).toISOString(), expected, phrase);
   }
+});
+
+test('a time with minutes and no am or pm offers the afternoon too', () => {
+  const two = d(2026, 11, 20, 14); // Friday 14:00
+  assert.deepEqual(suggestWhen('today 4:30', two), [{ label: 'Today 4:30 PM', at: d(2026, 11, 20, 16, 30) }]);
+  // The time as typed stays first.
+  const rows = suggestWhen('tomorrow 3:30', two);
+  assert.deepEqual(rows.map((r) => r.at), [d(2026, 11, 21, 3, 30), d(2026, 11, 21, 15, 30)]);
+  for (const r of rows) assert.equal(parseWhen(r.label, two), r.at, r.label);
 });

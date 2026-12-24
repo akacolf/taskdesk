@@ -678,8 +678,14 @@ export function setLabel(person: string | null, body: Record<string, unknown>): 
     throw new Error(`"${l.name}" is also in use by someone else, so its colour stays.`);
   }
   if (was && was.name !== n) {
+    // Merging into an existing label keeps that label's canonical casing and deduplicates issues that carry both.
+    const next = l && l !== was ? l.name : n;
     was.savedFor = was.savedFor?.filter((id) => id !== me);
-    for (const i of f.issues) if (sees(f, me, i)) i.labels = i.labels.map((x) => (x === was.name ? n : x));
+    for (const i of f.issues) {
+      if (sees(f, me, i) && i.labels.includes(was.name)) {
+        i.labels = [...new Set(i.labels.map((x) => (x === was.name ? next : x)))];
+      }
+    }
     if (l === was) was.name = n;
     else if (!hiddenUse(f, me, was)) f.labels.splice(f.labels.indexOf(was), 1);
   }
@@ -773,6 +779,8 @@ export function syncFromTask(task: Task) {
   const pushed: Issue[] = [];
   for (const i of f.issues) {
     if (i.agentTask !== task.id) continue;
+    // Opened again after its chat was archived: it stays open, whatever changes on the archived chat later.
+    const closes = task.status === 'archived' && !closed(i.status) && (task.archivedAt ?? 0) >= i.updatedAt;
     if (i.auto && task.bot) {
       // It became a Bot: Bots are not issues.
       f.issues.splice(f.issues.indexOf(i), 1);
@@ -793,7 +801,7 @@ export function syncFromTask(task: Task) {
         changed = true;
       }
     }
-    if (task.status === 'archived' && !closed(i.status)) {
+    if (closes) {
       apply(f, i, { status: 'done' }, 'taskdesk');
       pushed.push(i);
       changed = true;
@@ -801,6 +809,19 @@ export function syncFromTask(task: Task) {
   }
   if (changed) save(f);
   for (const i of pushed) pushToCard(i);
+}
+
+/** Merge: the other task goes on with this one's work, so the to-dos this one does go with it (open ones a person
+ *  handed over; its own `auto` issue closes with its Archive). Else that Archive would set them Done (`syncFromTask`)
+ *  and start what waits for them (`checkWaiting`). */
+export function issuesMerged(from: string, into: string) {
+  const f = load();
+  const moved = f.issues.filter((i) => i.agentTask === from && !i.auto && !closed(i.status));
+  if (!moved.length) return;
+  for (const i of moved) apply(f, i, { agentTask: into }, 'taskdesk');
+  save(f);
+  // A done card's to-do follows, else the next sync writes the merged task back.
+  for (const i of moved) pushToCard(i);
 }
 
 /** The task is gone: an issue Dreamshift made for it goes too; one handed to it goes back to the list, undone. */
@@ -987,8 +1008,8 @@ export function syncCardTodos(taskId: string): boolean {
   for (const i of mine) {
     if (used.has(i)) continue;
     // The newer card no longer lists it: won't do, but only while nobody worked on it (still To do, no edit by a
-    // person); else it stays as a plain issue, without its card.
-    const untouched = i.status === 'todo' && (i.activity ?? []).every((a) => a.by === 'taskdesk');
+    // person, no due date, reminder or notes); else it stays as a plain issue, without its card.
+    const untouched = i.status === 'todo' && !i.due && !i.remind?.length && !i.notes && (i.activity ?? []).every((a) => a.by === 'taskdesk');
     if (untouched && i.assignee === owner && !i.agentTask) apply(f, i, { status: 'canceled' }, 'taskdesk');
     delete i.card;
     changed = true;

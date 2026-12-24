@@ -65,7 +65,7 @@ Only supplied snippet variables are expanded. Custom fields such as {constructor
 
 Gmail's HTML mail can reference an inline image by Content-ID even when the image part has no filename. The thread view resolves it under the usual inline-image limits. Covered by kit/test/inboxsync.test.mjs.
 
-Gmail body selection skips attached message parts and their descendants, even when they appear before the outer message body. The attachment still appears in the file list when Gmail gives it a filename.
+Gmail body selection skips attached message parts and their descendants, even when they appear before the outer message body. The attachment still appears in the file list when Gmail gives it a filename; its own attachments and inline images do not (`mailParts`).
 
 Calendar (`web/inboxcalendar.ts`): when two accounts contain the same provider event and occurrence, the agenda prefers a copy the person has not declined. The row opens that copy in its own account, and a Join link either copy has is kept. Test `web/inboxcalendar.test.ts`.
 
@@ -78,3 +78,5 @@ The sign-off words are one list, `SIGNOFF` in `web/mailview.ts`, in the app's la
 A plain-text mail folds its tail after a sign-off (`trimText` and `SIGNOFF` in `web/mailview.ts`); a German one is also known in Swiss spelling, "ss" for "ß" ("Freundliche Grüsse", "Mit freundlichen Grüssen", "Gruss"). The "Mit … Grüßen" forms it knows ("Mit lieben Grüßen", "Mit vielen Grüßen", "Mit sonnigen Grüßen") fold too. Test in `web/mailview.test.ts`.
 
 English business mail's sign-offs "Thanks & Regards" and "Thanks and Regards" (also with "best", "kind" or "warm" before "regards"), "Yours faithfully" and "Respectfully" fold the tail too (`SIGNOFF` in `web/mailview.ts`), and "Thanks & Regards, Jane" with the name on the same line (`SIGNOFF_WORD`, only with its comma); the Email channel's "stop" above them stays a command. Tests in `web/mailview.test.ts` and `server/email.test.ts`.
+
+Outlook `@mention` labels in plain-text mail (`linkify` in `web/mailview.ts`): the backwards `@` lookup runs only for `mailto:` links and stops at the nearest `@`, so an earlier `@Alice` does not swallow a later `<https://…>` link or another `@Bob Smith<mailto:…>` mention. Test in `web/mailview.test.ts`.

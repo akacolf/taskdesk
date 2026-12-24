@@ -14,11 +14,10 @@
 // Older binary formats (.doc, .xls, .ppt) and OpenDocument files get a page that says so, with Download.
 // No page here runs a script of the file: Office content becomes markup only, links only to http(s) and mail.
 
-import { isUtf8 } from 'node:buffer';
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
-import { decodeWindows1252 } from '../web/csvtext.ts';
+import { csvText } from '../web/csvtext.ts';
 import { child, find, findAll, kids, parseXml, rels, Zip, type XmlNode } from './officezip.ts';
 import { chartSvg, readChart } from './pptxchart.ts';
 import { clip } from '../web/imagerefs.ts';
@@ -316,7 +315,6 @@ export function parseDelimited(text: string, sep: string): { rows: string[][]; t
   let row: string[] = [];
   let f = '';
   let q = false;
-  let closedQuote = false;
   for (let i = 0; i < text.length; i++) {
     const ch = text[i]!;
     if (q) {
@@ -324,10 +322,7 @@ export function parseDelimited(text: string, sep: string): { rows: string[][]; t
         if (text[i + 1] === '"') {
           f += '"';
           i++;
-        } else {
-          q = false;
-          closedQuote = true;
-        }
+        } else q = false;
       } else f += ch;
     } else if (ch === '"' && f.trim() === '') {
       f = '';
@@ -340,12 +335,10 @@ export function parseDelimited(text: string, sep: string): { rows: string[][]; t
       row.push(f);
       end(row);
       row = [];
-      closedQuote = false;
       f = '';
     } else f += ch;
   }
-  // A final "" is a record even though its only field has no characters.
-  if (f !== '' || row.length || closedQuote) {
+  if (f !== '' || row.length) {
     row.push(f);
     end(row);
   }
@@ -445,8 +438,10 @@ function textAround(section: string, cur: string | undefined): [string, string, 
         curAt = parts.length;
         parts.push({ text: cur });
       }
-    } else if (/^general/i.test(section.slice(i))) return ['', '', curAt < 0 ? 'after' : 'before'];
-    else if (ch === '0' || ch === '#' || ch === '?') parts.push({ text: '', digit: true });
+    } else if (/^general/i.test(section.slice(i))) {
+      parts.push({ text: '', digit: true });
+      i += 'general'.length - 1;
+    } else if (ch === '0' || ch === '#' || ch === '?') parts.push({ text: '', digit: true });
     else {
       const escaped = ch === '\\';
       const c = escaped ? (section[++i] ?? '') : ch;
@@ -542,7 +537,7 @@ function formatCellText(value: string, code: string | undefined): string {
 /** A cell's number as Excel would show it with that format (the common cases: dates, times, decimals, thousands,
  *  percent, a currency sign; anything else falls back to the plain number). Pure. */
 export function formatNumber(v: number, code: string | undefined, date1904 = false): string {
-  const general = () => (Number.isInteger(v) ? String(v) : String(Number(v.toPrecision(11))));
+  const general = (value = v) => (Number.isInteger(value) ? String(value) : String(Number(value.toPrecision(11))));
   if (!code || /^general$/i.test(code) || code === '@') return general();
   const sec = splitFormatSections(code);
   if (textFormatSection(sec) !== undefined) sec.pop();
@@ -575,10 +570,8 @@ export function formatNumber(v: number, code: string | undefined, date1904 = fal
     const onlyNegative = matched && !numberFormatCondition(pick, 0) && !numberFormatCondition(pick, -v);
     negativeSection = onlyNegative || /[(-]/.test(barePick) ? barePick : undefined;
   }
-  const unquoted = pick.replace(/"[^"]*"/g, '').replace(/\\./g, '').replace(BRACKETS, '');
-  if (/^general$/i.test(unquoted.trim())) return general();
   // `_x` is a gap as wide as x, `*x` fills the cell with x: that x is no percent sign, date letter or digit.
-  const bare = unquoted.replace(/[_*]./g, '');
+  const bare = pick.replace(/"[^"]*"/g, '').replace(/\\./g, '').replace(BRACKETS, '').replace(/[_*]./g, '');
   // An elapsed time counts on past a day: `[h]:mm` (also `[hh]`, or after `[Red]` or `[$-409]`) is 36:00 for 1.5 days,
   // `[mm]:ss` 2160:00, `[ss]` 129600; the unit in brackets has no limit, the ones after it wrap as on a clock.
   const elapsed = /\[(h+|m+|s+)\]/i.exec(pick.replace(/"[^"]*"/g, '').replace(/\\./g, ''))?.[1];
@@ -595,15 +588,11 @@ export function formatNumber(v: number, code: string | undefined, date1904 = fal
     const fracDigits = Math.min(3, /s\.(0+)/i.exec(bare)?.[1]?.length ?? 0);
     const step = 10 ** (3 - fracDigits);
     const ms = Math.round(Math.round(((date1904 ? v + 1462 : v) - 25569) * 86400000) / step) * step;
-    // Excel reserves serial 60 for February 29, 1900. Before it, the two calendars differ by one day.
-    // Use the rounded instant so a time that rounds into the next day uses that day's calendar date.
-    const serialDay = Math.floor(ms / 86400000) + 25569;
-    const earlyDate = !date1904 && serialDay >= 1 && serialDay < 60;
-    const d = new Date(earlyDate ? ms + 86400000 : ms);
+    const d = new Date(ms);
     if (Number.isNaN(d.getTime())) return general();
     const hasDate = /[dy]/i.test(bare) || (/m/i.test(bare) && !/[hs]/i.test(bare));
     const hasTime = /[hs]/i.test(bare);
-    const date = !date1904 && serialDay === 60 ? '1900-02-29' : `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}`;
+    const date = `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}`;
     const hour = d.getUTCHours();
     const hourOnly = /^\s*(hh?)\s*$/i.exec(bare);
     if (hourOnly) return pad(hour, hourOnly[1]!.length);
@@ -620,7 +609,9 @@ export function formatNumber(v: number, code: string | undefined, date1904 = fal
   }
   // A section without digits shows only its own text, and so does zero where every digit is optional (`?`):
   // Accounting's zero is "$ -", `0;-0;"none"` shows "none", `;;;` hides the number.
-  const text = !/general/i.test(bare) && (!/[0#?]/.test(bare) || (v === 0 && !/[0#]/.test(bare))) ? sectionText(pick) : null;
+  // General shows the plain number, with the text beside it: `General" kg"` is 12.5 kg, `General%` 12.5%.
+  const isGeneral = /general/i.test(bare);
+  const text = !isGeneral && (!/[0#?]/.test(bare) || (v === 0 && !/[0#]/.test(bare))) ? sectionText(pick) : null;
   if (text !== null) return text;
   const pct = bare.includes('%');
   const sci = /E[+-]/i.test(bare);
@@ -644,7 +635,8 @@ export function formatNumber(v: number, code: string | undefined, date1904 = fal
     return s;
   };
   let s: string;
-  if (sci) {
+  if (isGeneral) s = general(Math.abs(v));
+  else if (sci) {
     // The exponent has as many digits as the format's 0s after E (1.23E+04 for "0.00E+00"); a + shows only with "E+".
     // Several digits before the point keep the exponent a multiple of their count ("##0.0E+0": 12345 is 12.3E+3).
     const group = Math.max(1, (/^[^.E]*/i.exec(bare)?.[0].match(/[0#?]/g) ?? []).length);
@@ -693,8 +685,16 @@ function rgbOf(n: XmlNode | undefined, theme: string[] = []): string | undefined
   const rgb = n.attrs.rgb;
   if (rgb && /^[0-9a-f]{8}$/i.test(rgb)) return rgb.slice(0, 2).toUpperCase() === '00' && rgb.slice(2) === '000000' ? undefined : `#${rgb.slice(2)}`;
   if (rgb && /^[0-9a-f]{6}$/i.test(rgb)) return `#${rgb}`;
-  if (n.attrs.theme !== undefined) return hex6(theme[Number(n.attrs.theme)]);
+  if (n.attrs.theme !== undefined) return shaded(hex6(theme[Number(n.attrs.theme)]), Number(n.attrs.tint));
   return undefined;
+}
+
+/** A lighter or darker shade of a theme colour, as Excel's palette offers them: `tint` 0.8 is "Lighter 80%", -0.25
+ *  "Darker 25%". It moves the lightness that far towards white or black; hue and saturation stay. */
+function shaded(hex: string | undefined, tint: number): string | undefined {
+  if (!hex || !tint || Math.abs(tint) > 1) return hex;
+  const rgb = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255) as Rgb;
+  return toHex(withLightness(rgb, 1 - Math.abs(tint), Math.max(0, tint)));
 }
 
 function themeColors(zip: Zip, part: string | undefined): string[] {
@@ -740,7 +740,9 @@ export function xlsxPage(name: string, buf: Buffer, shim: string): string {
       if (font && Number(xf.attrs.fontId ?? 0) !== 0) {
         if (child(font, 'b') && child(font, 'b')!.attrs.val !== '0') css.push('font-weight:600');
         if (child(font, 'i') && child(font, 'i')!.attrs.val !== '0') css.push('font-style:italic');
-        if (child(font, 'u')) css.push('text-decoration:underline');
+        const struck = child(font, 'strike');
+        const lines = [child(font, 'u') ? 'underline' : '', struck && !/^(?:0|false)$/.test(struck.attrs.val ?? '') ? 'line-through' : ''].filter(Boolean);
+        if (lines.length) css.push(`text-decoration:${lines.join(' ')}`);
         const c = rgbOf(child(font, 'color'), theme);
         if (c && c !== '#000000') css.push(`color:${c}`);
       }
@@ -763,6 +765,7 @@ export function xlsxPage(name: string, buf: Buffer, shim: string): string {
     }
   }
   const sheets: { name: string; html: string }[] = [];
+  const room = { left: MAX_SHARED_TEXT };
   for (const s of findAll(find(wb, 'sheets'), 'sheet')) {
     if (s.attrs.state === 'hidden' || s.attrs.state === 'veryHidden') continue;
     const target = wbRels.get(s.attrs.id ?? '')?.target;
@@ -776,7 +779,7 @@ export function xlsxPage(name: string, buf: Buffer, shim: string): string {
       sheets.push({ name: sheetName, html: '<div class="empty">This sheet is too big to preview. Download the file to open it.</div>' });
       continue;
     }
-    sheets.push({ name: sheetName, html: sheetHtml(parseXml(raw.toString('utf8')), shared, styles, date1904) });
+    sheets.push({ name: sheetName, html: sheetHtml(parseXml(raw.toString('utf8')), shared, styles, date1904, room) });
   }
   return tabbed(name, sheets, shim);
 }
@@ -787,13 +790,69 @@ function textOf(n: XmlNode, skip: Set<string> = new Set()): string {
   return s;
 }
 
-function sheetHtml(t: XmlNode, shared: string[], styles: XfStyle[], date1904: boolean): string {
+/** The most characters Excel allows in a formula, and the most the shared formulas of one workbook may add to its page. */
+const MAX_FORMULA = 8192;
+const MAX_SHARED_TEXT = 10_000_000;
+const LAST_ROW = 1048576;
+const LAST_COL = 16384;
+
+/** A reference of a shared formula: the parts that move with the cell. Row or column is missing in `A:A` and `1:1`. */
+type FormulaRef = { col?: number; colFixed?: boolean; row?: number; rowFixed?: boolean };
+
+/** A formula cut into plain text and the references in it. Text in quotes, sheet names, table columns (`Sales[Q1]`),
+ *  functions (`LOG10(`) and names are plain text, also where they look like a cell. */
+function formulaParts(formula: string): (string | FormulaRef)[] {
+  const parts: (string | FormulaRef)[] = [];
+  const refOf = (r: string): FormulaRef => {
+    const m = /^(\$?)([A-Z]*)(\$?)(\d*)$/.exec(r)!;
+    // In `$1` the only dollar sign is the row's.
+    return { ...(m[2] ? { col: colIndex(m[2]), colFixed: !!m[1] } : {}), ...(m[4] ? { row: Number(m[4]) - 1, rowFixed: !!(m[2] ? m[3] : m[1]) } : {}) };
+  };
+  // Quotes and brackets that never close run to the end, so a crafted formula takes one pass.
+  const re = /"(?:[^"]|"")*(?:"|$)|'(?:[^']|'')*(?:'|$)|\[(?:'[\s\S]|[^[\]']|\[(?:'[\s\S]|[^\]'])*(?:\]|$))*(?:\]|$)|(\$?[A-Z]{1,3}):(\$?[A-Z]{1,3})(?![\p{L}\p{N}_.\\$(!])|(\$?\d{1,7}):(\$?\d{1,7})(?![\p{L}\p{N}_.\\$(!])|[\p{L}\p{N}_.\\$?]+/gu;
+  let at = 0;
+  const push = (from: number, r: string) => {
+    if (from > at) parts.push(formula.slice(at, from));
+    parts.push(refOf(r));
+    at = from + r.length;
+  };
+  for (const m of formula.matchAll(re)) {
+    const range = m[1] ? [m[1], m[2]!] : m[3] ? [m[3], m[4]!] : undefined;
+    if (range) {
+      push(m.index, range[0]!);
+      push(m.index + range[0]!.length + 1, range[1]!);
+    } else if (/^\$?[A-Z]{1,3}\$?[1-9]\d{0,6}$/.test(m[0]) && !/[(![]/.test(formula[m.index + m[0].length] ?? '')) push(m.index, m[0]);
+  }
+  if (at < formula.length) parts.push(formula.slice(at));
+  return parts;
+}
+
+/** The formula `down` rows and `right` columns from the cell it was written for, as filling it there gives it: `A1`
+ *  moves, `$A$1` stays, and a reference that leaves the sheet is `#REF!`. */
+function movedFormula(parts: (string | FormulaRef)[], down: number, right: number): string {
+  let out = '';
+  for (const p of parts) {
+    if (typeof p === 'string') {
+      out += p;
+      continue;
+    }
+    const col = p.col === undefined ? undefined : p.col + (p.colFixed ? 0 : right);
+    const row = p.row === undefined ? undefined : p.row + (p.rowFixed ? 0 : down);
+    if ((col !== undefined && (col < 0 || col >= LAST_COL)) || (row !== undefined && (row < 0 || row >= LAST_ROW))) out += '#REF!';
+    else out += (col === undefined ? '' : (p.colFixed ? '$' : '') + colName(col)) + (row === undefined ? '' : (p.rowFixed ? '$' : '') + (row + 1));
+  }
+  return out;
+}
+
+function sheetHtml(t: XmlNode, shared: string[], styles: XfStyle[], date1904: boolean, room: { left: number }): string {
   const rows = new Map<number, Map<number, Cell>>();
   const hidden: Hidden = { rows: new Set(), cols: new Set() };
   const isOn = (v: string | undefined) => v === '1' || v === 'true';
   let nRows = 0;
   let nCols = 0;
   const data = find(t, 'sheetData');
+  // Excel writes a filled-down formula out once, as a shared formula; the other cells only name it (`si`).
+  const formulas = new Map<string, { parts: (string | FormulaRef)[]; row: number; col: number }>();
   let rowIdx = -1;
   for (const r of kids(data, 'row')) {
     rowIdx = r.attrs.r ? Number(r.attrs.r) - 1 : rowIdx + 1;
@@ -809,13 +868,23 @@ function sheetHtml(t: XmlNode, shared: string[], styles: XfStyle[], date1904: bo
       colIdx = at ? at.col : colIdx + 1;
       const type = c.attrs.t ?? 'n';
       const v = child(c, 'v')?.text ?? '';
-      const formula = child(c, 'f')?.text || undefined;
+      const f = child(c, 'f');
+      let formula = f?.text || undefined;
+      if (f?.attrs.t === 'shared' && f.attrs.si !== undefined) {
+        const first = formulas.get(f.attrs.si);
+        if (formula) {
+          if (formula.length <= MAX_FORMULA) formulas.set(f.attrs.si, { parts: formulaParts(formula), row: rowIdx, col: colIdx });
+        } else if (first && room.left > 0) {
+          formula = movedFormula(first.parts, rowIdx - first.row, colIdx - first.col);
+          room.left -= formula.length;
+        }
+      }
       const style = styles[Number(c.attrs.s ?? 0)];
       let text = '';
       let num = false;
-      if (type === 's') text = v.trim() ? formatCellText(shared[Number(v)] ?? '', style?.fmt) : '';
+      if (type === 's') text = formatCellText(shared[Number(v)] ?? '', style?.fmt);
       else if (type === 'inlineStr') text = formatCellText(textOf(child(c, 'is') ?? c), style?.fmt);
-      else if (type === 'b') text = !v.trim() ? '' : v === '1' ? 'TRUE' : 'FALSE';
+      else if (type === 'b') text = v === '1' ? 'TRUE' : 'FALSE';
       else if (type === 'str') text = formatCellText(v, style?.fmt);
       else if (type === 'e') text = v;
       else if (type === 'd') text = v.replace('T', ' ').replace(/(\.000)?Z?$/, '');
@@ -936,7 +1005,7 @@ const SLIDE_CSS = `body{background:#e9e9ee}.slides{padding:14px;display:flex;fle
 .slide .sh{position:absolute;display:flex;flex-direction:column;overflow:hidden}.slide .sh.ctr{justify-content:center}.slide .sh.b{justify-content:flex-end}
 .slide p{margin:0;line-height:1.15;white-space:pre-wrap;overflow-wrap:break-word}.slide .pic{position:absolute;background-size:100% 100%;background-repeat:no-repeat}
 .slide .sh.chart svg{width:100%;height:100%;display:block}.slide .sh.chart .empty{font-size:1.2cqw;color:#777;padding:1cqw}
-.slide table{border-collapse:collapse;width:100%;height:100%}.slide td{border:1px solid #bbb;padding:.3cqw .6cqw;vertical-align:top}
+.slide table{border-collapse:collapse;width:100%;height:100%}.slide table.grid{table-layout:fixed}.slide td{border:1px solid #bbb;padding:.3cqw .6cqw;vertical-align:top}
 .sw .num{position:absolute;right:8px;bottom:8px;font-size:11px;line-height:1;color:#fff;background:rgba(40,40,44,.78);border-radius:4px;padding:4px 7px;pointer-events:none}
 @media (prefers-color-scheme:dark){body{background:#111113}}`;
 
@@ -1001,6 +1070,27 @@ export function fontStack(face: string): string {
   return [clean, extra, '-apple-system', 'Segoe UI', 'Helvetica', 'Arial', 'sans-serif'].filter(Boolean).map((f) => (/^[\w-]+$/.test(f!) ? f : `'${f}'`)).join(',');
 }
 
+type Rgb = [number, number, number];
+const toHex = (rgb: Rgb) => `#${rgb.map((c) => Math.round(Math.min(1, Math.max(0, c)) * 255).toString(16).padStart(2, '0')).join('')}`.toUpperCase();
+
+/** A colour (0 to 1 each) with its lightness times `mod`, plus `off`; hue and saturation stay. */
+function withLightness([r, g, b]: Rgb, mod: number, off: number): Rgb {
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  let l = (max + min) / 2;
+  const d = max - min;
+  const sat = d === 0 ? 0 : d / (1 - Math.abs(2 * l - 1));
+  let h = 0;
+  if (d) h = max === r ? ((g - b) / d) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  if (h < 0) h += 6;
+  l = Math.min(1, Math.max(0, l * mod + off));
+  const c = (1 - Math.abs(2 * l - 1)) * sat;
+  const x = c * (1 - Math.abs((h % 2) - 1));
+  const m = l - c / 2;
+  const [r1, g1, b1] = h < 1 ? [c, x, 0] : h < 2 ? [x, c, 0] : h < 3 ? [0, c, x] : h < 4 ? [0, x, c] : h < 5 ? [x, 0, c] : [c, 0, x];
+  return [r1 + m, g1 + m, b1 + m];
+}
+
 /** A colour with its DrawingML modifiers (lumMod, lumOff, tint, shade, alpha is ignored). Pure. */
 export function withMods(hex: string, n: XmlNode): string {
   if (!hex6(hex)) return '';
@@ -1016,28 +1106,27 @@ export function withMods(hex: string, n: XmlNode): string {
   if (shade !== undefined) [r, g, b] = [r, g, b].map((c) => c * shade) as [number, number, number];
   const mod = v('lumMod');
   const off = v('lumOff');
-  if (mod !== undefined || off !== undefined) {
-    const max = Math.max(r, g, b);
-    const min = Math.min(r, g, b);
-    let l = (max + min) / 2;
-    const d = max - min;
-    const sat = d === 0 ? 0 : d / (1 - Math.abs(2 * l - 1));
-    let h = 0;
-    if (d) h = max === r ? ((g - b) / d) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
-    if (h < 0) h += 6;
-    l = Math.min(1, Math.max(0, l * (mod ?? 1) + (off ?? 0)));
-    const c = (1 - Math.abs(2 * l - 1)) * sat;
-    const x = c * (1 - Math.abs((h % 2) - 1));
-    const m = l - c / 2;
-    const [r1, g1, b1] = h < 1 ? [c, x, 0] : h < 2 ? [x, c, 0] : h < 3 ? [0, c, x] : h < 4 ? [0, x, c] : h < 5 ? [x, 0, c] : [c, 0, x];
-    [r, g, b] = [r1 + m, g1 + m, b1 + m];
-  }
-  return `#${[r, g, b].map((c) => Math.round(Math.min(1, Math.max(0, c)) * 255).toString(16).padStart(2, '0')).join('')}`.toUpperCase();
+  if (mod !== undefined || off !== undefined) [r, g, b] = withLightness([r, g, b], mod ?? 1, off ?? 0);
+  return toHex([r, g, b]);
 }
 
 /** Pictures of a deck: each once, as a CSS class with its data, with a cap on their bytes for the whole page. */
 type Pics = Map<string, { cls: string; css: string }> & { bytes: number };
 const MAX_PIC_BYTES = 40 * 1024 * 1024;
+
+/** A picture's crop (`a:srcRect`: the part cut off at each edge, in 1/100,000) as CSS for its background, '' for none.
+ *  A negative edge leaves room around the picture. Pure. */
+export function cropCss(src: XmlNode | undefined): string {
+  const edge = (k: string) => (Number(src?.attrs[k]) || 0) / 100_000;
+  const [l, t, r, b] = [edge('l'), edge('t'), edge('r'), edge('b')];
+  const w = 1 - l - r;
+  const h = 1 - t - b;
+  if ((!l && !t && !r && !b) || w < 0.001 || h < 0.001) return '';
+  const pct = (n: number) => `${Number((n * 100).toFixed(3))}%`;
+  // Where the cut-off part splits between the two edges is where CSS puts the larger picture behind its frame.
+  const at = (a: number, z: number) => (Math.abs(a + z) < 1e-9 ? '0%' : pct(a / (a + z)));
+  return `background-size:${pct(1 / w)} ${pct(1 / h)};background-position:${at(l, r)} ${at(t, b)}`;
+}
 
 /** The number of a numbered list's paragraph as PowerPoint writes it (`a:buAutoNum`'s type): "3.", "c)", "(iii)", "C.".
  *  The East Asian and circled kinds read as plain "3.". Pure. */
@@ -1150,7 +1239,8 @@ function slideHtml(zip: Zip, part: string, load: (p: string) => { tree: XmlNode;
         if (size !== base) css.push(`font-size:${fs(size)}`);
         if (rPr?.attrs.b === '1') css.push('font-weight:700');
         if (rPr?.attrs.i === '1') css.push('font-style:italic');
-        if (rPr?.attrs.u && rPr.attrs.u !== 'none') css.push('text-decoration:underline');
+        const lines = [rPr?.attrs.u && rPr.attrs.u !== 'none' ? 'underline' : '', /^(?:sng|dbl)Strike$/.test(rPr?.attrs.strike ?? '') ? 'line-through' : ''].filter(Boolean);
+        if (lines.length) css.push(`text-decoration:${lines.join(' ')}`);
         const c = color(rPr);
         if (c) css.push(`color:${c}`);
         const text = esc(child(r, 't')?.text ?? '');
@@ -1189,7 +1279,13 @@ function slideHtml(zip: Zip, part: string, load: (p: string) => { tree: XmlNode;
         const info = ph ? lookup(ph) : {};
         const box = xfrmOf(n) ?? info.box;
         const body = child(n, 'txBody');
-        const fill = color(child(n, 'spPr'));
+        const spPr = child(n, 'spPr');
+        // Without a fill of its own ("No fill" is one too), a shape has the one of its style: PowerPoint's default shapes
+        // are filled only so. Index 0 and 1000 of the theme's fills mean none.
+        const ownFill = spPr?.children.some((c) => /^(?:noFill|solidFill|gradFill|blipFill|pattFill|grpFill)$/.test(c.name));
+        const fillRef = ownFill ? undefined : child(child(n, 'style'), 'fillRef');
+        const styleFill = fillRef && Number(fillRef.attrs.idx) % 1000 ? color({ name: 'solidFill', attrs: {}, text: '', children: fillRef.children }) : undefined;
+        const fill = color(spPr) ?? styleFill;
         if (!box || (!body && !fill)) continue;
         const kind = ph ? (/title/i.test(ph.attrs.type ?? '') ? 'title' : 'body') : 'other';
         const anchor = find(body, 'bodyPr')?.attrs.anchor ?? info.anchor ?? (kind === 'title' ? 'ctr' : 't');
@@ -1214,23 +1310,33 @@ function slideHtml(zip: Zip, part: string, load: (p: string) => { tree: XmlNode;
           pics.bytes += data.length;
           pics.set(target.target, (pic = { cls: `im${pics.size}`, css: `.${`im${pics.size}`}{background-image:url(data:${type};base64,${data.toString('base64')})}` }));
         }
-        h += `<div class="pic ${pic.cls}" style="${esc(pct(map(box)))}"></div>`;
+        const crop = cropCss(child(child(n, 'blipFill'), 'srcRect'));
+        h += `<div class="pic ${pic.cls}" style="${esc(`${pct(map(box))}${crop ? `;${crop}` : ''}`)}"></div>`;
       } else if (n.name === 'graphicFrame') {
         const box = xfrmOf(child(n, 'xfrm'));
         // A chart: its own part, drawn from the values it keeps (pptxchart.ts).
         const chartRef = find(child(n, 'graphic'), 'chart')?.attrs.id;
         const chartPart = chartRef ? partRels.get(chartRef) : undefined;
         if (box && chartPart && !chartPart.external && zip.has(chartPart.target)) {
-          const chart = readChart(parseXml(zip.text(chartPart.target) ?? ''), (x) => color(x && (x.name === 'solidFill' ? x : child(x, 'solidFill'))));
+          const chart = readChart(parseXml(zip.text(chartPart.target) ?? ''), (x) => color(x && (x.name === 'solidFill' ? x : child(x, 'solidFill'))), formatNumber);
           const palette = [scheme.accent1, scheme.accent2, scheme.accent3, scheme.accent4, scheme.accent5, scheme.accent6].filter((c): c is string => !!hex6(c));
           h += `<div class="sh chart" style="${esc(pct(map(box)))}">${chart ? chartSvg(chart, box.w, box.h, palette) : '<div class="empty">This chart type is not shown here.</div>'}</div>`;
           continue;
         }
         const tbl = find(n, 'tbl');
         if (!box || !tbl) continue;
-        let t = '<table>';
-        for (const tr of kids(tbl, 'tr')) {
-          t += '<tr>';
+        // The widths and heights the author gave, as shares of the table. A row still grows with its text.
+        const share = (nodes: XmlNode[], k: string) => {
+          const v = nodes.map((x) => Math.max(0, Number(x.attrs[k]) || 0));
+          const sum = v.reduce((a, b) => a + b, 0);
+          return v.map((x) => (x && Number.isFinite(sum) ? `${Number(((x / sum) * 100).toFixed(3))}%` : ''));
+        };
+        const cols = share(kids(child(tbl, 'tblGrid'), 'gridCol'), 'w');
+        const trs = kids(tbl, 'tr');
+        const heights = share(trs, 'h');
+        let t = cols.some(Boolean) ? `<table class="grid"><colgroup>${cols.map((w) => (w ? `<col style="width:${w}">` : '<col>')).join('')}</colgroup>` : '<table>';
+        for (const [i, tr] of trs.entries()) {
+          t += heights[i] ? `<tr style="height:${heights[i]}">` : '<tr>';
           for (const tc of kids(tr, 'tc')) {
             if (tc.attrs.hMerge === '1' || tc.attrs.vMerge === '1') continue;
             const n = (v: string | undefined) => Math.min(100, Math.max(1, Math.floor(Number(v)) || 1));
@@ -1290,17 +1396,12 @@ export async function documentPage(kind: string, name: string, buf: Buffer, shim
     if (kind === 'xlsx') html = xlsxPage(name, buf, shim);
     else if (kind === 'pptx') html = pptxPage(name, buf, shim);
     else if (kind === 'csv' || kind === 'tsv') {
-      // Without a mark, bytes that are not valid UTF-8 read as Windows-1252: Excel on Windows saves "CSV (Comma
-      // delimited)" in the system's code page, Windows-1252 in Western Europe and the Americas (ü, é and € one byte
-      // each). Decided once for the whole file; the preview never writes it back.
-      const encoding = buf[0] === 0xff && buf[1] === 0xfe ? 'utf-16le'
-        : buf[0] === 0xfe && buf[1] === 0xff ? 'utf-16be' : isUtf8(buf) ? 'utf-8' : 'windows-1252';
-      // guessSep and delimitedPage already strip the mark.
-      const decoder = encoding === 'windows-1252' ? null : new TextDecoder(encoding, { ignoreBOM: true });
-      const decode = (bytes: Uint8Array) => decoder ? decoder.decode(bytes) : decodeWindows1252(bytes);
+      // The encoding rule of the to-do import (csvText): a byte order mark, else UTF-8, else Windows-1252 as Excel on
+      // Windows saves "CSV (Comma delimited)". The separator guess reads only ASCII (separators, quotes, line ends),
+      // which reads the same in all of them, so the sample may be decoded on its own.
       const sample = buf.subarray(0, 4096);
-      const sep = kind === 'tsv' ? '\t' : guessSep(decode(sample), sample.length < buf.length);
-      html = delimitedPage(name, decode(buf), sep, shim);
+      const sep = kind === 'tsv' ? '\t' : guessSep(csvText(sample), sample.length < buf.length);
+      html = delimitedPage(name, csvText(buf), sep, shim);
     } else html = legacyPage(name, shim);
   } catch (e) {
     html = failedPage(name, (e as Error).message || String(e), shim);

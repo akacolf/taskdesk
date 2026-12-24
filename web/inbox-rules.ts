@@ -4,6 +4,7 @@
 //
 // The Inbox's pure rules (docs/inbox.md), shared by the service (server/inbox.ts) and the page (web/InboxPage.tsx).
 // Not web/inbox.ts: that one is the "Up next" rule of the task list.
+import { emojify } from "./slackview.ts";
 
 export type ThreadState = "needs" | "draft" | "handled" | "fyi" | "done";
 export const THREAD_STATES: ThreadState[] = ["needs", "draft", "handled", "fyi", "done"];
@@ -268,7 +269,8 @@ export function channelLogo(channel: string, connector?: string, account?: strin
 
 /** Up to two initials of a name or address ("Jane Weber" → JW, "support@example.com" → SU). */
 export function initials(name: string): string {
-  const n = name.replace(/<.*?>/g, "").replace(/@.*/, "").replace(/[^\p{L}\p{N}\s._-]/gu, " ").trim();
+  // An accent joins its letter (NFC); a vowel sign left over or an invisible joiner is no initial and never splits a word.
+  const n = name.normalize("NFC").replace(/[\p{M}\u200c\u200d]/gu, "").replace(/<.*?>/g, "").replace(/@.*/, "").replace(/[^\p{L}\p{N}\s._-]/gu, " ").trim();
   // By characters, not UTF-16 units: a letter outside the basic plane (Deseret, Adlam, an astral CJK one) stays whole.
   const words = n.split(/[\s._-]+/).filter(Boolean).map((w) => [...w]);
   if (!words.length) return "?";
@@ -402,6 +404,10 @@ export function styleStudyPrompt(s: Pick<InboxSource, "id" | "channel" | "accoun
     `Every draft you write for this channel follows this profile. Say in one line what you found; no card.`,
   ].join("\n");
 }
+
+/** One line of a message for a list row. `emoji` (a Slack channel): its :shortcodes: as emoji, before the cut, so no name
+ *  is left in half. Pure. */
+export const previewText = (text: string, emoji: Record<string, string> | null = null, max = 200): string => emojify(readable(text), emoji).replace(/\s+/g, " ").slice(0, max);
 
 /** Text as a person reads it: character references decoded, invisible filler (mail preheaders) gone,
  * no runs of blank lines or layout indentation. The sync stores mail this way (kit/lib/inboxsync.mjs `tidyText`); this

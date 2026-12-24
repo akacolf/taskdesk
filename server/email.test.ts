@@ -176,6 +176,15 @@ test('a quote of the agent\'s own mail is left out, wrapped or not', () => {
   assert.equal(commandOf(''), null);
 });
 
+test('toEmail: code goes out as written, links around it are still read', () => {
+  const block = '```md\n[docs](https://example.com)\n![logo](https://example.com/a.png)\n\n\n\nend\n```';
+  assert.equal(toEmail(`Put this in the README:\n\n${block}\n\nSee [the PR](https://example.com/1).`), `Put this in the README:\n\n${block}\n\nSee the PR (https://example.com/1).`);
+  assert.equal(toEmail('Write `[docs](https://example.com)` or `![x](https://example.com/a.png)`'), 'Write `[docs](https://example.com)` or `![x](https://example.com/a.png)`');
+  assert.equal(toEmail('[`npm test`](https://example.com/ci) is green'), '`npm test` (https://example.com/ci) is green');
+  // The mark of a part set aside, in the message itself, is no such mark.
+  assert.equal(toEmail('\u00000\u0000 and `code`'), '0 and `code`');
+});
+
 test('toEmail: keeps balanced parentheses whole in link URLs', () => {
   assert.equal(toEmail('[https://example.com/Foo_(bar)](https://example.com/Foo_(bar))'), 'https://example.com/Foo_(bar)');
   assert.equal(toEmail('[Foo](https://example.com/Foo_(bar))'), 'Foo (https://example.com/Foo_(bar))');
@@ -291,4 +300,10 @@ test('an address taken off the list is no longer the reply address; one still on
   setEmailAllow(null, ['ada@example.com']);
   assert.equal(cfg().to, null);
   assert.deepEqual(cfg().allow, ['ada@example.com']);
+});
+
+test('a parsed mail from a mailing list is automatic (mailparser keeps the List-* headers under one key)', async () => {
+  const parsed = (line: string) => simpleParser(`From: Ada <ada@example.com>\r\nTo: agent@example.com\r\nSubject: Hi\r\n${line}\r\n\r\nHello`);
+  for (const line of ['List-Id: Team <team.example.com>', 'List-Unsubscribe: <mailto:leave@example.com>']) assert.equal(isAutomatic(await parsed(line), 'ada@example.com'), true, line);
+  assert.equal(isAutomatic(await parsed('X-Test: 1'), 'ada@example.com'), false);
 });

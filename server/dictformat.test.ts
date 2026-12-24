@@ -35,6 +35,11 @@ test('spokenMarks: after an article the words name the thing and stay words', ()
   assert.equal(spokenMarks('schreib einen neuen Absatz über Preise'), 'schreib einen neuen Absatz über Preise');
 });
 
+test('spokenMarks: "my new line manager" stays words, as after your, our, their and its', () => {
+  for (const s of ['My new line manager starts on Monday', 'your next line should be a comment', 'read our new paragraph about pricing']) assert.equal(spokenMarks(s), s);
+  assert.equal(spokenMarks('oh my new line thanks for the flowers'), 'oh my\nThanks for the flowers');
+});
+
 test('spokenMarks: a mark after a word that only looks like an article is still a mark', () => {
   // A German one-word mark: "das" and "ein" end questions.
   assert.equal(spokenMarks('Was kostet das Fragezeichen'), 'Was kostet das?');
@@ -51,6 +56,13 @@ test('applySnippets: a dictation that is only the cue becomes the text', () => {
   const s = [{ cue: 'mein Kalenderlink', text: 'https://cal.example/me' }];
   assert.deepEqual(applySnippets('Mein Kalenderlink.', s), { text: 'https://cal.example/me', used: ['mein Kalenderlink'] });
   assert.deepEqual(applySnippets('mein-Kalenderlink', s).text, 'https://cal.example/me');
+});
+
+test('applySnippets: a vowel sign or joiner after the cue is still the same word', () => {
+  const s = [{ cue: 'मेरा घर', text: '12 Main St' }, { cue: 'రాజ్', text: 'RAJ' }];
+  assert.deepEqual(applySnippets('मेरा घरेलू काम', s), { text: 'मेरा घरेलू काम', used: [] });
+  assert.equal(applySnippets('రాజ్\u200cకుమార్ వచ్చాడు', s).text, 'రాజ్\u200cకుమార్ వచ్చాడు');
+  assert.equal(applySnippets('मेरा घर यहाँ है', s).text, '12 Main St यहाँ है');
 });
 
 test('applySnippets: a cue inside a sentence, longest first, whole words only', () => {

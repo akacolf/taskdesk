@@ -24,7 +24,7 @@ Markdown autolinks on Telegram and Slack (`asideUrls` in `server/channels.ts`, w
 
 A bare address in Chinese or Japanese text (`asideUrls`) ends at that text's punctuation (`，。；！？、【】（）`, as mail's links in `web/mailview.ts`), which has no space after it: the rest of the sentence is not taken into the address, so its marks (`**明天**`) still turn bold on WhatsApp, Telegram and Slack. Test in `server/channels.test.ts`.
 
-A number pick (`picks` in `server/channels.ts`) reads full-width digits and commas as a Japanese or Chinese keyboard types them ("２", "１，３"), through NFKC. Test in `server/channels.test.ts`.
+A number pick (`picks` in `server/channels.ts`) reads full-width digits and commas as a Japanese or Chinese keyboard types them ("２", "１，３"), through NFKC, and their list comma and full stop ("1、3。"). Test in `server/channels.test.ts`.
 
 Bold and italic at once (`***word***`, or `___word___` and `__*word*__` outside a word, `BOLD_ITALIC` in `server/channels.ts`) is read before `**` on WhatsApp, Telegram and Slack and in a heading (`unbold`), so no star stays as text; Discord reads it itself. Bold in underscores (`__word__`, `BOLD_UNDER`) follows the same rule: inside a word (`author__name__icontains`, `card__title__icon`) or with a space on its inside (`a __ b __ c`) the underscores stay as text. Tests in `server/channels.test.ts`, `server/telegram.test.ts` and `server/slack.test.ts`.
 
@@ -39,7 +39,11 @@ See also (notes that name the same files; read them before you change shared rul
 - Bot tokens and the mail password live in the vaults as `MESSENGER_*` secrets (`MESSENGER_KEYS`, `withKeys` in `channels.ts`); `secret.json` keeps only the rest and is read for a token until it moved (`.claude/rules/secrets.md`). A messenger with any of its keys missing (deleted, or in a vault Dreamshift cannot open by itself) reads as not set up: `withKeys` returns null, never an object without that key.
 - A code block under a list item has an indented fence (`   ```bash`): `openFence` reads a fence after spaces too, so `chunks` closes and reopens such a block at a cut like any other (test in `server/telegram.test.ts`).
 
+A table on Discord (`tableText` in `server/discord.ts`) goes as a code block, where Discord reads no marks: its cells lose the marks of bold, strike and inline code, a link is `label (url)`, `\|` is `|`, and the columns are padded to line up. Test in `server/discord.test.ts`.
+
 Discord inline code and deep headings (`toDiscord` in `server/discord.ts`): inline code is set aside like fenced code blocks so image links inside backticks stay verbatim, and `####`–`######` headings pass through `unbold` so `#### **Summary**` becomes `**Summary**` instead of `****Summary****`; test in `server/discord.test.ts`.
+
+Code in a mail of the Email channel (`toEmail` in `server/email.ts`) goes out as written, fenced and inline: a link, an image or blank lines in it are part of the code, as on the other messengers. Test in `server/email.test.ts`.
 
 A dead line (the computer slept, a VPN or NAT dropped it): Node's WebSocket sends no `close` until the other side answers, so Slack and Discord give the socket up 5 s after they close it (`drop` in `connect` of `server/slack.ts` and `server/discord.ts`) and open a new one; Slack then fetches what it missed (`catchUp`). Test in `server/slack.test.ts`.
 
