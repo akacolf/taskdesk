@@ -1190,6 +1190,12 @@ function slideHtml(zip: Zip, part: string, load: (p: string) => { tree: XmlNode;
     if (!f) return undefined;
     const s = child(f, 'srgbClr');
     if (s?.attrs.val) return withMods(`#${s.attrs.val}`, s) || undefined;
+    // Black and white by name or as the system's window colours, as PowerPoint writes them in shapes pasted from another deck.
+    const preset = child(f, 'prstClr');
+    const named = { black: '#000000', white: '#FFFFFF' }[preset?.attrs.val ?? ''];
+    if (preset && named) return withMods(named, preset) || undefined;
+    const sys = child(f, 'sysClr');
+    if (sys?.attrs.lastClr) return withMods(`#${sys.attrs.lastClr}`, sys) || undefined;
     const sc = child(f, 'schemeClr');
     if (sc?.attrs.val && scheme[sc.attrs.val]) return withMods(scheme[sc.attrs.val]!, sc) || undefined;
     return undefined;
