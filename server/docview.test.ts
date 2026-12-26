@@ -763,6 +763,17 @@ test('pptx: a shape without a fill of its own has the one of its style', () => {
   assert.deepEqual(boxes.map((b) => b[0]), ['#4472C4', '#4472C4', '#00AA00', undefined, undefined, undefined, undefined]);
 });
 
+test('pptx: black and white by name or as a system colour show, in fills and text', () => {
+  const colors = ['<a:prstClr val="white"/>', '<a:prstClr val="black"/>', '<a:prstClr val="white"><a:lumMod val="50000"/></a:prstClr>', '<a:sysClr val="window" lastClr="FFFFFF"/>', '<a:sysClr val="windowText" lastClr="000000"/>'];
+  const html = pptxPage('d.pptx', zip({
+    'ppt/presentation.xml': `<p:presentation xmlns:p="p" xmlns:r="${R}"><p:sldIdLst><p:sldId id="256" r:id="rId2"/></p:sldIdLst></p:presentation>`,
+    'ppt/_rels/presentation.xml.rels': `<Relationships><Relationship Id="rId2" Type="${R}/slide" Target="slides/slide1.xml"/></Relationships>`,
+    'ppt/slides/slide1.xml': `<p:sld xmlns:p="p" xmlns:a="a" xmlns:r="${R}"><p:cSld><p:spTree>${colors.map((c) => `<p:sp><p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="100" cy="100"/></a:xfrm><a:solidFill>${c}</a:solidFill></p:spPr><p:txBody><a:p><a:r><a:rPr><a:solidFill>${c}</a:solidFill></a:rPr><a:t>Text</a:t></a:r></a:p></p:txBody></p:sp>`).join('')}</p:spTree></p:cSld></p:sld>`,
+  }), '');
+  const shown = [...html.matchAll(/<div class="sh[^"]*" style="([^"]*)">.*?<span style="color:([^"]*)">Text/g)].map((m) => [/background:([^;]*)/.exec(m[1]!)?.[1], m[2]]);
+  assert.deepEqual(shown, ['#FFFFFF', '#000000', '#808080', '#FFFFFF', '#000000'].map((c) => [c, c]));
+});
+
 test('a picture on every slide goes into the page once', () => {
   const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
   const slide = '<p:sld xmlns:p="p" xmlns:a="a"><p:cSld><p:spTree/></p:cSld></p:sld>';

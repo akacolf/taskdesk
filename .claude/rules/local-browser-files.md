@@ -18,6 +18,8 @@ File previews (`server/localbrowser.ts`): `ui` open_local_browser `path` (or a `
 
 A shape's fill on a slide (`slideHtml` in `server/docview.ts`): its own (`p:spPr`; "No fill" counts as one), else the colour of its style's `a:fillRef`, which is all a shape in PowerPoint's default style has. Test `server/docview.test.ts`.
 
+A colour on a slide (`color` in `slideHtml`, `server/docview.ts`) is a hex value, one of the theme, black or white by name (`a:prstClr`) or a system colour with the value the file keeps (`a:sysClr`'s `lastClr`), as in shapes pasted from another deck. Test `server/docview.test.ts`.
+
 PowerPoint chart previews (`server/pptxchart.ts`): literal series names appear in the legend and in an automatic chart title, just like names from a cached cell. Line and scatter charts read `dispBlanksAs` from the chart part. Gap (the default) starts a new line segment, span connects across empty points, and zero plots blanks in the value cache as zero. Only complete scatter points contribute to either axis range or draw a marker. The shared value axis includes zero whenever the chart contains columns, bars or filled areas, whichever series comes first. Axis labels (`shortNum`) keep the decimals of the tick step in every range, 1,000 to 9,999 too, so two gridlines never share a label (1,012.5, not 1,013). Tests `server/docview.test.ts` and `server/pptxchart.test.ts`.
 
 Body placeholders on a slide show a bullet by default, as in PowerPoint; the subtitle, slide number, date and footer do not (`slideHtml` in `server/docview.ts`). Test `server/docview.test.ts`.
