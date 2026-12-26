@@ -310,7 +310,7 @@ object Demo {
                 p.size == 3 && p[1] == "tasks" -> encode(s.tasks.firstOrNull { it["id"] == p[2] }
                     ?: throw dev.taskdesk.mobile.api.ApiException(404, tr("No such chat")))
                 url == "/api/me" -> encode(s.me)
-                url == "/api/models" -> encode(listOf(model("claude", "claude-opus-5-5", "Opus 5.5") + ("isDefault" to true) + ("options" to OPUS_OPTIONS), model("claude", "claude-sonnet-5-5", "Sonnet 5.5")))
+                url == "/api/models" -> encode(listOf(model("claude", "opus", "Opus 5.6") + ("isDefault" to true) + ("options" to OPUS_OPTIONS), model("claude", "sonnet", "Sonnet 5.6")))
                 url == "/api/todos" -> encode(mapOf("todos" to s.todos, "groups" to s.groups))
                 url == "/api/issues" -> encode(mapOf("issues" to s.issues, "groups" to s.issueGroups, "labels" to s.issueLabels, "people" to listOf(mapOf("id" to s.person, "name" to s.personName)), "me" to s.person))
                 url == "/api/bots" -> encode(listOf(mapOf(

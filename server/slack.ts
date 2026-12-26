@@ -15,7 +15,8 @@ import path from 'node:path';
 import { MEDIA_MAX, readMediaFor } from './routes/media.ts';
 import { addChannelApi } from './routes/channels.ts';
 import { getPerson, isMultiplayer } from './people.ts';
-import { asideUrls, BOLD, BOLD_ITALIC, BOLD_UNDER, botTaken, claimCode, clip, dropCodes, unbold, inOrder, inbound, keyOf, linkCode, ownWords, pairSafe, personOfKey, registerChannel, saveFile, say, store, type Channel } from './channels.ts';
+import { asideUrls, BOLD, BOLD_ITALIC, BOLD_UNDER, botTaken, claimCode, dropCodes, unbold, inOrder, inbound, keyOf, linkCode, ownWords, pairSafe, personOfKey, registerChannel, saveFile, say, store, type Channel } from './channels.ts';
+import { clip } from '../web/imagerefs.ts';
 
 /** `names`: how each allowed user is called ("Ada Lovelace"), shown next to their id in Settings. */
 type DmCursor = { channel: string; lastTs?: string };
@@ -82,10 +83,10 @@ export function toSlack(md: string): string {
   s = s.replace(/`([^`\n]+)`/g, (_m, code: string) => `\u0000${blocks.push('`' + esc(code) + '`') - 1}\u0000`);
   const aside = (m: string) => `\u0000${blocks.push(m) - 1}\u0000`;
   s = esc(s)
-    .replace(/^#{1,6}\s+(.+)$/gm, (_m, h: string) => `\u0001${unbold(h)}\u0001`)
     .replace(/!\[[^\]]*\]\(((?:[^()\s]|\([^()\s]*\))+)\)/g, (_m, url: string) => aside(url))
     .replace(/\[([^\]]+)\]\((https?:(?:[^()\s]|\([^()\s]*\))+)\)/gi, (_m, label: string, url: string) => `<${aside(url.replace(/\|/g, '%7C'))}|${label}>`);
   s = asideUrls(s, aside)
+    .replace(/^#{1,6}\s+(.+)$/gm, (_m, h: string) => `\u0001${unbold(h)}\u0001`)
     .replace(BOLD_ITALIC, '\u0001_$1$2$3$4_\u0001')
     .replace(BOLD, '\u0001$1\u0001')
     .replace(BOLD_UNDER, '\u0001$1\u0001')
@@ -129,11 +130,12 @@ export function fromSlack(t: string): string {
   return t
     .replace(/<(https?:[^|>]+)\|([^>]+)>/g, (_m, url: string, label: string) => (label === url.replace(/^https?:\/\//, '') ? url : `${label} (${url})`))
     .replace(/<(https?:[^>]+)>/g, '$1')
-    .replace(/<mailto:([^|>]+)(?:\|([^>]+))?>/g, (_m, addr: string, label?: string) => label ?? addr)
+    .replace(/<(?:mailto|tel):([^|>]+)(?:\|([^>]+))?>/g, (_m, addr: string, label?: string) => label ?? addr)
     .replace(/<@([UW][A-Z0-9]+)(?:\|([^>]+))?>/g, (_m, id: string, name?: string) => `@${name ?? id}`)
     .replace(/<#C[A-Z0-9]+\|([^>]*)>/g, '#$1')
     .replace(/<!subteam\^[^|>]+\|([^>]+)>/g, (_m, label: string) => (label.startsWith('@') ? label : `@${label}`))
-    .replace(/<!(here|channel|everyone)>/g, '@$1')
+    .replace(/<!(here|channel|everyone)(?:\|[^>]*)?>/g, '@$1')
+    .replace(/<!date\^[^|>]+\|([^>]+)>/g, '$1')
     .replace(/&lt;/g, '<')
     .replace(/&gt;/g, '>')
     .replace(/&amp;/g, '&');

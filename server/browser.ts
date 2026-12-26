@@ -10,6 +10,7 @@
 // (macbrowser.ts starts it on the Mac). Agents reach it as `browser_mac` through the same loopback endpoint.
 // Nothing here logs typed text, pasted keys, cookie values or storage values.
 import { hide, suggestFor } from './browserhistory.ts';
+import { clip as clipText } from '../web/imagerefs.ts';
 import { MacTunnelGuard, macAgentFilter } from './macrules.ts';
 import { attachBridgeClient, bridgeFill, bridgeTaskSig, bridgeTaskTab, chromeBridgeOnline, onChromeBridgeChange, verifyBridgeTaskSig } from './chromebridge.ts';
 import crypto from 'node:crypto';
@@ -112,6 +113,9 @@ export function hasGpu(dir = '/dev/dri'): boolean {
 export const webglArgs = (platform: NodeJS.Platform = process.platform, gpu = hasGpu()): string[] =>
   platform === 'linux' && !gpu ? ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] : [];
 
+// macOS ignores --password-store=basic. Without this flag Chrome for Testing asks to read "Chrome Safe Storage" in the Keychain.
+export const mockKeychainArgs: readonly string[] = process.platform === 'darwin' ? ['--use-mock-keychain'] : [];
+
 /** The system the server browser shows itself as: linux (the real one) or mac (TASKDESK_BROWSER_OS=mac, uapersona.ts). */
 export const browserOs = (env: NodeJS.ProcessEnv = process.env): 'mac' | 'linux' => (/^(mac|macos|darwin)$/i.test(env.TASKDESK_BROWSER_OS?.trim() ?? '') ? 'mac' : 'linux');
 
@@ -178,6 +182,7 @@ export class ServerBrowser {
       '--no-first-run',
       '--no-default-browser-check',
       '--password-store=basic',
+      ...mockKeychainArgs,
       '--disable-dev-shm-usage',
       '--disable-background-networking',
       '--disable-sync',
@@ -1218,6 +1223,8 @@ export class LiveView {
       return;
     }
     if (method === 'Target.targetDestroyed') {
+      // The closed tab's chat, before it is forgotten: the view stays in that chat when it has another tab (pickTab).
+      const task = tabTask(this.profile, params.targetId).task;
       this.tabs.delete(params.targetId);
       forgetTab(this.profile, params.targetId);
       if (params.targetId === this.target) {
@@ -1228,7 +1235,7 @@ export class LiveView {
         this.casting = false;
         this.lastFrame = null;
         // Chrome on macOS reports a viewed tab as destroyed while it lives on (a process swap): keep showing it then.
-        if (this.viewers.size) void this.queue(async () => (this.target ? undefined : (await this.alive(gone)) ? this.view(gone) : this.pickTab()));
+        if (this.viewers.size) void this.queue(async () => (this.target ? undefined : (await this.alive(gone)) ? this.view(gone) : this.pickTab(task)));
       }
       this.pushState();
       return;
@@ -1262,10 +1269,14 @@ export class LiveView {
     return !!t;
   }
 
-  /** The newest tab (the one most likely just opened), else a new blank one. */
-  private async pickTab() {
+  /** The task's newest tab (as opening the task shows it, tabForUrl), else the newest tab (the one most likely just
+   * opened), else a new blank one. */
+  private async pickTab(task?: string) {
     // A real page before the blank tab Chrome opens at its start (the view looked empty after each restart).
     const open = [...this.tabs.values()].filter((t) => !t.url.startsWith('devtools://'));
+    // Only a tab of the task's own: an empty tab of no task is not given to it here.
+    const pick = task ? tabForUrl(open.map((t) => ({ ...t, ...tabTask(this.profile, t.id) })), task, null) : null;
+    if (pick && 'show' in pick && !pick.claim) return this.view(pick.show);
     const last = open.filter((t) => t.url !== 'about:blank').pop() ?? open.pop();
     if (last) return this.view(last.id);
     const { targetId } = await this.cdp!.call<{ targetId: string }>('Target.createTarget', { url: NEW_TAB_URL });
@@ -2019,9 +2030,9 @@ export class LiveView {
       id: crypto.randomUUID(),
       session,
       type,
-      message: String(params?.message ?? '').slice(0, DIALOG_TEXT_MAX),
+      message: clipText(String(params?.message ?? ''), DIALOG_TEXT_MAX),
       url: String(params?.url ?? ''),
-      defaultPrompt: String(params?.defaultPrompt ?? '').slice(0, DIALOG_TEXT_MAX),
+      defaultPrompt: clipText(String(params?.defaultPrompt ?? ''), DIALOG_TEXT_MAX),
     };
     this.wakeDialogWaiters();
     this.pushState();
@@ -2047,7 +2058,7 @@ export class LiveView {
     if (this.agentAnswers()) return;
     this.dialog = null;
     this.pushState();
-    const promptText = accept && d.type === 'prompt' ? { promptText: (text ?? d.defaultPrompt).slice(0, DIALOG_TEXT_MAX) } : {};
+    const promptText = accept && d.type === 'prompt' ? { promptText: clipText(text ?? d.defaultPrompt, DIALOG_TEXT_MAX) } : {};
     void this.cdp.call('Page.handleJavaScriptDialog', { accept, ...promptText }, d.session, INPUT_MS).catch(() => {});
   }
 
@@ -2246,7 +2257,7 @@ export class LiveView {
         if (typeof m.task !== 'string' || typeof m.url !== 'string' || typeof m.selector !== 'string') return;
         const n = Math.max(0, ...this.pins.filter((p) => p.task === m.task && samePage(p.url, m.url)).map((p) => p.n)) + 1;
         const r = m.rect ?? {};
-        this.pins.push({ id: ++this.pinSeq, task: m.task, url: m.url, selector: m.selector.slice(0, 500), note: String(m.note ?? '').slice(0, 500), n, rect: { x: num(r.x), y: num(r.y), w: num(r.w), h: num(r.h) } });
+        this.pins.push({ id: ++this.pinSeq, task: m.task, url: m.url, selector: m.selector.slice(0, 500), note: clipText(String(m.note ?? ''), 500), n, rect: { x: num(r.x), y: num(r.y), w: num(r.w), h: num(r.h) } });
         if (this.pins.length > 200) this.pins.splice(0, this.pins.length - 200);
         this.pinsChanged();
         return;
@@ -2304,7 +2315,7 @@ export class LiveView {
         return this.cdp.call('Input.dispatchMouseEvent', { type: 'mouseWheel', x: pos(m.x), y: pos(m.y), deltaX: css(m.dx), deltaY: css(m.dy) }, s, INPUT_MS);
       case 'text': // typed text and pasted keys: straight into the focused field, never stored or logged
         if (!s || typeof m.text !== 'string' || !m.text) return;
-        return this.cdp.call('Input.insertText', { text: m.text.slice(0, 20_000) }, s, INPUT_MS);
+        return this.cdp.call('Input.insertText', { text: clipText(m.text, 20_000) }, s, INPUT_MS);
       case 'key': {
         if (!s || typeof m.key !== 'string' || !(m.key in SPECIAL)) return;
         const mods = (m.shift ? 8 : 0) | (m.ctrl ? 2 : 0) | (m.alt ? 1 : 0) | (m.meta ? 4 : 0);

@@ -131,10 +131,10 @@ struct TaskItem: Codable, Identifiable, Equatable {
     /// The picks of the model's options (reasoning, speed, …; ModelOptions), set with the task action `traits`.
     var traits: ModelOptions.Traits?
     struct Route: Codable, Equatable { var pick: String; var mode: String? = nil }
-    /// What the session runs on now, always: "Sonnet 5.5 · Auto", "Opus 5.5", "glm-5.4 · OpenRouter".
+    /// What the session runs on now, always: "Sonnet 5.6 · Auto", "Opus 5.6", "glm-5.4 · OpenRouter".
     var modelText: String? {
         guard let m = model, !m.isEmpty else { return nil }
-        let names = ["opus": "Opus 5.5", "sonnet": "Sonnet 5.5", "claude-opus-5-6": "Opus 5.6", "claude-sonnet-5-6": "Sonnet 5.6", "haiku": "Haiku 5.5", "claude-fable-5-2": "Fable 5.2", "auto": "Automatic"]
+        let names = ["opus": "Opus 5.6", "sonnet": "Sonnet 5.6", "claude-opus-5-6": "Opus 5.6", "claude-sonnet-5-6": "Sonnet 5.6", "haiku": "Haiku 5.5", "claude-fable-5-2": "Fable 5.2", "auto": "Automatic"]
         let name = names[m] ?? ModelNames.name(m) ?? String(m.split(separator: "/").last ?? Substring(m))
         let provNames = ["openrouter": "OpenRouter", "codex": "Codex", "antigravity": "Antigravity"]
         let base = (provider != nil && provider != "claude") ? "\(name) · \(provNames[provider!] ?? provider!)" : name
@@ -1094,6 +1094,7 @@ struct Me: Codable, Equatable {
     var caps: MeCaps? // what the server has set up (server/caps.ts); nil from an older server
     var hub: String? // this server's own name ("Janik's server", server/servername.ts): the saved server's name in the switcher; nil off a server or from an older one
     var meshSwitch: MeshSwitchFacts? // admins: the server's automatic switch to the Dreamshift network (server/meshswitch.ts, ServerInfo.meshNotice)
+    var sharedChats: Bool? // a shared server's one-time notice is still open: teammates read your chats, their messages wait for your OK (server/teammatemsg.ts, ServerInfo.sharedChatsNotice)
     /// The mic shows: voice input is on and speech to text works on the server (caps.dictation). nil fields (an older
     /// server) count as yes, as before.
     /// The mic: voice input on, and speech to text somewhere: on this phone (Apple's, the default where it has it) or
@@ -2419,6 +2420,8 @@ struct API {
     func meshJoin(_ kind: String) async throws -> MeshJoin { try JSONDecoder().decode(MeshJoin.self, from: await send("/api/mesh/join", method: "POST", body: ["kind": kind], timeout: 20)) }
     /// The admin closed the "now uses the Dreamshift network" notice (server/meshswitch.ts): kept per person, gone on every app.
     func meshSwitchSeen() async throws { _ = try await send("/api/mesh/switch-seen", method: "POST", body: [:]) }
+    /// Closes a shared server's one-time notice on all the person's devices (GET /api/me `sharedChats`).
+    func sharedChatsSeen() async throws { _ = try await send("/api/me/shared-chats-seen", method: "POST", body: [:]) }
     /// "Connect from my phone": an invite for the computer whose QR code held `claim` and its public `key`
     /// (Pairing.addComputer): the server seals it to that key, hands it to the computer and answers only that it went
     /// out. An error is the server's sentence.

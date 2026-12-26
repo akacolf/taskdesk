@@ -221,6 +221,9 @@ class DockTest {
         assertEquals("Fixed the login bug.", Cards.firstSentence("1. Fixed the login bug.\n2. Added tests."))
         assertEquals("step one done.", Cards.firstSentence("- 2. step one done. Then more."))
         assertEquals("2026 was the year.", Cards.firstSentence("2026 was the year. More."))
+        // A sign that is no list or heading mark stays (web/headline.test.ts).
+        assertEquals("#4512: merged.", Cards.firstSentence("- #4512: **merged**. More."))
+        assertEquals("--force works now.", Cards.firstSentence("--force works now."))
         // Inline code keeps every sign it holds (web/headline.test.ts).
         assertEquals("Moved __main__.py into src/.", Cards.firstSentence("Moved `__main__.py` into `src/`. Then more."))
     }

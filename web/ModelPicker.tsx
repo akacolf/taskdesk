@@ -453,7 +453,7 @@ function Footer({ options, traits, onSet }: { options: OptionDescriptor[]; trait
   );
 }
 
-/** The button under the reply box: "<logo> Opus 5.5  Medium · Fast". It opens the picker docked above it (⌘⇧M; ⌘⇧E on
+/** The button under the reply box: "<logo> Opus 5.6  Medium · Fast". It opens the picker docked above it (⌘⇧M; ⌘⇧E on
  *  the Reasoning column). A pick changes this task from the next message. */
 export function ModelTrigger({ task, align = 'end' }: { task: Task; align?: 'start' | 'end' }) {
   const tr = useT();

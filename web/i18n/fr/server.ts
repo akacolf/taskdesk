@@ -78,6 +78,7 @@ export const FR_SERVER: Record<string, string> = {
   "the server has room": "le serveur a de la place",
   "you are closing your computer": "vous fermez votre ordinateur",
   "Stays here, not on the Mac": "Reste ici, pas sur le Mac",
+  "Stays on {place}: {reason}": "Reste sur {place} : {reason}",
   "New chats run on {place}": "Les nouvelles discussions s’exécutent sur {place}",
   "New chats use {provider}": "Les nouvelles discussions utilisent {provider}",
   "New chat day: new session (the chat log and open threads carry over)": "Nouveau jour de discussion : nouvelle session (l’historique et les fils ouverts sont conservés)",
@@ -143,6 +144,7 @@ export const FR_SERVER: Record<string, string> = {
   "{name} said no to the handover": "{name} a refusé la reprise",
   "{to} took it over from {from}": "{to} l’a repris de {from}",
   "{to} took it over from {from}; its routines are paused until they resume them": "{to} l’a repris de {from} ; ses routines sont en pause jusqu’à ce qu’il les reprenne",
+  "{name} takes it over: it moves when this turn ends": "{name} le reprend : il est transféré à la fin de ce tour",
   "Asked for the computer ({scopes}): {reason}": "Accès à l’ordinateur demandé ({scopes}) : {reason}",
   "Asked again, for another step, for the computer ({scopes}): {reason}": "Accès à l’ordinateur redemandé, pour une autre étape ({scopes}) : {reason}",
   "Access to the computer ({scopes}) for this step, signed on the phone": "Accès à l’ordinateur ({scopes}) pour cette étape, signé sur le téléphone",
@@ -699,4 +701,7 @@ export const FR_SERVER: Record<string, string> = {
   "Sign in with your xAI account.": "Connectez-vous avec votre compte xAI.",
   "Sign in with your Meta account.": "Connectez-vous avec votre compte Meta.",
   "Bring a key from OpenRouter or another provider.": "Apportez une clé d'OpenRouter ou d'un autre fournisseur.",
+  "{who}'s message waits for {owner}'s OK": "Le message de {who} attend l'accord de {owner}",
+  "{owner} allowed {who}'s message": "{owner} a autorisé le message de {who}",
+  "{owner} declined {who}'s message": "{owner} a refusé le message de {who}",
 };

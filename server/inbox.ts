@@ -323,7 +323,8 @@ function cleanMessage(m: Record<string, unknown>, i: number): InboxMessage | nul
   // clip, not slice: a limit inside an emoji drops one character, never half a surrogate pair.
   const text = typeof m.text === 'string' ? clip(m.text, 20000) : '';
   const at = num(m.at) ?? Date.now();
-  if (!text.trim() && !Array.isArray(m.files)) return null;
+  // A mail can be its subject alone, or one picture: with the channel's own id it is a message all the same.
+  if (!text.trim() && !Array.isArray(m.files) && !str(m.id)) return null;
   return {
     id: str(m.id, 200) ?? `m${at}-${i}`,
     from: line(m.from, 200) ?? 'Unknown',
@@ -339,10 +340,14 @@ function cleanMessage(m: Record<string, unknown>, i: number): InboxMessage | nul
   };
 }
 
-const plain = (x: string) => x.toLowerCase().replace(/&amp;/g, '&').replace(/[^\p{L}\p{N}]+/gu, '');
+/** Slack writes an emoji by its name (":tada:", ":+1:", ":pray::skin-tone-4:"): like the emoji itself it is no word. */
+const EMOJI_NAME = /:(?:[+-]1|100|[\d_'+-]*[a-z][\w'+-]*):/gi;
+const plain = (x: string) => x.toLowerCase().replace(/&amp;/g, '&').replace(EMOJI_NAME, ' ').replace(/[^\p{L}\p{N}]+/gu, '');
 /** A message Dreamshift recorded when it was sent (`sent-…` id, /sent) that the sync now reads with its real id. Pure. */
 export function isSentCopy(local: InboxMessage, read: InboxMessage): boolean {
-  return !!local.fromMe && local.id.startsWith('sent-') && Math.abs(read.at - local.at) < 15 * 60_000 && !!plain(read.text) && plain(local.text) === plain(read.text);
+  if (!local.fromMe || !local.id.startsWith('sent-') || Math.abs(read.at - local.at) >= 15 * 60_000 || plain(local.text) !== plain(read.text)) return false;
+  // No words at all ("👍"): the same signs, or Slack's name for them; never a message without text.
+  return !!plain(read.text) || (!!read.text.trim() && (local.text.trim() === read.text.trim() || read.text.search(EMOJI_NAME) >= 0));
 }
 
 /**
@@ -375,8 +380,15 @@ export function upsertThread(person: string | null, body: Record<string, unknown
     body.messages.forEach((raw, i) => {
       const m = raw && typeof raw === 'object' ? cleanMessage(raw as Record<string, unknown>, i) : null;
       if (!m) return;
-      // The channel's own copy of a message recorded at send time without its id (/sent): it replaces that copy.
-      if (m.fromMe && !byId.has(m.id)) for (const [id, x] of byId) if (isSentCopy(x, m)) byId.delete(id);
+      // One channel echo replaces only the closest matching send we recorded without its id.
+      if (m.fromMe && !byId.has(m.id)) {
+        let closest: InboxMessage | undefined;
+        for (const x of byId.values()) {
+          if (closest && Math.abs(x.at - m.at) >= Math.abs(closest.at - m.at)) continue;
+          if (isSentCopy(x, m)) closest = x;
+        }
+        if (closest) byId.delete(closest.id);
+      }
       byId.set(m.id, m);
     });
     t.messages = [...byId.values()].sort((a, b) => a.at - b.at).slice(-MAX_MESSAGES);

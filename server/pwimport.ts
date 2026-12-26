@@ -1,7 +1,8 @@
 // Import into Dreamshift's own password manager: the export files of other password managers in, plain items out.
-// Pure and without dependencies: the CSV, ZIP and XML readers are here too. Tests in pwimport.test.ts.
+// Pure and without outside dependencies: the CSV, ZIP and XML readers are here too. Tests in pwimport.test.ts.
 // Nothing here logs, and no warning or error message ever carries a value of the file (secrets stay out).
 import zlib from 'node:zlib';
+import { csvText } from '../web/csvtext.ts';
 
 export type ImportFormat =
   | 'onepassword-1pux' | 'onepassword-csv' | 'bitwarden-json' | 'bitwarden-csv' | 'chrome-csv' | 'firefox-csv'
@@ -54,6 +55,12 @@ const MAX_ZIP_BYTES = 50 * 1024 * 1024;
 /** Rows of a CSV text: quoted fields, "" inside quotes, CR/LF or LF line ends, newlines inside quotes, BOM stripped. */
 export function parseCsv(text: string): string[][] {
   if (text.charCodeAt(0) === 0xfeff) text = text.slice(1);
+  // Excel on European Windows re-saves CSVs with `;` (and optionally a `sep=;` header line).
+  const directive = /^sep=([,;\t|])(?:\r\n?|\n)/i.exec(text);
+  if (directive) text = text.slice(directive[0].length);
+  const head = (text.match(/^[^\r\n]*\S[^\r\n]*/m)?.[0] ?? '').replace(/"(?:[^"]|"")*"/g, '');
+  const [best, parts] = [',', ';', '\t'].map((s) => [s, head.split(s).length] as const).sort((a, b) => b[1] - a[1])[0];
+  const sep = directive?.[1] ?? (parts > 1 ? best : ',');
   const rows: string[][] = [];
   let row: string[] = [];
   let field = '';
@@ -70,7 +77,7 @@ export function parseCsv(text: string): string[][] {
       field += c; i++; continue;
     }
     if (c === '"' && field === '') { quoted = true; i++; continue; }
-    if (c === ',') { row.push(field); field = ''; i++; continue; }
+    if (c === sep) { row.push(field); field = ''; i++; continue; }
     if (c === '\r' || c === '\n') {
       row.push(field); rows.push(row); row = []; field = '';
       i += c === '\r' && text[i + 1] === '\n' ? 2 : 1;
@@ -336,11 +343,9 @@ class Out {
   }
 }
 
-function text(data: Buffer): string {
-  let s = data.toString('utf8');
-  if (s.charCodeAt(0) === 0xfeff) s = s.slice(1);
-  return s;
-}
+/** The file's text, read like the to-do import's CSV: a byte order mark decides, else UTF-8, else Windows-1252 (a CSV
+ *  Excel saved again on Windows). Read as UTF-8 only, a password with an ü would come in damaged without a warning. */
+const text = (data: Buffer): string => csvText(data);
 
 function readJson(data: Buffer): unknown {
   // JSON.parse's own message can quote a piece of the file: never pass it on.
@@ -640,7 +645,7 @@ function parse1pux(files: Map<string, Buffer>, out: Out) {
           for (const f of arr(obj(s).fields).map(obj)) {
             const { key, value } = valueOf(f.value);
             const id = str(f.id);
-            const hidden = key === 'concealed' ? str(value) : key === 'sshKey' ? str(obj(value).privateKey) : '';
+            const hidden = key === 'concealed' || key === 'totp' ? str(value) : key === 'sshKey' ? str(obj(value).privateKey) : '';
             if (key === 'totp' && !totp) totp = str(value);
             else if (key === 'creditCardNumber') card.number = str(value);
             else if (key === 'monthYear' && /expir/i.test(id + str(f.title))) card.expiry = str(value);

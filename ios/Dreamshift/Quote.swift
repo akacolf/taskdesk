@@ -39,12 +39,15 @@ enum Quotes {
 
     // Elements picked in the local browser (web picker.ts PICKED_HEAD): never part of a quote. The old wording ("in the
     // preview") stays readable: messages sent before the rename carry it.
-    private static let picked = ["\nElements picked in the local browser (", "\nElements picked in the preview ("]
+    private static let picked = ["Elements picked in the local browser (", "Elements picked in the preview ("]
 
     /// The person's text without the quote it starts with and without the attached files' list.
     private static func ownText(_ text: String) -> String {
         var body = withoutFiles(text)
-        if let p = picked.compactMap({ body.range(of: $0)?.lowerBound }).min() { body = String(body[..<p]) }
+        for h in picked {
+            if body.hasPrefix(h) { body = ""; break }
+            if let r = body.range(of: "\n" + h) { body = String(body[..<r.lowerBound]); break }
+        }
         return split(body).body.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 

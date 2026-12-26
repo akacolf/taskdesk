@@ -917,7 +917,8 @@ function freeFromCache(store, name, body) {
     else if (m.method === 'tools/list' && cache?.tools && !m.params?.cursor) answers.push({ jsonrpc: '2.0', id: m.id, result: { tools: cache.tools } })
     else return null
   }
-  return Array.isArray(j) ? answers : (answers[0] ?? null)
+  if (!answers.length) return { status: 202, body: '' }
+  return { status: 200, body: Array.isArray(j) ? answers : answers[0] }
 }
 
 /** Keeps a connector's free answers (initialize, tools/list) for the time its credential is sealed. */
@@ -971,7 +972,7 @@ export function serve({ hosts, port = gatewayPort(), single, runCommand = () => 
   const handler = async (req, res) => {
     const url = new URL(req.url, 'http://gateway')
     if (url.pathname === '/health') return send(res, 200, { ok: true })
-    const m = url.pathname.match(/^\/u\/([^/]+)\/(connectors|grant|mcp\/([a-z0-9][a-z0-9-]*))\/?$/)
+    const m = url.pathname.match(/^\/u\/([^/]+)\/(connectors|grant|mcp\/([A-Za-z0-9][A-Za-z0-9._-]{0,79}))\/?$/)
     const store = m && m[1] === single.name ? storeAt(single.dir, single.name) : null
     // One answer for a wrong key, an unknown person and a wrong path: nothing tells who is on this server.
     const want = store?.secret(TOKEN_NAME)
@@ -1019,7 +1020,7 @@ export function serve({ hosts, port = gatewayPort(), single, runCommand = () => 
       // kept at the last one.
       if (sealed) {
         const cached = freeFromCache(store, name, body)
-        if (cached) return send(res, 200, cached)
+        if (cached) return send(res, cached.status, cached.body)
       }
     }
     // Sealed: a server still running from before (it had the clear sign-in) stops.

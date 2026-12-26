@@ -60,7 +60,7 @@ export function serializeSavedDefault(
   };
 }
 
-/** "Opus 5.5", "qwen3-coder · OpenRouter": what a task runs on, short. Falls back to `saved` before lists load. */
+/** "Opus 5.6", "qwen3-coder · OpenRouter": what a task runs on, short. Falls back to `saved` before lists load. */
 export function formatModelName(
   models: Model[],
   providers: Pick<ProviderStatus, 'id' | 'name' | 'accountIds'>[],

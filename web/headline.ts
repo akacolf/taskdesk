@@ -26,9 +26,10 @@ export function plainLine(md: string): string {
 }
 
 /** The first sentence of a summary as plain text, for a one-line preview. A list mark ahead of it (`-`, `+`, `1.`, `2)`)
- *  goes with the heading and quote marks: "1. Fixed the bug." reads "Fixed the bug.", not "1.". */
+ *  goes with the heading and quote marks: "1. Fixed the bug." reads "Fixed the bug.", not "1.". A sign that is no mark
+ *  stays ("#4512 is fixed.", "--force works now."); a rule (`---`) is no text. */
 export function headline(md: string): string {
-  const line = md.split("\n").map((l) => noMarks(l.replace(/^[#>*+\-\s]+/, "").replace(/^\d{1,9}[.)]\s+/, "")).trim()).find(Boolean) ?? "";
+  const line = md.split("\n").map((l) => noMarks(l.replace(/^\s*(?:>\s*|(?:#{1,6}|[-*+])(?:\s+|$)|-{3,}\s*$)*/, "").replace(/^\d{1,9}[.)]\s+/, "")).trim()).find(Boolean) ?? "";
   const m = /^(.+?[.!?])(\s|$)/.exec(line);
   return m ? m[1] : line;
 }

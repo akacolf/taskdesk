@@ -180,22 +180,24 @@ export function wantsUpdateOffer(o: { installed: boolean; settings: GuardSetting
 
 /**
  * Put Server Security's card (proposeGuardMode) up once for a server updated from before it (wantsUpdateOffer): in the
- * first admin's setup chat while it is still there, else in a chat of its own. Any answer, "Not now" too, ends it.
- * Returns the chat's id, or null when there is nothing to ask.
+ * first admin's (or, on a server for one person, that person's) setup chat while it is still there, else in a chat of
+ * its own. Any answer, "Not now" too, ends it. Returns the chat's id, or null when there is nothing to ask.
  */
 export async function offerToUpdatedServer(dir = SECURITY_DIR, now = Date.now()): Promise<string | null> {
   if (fs.existsSync(offeredFile(dir))) return null;
-  const { listPeople } = await import('./people.ts');
+  const { isMultiplayer, listPeople } = await import('./people.ts');
   const { loadStored } = await import('./setupitems.ts');
-  const admin = listPeople().find((p) => p.admin);
+  // A server for one person has no people.json: that person (null) is its admin, as in isAdmin.
+  const people: { id: string | null }[] = isMultiplayer() ? listPeople().filter((p) => p.admin) : [{ id: null }];
+  const admin = people[0];
   if (!admin) return null;
-  const admins = listPeople().filter((p) => p.admin).map((p) => loadStored(p.id));
+  const admins = people.map((p) => loadStored(p.id));
   const setupDone = securityDone(serverSecurity()) || admins.some((s) => !!s.done.security);
   const declined = admins.some((s) => !!s.declined?.security);
   if (!wantsUpdateOffer({ installed: guardInstalled(), settings: readGuardSettings(dir, now), offered: false, setupDone, declined })) return null;
   const own = loadStored(admin.id).task;
   const setup = own ? getTask(own) : undefined;
-  let taskId = setup && setup.status !== 'archived' && setup.owner === admin.id ? setup.id : null;
+  let taskId = setup && setup.status !== 'archived' && (setup.owner ?? null) === admin.id ? setup.id : null;
   // Its agent is at work in it: the card waits for the next tick rather than cutting into the turn.
   if (setup && taskId && (setup.busy || setup.status === 'working')) return null;
   // Noted before the card goes up: a crash in between leaves it unasked rather than asked twice.
@@ -209,7 +211,7 @@ export async function offerToUpdatedServer(dir = SECURITY_DIR, now = Date.now())
       provider: model.provider,
       model: model.model,
       title: OFFER_TITLE,
-      owner: admin.id,
+      ...(admin.id ? { owner: admin.id } : {}),
     });
     taskId = task.id;
   }

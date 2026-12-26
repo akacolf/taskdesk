@@ -250,7 +250,8 @@ const run = (file: string, args: string[], timeout = 5000) =>
     });
   });
 
-type MacSnap = { at: number; ports: Map<number, number[]>; procs: Map<number, ProcInfo> };
+/** `tasks`: the TASKDESK_TASK of the processes asked for so far (null: none; undefined: the process is gone). */
+type MacSnap = { at: number; ports: Map<number, number[]>; procs: Map<number, ProcInfo>; tasks?: Map<number, Promise<string | null | undefined>> };
 let current: { at: number; p: Promise<MacSnap>; done: boolean } | null = null;
 let next: Promise<MacSnap> | null = null;
 
@@ -287,6 +288,25 @@ const takeMac = (servicePort: number) => async (): Promise<MacSnap> => {
   return { at, ports: parseLsof(lsof, servicePort), procs: parsePsAll(ps) };
 };
 
+/** One process's TASKDESK_TASK, read once per snapshot (so after the connection opened, like the snapshot itself). One
+ *  `ps` per process: with a list of pids macOS's ps takes 50 times as long, and several at once slow each other down. */
+export function macTask(snap: MacSnap, pid: number, ask = run): Promise<string | null | undefined> {
+  const tasks = (snap.tasks ??= new Map());
+  let t = tasks.get(pid);
+  if (!t) {
+    t = ask('/bin/ps', ['-Eww', '-o', 'pid=,ppid=,command=', '-p', String(pid)]).then(
+      (out) => parsePsAll(out).get(pid)?.task,
+      (e: { code?: unknown }) => {
+        if (e.code === 1) return undefined; // ps ran and found no such process
+        tasks.delete(pid); // a failed run is not kept: the next try asks again
+        throw e;
+      },
+    );
+    tasks.set(pid, t);
+  }
+  return t;
+}
+
 async function lookupMac(remotePort: number, localPort: number, since: number) {
   let snap = await macSnapshot(since, takeMac(localPort));
   // Not in it (lsof ran a moment too early): one newer snapshot, shared with whoever else waits now.
@@ -297,8 +317,9 @@ async function lookupMac(remotePort: number, localPort: number, since: number) {
   for (const peer of peers) for (let p = snap.procs.get(peer), d = 0; p && p.pid > 1 && !chain.has(p.pid) && d < MAX_DEPTH; p = snap.procs.get(p.ppid), d++) chain.add(p.pid);
   const procs = new Map(snap.procs);
   if (chain.size) {
-    const env = parsePsAll(await run('/bin/ps', ['-Eww', '-o', 'pid=,ppid=,command=', '-p', [...chain].join(',')]));
-    for (const [pid, p] of env) if (procs.has(pid)) procs.set(pid, { ...procs.get(pid)!, task: p.task });
+    const env = await Promise.all([...chain].map(async (pid) => [pid, await macTask(snap, pid)] as const));
+    if (env.every(([, task]) => task === undefined)) throw new Error('the callers are gone');
+    for (const [pid, task] of env) if (task !== undefined && procs.has(pid)) procs.set(pid, { ...procs.get(pid)!, task });
   }
   return { peers, procs };
 }

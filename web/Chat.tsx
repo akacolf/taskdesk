@@ -1466,10 +1466,10 @@ export const canRewind = (task: Task, e: ChatEvent): e is UserEv =>
   isPersonMsg(e) && !e.hidden && !e.queued && !e.local && isMine(task) &&
   (!!e.uuid || (!!task.provider && task.provider !== "claude") || (!!e.codexPosition?.turnId && e.codexPosition.threadId === task.sessionId));
 
-/** The text of a person's message without the attachment list. */
-const bodyOf = (text: string) => splitPicks(splitAttachments(text).body).body || text;
+/** The text of a person's message without the attachment list or the picked elements. */
+const bodyOf = (text: string) => splitPicks(splitAttachments(text).body).body;
 const short = (text: string, n = 70) => {
-  const one = bodyOf(text).replace(/\s+/g, " ").trim();
+  const one = (bodyOf(text) || text).replace(/\s+/g, " ").trim();
   return one.length > n ? `${one.slice(0, n - 1)}…` : one;
 };
 
@@ -2974,7 +2974,7 @@ export const Chat = memo(function Chat(props: {
             <IconButton size="sm" className="msg-act" onClick={() => stable.editQueued(ev)} tip={tr("Edit: back into the reply box, out of the queue")} label={tr("Edit")}>
               <I.pencil />
             </IconButton>
-            <CopyBtn text={splitQuote(bodyOf(ev.text)).body.trim()} />
+            {splitQuote(bodyOf(ev.text)).body.trim() && <CopyBtn text={splitQuote(bodyOf(ev.text)).body.trim()} />}
             <IconButton size="sm" className="msg-act" onClick={() => stable.cancelQueued(ev.id)} tip={tr("Delete: take this message back before the agent reads it")} label={tr("Delete")}>
               <I.close />
             </IconButton>
@@ -3052,7 +3052,7 @@ export const Chat = memo(function Chat(props: {
               <I.reply />
             </IconButton>
           )}
-          <CopyBtn text={splitQuote(bodyOf(ev.text)).body.trim()} />
+          {splitQuote(bodyOf(ev.text)).body.trim() && <CopyBtn text={splitQuote(bodyOf(ev.text)).body.trim()} />}
           {live && canRewind(task, ev) && (
             <IconButton size="sm" className="msg-act" onClick={() => setRewindAt(ev.id)} tip={tr("Rewind to before this message (⇧R)")} label={tr("Rewind")}>
               <I.rewind />

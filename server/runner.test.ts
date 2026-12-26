@@ -1274,6 +1274,36 @@ test('Codex counts the model calls of every turn that ran on one app-server proc
   assert.deepEqual(loadRows(started).filter((r) => r.task === task.id).map((r) => r.i), [100, 101]);
 });
 
+test('Codex: a queued message whose turn fails to start on the reused app-server process waits for the next turn', async (t) => {
+  codexFallback(t);
+  process.env.TASKDESK_CODEX_TRANSPORT = 'appserver';
+  t.after(() => { process.env.TASKDESK_CODEX_TRANSPORT = 'sdk'; });
+  const appServer = path.join(log, 'td-sam', 'app-server.cjs');
+  fs.mkdirSync(path.dirname(appServer), { recursive: true });
+  fs.writeFileSync(appServer, `
+    const threadId = '${randomUUID()}', say = (m) => console.log(JSON.stringify(m));
+    let starts = 0;
+    require('node:readline').createInterface({input: process.stdin}).on('line', (line) => {
+      const {id, method} = JSON.parse(line);
+      if (id == null) return;
+      if (method === 'turn/steer') { say({id, error: {code: -32600, message: 'no active turn'}}); return say({method: 'turn/completed', params: {threadId, turn: {id: 'turn-1', status: 'completed'}}}); }
+      if (method === 'turn/start' && ++starts === 2) return say({id, error: {code: -32603, message: 'internal error'}});
+      say({id, result: {userAgent: 'taskdesk/0.177.1', thread: {id: threadId}, turn: {id: 'turn-1'},
+        data: method === 'hooks/list' ? [{hooks: [{key: '/<session-flags>/config.toml:pre_tool_use:0:0', trustStatus: 'trusted'}]}] : []}});
+      if (method === 'turn/start') say({method: 'turn/started', params: {threadId, turn: {id: 'turn-1'}}});
+    });
+  `);
+  t.after(() => fs.rmSync(appServer, { force: true }));
+  const task = store.createTask({ prompt: 'p', cwd: work, model: '', provider: 'codex-fb', owner: 'sam' });
+  store.updateTask(task.id, { unread: [{ text: 'read by the first turn', evIds: [] }] });
+  const run = send(task.id, 'first', 'wait');
+  await until('the first turn started', () => store.getTask(task.id)?.sessionId);
+  await send(task.id, 'second', 'wait');
+  await run;
+  assert.deepEqual(store.getTask(task.id)?.unread?.map((m) => m.text), ['second']);
+  assert.ok(store.getEvents(task.id).some((e) => e.kind === 'user' && e.text === 'second' && e.queued), 'it shows Queued');
+});
+
 test('Send now works on non-Claude engines: stops the running step and delivers the queued message at once', { timeout: 30_000 }, async () => {
   const { sendNow } = await import('./runner.ts');
   fs.writeFileSync(path.join(data, 'providers.json'), JSON.stringify([{ id: 'codex-sendnow', kind: 'codex', name: 'OpenAI Codex', key: 'OPENAI_API_KEY', models: [''] }]));

@@ -29,7 +29,7 @@ import type { Ctx } from './ctx.ts';
 import { isMultiplayer, personByLogin } from './people.ts';
 import { agentPeer } from './localcaller.ts';
 import { viaSocket as viaServe } from './routes/router.ts';
-import { DATA_DIR, addEvent, broadcast, getEvents, getTask, listTasks, patchEvent, type Command } from './store.ts';
+import { DATA_DIR, addEvent, askEvents, broadcast, getEvents, getTask, listTasks, patchEvent, type Command } from './store.ts';
 import { turnMcpTokenOk } from './authz.ts';
 import { mcpDispatch } from './mcpdispatch.ts';
 import { afterCardCommand } from './asks.ts';
@@ -41,7 +41,7 @@ import { type ClaudeThere, claudeThereOf } from './claudethere.ts';
 import { type AgentsThere, agentsThereOf, computerBins } from './agentready.ts';
 import { getSettings, saveSettings, userName } from './settings.ts';
 import { computerUseOn } from '../web/features.ts';
-import { clip } from '../web/imagerefs.ts';
+import { clip, clipEnd } from '../web/imagerefs.ts';
 import { noteDevice, seenDevices } from './devices.ts';
 import { type ComputerFeed, type UpdateAnswer, answerOf, cleanFeed, shownFeed } from './computerupdate.ts';
 
@@ -698,11 +698,14 @@ export const setPairingAskedForTest = (fn: typeof pairingAsked | null) => void (
 
 /** One computer under two names: the same host name, apart from case, ".local", the "-2" a network adds to a
  *  second device of the same name (a computer that joined again) and dots versus
- *  dashes (the network's name for "host.example.box" is "host-example-box"). */
+ *  dashes (the network's name for "host.example.box" is "host-example-box"). Two different numbers are two
+ *  computers ("office-1" and "office-2"). */
 export function sameComputer(a: { name: string; hostName?: string }, b: { name: string; hostName?: string }): boolean {
-  const norm = (s: string) => s.toLowerCase().replace(/\.local$/, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').replace(/-\d+$/, '');
-  const na = new Set([a.name, a.hostName].filter((x): x is string => !!x).map(norm));
-  return [b.name, b.hostName].filter((x): x is string => !!x).some((x) => na.has(norm(x)));
+  const norm = (s: string) => s.toLowerCase().replace(/\.local$/, '').replace(/[^\p{L}\p{M}\p{N}]+/gu, '-').replace(/^-|-$/g, '');
+  const bare = (s: string) => s.replace(/-\d+$/, '');
+  const same = (x: string, y: string) => !!x && (x === y || bare(x) === y || x === bare(y));
+  const names = (c: { name: string; hostName?: string }) => [c.name, c.hostName].filter((x): x is string => !!x).map(norm);
+  return names(a).some((x) => names(b).some((y) => same(x, y)));
 }
 
 /** Adds (or renews) a paired computer; the first one becomes the default. */
@@ -1889,9 +1892,8 @@ function cardDone(taskId: string, cmd: Command, r: MacResult, card: { askId: str
   else if (code !== 0) notify(taskId, `The command \`${cmd.command}\` failed on the computer (exit code ${r.exitCode ?? 'none'}${r.error ? `: ${r.error}` : ''}).${cmd.secret ? '' : `\nOutput (last lines):\n\`\`\`\n${tailOf(r)}\n\`\`\``}\nThe card stays open for its other commands; once each ran, you get all results.`, 'wait');
 }
 
-export const outputTail = (text: string, max: number) => text.slice(-max).replace(/^[\uDC00-\uDFFF]/, '');
 
-const tailOf = (r: MacResult) => (r.error ? `${r.output ? `${outputTail(r.output, 1500)}\n` : ''}${r.error}` : outputTail(r.output, 1500));
+const tailOf = (r: MacResult) => (r.error ? `${r.output ? `${clipEnd(r.output, 1500)}\n` : ''}${r.error}` : clipEnd(r.output, 1500));
 
 /** The task is archived, deleted or handed over (taskapprovals.ts): the card commands approved for a computer that was
  *  away do not run any more; a new owner's computer must never run what the old owner approved. */
@@ -1914,9 +1916,10 @@ export function endTaskMacQueue(taskId: string): number {
 async function runQueued(person: string | null, macId?: string) {
   for (const t of listTasks()) {
     if ((t.owner ?? null) !== person || t.status === 'archived') continue;
-    for (const e of getEvents(t.id)) {
+    // The card index, not the whole chat: this runs over every open chat each time a computer connects.
+    for (const e of [...askEvents(t.id)]) {
       // An approved command runs also when a message answered its card meanwhile; only a card the agent closed is off.
-      if (e.kind !== 'ask' || (e as { closed?: string }).closed) continue;
+      if (e.hidden || e.kind !== 'ask' || (e as { closed?: string }).closed) continue;
       const state = (e as { mac?: MacState }).mac ?? {};
       for (const [i, s] of Object.entries(state)) {
         const idx = Number(i);
@@ -1942,8 +1945,8 @@ async function runQueued(person: string | null, macId?: string) {
 /** What the agent reads of a run's output: a command's end (its result and errors are there), but a file's start
  *  (file.read) with how much more there is, so the end of a file is never taken for the whole file. */
 function agentOutput(cmd: { action?: MacAction }, output: string, max = 8000): string {
-  if (cmd.action?.name !== 'file.read' || output.length <= max) return outputTail(output, max);
-  const head = output.slice(0, max).replace(/[\uD800-\uDBFF]$/, '');
+  if (cmd.action?.name !== 'file.read' || output.length <= max) return clipEnd(output, max);
+  const head = clip(output, max);
   return `${head}\n… (${output.length - head.length} more characters not shown: read the rest with a command)`;
 }
 

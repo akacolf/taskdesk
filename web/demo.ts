@@ -227,9 +227,9 @@ export function handle(s: DemoState, method: string, path: string, body: unknown
       case '/api/models':
         return ok([
           // i18n-ignore (the service's own words: model names)
-          { provider: 'claude', id: 'claude-opus-5-5', label: 'Opus 5.5', isDefault: true },
+          { provider: 'claude', id: 'opus', label: 'Opus 5.6', isDefault: true },
           // i18n-ignore (the service's own words: model names)
-          { provider: 'claude', id: 'claude-sonnet-5-5', label: 'Sonnet 5.5' },
+          { provider: 'claude', id: 'sonnet', label: 'Sonnet 5.6' },
         ]);
       case '/api/providers':
         return ok({ providers: [{ id: 'claude', kind: 'claude', name: 'Claude', ready: true, status: 'ok' }] });

@@ -78,6 +78,7 @@ export const ES_SERVER: Record<string, string> = {
   "the server has room": "el servidor tiene espacio",
   "you are closing your computer": "estás cerrando tu ordenador",
   "Stays here, not on the Mac": "Se queda aquí, no en el Mac",
+  "Stays on {place}: {reason}": "Se queda en {place}: {reason}",
   "New chats run on {place}": "Los nuevos chats se ejecutan en {place}",
   "New chats use {provider}": "Los nuevos chats usan {provider}",
   "New chat day: new session (the chat log and open threads carry over)": "Nuevo día de chat: nueva sesión (se conservan el historial y los hilos abiertos)",
@@ -143,6 +144,7 @@ export const ES_SERVER: Record<string, string> = {
   "{name} said no to the handover": "{name} rechazó la entrega",
   "{to} took it over from {from}": "{to} lo asumió de {from}",
   "{to} took it over from {from}; its routines are paused until they resume them": "{to} lo asumió de {from}; sus rutinas están pausadas hasta que las reanude",
+  "{name} takes it over: it moves when this turn ends": "{name} lo asume: pasa al terminar este turno",
   "Asked for the computer ({scopes}): {reason}": "Se solicitó el ordenador ({scopes}): {reason}",
   "Asked again, for another step, for the computer ({scopes}): {reason}": "Se volvió a solicitar, para otro paso, el ordenador ({scopes}): {reason}",
   "Access to the computer ({scopes}) for this step, signed on the phone": "Acceso al ordenador ({scopes}) para este paso, firmado en el móvil",
@@ -699,4 +701,7 @@ export const ES_SERVER: Record<string, string> = {
   "Sign in with your xAI account.": "Inicia sesión con tu cuenta de xAI.",
   "Sign in with your Meta account.": "Inicia sesión con tu cuenta de Meta.",
   "Bring a key from OpenRouter or another provider.": "Trae una clave de OpenRouter u otro proveedor.",
+  "{who}'s message waits for {owner}'s OK": "El mensaje de {who} espera el OK de {owner}",
+  "{owner} allowed {who}'s message": "{owner} permitió el mensaje de {who}",
+  "{owner} declined {who}'s message": "{owner} rechazó el mensaje de {who}",
 };

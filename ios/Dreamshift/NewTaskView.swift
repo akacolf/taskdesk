@@ -373,7 +373,7 @@ struct NewTaskView: View {
         }
     }
 
-    /// The model as a row like Folder: "Default", or the provider's logo, the model and its options ("Opus 5.5 · High ·
+    /// The model as a row like Folder: "Default", or the provider's logo, the model and its options ("Opus 5.6 · High ·
     /// Fast"). A tap opens the model picker (ModelPicker, the same as a task's, with the options bar).
     private var modelField: some View {
         let pick = model

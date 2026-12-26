@@ -34,6 +34,9 @@ final class DockTests: XCTestCase {
         XCTAssertEqual("Fixed `__init__.py` and `**kwargs`".noMarks, "Fixed __init__.py and **kwargs")
         XCTAssertEqual("a `b\nc `__init__.py` _x_".noMarks, "a b\nc __init__.py x")
         XCTAssertEqual(DoneCard.headline("Moved `__main__.py` into `src/`. Then more."), "Moved __main__.py into src/.")
+        // A sign that is no list or heading mark stays (web/headline.test.ts).
+        XCTAssertEqual(DoneCard.headline("- #4512: **merged**. More."), "#4512: merged.")
+        XCTAssertEqual(DoneCard.headline("--force works now."), "--force works now.")
         // A link reads as its text, outside inline code (web/headline.test.ts).
         XCTAssertEqual(FoldedCard.plainLine("Merge [the PR](https://example.com/pull/1) now?"), "Merge the PR now?")
         XCTAssertEqual("See [**the docs**](https://example.com/d) and `[x](y)`".noMarks, "See the docs and [x](y)")

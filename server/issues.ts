@@ -518,10 +518,32 @@ export function updateIssue(actor: Actor, ref: string, body: Record<string, unkn
   if (!i) throw new Error('No such issue.');
   const { error, set } = fieldsOf(f, meOf(actor.person), body, i);
   if (error) throw new Error(error);
+  const changes = ('text' in set && set.text !== i.text) || ('notes' in set && (set.notes ?? '') !== (i.notes ?? '')) || ('blockedBy' in set && (set.blockedBy ?? []).join() !== (i.blockedBy ?? []).join());
+  const owner = remindsWhom(i);
   apply(f, i, set, byOf(actor));
+  // Also when it goes to someone else: given away and back, a teammate's text would start in its person's name.
+  if (changes || remindsWhom(i) !== owner) disarmForOthers(i, meOf(actor.person), byOf(actor));
   save(f);
   pushToCard(i);
   return i;
+}
+
+/** A to-do that starts an agent in its person's name once it is ready (`agentWhenReady`) only does so with what that
+ *  person asked for: someone else who changes its title, notes, what it waits for or whose it is takes that off, and
+ *  its activity tells the person. False when nothing changed. */
+function disarmForOthers(i: Issue, me: string, by: string): boolean {
+  if (!i.agentWhenReady || remindsWhom(i) === me) return false;
+  delete i.agentWhenReady;
+  log(i, by, 'changed it, so an agent no longer starts on its own once the rest is done');
+  return true;
+}
+
+/** Someone changed the text of a done card's to-do (the `todo` action): the issue it feeds no longer starts an agent
+ *  on its own when that was not its person (`disarmForOthers`). Call it before the card changes. */
+export function cardTodoEdited(actor: Actor, taskId: string, eventId: string, index: number) {
+  const f = load();
+  const i = f.issues.find((x) => x.card?.task === taskId && x.card.event === eventId && x.card.i === index);
+  if (i && disarmForOthers(i, meOf(actor.person), byOf(actor))) save(f);
 }
 
 /** Removed issues, kept for Undo: only the server's own copy comes back, only for the person who removed it. */
@@ -627,17 +649,20 @@ export function updateGroup(person: string | null, id: string, body: Record<stri
     if (g.owner !== me && body.shared === false) throw new Error('Only the person who made this group can make it private.');
     g.shared = body.shared !== false;
   }
-  if (typeof body.key === 'string' && body.key.toUpperCase() !== g.key) {
+  if (typeof body.key === 'string') {
     const k = body.key.trim().toUpperCase();
-    if (!/^[A-Z][A-Z0-9]{0,5}$/.test(k)) throw new Error('A key is 1 to 6 capital letters or digits, starting with a letter (e.g. TD).');
-    if (f.groups.some((x) => x.key === k) || f.issues.some((x) => x.key.startsWith(`${k}-`) || x.aliases?.some((a) => a.startsWith(`${k}-`)))) throw new Error(`The key ${k} is taken.`);
-    // The group's issues get the new key; their old keys still find them.
-    for (const i of f.issues.filter((x) => x.group === g.id)) {
-      i.aliases = [...new Set([...(i.aliases ?? []), i.key])].slice(-5);
-      i.key = `${k}-${i.key.split('-').pop()}`;
+    if (k !== g.key) {
+      if (!/^[A-Z][A-Z0-9]{0,5}$/.test(k)) throw new Error('A key is 1 to 6 capital letters or digits, starting with a letter (e.g. TD).');
+      if (f.groups.some((x) => x.id !== g.id && x.key === k) || f.issues.some((x) => x.group !== g.id && (x.key.startsWith(`${k}-`) || x.aliases?.some((a) => a.startsWith(`${k}-`))))) throw new Error(`The key ${k} is taken.`);
+      // The group's issues get the new key; their old keys still find them.
+      for (const i of f.issues.filter((x) => x.group === g.id)) {
+        const nextKey = `${k}-${i.key.split('-').pop()}`;
+        i.aliases = [...new Set([...(i.aliases ?? []), i.key])].filter((a) => a !== nextKey).slice(-5);
+        i.key = nextKey;
+      }
+      f.seq[k] = Math.max(f.seq[k] ?? 0, f.seq[g.key] ?? 0);
+      g.key = k;
     }
-    f.seq[k] = Math.max(f.seq[k] ?? 0, f.seq[g.key] ?? 0);
-    g.key = k;
   }
   save(f);
   return g;
@@ -658,10 +683,12 @@ export function removeGroup(person: string | null, id: string) {
   save(f);
 }
 
+const sameLabel = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+
 /** Labels are one list for the whole server, but a person changes them only on the issues they see: a rename or a
  *  removal leaves the label on everyone else's issues, and a label someone else's issue still carries keeps its colour. */
 const hiddenUse = (f: File, me: string, label: StoredLabel) =>
-  label.savedFor?.some((id) => id !== me) || f.issues.some((i) => !sees(f, me, i) && i.labels.includes(label.name));
+  label.savedFor?.some((id) => id !== me) || f.issues.some((i) => !sees(f, me, i) && i.labels.some((x) => sameLabel(x, label.name)));
 
 export function setLabel(person: string | null, body: Record<string, unknown>): Label {
   const f = load();
@@ -678,8 +705,14 @@ export function setLabel(person: string | null, body: Record<string, unknown>): 
     throw new Error(`"${l.name}" is also in use by someone else, so its colour stays.`);
   }
   if (was && was.name !== n) {
+    // Merging into an existing label keeps that label's canonical casing and deduplicates issues that carry both.
+    const next = l && l !== was ? l.name : n;
     was.savedFor = was.savedFor?.filter((id) => id !== me);
-    for (const i of f.issues) if (sees(f, me, i)) i.labels = i.labels.map((x) => (x === was.name ? n : x));
+    for (const i of f.issues) {
+      if (sees(f, me, i) && i.labels.some((x) => sameLabel(x, was.name))) {
+        i.labels = [...new Set(i.labels.map((x) => (sameLabel(x, was.name) || sameLabel(x, next) ? next : x)))];
+      }
+    }
     if (l === was) was.name = n;
     else if (!hiddenUse(f, me, was)) f.labels.splice(f.labels.indexOf(was), 1);
   }
@@ -699,7 +732,7 @@ export function removeLabel(person: string | null, name: string) {
   const l = f.labels.find((x) => x.name.toLowerCase() === name.toLowerCase());
   if (!l) throw new Error('No such label.');
   l.savedFor = l.savedFor?.filter((id) => id !== me);
-  for (const i of f.issues) if (sees(f, me, i)) i.labels = i.labels.filter((x) => x !== l.name);
+  for (const i of f.issues) if (sees(f, me, i)) i.labels = i.labels.filter((x) => !sameLabel(x, l.name));
   if (!hiddenUse(f, me, l)) f.labels.splice(f.labels.indexOf(l), 1);
   save(f);
 }
@@ -773,6 +806,8 @@ export function syncFromTask(task: Task) {
   const pushed: Issue[] = [];
   for (const i of f.issues) {
     if (i.agentTask !== task.id) continue;
+    // Opened again after its chat was archived: it stays open, whatever changes on the archived chat later.
+    const closes = task.status === 'archived' && !closed(i.status) && (task.archivedAt ?? 0) >= i.updatedAt;
     if (i.auto && task.bot) {
       // It became a Bot: Bots are not issues.
       f.issues.splice(f.issues.indexOf(i), 1);
@@ -793,7 +828,7 @@ export function syncFromTask(task: Task) {
         changed = true;
       }
     }
-    if (task.status === 'archived' && !closed(i.status)) {
+    if (closes) {
       apply(f, i, { status: 'done' }, 'taskdesk');
       pushed.push(i);
       changed = true;
@@ -801,6 +836,19 @@ export function syncFromTask(task: Task) {
   }
   if (changed) save(f);
   for (const i of pushed) pushToCard(i);
+}
+
+/** Merge: the other task goes on with this one's work, so the to-dos this one does go with it (open ones a person
+ *  handed over; its own `auto` issue closes with its Archive). Else that Archive would set them Done (`syncFromTask`)
+ *  and start what waits for them (`checkWaiting`). */
+export function issuesMerged(from: string, into: string) {
+  const f = load();
+  const moved = f.issues.filter((i) => i.agentTask === from && !i.auto && !closed(i.status));
+  if (!moved.length) return;
+  for (const i of moved) apply(f, i, { agentTask: into }, 'taskdesk');
+  save(f);
+  // A done card's to-do follows, else the next sync writes the merged task back.
+  for (const i of moved) pushToCard(i);
 }
 
 /** The task is gone: an issue Dreamshift made for it goes too; one handed to it goes back to the list, undone. */
@@ -961,7 +1009,13 @@ export function syncCardTodos(taskId: string): boolean {
     }
     used.add(i);
     if (i.card!.event !== card.id) {
-      // The same to-do on a newer card: the issue keeps its due date, reminders and group, and gives them to the card.
+      // The same to-do on a newer card: the issue keeps any due date, reminders and group it already has,
+      // takes newly added ones when missing, and gives the merged fields back to the card.
+      const fill: Partial<Issue> = {};
+      if (!i.due && t.due) fill.due = t.due;
+      if (!i.remind?.length && t.remind?.length) fill.remind = t.remind;
+      if (!i.group && group) fill.group = group;
+      if (Object.keys(fill).length) apply(f, i, fill, 'taskdesk');
       i.card = { task: taskId, event: card.id, i: idx };
       relinked.push(i);
       changed = true;
@@ -987,8 +1041,8 @@ export function syncCardTodos(taskId: string): boolean {
   for (const i of mine) {
     if (used.has(i)) continue;
     // The newer card no longer lists it: won't do, but only while nobody worked on it (still To do, no edit by a
-    // person); else it stays as a plain issue, without its card.
-    const untouched = i.status === 'todo' && (i.activity ?? []).every((a) => a.by === 'taskdesk');
+    // person, no due date, reminder or notes); else it stays as a plain issue, without its card.
+    const untouched = i.status === 'todo' && !i.due && !i.remind?.length && !i.notes && (i.activity ?? []).every((a) => a.by === 'taskdesk');
     if (untouched && i.assignee === owner && !i.agentTask) apply(f, i, { status: 'canceled' }, 'taskdesk');
     delete i.card;
     changed = true;
@@ -1088,7 +1142,7 @@ export function importIssues(person: string | null, list: ImportedIssue[]): { ad
     const k = extKey(i.ext);
     if (k) here.set(k, i);
   }
-  const keys = new Set(f.issues.map((i) => i.key));
+  const keys = new Set(f.issues.flatMap((i) => [i.key, ...(i.aliases ?? [])]));
   const now = Date.now();
   for (const x of list) {
     const k = extKey(x.ext);
@@ -1218,12 +1272,14 @@ export function checkWaiting(): Issue[] {
 }
 
 /** The finished blockers of a to-do, for its chat's first message: key, title, and the chat that did it with its summary. */
-export function doneBlockers(i: Pick<Issue, 'blockedBy'>): { key: string; text: string; task?: string; summary?: string }[] {
+/** `canRead` says whether the person may read a blocker's chat; its id and summary go out only then. */
+export function doneBlockers(i: Pick<Issue, 'blockedBy'>, canRead: (taskId: string) => boolean = () => true): { key: string; text: string; task?: string; summary?: string }[] {
   const f = load();
   return (i.blockedBy ?? []).flatMap((id) => {
     const b = f.issues.find((x) => x.id === id);
     if (!b || b.status !== 'done') return [];
-    const task = b.agentTask ?? b.taskId ?? undefined;
+    const linked = b.agentTask ?? b.taskId ?? undefined;
+    const task = linked && canRead(linked) ? linked : undefined;
     const summary = task ? newestDone(task)?.summary : undefined;
     return [{ key: b.key, text: b.text, ...(task ? { task } : {}), ...(summary ? { summary: text(summary, 1500) } : {}) }];
   });

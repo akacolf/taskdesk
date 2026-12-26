@@ -375,10 +375,10 @@ function writtenBy(root) {
 }
 const OLD = '/tmp/.mount_TaskdeOLD123/taskdesk/resources/service';
 
-function oldHome(t) {
+function oldHome(t, root = OLD) {
   const { home, mount } = appImageHome(t);
   const at = (p) => path.join(home, p);
-  const w = writtenBy(OLD);
+  const w = writtenBy(root);
   for (const d of ['.claude/skills', '.local/bin']) fs.mkdirSync(at(d), { recursive: true });
   fs.writeFileSync(at('.claude.json'), JSON.stringify(w.claudeJson), { mode: 0o600 });
   fs.writeFileSync(at('.claude/settings.json'), JSON.stringify(w.settings), { mode: 0o644 });
@@ -455,6 +455,36 @@ test('start from an AppImage links the service and repairs old paths before the 
   assert.deepEqual(await launch(one), { linked: one, command: stable });
   const two = mount('TaskdeBBBBBB');
   assert.deepEqual(await launch(two), { linked: two, command: stable });
+});
+
+test('start from the renamed .deb/.rpm moves the connectors the old package wrote', { skip: process.platform === 'win32' }, async (t) => {
+  const oldPkg = '/opt/Taskdesk/resources/service';
+  const newPkg = '/opt/Dreamshift/resources/service';
+  const { home, at, json } = oldHome(t, oldPkg);
+  const launch = async (root) => {
+    let seen = null;
+    const spawn = () => {
+      seen = json('.claude.json').mcpServers.local.command;
+      return Object.assign(new EventEmitter(), { pid: 1, kill: () => {} });
+    };
+    const b = { root, node: path.join(root, 'runtime/bin/node'), bin: path.join(root, 'bin'), index: path.join(root, 'server/index.ts') };
+    L.start({ bundle: b, url: 'http://127.0.0.1:5391', version: '0.6.4', home, platform: 'linux', appImage: false, env: {}, deps: { spawn, execFile: () => assert.fail('starts nothing else'), log: () => {}, fetchOk: async () => false } });
+    await new Promise((res) => setImmediate(res));
+    return seen;
+  };
+
+  assert.equal(await launch('/home/alice/dev/resources/service'), `${oldPkg}/runtime/bin/node`, 'other folders stay untouched');
+  assert.equal(await launch(newPkg), `${newPkg}/runtime/bin/node`);
+  assert.equal(fs.existsSync(L.serviceLink(home)), false, 'no AppImage link made');
+
+  const want = writtenBy(newPkg);
+  want.claudeJson.mcpServers.local.env.KEEP = `${oldPkg}/runtime/bin/node`;
+  want.claudeJson.projects['/src'].note = `${oldPkg}/kit/bin/taskdesk`;
+  assert.deepEqual(json('.claude.json'), want.claudeJson);
+  assert.deepEqual(json('.claude/settings.json'), want.settings);
+  assert.equal(fs.readFileSync(at('.claude/CLAUDE.md'), 'utf8'), `# Mine\n@${newPkg}/kit/profiles/team/CLAUDE.md\nsee ${oldPkg}/kit/README.md\n`);
+  assert.equal(fs.readlinkSync(at('.claude/skills/subagents')), want.skill);
+  assert.equal(fs.readlinkSync(at('.local/bin/taskdesk')), want.bin);
 });
 
 test('Dreamshift folders: moved after launchd let the old job go and before the new bootstrap; before a child starts', async () => {

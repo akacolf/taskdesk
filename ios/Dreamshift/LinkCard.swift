@@ -40,7 +40,7 @@ struct LinkCard: Equatable {
     static func web(_ raw: String?) -> (url: String, host: String)? {
         let s = (raw ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         guard !s.isEmpty, !bad(s),
-              let re = try? NSRegularExpression(pattern: #"^(https?)://([^/?#@]*@)?([^/?#:]+)(:\d+)?([/?#].*)?$"#, options: [.caseInsensitive]),
+              let re = try? NSRegularExpression(pattern: #"^(https?)://([^/?#@]*@)?(\[[0-9a-f:.]+\]|[^/?#:]+)(:\d+)?([/?#].*)?$"#, options: [.caseInsensitive]),
               let m = re.firstMatch(in: s, range: NSRange(s.startIndex..., in: s)),
               let h = Range(m.range(at: 3), in: s) else { return nil }
         let port = Range(m.range(at: 4), in: s).map { String(s[$0]) } ?? ""

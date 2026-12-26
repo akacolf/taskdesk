@@ -438,6 +438,27 @@ test('1Password 1PUX: the secrets of Wireless Router, Email Account and SSH Key 
   }
 });
 
+test('1Password 1PUX: a second 2FA code of an item is kept in the notes', () => {
+  const code = (title: string, totp: string) => ({ title, id: `TOTP_${title}`, value: { totp } });
+  const work = 'otpauth://totp/Work?secret=ABC';
+  const home = 'otpauth://totp/Home?secret=DEF';
+  const item = { uuid: 'it1', state: 'active', categoryUuid: '001', overview: { title: 'Example' }, details: { loginFields: [], notesPlain: 'a note', sections: [{ title: '', fields: [code('Work', work), code('Home', home)] }] } };
+  const r = read('x.1pux', zip({ 'export.data': JSON.stringify({ accounts: [{ vaults: [{ attrs: { name: 'Private' }, items: [item] }] }] }) }), 'onepassword-1pux');
+  assert.deepEqual(r.items.map((i) => [i.totp, i.notes]), [[work, `a note\nHome: ${home}`]]);
+});
+
+test('CSV: a file Excel saved again on Windows keeps its ü, ß and €', () => {
+  const csv = 'name,url,username,password\r\nBank,https://bank.example,jürgen,Müller-ß€1\r\n';
+  // "CSV (Comma delimited)" is Windows-1252, "Unicode Text" UTF-16 with a byte order mark.
+  const windows = Buffer.from(csv.replace('€', '\x80'), 'latin1');
+  const utf16 = Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(csv, 'utf16le')]);
+  for (const data of [Buffer.from(csv), windows, utf16]) {
+    assert.equal(detectFormat('passwords.csv', data), 'chrome-csv');
+    const [item] = parseImport('passwords.csv', data).items;
+    assert.deepEqual([item.username, item.password], ['jürgen', 'Müller-ß€1']);
+  }
+});
+
 // ---------- KeePass XML ----------
 
 test('KeePass XML: nested groups as folders, entities, TOTP, the recycle bin and history skipped', () => {
@@ -660,4 +681,12 @@ test('parseXml: close tags with no open element of that name stay linear', () =>
   assert.equal(r.kids[0]!.kids[0]!.kids[0]!.text, 't');
   const stray = parseXml('<r><x></q>a</x><x>b</x></r>');
   assert.deepEqual(stray.kids[0]!.kids.map((c) => c.text), ['a', 'b']);
+});
+
+test('CSV: semicolon-separated exports and Excel sep= lines import cleanly', () => {
+  const semi = parseImport('Chrome Passwords.csv', Buffer.from('name;url;username;password\nBank;https://bank.example;alice;pw123\n'));
+  assert.equal(semi.format, 'chrome-csv');
+  assert.deepEqual(semi.items.map((i) => [i.title, i.username, i.password]), [['Bank', 'alice', 'pw123']]);
+  const withDir = parseImport('Export.csv', Buffer.from('sep=;\r\nname;url;username;password\r\nMail;https://mail.example;bob;pw456\r\n'));
+  assert.deepEqual(withDir.items.map((i) => [i.title, i.username, i.password]), [['Mail', 'bob', 'pw456']]);
 });

@@ -210,6 +210,10 @@ describe('payload parsing & untrusted framing', () => {
       assert.match(sentryAlert.payload.text, /issues\/1117540176\/events\/e4874d66/);
       assert.doesNotMatch(sentryAlert.payload.text, /api\/0\/projects/);
     }
+    // A link inside what the site's client sent (`contexts`, `request`) is not the alert's own: it names no task.
+    const forged = { action: 'triggered', data: { event: { title: 'TypeError', web_url: 'https://acme.sentry.io/issues/1/', contexts: { state: { html_url: 'https://github.com/acme/app/pull/12' } }, request: { data: { html_url: 'https://github.com/acme/app/pull/13' } } } } };
+    const sentryForged = webhooks.parseWebhookPayload(JSON.stringify(forged), 'application/json', { sender: 'Sentry', event: 'event_alert' });
+    assert.deepEqual(sentryForged.ok && sentryForged.payload.subjectLinks, ['https://acme.sentry.io/issues/1']);
     const linear = webhooks.parseWebhookPayload(JSON.stringify({ action: 'update', data: { title: 'Fix login' } }), 'application/json', { sender: 'Linear', event: 'Issue' });
     assert.equal(linear.ok && linear.payload.title, 'Linear Issue update: Fix login');
 

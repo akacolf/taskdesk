@@ -133,7 +133,7 @@ import { watchDevServers } from './devservers.ts';
 import * as webhookRoutes from './routes/webhooks.ts';
 import * as approvalRoutes from './routes/approvals.ts';
 import { WEBHOOK_PREFIX } from './webhooks.ts';
-import { flushUsage } from './usagelog.ts';
+import { flushUsage, forgetDeletedChats } from './usagelog.ts';
 import { startPrices } from './prices.ts';
 import { startPlanPrices } from './fees.ts';
 import { startTodoReminders } from './todos.ts';
@@ -644,6 +644,7 @@ function liveVisible(ctx: Ctx, msg: unknown): boolean {
   const privateTo = ownerOnlyTask(hidden) ? (hidden?.owner ?? null) : undefined;
   return visibleTo(ctx, msg, ownerOf) && (privateTo === undefined || privateTo === null || ctx.person === null || ctx.person === privateTo);
 }
+forgetDeletedChats();
 onChange((msg) => {
   if (!clients.size) return;
   const live = liveTask(msg);

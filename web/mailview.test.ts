@@ -237,6 +237,11 @@ test("fileSize: an attachment just under 1 MB reads 1.0 MB, not 1024 KB", () => 
   assert.equal(fileSize(1.5 * 1024 * 1024), "1.5 MB");
 });
 
+test("linkify: an address with an accented letter links whole, Chinese or Hindi right before one stays text", () => {
+  for (const mail of ["jürgen@example.com", "rene\u0301e@example.com", "info@shop.müller.example"]) assert.deepEqual(linkify(mail), [{ text: mail, href: `mailto:${mail}` }]);
+  for (const text of ["请联系", "नमस्ते"]) assert.deepEqual(linkify(`${text}anna@example.com`), [{ text }, { text: "anna@example.com", href: "mailto:anna@example.com" }]);
+});
+
 test("linkify: Amharic punctuation ends a bare URL", () => {
   const url = "https://example.org/report";
   assert.deepEqual(linkify(`ሪፖርቱን ${url}፣ ነገ`), [{ text: "ሪፖርቱን " }, { text: url, href: url }, { text: "፣ ነገ" }]);
@@ -247,4 +252,37 @@ test("linkify: Hindi, Urdu and Arabic punctuation ends a bare URL", () => {
   for (const mark of ["\u0964", "\u0965", "\u06d4", "\u060c", "\u061b", "\u061f"]) {
     assert.deepEqual(linkify(`रिपोर्ट ${url}${mark} कल`), [{ text: "रिपोर्ट " }, { text: url, href: url }, { text: `${mark} कल` }]);
   }
+});
+
+test("linkify: an earlier @mention does not swallow a later web link or another mailto mention", () => {
+  assert.deepEqual(linkify("Hi @Alice, see docs<https://example.com/docs>"), [
+    { text: "Hi @Alice, see " },
+    { text: "docs", href: "https://example.com/docs" },
+  ]);
+  assert.deepEqual(linkify("Ask @Alice and @Bob Smith<mailto:bob@example.com>"), [
+    { text: "Ask @Alice and " },
+    { text: "@" },
+    { text: "Bob Smith", href: "mailto:bob@example.com" },
+  ]);
+  assert.deepEqual(linkify("Ask @Alice and @Bob Smith<MAILTO:bob@example.com>"), [
+    { text: "Ask @Alice and " },
+    { text: "@" },
+    { text: "Bob Smith", href: "MAILTO:bob@example.com" },
+  ]);
+});
+
+test("formatAddr escapes backslashes so parseAddrs keeps the recipient list intact", () => {
+  const header = [
+    formatAddr({ name: "Foo, Bar \\", email: "a@example.com" }),
+    formatAddr({ name: "A\\B, C", email: "c@example.com" }),
+    formatAddr({ name: "Jane", email: "jane@example.com" }),
+  ].join(", ");
+  assert.deepEqual(parseAddrs(header), [
+    { name: "Foo, Bar \\", email: "a@example.com" },
+    { name: "A\\B, C", email: "c@example.com" },
+    { name: "Jane", email: "jane@example.com" },
+  ]);
+  assert.deepEqual(parseAddrs(formatAddr({ name: "Foo\\Bar", email: "fb@example.com" })), [
+    { name: "Foo\\Bar", email: "fb@example.com" },
+  ]);
 });

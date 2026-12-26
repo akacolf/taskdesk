@@ -16,6 +16,7 @@ import http from 'node:http';
 import net from 'node:net';
 import path from 'node:path';
 import tls from 'node:tls';
+import { relayStatus } from './relaystatus.ts';
 import { domainToASCII } from 'node:url';
 
 export type ProxyConfig = {
@@ -260,7 +261,8 @@ export class SiteProxy {
     upReq.on('response', (up) => {
       const out: http.OutgoingHttpHeaders = {};
       for (const [k, v] of Object.entries(up.headers)) if (!HOP.has(k) && v !== undefined) out[k] = v;
-      res.writeHead(up.statusCode ?? 502, up.statusMessage, out);
+      // Node writes the standard reason phrase: the site's own one may hold bytes writeHead refuses (it throws, and the process ends).
+      res.writeHead(relayStatus(up.statusCode), out);
       up.pipe(res);
     });
     upReq.on('error', () => {

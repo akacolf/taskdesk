@@ -306,7 +306,7 @@ test('approved while the Mac is away, it runs when the Mac is back', async () =>
 
 test('the channel drops while a command runs: it goes on, and its result arrives after the reconnect', async () => {
   const mark = path.join(dir, 'ran-once.txt');
-  const job = mc.runOnMac('ann', task.id, { command: `echo x >> ${mark}; sleep 1.5; echo long run done` }, 'Ann');
+  const job = mc.runOnMac('ann', task.id, { command: `echo x >> ${JSON.stringify(mark)}; sleep 1.5; echo long run done` }, 'Ann');
   await until('started', () => fs.existsSync(mark));
   agent._dropChannel();
   await until('dropped', () => !mc.macConnected('ann'));
@@ -392,7 +392,7 @@ test('restart-service.sh --detached hands the restart to a one-shot launchd job'
   const bin = path.join(dir, 'fakebin');
   fs.mkdirSync(bin, { recursive: true });
   const calls = path.join(dir, 'launchctl-calls');
-  fs.writeFileSync(path.join(bin, 'launchctl'), `#!/bin/sh\necho "$@" >> ${calls}\n[ "$1" = print ] && exit 1\nexit 0\n`, { mode: 0o755 });
+  fs.writeFileSync(path.join(bin, 'launchctl'), `#!/bin/sh\necho "$@" >> ${JSON.stringify(calls)}\n[ "$1" = print ] && exit 1\nexit 0\n`, { mode: 0o755 });
   const script = path.resolve(import.meta.dirname, '..', 'scripts', 'restart-service.sh');
   const out = execFileSync('/bin/bash', [script, '--detached'], { env: { ...process.env, HOME: dir, PATH: `${bin}:${process.env.PATH}` }, encoding: 'utf8' });
   assert.match(out, /restarts in a few seconds/);
@@ -443,6 +443,30 @@ test('a handover or archive drops a command queued for the away Mac: it never ru
   await until('online', () => mc.macConnected('ann'));
   assert.equal((await mc.runOnMac('ann', task.id, { command: 'echo after' }, 'Ann')).exitCode, 0);
   assert.equal(runsOf(ask.id).length, 0);
+});
+
+test('reconnecting reads the card index, not open chats that left memory, and skips hidden queued cards', async () => {
+  const idle = store.createTask({ prompt: 'idle chat', cwd: dir, model: 'opus', owner: 'ann', createdBy: { kind: 'person', person: 'ann' } } as never);
+  store.addEvent(idle.id, { kind: 'assistant', text: 'x'.repeat(10_000) });
+  const hiddenAsk = store.addEvent(idle.id, {
+    kind: 'ask', question: 'Rewound card', options: [], links: [],
+    commands: [{ label: 'Command', command: 'echo should-not-run', where: 'mac' }],
+  });
+  store.patchEvent(idle.id, hiddenAsk.id, { mac: { 0: { state: 'queued', by: 'Ann' } }, hidden: 'rewound' });
+  agent.stopMacAgent();
+  await until('offline', () => !mc.macConnected('ann'));
+  const ask = card('echo reconnect-check');
+  assert.equal(mc.approveCardCommand(task.id, ask.id, 0, 'Ann'), 'queued');
+  store.sweepEvents(0);
+  assert.equal(store.eventsLoaded(idle.id), false);
+  try {
+    agent.startMacAgent();
+    await until('queued run finishes', () => runsOf(ask.id).length === 1);
+    assert.equal(store.eventsLoaded(idle.id), false, 'idle chat stays out of memory across reconnect');
+    assert.equal(store.getEvents(idle.id).filter((e) => e.kind === 'command' && e.askId === hiddenAsk.id).length, 0);
+  } finally {
+    store.deleteTask(idle.id);
+  }
 });
 
 test('the server itself, another person’s Mac and an unknown device are refused', async () => {
@@ -838,6 +862,10 @@ test('one computer under two names', () => {
   assert.equal(mc.sameComputer({ name: 'janes-macbook-pro' }, { name: 'janes-macbook-pro-2', hostName: 'Janes-MacBook-Pro' }), true);
   assert.equal(mc.sameComputer({ name: 'x', hostName: 'Janes-MacBook-Pro.local' }, { name: 'janes-macbook-pro-2' }), true);
   assert.equal(mc.sameComputer({ name: 'janes-macbook-pro' }, { name: 'janes-macbook-air' }), false);
+  // Numbered computers are different ones; the number a network adds to the same host name is not.
+  assert.equal(mc.sameComputer({ name: 'desktop-1', hostName: 'DESKTOP-1' }, { name: 'desktop-2', hostName: 'DESKTOP-2' }), false);
+  assert.equal(mc.sameComputer({ name: 'office-2', hostName: 'office' }, { name: 'office-3', hostName: 'office' }), true);
+  assert.equal(mc.sameComputer({ name: '小明的电脑' }, { name: '李雷的电脑' }), false);
   // The network writes a dotted host name with dashes.
   assert.equal(mc.sameComputer({ name: 'x', hostName: 'Janes-MacBook-Pro.example.box' }, { name: 'janes-macbook-pro-example-box' }), true);
 });

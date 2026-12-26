@@ -12,8 +12,8 @@ import { Textarea } from "./components/ui/textarea.tsx";
 import { Label } from "./components/ui/label.tsx";
 import { I } from "./icons.tsx";
 import { useT } from "./i18n.ts";
-import { INBOX_COMPOSE } from "./inboxcommands.ts";
-import { composePayload, emailsIn, emptyDraft, isBlank, lastPart, mailSources, matchContacts, pickInto, recipientsProblem, sendingSource, type Contact, type MailDraft } from "./mailcompose.ts";
+import { INBOX_COMPOSE, keptInboxSource } from "./inboxcommands.ts";
+import { composePayload, emailsIn, emptyDraft, isBlank, lastPart, mailSources, matchContacts, newMailDraft, pickInto, recipientsProblem, type Contact, type MailDraft } from "./mailcompose.ts";
 import { channelName, type InboxSource } from "./inbox-rules.ts";
 import { SnippetBox, snippetPickerOpen, type SnippetApply } from "./Snippets.tsx";
 import { addRecipients } from "./snippets.ts";
@@ -109,7 +109,7 @@ function Recipients({ field, label, value, onChange, contacts, taken, inputRef }
   );
 }
 
-export function MailCompose({ sources, filtered, flash, onSent }: { sources: InboxSource[]; filtered: string | null; flash: (m: string, o?: { undo?: boolean }) => void; onSent?: (threadId: string | null) => void }) {
+export function MailCompose({ sources, flash, onSent }: { sources: InboxSource[]; flash: (m: string, o?: { undo?: boolean }) => void; onSent?: (threadId: string | null) => void }) {
   const tr = useT();
   const [draft, setDraft] = useState<MailDraft | null>(null);
   const [contacts, setContacts] = useState<Contact[]>([]);
@@ -133,13 +133,13 @@ export function MailCompose({ sources, filtered, flash, onSent }: { sources: Inb
 
   const open = useCallback(() => {
     const kept = readDraft();
-    // A draft that was started keeps its channel; a new one goes out from the channel the list is filtered to.
-    const d = kept && !isBlank(kept) ? kept : emptyDraft();
-    setDraft({ ...d, source: sendingSource(sources, kept && !isBlank(kept) ? d.source : null, filtered) });
+    // A draft that was started keeps its channel; a new one goes out from the channel the list is filtered to now.
+    const d = newMailDraft(kept, sources, keptInboxSource);
+    setDraft(d);
     void loadContacts().then(setContacts);
     focusNext.current = d.to.trim() ? (d.subject.trim() ? "body" : "subject") : "to";
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sources, filtered]);
+  }, [sources]);
   useEffect(() => {
     const on = () => (draft ? panel.current?.querySelector<HTMLElement>("input, textarea")?.focus() : open());
     window.addEventListener(INBOX_COMPOSE, on);

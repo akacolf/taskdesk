@@ -36,6 +36,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -315,8 +316,8 @@ internal fun MemoryPage(call: SettingsCall, offline: Boolean, onBack: () -> Unit
     var note by remember { mutableStateOf<Note?>(null) }
     var q by remember { mutableStateOf("") }
     var type by remember { mutableStateOf("all") }
-    var open by remember { mutableStateOf<String?>(null) }
-    var adding by remember { mutableStateOf(false) }
+    var open by rememberSaveable { mutableStateOf<String?>(null) }
+    var adding by rememberSaveable { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var gone by remember { mutableStateOf<String?>(null) }
     suspend fun load() { runCatching { call.read<MemoryState>("/api/memory") }.onSuccess { state = it }.onFailure { note = failed(it) } }
@@ -406,7 +407,7 @@ private fun MemoryNoteRow(call: SettingsCall, n: MemoryNoteMeta, open: Boolean, 
     val p = LocalPalette.current
     var full by remember(n.name) { mutableStateOf<MemoryNote?>(null) }
     var loadingNote by remember(n.name) { mutableStateOf(false) }
-    var editing by remember(n.name) { mutableStateOf(false) }
+    var editing by rememberSaveable(n.name, key = "editing:${n.name}") { mutableStateOf(false) }
     LaunchedEffect(open, n.mtimeMs) {
         if (!open) { editing = false; return@LaunchedEffect }
         loadingNote = true
@@ -446,9 +447,11 @@ private fun MemoryNoteRow(call: SettingsCall, n: MemoryNoteMeta, open: Boolean, 
 @Composable
 private fun NoteEditor(call: SettingsCall, note: MemoryNote?, offline: Boolean, onCancel: () -> Unit, onSaved: (String) -> Unit) {
     val scope = rememberCoroutineScope()
-    var type by remember { mutableStateOf(note?.type?.takeIf { it in MEMORY_TYPES } ?: "user") }
-    var description by remember { mutableStateOf(note?.description ?: "") }
-    var body by remember { mutableStateOf(note?.body ?: "") }
+    // Each note under its own key: after a turn the list loads again, and text must not land in another note.
+    val key = "note:${note?.name}"
+    var type by rememberSaveable(key = "$key:type") { mutableStateOf(note?.type?.takeIf { it in MEMORY_TYPES } ?: "user") }
+    var description by rememberSaveable(key = "$key:description") { mutableStateOf(note?.description ?: "") }
+    var body by rememberSaveable(key = "$key:body") { mutableStateOf(note?.body ?: "") }
     var err by remember { mutableStateOf<String?>(null) }
     var similar by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
@@ -1217,6 +1220,11 @@ private fun SecretDetail(call: SettingsCall, r: SecretRow, devices: Boolean, off
 
 private fun curlExample(url: String) = "curl -X POST '$url' -H 'Content-Type: application/json' -d '{\"title\":\"CI failed\",\"text\":\"Build #42 failed on main\"}'" // i18n-ignore: a command
 
+/** The webhook just created, with its secret URL. In memory only, never in the saved state: a turned phone still shows it
+ *  (same [visit] of the page), leaving the page does not bring it back. */
+private data class NewWebhook(val visit: String, val name: String, val url: String)
+private var newWebhook by mutableStateOf<NewWebhook?>(null)
+
 /**
  * Settings › Webhooks (web WebhooksPane): the new URL once (Copy URL, Copy curl), the active webhooks with replies on or
  * off and Revoke, and Create webhook (name, default folder, may reply, the button that makes the secret token).
@@ -1229,11 +1237,12 @@ internal fun WebhooksPage(call: SettingsCall, offline: Boolean, onBack: () -> Un
     var items by remember { mutableStateOf<List<WebhookItem>?>(null) }
     var loadError by remember { mutableStateOf<String?>(null) }
     var privateBase by remember { mutableStateOf(false) }
-    var created by remember { mutableStateOf<Pair<String, String>?>(null) }
-    var adding by remember { mutableStateOf(false) }
-    var name by remember { mutableStateOf("") }
-    var cwd by remember { mutableStateOf("") }
-    var allowReply by remember { mutableStateOf(false) }
+    val visit = rememberSaveable { java.util.UUID.randomUUID().toString() }
+    val created = newWebhook?.takeIf { it.visit == visit }
+    var adding by rememberSaveable { mutableStateOf(false) }
+    var name by rememberSaveable { mutableStateOf("") }
+    var cwd by rememberSaveable { mutableStateOf("") }
+    var allowReply by rememberSaveable { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var note by remember { mutableStateOf<Note?>(null) }
@@ -1250,7 +1259,7 @@ internal fun WebhooksPage(call: SettingsCall, offline: Boolean, onBack: () -> Un
         busy = true; error = null
         scope.launch {
             runCatching { call.send<WebhookCreated>("/api/webhooks", buildMap { put("name", name.trim()); if (cwd.isNotBlank()) put("cwd", cwd.trim()); put("allowReply", allowReply) }) }
-                .onSuccess { r -> items = listOf(r.webhook) + items.orEmpty(); created = r.webhook.name to r.url; adding = false; if (r.public == false) privateBase = true; name = ""; cwd = ""; allowReply = false }
+                .onSuccess { r -> items = listOf(r.webhook) + items.orEmpty(); newWebhook = NewWebhook(visit, r.webhook.name, r.url); adding = false; if (r.public == false) privateBase = true; name = ""; cwd = ""; allowReply = false }
                 .onFailure { error = it.message }
             busy = false
         }
@@ -1258,13 +1267,13 @@ internal fun WebhooksPage(call: SettingsCall, offline: Boolean, onBack: () -> Un
     ColumnPage(tr(SettingsTree.section("webhooks").key), onBack) {
         if (privateBase) NoteRow(Note(false, tr("This address is reachable only on your private network (the Dreamshift network), so CI, Sentry or a form on the internet cannot reach it. Put a reverse proxy with a public name in front of Dreamshift and add that name to TASKDESK_PUBLIC_HOSTS; the URLs then use it.")))
         NoteRow(note)
-        created?.let { (n, url) ->
+        created?.let { (_, n, url) ->
             Head(tr(W.NEW_URL))
             LabeledRow(n, url, mono = false)
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = { copy(url, tr("Webhook URL copied")) }) { Text(tr("Copy URL")) }
                 OutlinedButton(onClick = { copy(curlExample(url), tr("curl example copied")) }) { Text(tr("Copy curl")) }
-                TextButton(onClick = { created = null }) { Text(tr("Done")) }
+                TextButton(onClick = { newWebhook = null }) { Text(tr("Done")) }
             }
             SetFoot(tr("This secret URL is shown once. Copy it now — Dreamshift stores only a hash of the token."))
         }

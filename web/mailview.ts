@@ -147,6 +147,10 @@ const URL_BREAK = String.raw`\s<>()，。；：！？、【】（）「」『』
 const URL_END = String.raw`[^${URL_BREAK}.,;:!?'"]`;
 const WEB_URL = String.raw`https?:\/\/(?:[^${URL_BREAK}/?#]+[/?#](?:[^${URL_BREAK}]|${PAIR})*(?:${URL_END}|${PAIR})|[^${URL_BREAK}]+${URL_END})`;
 
+// A letter, digit, _ or - of a mail address: Latin letters with their accents (jürgen@x, also as u + U+0308). Other
+// scripts stay out: Chinese or Hindi text may stand right before an address without a space.
+const MAIL_CHAR = String.raw`\w\p{Script=Latin}\u0300-\u036f\-`;
+
 /** Plain text with its links: URLs and addresses become links, and Outlook's `Name<mailto:x>` / `text<https://…>`
  *  becomes the name (from a mention's @, else the last word) as the link, without the raw address. */
 export function linkify(text: string): Seg[] {
@@ -155,7 +159,8 @@ export function linkify(text: string): Seg[] {
   const plain = (t: string) => {
     if (!t) return;
     // An apostrophe belongs to an address between its letters (sean.o'brien@x, d'angelo@x), not around it ('a@x').
-    const re = new RegExp(`(${WEB_URL})|([\\w.+-]+(?:'[\\w.+-]+)*@[\\w-]+(?:\\.[\\w-]+)+)`, "gi");
+    // It starts where its letters start, which also keeps a very long word fast.
+    const re = new RegExp(`(${WEB_URL})|((?<![${MAIL_CHAR}.+])[${MAIL_CHAR}.+]+(?:'[${MAIL_CHAR}.+]+)*@[${MAIL_CHAR}]+(?:\\.[${MAIL_CHAR}]+)+)`, "giu");
     let last = 0;
     for (const m of t.matchAll(re)) {
       const i = m.index ?? 0;
@@ -170,10 +175,17 @@ export function linkify(text: string): Seg[] {
     const i = m.index ?? 0;
     const before = src.slice(last, i);
     const line = before.slice(before.lastIndexOf("\n") + 1);
-    // A mention: from its "@" (up to 6 words back); else the last word.
+    // A mailto mention: from its nearest "@" (up to 6 words back); else the last word.
     const words = line.match(/\S+\s*/g) ?? [];
     let k = words.length - 1;
-    for (let j = words.length - 1; j >= Math.max(0, words.length - 6); j--) if (words[j].startsWith("@")) k = j;
+    if (/^mailto:/i.test(m[1])) {
+      for (let j = words.length - 1; j >= Math.max(0, words.length - 6); j--) {
+        if (words[j].startsWith("@")) {
+          k = j;
+          break;
+        }
+      }
+    }
     const label = words.slice(Math.max(0, k)).join("").trimEnd();
     if (!label || /\s$/.test(line)) {
       plain(before);
@@ -201,8 +213,8 @@ export function styledHtml(html: string): boolean {
   return /\bbgcolor\s*=|background(-color)?\s*:\s*(?!transparent|none|inherit|initial)[#a-z]|<table[^>]*\bwidth\s*=\s*["']?[4-9]\d\d/i.test(html);
 }
 
-/** One address for a header: a name with a comma, colon or quote is quoted ("Doe, Max" <m@x>), so the list splits right. */
-export const formatAddr = (a: Addr) => (!a.name ? a.email : /[",:;<>@]/.test(a.name) ? `"${a.name.replace(/"/g, "")}" <${a.email}>` : `${a.name} <${a.email}>`);
+/** One address for a header: a name with a comma, colon, quote or backslash is quoted ("Doe, Max" <m@x>), so the list splits right. */
+export const formatAddr = (a: Addr) => (!a.name ? a.email : /[",:;<>@\\]/.test(a.name) ? `"${a.name.replace(/"/g, "").replace(/\\/g, "\\\\")}" <${a.email}>` : `${a.name} <${a.email}>`);
 
 /** The thread's people for the compose's To on Reply (the sender) and Reply all (sender + the others, never me). The
  *  sender is the message's Reply-To when it has one (a mailing list, a notification's reply address), else its From:
@@ -231,7 +243,7 @@ export function replyRecipients(from: string, to: string | undefined, cc: string
 
 /** CSS with its remote url()s swapped for the proxied ones (`via`), others emptied. */
 export function proxyCss(css: string, via: (u: string) => string | null): string {
-  return css.replace(/url\(\s*(["']?)\s*(https?:[^)"'\s]+?)\s*\1\s*\)/gi, (_, _q: string, u: string) => {
+  return css.replace(/url\(\s*(["']?)\s*((?:https?:)?\/\/[^)"'\s]+?)\s*\1\s*\)/gi, (_, _q: string, u: string) => {
     const p = via(u);
     return p ? `url("${p}")` : "none";
   });

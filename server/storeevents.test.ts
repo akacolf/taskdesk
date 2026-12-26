@@ -339,3 +339,34 @@ test('a small chat file or one with few patches stays as it is', () => {
   store.getEvents(t.id);
   assert.equal(fs.readFileSync(file, 'utf8'), text);
 });
+
+/** Starts the background recovery scan of a chat that is not loaded and runs `meanwhile` right after its file is read,
+ *  before the scan is done: what a request does while the start reconciles idle chats. */
+async function scanWith(taskId: string, meanwhile: () => void) {
+  const read = fs.promises.readFile;
+  fs.promises.readFile = (async (...args: Parameters<typeof read>) => {
+    fs.promises.readFile = read;
+    const text = await read(...args);
+    meanwhile();
+    return text;
+  }) as typeof read;
+  try {
+    await store.scanTaskRecoveryAsync(taskId, false);
+  } finally {
+    fs.promises.readFile = read;
+  }
+}
+
+test('a card answered while the start scans its chat does not come back open', async () => {
+  const t = store.createTask({ prompt: 'p', cwd: dir, model: 'm', title: 't' });
+  const ask = store.addEvent(t.id, card);
+  store.updateTask(t.id, { plan: null });
+  assert.equal(store.getTask(t.id)?.asking, true);
+  store.trimEventsTo(0);
+  await scanWith(t.id, () => {
+    store.patchEvent(t.id, ask.id, { answered: true });
+    store.trimEventsTo(0);
+  });
+  assert.equal(store.getTask(t.id)?.asking, false);
+  assert.equal(store.hasOpenCard(t.id), false);
+});

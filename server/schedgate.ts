@@ -13,6 +13,7 @@ import os from 'node:os';
 import type { Readable } from 'node:stream';
 import { cleanEnv } from './env.ts';
 import { runAs, type RunAsPerson } from './runas.ts';
+import { clipEnd } from '../web/imagerefs.ts';
 
 export const SKIP_CODE = 1;
 export const SKIP_MARKER = 'TASKDESK_SKIP';
@@ -87,9 +88,9 @@ export function gateResult(child: EventEmitter & { stdout: Readable | null; stde
       out += d;
       if (out.length <= 64_000) return;
       // A skip line the trim cuts off still counts: it stays in front of the kept end.
-      out = (SKIP_LINE.test(out) ? `${SKIP_MARKER}\n` : '') + out.slice(-64_000).replace(/^[\uDC00-\uDFFF]/, '');
+      out = (SKIP_LINE.test(out) ? `${SKIP_MARKER}\n` : '') + clipEnd(out, 64_000);
     });
-    child.stderr?.setEncoding('utf8').on('data', (d: string) => (err = (err + d).slice(-8_000).replace(/^[\uDC00-\uDFFF]/, '')));
+    child.stderr?.setEncoding('utf8').on('data', (d: string) => (err = clipEnd(err + d, 8_000)));
     let settled = false;
     let late: NodeJS.Timeout | undefined;
     const finish = (code: number | null) => {
@@ -121,13 +122,26 @@ export const QUIET_PREFIX = 'Quiet:';
 
 /** The start of the one line a scheduled run ends with when it could not do its work (blocked, a tool or access failed). */
 export const FAILED_PREFIX = 'Failed:';
+/** A line that starts with one of the two words, also when the agent set it in bold, italics or code
+ *  (`**Quiet:** nothing new`, `**Failed**: no login`). */
+const startsWith = (word: 'quiet' | 'failed', line: string) => new RegExp(`^[*_\`]*${word}[*_\`]*:`, 'i').test(line);
+
+/** The last words of a run's one line, without its `Quiet:` or `Failed:` and the marks around them. */
+export function endText(line: string): string {
+  const m = /^([*_`]*)(?:failed|quiet)([*_`]*):([*_`]*)\s*/i.exec(line);
+  if (!m) return line;
+  const rest = line.slice(m[0].length);
+  // `**Quiet: nothing new.**`: the marks open before the word and close at the end of the line.
+  return m[1] && !m[2] && !m[3] && rest.endsWith(m[1]) ? rest.slice(0, -m[1].length).trimEnd() : rest;
+}
+
 /** Failed runs in a row after which Dreamshift pauses the job and asks the person once. */
 export const FAIL_PAUSE = 3;
 
 /** A scheduled run's last text says it failed: one line that starts with `Failed:`. */
 export function isFailedEnd(lastText: string): boolean {
   const t = lastText.trim();
-  return /^failed:/i.test(t) && !t.includes('\n');
+  return startsWith('failed', t) && !t.includes('\n');
 }
 
 /** What a job's failure count becomes after a run, and whether the job pauses now (pure). */
@@ -174,8 +188,8 @@ export function limitServers<T>(servers: Record<string, T>, allowed: string[] | 
  */
 export function isQuietEnd(lastText: string, fyi = false): boolean {
   const t = lastText.trim();
-  if (!t || (/^quiet:/i.test(t) && !t.includes('\n'))) return true;
-  return fyi && /^quiet:/i.test(t.split('\n').pop()!.trim());
+  if (!t || (startsWith('quiet', t) && !t.includes('\n'))) return true;
+  return fyi && startsWith('quiet', t.split('\n').pop()!.trim());
 }
 
 /** The chat line to hide after a scheduled run: its own quiet end ("Quiet: …") when it is the whole message, the newest

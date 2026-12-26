@@ -91,16 +91,18 @@ function replaceLink(link, target, { pid = process.pid, fs: fsx = fs } = {}) {
  * the start of a value or after a quote or an @ (a shell command, an import in CLAUDE.md), so never inside other text.
  */
 const IN_MOUNT = /(?<=^|['"@])\/(?:[^/'"\n]*[^/'"\n ]\/)*\.mount_[^/'"\n]+\/taskdesk\/resources\/service(?=\/(?:runtime\/bin\/node|kit\/))/gm;
+const PACKAGE_SERVICE = '/opt/Dreamshift/resources/service';
+const IN_OLD_PACKAGE = /(?<=^|['"@])\/opt\/Taskdesk\/resources\/service(?=\/(?:runtime\/bin\/node|kit\/))/gm;
 
 /**
- * Moves what a build from before the stable link wrote (paths in a mount that is gone) to the link: connectors in
+ * Moves old service folder paths (by default, an AppImage mount that is gone, to the stable link) in connectors in
  * ~/.claude.json, hooks and the status line in ~/.claude/settings.json, the profiles' rules in ~/.claude/CLAUDE.md, the
  * skills' links and ~/.local/bin/dreamshift (and its old name taskdesk). Only the folder in those paths changes, so own options and logins stay. Call
  * it before the service starts. A file Claude Code is saving right now is left for the next start. Returns what changed.
  */
-function repairMounts({ home, pid = process.pid, fs: fsx = fs, log = () => {} }) {
-  const link = serviceLink(home);
-  const fix = (s) => (typeof s === 'string' ? s.replace(IN_MOUNT, () => link) : s);
+function repairMounts({ home, from = IN_MOUNT, to, pid = process.pid, fs: fsx = fs, log = () => {} }) {
+  const target = to ?? serviceLink(home, fsx);
+  const fix = (s) => (typeof s === 'string' ? s.replace(from, () => target) : s);
   const changed = [];
   const step = (what, run) => {
     try {
@@ -121,7 +123,7 @@ function repairMounts({ home, pid = process.pid, fs: fsx = fs, log = () => {} })
         fsx.writeFileSync(tmp, next, { mode: before.mode & 0o777 });
         const now = fsx.statSync(file);
         if (now.ino !== before.ino || now.mtimeMs !== before.mtimeMs || now.size !== before.size || fsx.existsSync(`${file}.lock`)) {
-          log(`${what} is being saved: its old AppImage paths are repaired at the next start`);
+          log(`${what} is being saved: its old paths are repaired at the next start`);
           return false;
         }
         fsx.renameSync(tmp, file);
@@ -458,6 +460,13 @@ function start({ bundle, url, version, home, platform = process.platform, appPat
       } else log(`${serviceLink(home)} is not a link: left alone, hooks and connectors break when the app restarts`);
     } catch (err) {
       log(`could not link the service: ${err.message}`);
+    }
+  } else if (platform === 'linux' && bundle.root === PACKAGE_SERVICE) {
+    try {
+      const changed = repairMounts({ home, from: IN_OLD_PACKAGE, to: PACKAGE_SERVICE, fs: fsx, log });
+      if (changed.length) log(`moved paths of the old package folder to ${PACKAGE_SERVICE}: ${changed.join(', ')}`);
+    } catch (err) {
+      log(`could not repair old package paths: ${err.message}`);
     }
   }
 

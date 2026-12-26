@@ -9,6 +9,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
+import { relayStatus } from './relaystatus.ts';
 import net from 'node:net';
 import path from 'node:path';
 import { personHome } from './authz.ts';
@@ -441,10 +442,13 @@ export function shareUpstreamError(port: number, err: unknown): { status: number
 /**
  * How the proxies reach the shared port: 127.0.0.1 first and `::1` when that refuses, since some local servers (Vite,
  * recent Node) listen only on `::1`. The address list is fixed here, never resolved through DNS or /etc/hosts.
+ * Node would also give up on 127.0.0.1 after 250 ms, which a busy moment of this process is enough for: a refusal comes
+ * at once here, so nothing else needs to end the first try.
  */
-const LOOPBACK: Pick<net.TcpNetConnectOpts, 'host' | 'lookup' | 'autoSelectFamily'> = {
+const LOOPBACK: Pick<net.TcpNetConnectOpts, 'host' | 'lookup' | 'autoSelectFamily' | 'autoSelectFamilyAttemptTimeout'> = {
   host: 'localhost',
   autoSelectFamily: true,
+  autoSelectFamilyAttemptTimeout: 30_000,
   lookup: (_host, _opts, cb) => cb(null, [{ address: '127.0.0.1', family: 4 }, { address: '::1', family: 6 }]),
 };
 
@@ -497,6 +501,8 @@ export function proxyShare(
       timeout: 30_000,
     },
     (upRes) => {
+      // The limit is only for the app's first answer: a response that started (an event stream) may stay quiet for longer.
+      up.setTimeout(0);
       const headers: http.OutgoingHttpHeaders = { ...upRes.headers };
       for (const h of HOP_BY_HOP) delete headers[h];
       // The fallback answers on Dreamshift's own origin: nothing the shared app sends may act on that whole origin
@@ -512,7 +518,7 @@ export function proxyShare(
         headers['content-security-policy'] = 'sandbox allow-forms allow-scripts';
       }
       headers['cache-control'] = headers['cache-control'] ?? 'no-store';
-      res.writeHead(upRes.statusCode ?? 502, headers);
+      res.writeHead(relayStatus(upRes.statusCode), headers);
       upRes.on('error', () => {
         if (!res.destroyed) res.destroy();
       });

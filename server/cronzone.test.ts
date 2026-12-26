@@ -101,6 +101,15 @@ test('a time the clock skipped still runs that day when its next run is planned 
   assert.equal(iso(nextCron('15,40 2 * * *', at('2027-10-02T15:35:00Z'), 'Australia/Lord_Howe')), '2027-10-02T15:40:00.000Z');
 });
 
+test('before a spring jump, a real run can come before a shifted one', () => {
+  // Lord Howe skips 2:00–2:29. The real 2:40 comes first, then the skipped 2:15 at 2:45.
+  const zone = 'Australia/Lord_Howe';
+  const cron = '15,40 2 * * *';
+  const first = nextCron(cron, at('2027-10-02T15:29:00Z'), zone);
+  assert.equal(first, at('2027-10-02T15:40:00Z'));
+  assert.equal(nextCron(cron, first!, zone), at('2027-10-02T15:45:00Z'));
+});
+
 test('the gap check of a cron is the same in any zone', () => {
   assert.equal(checkCron('0 9 * * *', undefined, LA).ok, true);
   assert.equal(checkCron('*/20 * * * *', undefined, LA).ok, false);
@@ -162,6 +171,19 @@ test("a job keeps the app's zone; without one it follows the person's current zo
   assert.equal(job.tz, undefined);
   assert.equal(jobZone(old, job), LA);
   assert.equal(new Intl.DateTimeFormat('en-US', { timeZone: LA, hour: 'numeric', hourCycle: 'h23' }).format(job.nextRunAt), '09');
+});
+
+test('editing a cron without tz leaves a job following the person’s zone unpinned', async () => {
+  saveSettings({ timeZone: null });
+  const task = store.createTask({ prompt: 'Follow me', cwd: dir, model: 'opus' });
+  addJob(task.id, { cron: '0 9 * * *', prompt: 'Follow me' });
+  const jobId = store.getTask(task.id)!.workflow!.jobs[0].id;
+  assert.equal((await callApi(LOCAL_CTX, 'POST', '/api/settings', { timeZone: LA })).status, 200);
+  assert.equal((await callApi(LOCAL_CTX, 'POST', `/api/tasks/${task.id}/name-job`, { jobId, cron: '0 7 * * *' })).status, 200);
+  assert.equal(store.getTask(task.id)!.workflow!.jobs[0].tz, undefined);
+  assert.equal((await callApi(LOCAL_CTX, 'POST', '/api/settings', { timeZone: 'America/New_York' })).status, 200);
+  assert.equal(jobZone(store.getTask(task.id)!, store.getTask(task.id)!.workflow!.jobs[0]), 'America/New_York');
+  saveSettings({ timeZone: null });
 });
 
 test('a paused job without its own zone follows a new zone too, and Resume runs at that time (#1871)', async (t) => {

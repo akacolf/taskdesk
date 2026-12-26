@@ -13,10 +13,12 @@ type Mark = { re: RegExp; to: string; named?: RegExp };
 // keeps a period or comma after it ("tomorrow (maybe). Then").
 const word = (names: string, eat: { before: string; after: string } = { before: '[,.]?', after: '[,.]?' }) =>
   new RegExp(`[ \\t]*${eat.before}[ \\t]*\\b(?:${names})\\b[ \\t]*${eat.after}`, 'giu');
-const OPENING = { before: ',?', after: '[,.]?' };
+const OPENING = { before: ',?', after: '[,.]?[ \\t]*' };
 const CLOSING = { before: '[,.]?', after: '' };
 const after = (words: string) => new RegExp(`(?:^|[^\\p{L}\\p{N}])(?:${words})[ \\t]*$`, 'iu');
-const EN_PHRASE = after('a|an|the|this|that|each|every|another|any');
+// "My new line manager", but "Oh my" can stand alone. Not "his" and "her", which can end a sentence ("I told her"), as
+// the German ones can ("das ist deine").
+const EN_PHRASE = after('a|an|the|this|that|each|every|another|any|(?<!\\boh )my|your|our|their|its');
 // Before a one-word mark only articles that never end a sentence: "this", "that", and the German "das" and "ein" do
 // ("Who did that question mark", "Was kostet das Fragezeichen", "Steigst du ein Fragezeichen"), so a German one-word
 // mark has no `named`.
@@ -51,7 +53,13 @@ export function spokenMarks(text: string): string {
   let out = text;
   // A comma or period whisper put between the article and the name ends the phrase: "Ich will die. Neue Zeile."
   const keep = (m: Mark, hit: string, before: string) => !!m.named && !/^[ \t]*[,.]/.test(hit) && m.named.test(before);
-  for (const m of MARKS) out = out.replace(m.re, (hit: string, at: number, all: string) => (keep(m, hit, all.slice(0, at)) ? hit : m.to));
+  // The name took the space after it. Before a number it goes back here, not in the tidy-up below: a mark already in the
+  // text may belong to the number (a URL's "?1="). Not after a colon, which can be part of it ("9 Doppelpunkt 30").
+  const gap = (m: Mark, rest: string) => (/[?!;)“]/.test(m.to) && /^[\p{Sc}+-]?\p{N}/u.test(rest) ? ' ' : '');
+  for (const m of MARKS)
+    out = out.replace(m.re, (hit: string, at: number, all: string) =>
+      keep(m, hit, all.slice(0, at)) ? hit : m.to + gap(m, all.slice(at + hit.length)),
+    );
   return (
     out
       .replace(/[ \t]+\n/g, '\n')
@@ -79,7 +87,9 @@ export function applySnippets(text: string, snippets: { cue: string; text: strin
   const list = [...snippets].filter((s) => s.cue.trim().length >= 2).sort((a, b) => b.cue.length - a.cue.length);
   for (const s of list) if (cuePattern(s.cue).test(text)) return { text: s.text, used: [s.cue] };
   if (!list.length) return { text, used: [] };
-  const any = new RegExp(`(?<![\\p{L}\\p{N}])(?:${list.map((s) => `(${cueBody(s.cue)})`).join('|')})(?![\\p{L}\\p{N}])([.!]?)`, 'giu');
+  // Part of a word: a letter, a digit, a vowel sign or accent (\p{M}) and the invisible joiners.
+  const inWord = '[\\p{L}\\p{M}\\p{N}\\u200c\\u200d]';
+  const any = new RegExp(`(?<!${inWord})(?:${list.map((s) => `(${cueBody(s.cue)})`).join('|')})(?!${inWord})([.!]?)`, 'giu');
   const used = new Set<string>();
   const out = text.replace(any, (...m: unknown[]) => {
     const i = list.findIndex((_, k) => m[k + 1] !== undefined);

@@ -75,10 +75,10 @@ export function toTelegram(md: string): string {
     aside(code !== undefined ? `<code>${esc(code)}</code>` : c === '"' ? '&quot;' : esc(c!)),
   );
   s = esc(s)
-    .replace(/^#{1,6}\s+(.+)$/gm, (_m, h: string) => `<b>${unbold(h)}</b>`)
     .replace(/!\[[^\]]*\]\(((?:[^()\s]|\([^()\s]*\))+)\)/g, (_m, url: string) => aside(url))
     .replace(/\[([^\]]+)\]\((https?:(?:[^()\s]|\([^()\s]*\))+)\)/gi, (_m, label: string, url: string) => `<a href="${aside(url.replace(/"/g, '&quot;'))}">${label}</a>`);
   s = asideUrls(s, aside)
+    .replace(/^#{1,6}\s+(.+)$/gm, (_m, h: string) => `<b>${unbold(h)}</b>`)
     .replace(BOLD_ITALIC, '<b><i>$1$2$3$4</i></b>')
     .replace(BOLD, '<b>$1</b>')
     .replace(BOLD_UNDER, '<b>$1</b>')

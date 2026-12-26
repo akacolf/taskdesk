@@ -9,7 +9,7 @@ import {
   type CSSProperties,
   type MouseEvent,
 } from "react";
-import { charts, metrics, type Chart, type Goal } from "../server/goaltypes.ts";
+import { charts, formatGoalChange, metrics, type Chart, type Goal } from "../server/goaltypes.ts";
 import { api, type AiLimit, type Bot, type BotStats, type Task, type WorkflowJob } from "./api.ts";
 import {
   BentoSparkline,
@@ -42,6 +42,7 @@ import { I } from "./icons.tsx";
 import { toggleAllJobs, toggleJob } from "./jobs.tsx";
 import { ago } from "./md.tsx";
 import { cronText, schedTitle } from "./Panel.tsx";
+import { allRunsPaused } from "./rowstatus.ts";
 import { amAdmin, firstChar, getMe, initial, isMine, isMultiplayer, myId, personColor, personName } from "./team.ts";
 import { Button, Chip, Dialog, IconButton, IconRow, Select, Skeleton, Switch } from "./ui.tsx";
 import { record, undoable } from "./undo.ts";
@@ -391,7 +392,7 @@ function GoalDetailView({
           {delta != null && delta !== 0 && (
             <span className={`bento-delta bento-delta-lg ${goodDelta ? "ok" : "off"}`}>
               {delta < 0 ? <I.arrowDown /> : <I.arrowUp />}
-              {formatGoalValue(Math.abs(Number(delta.toFixed(1))), goal.unit)}
+              {formatGoalChange(delta, goal.unit)}
             </span>
           )}
           <span className={`bento-badge bento-ml-auto ${ok ? "ok" : "off"}`}>
@@ -532,7 +533,7 @@ function GoalDetailView({
                       <span className={`bento-delta ${dd === 0 ? "flat" : better ? "ok" : "off"}`}>
                         {dd === 0
                           ? "±0"
-                          : `${dd > 0 ? "+" : "−"}${formatGoalValue(Math.abs(Number(dd.toFixed(1))), goal.unit === "%" ? "%" : "", true)}`}
+                          : `${dd > 0 ? "+" : "−"}${formatGoalChange(dd, goal.unit, true)}`}
                       </span>
                     )}
                   </div>
@@ -1374,7 +1375,7 @@ function WorkView({ task, autoAdd }: { task: Task; autoAdd?: boolean }) {
   const mine = isMine(task);
   const jobs = task.workflow?.jobs ?? [];
   const onCount = jobs.filter((j) => !j.paused).length;
-  const allOn = jobs.length > 0 && onCount === jobs.length;
+  const allPaused = allRunsPaused(task);
   const workItems = task.work ?? [];
   const [draft, setDraft] = useState<{ text: string } | null>(autoAdd ? { text: "" } : null);
   const adding = draft !== null;
@@ -1429,11 +1430,11 @@ function WorkView({ task, autoAdd }: { task: Task; autoAdd?: boolean }) {
         {mine && jobs.length > 0 && (
           <Button
             size="sm"
-            variant={allOn ? "outline" : "primary"}
+            variant={allPaused ? "primary" : "outline"}
             onClick={() => toggleAllJobs(task)}
           >
-            {allOn ? <I.pause /> : <I.play />}
-            {allOn ? tr("Pause all") : tr("Resume all")}
+            {allPaused ? <I.play /> : <I.pause />}
+            {allPaused ? tr("Resume all") : tr("Pause all")}
           </Button>
         )}
       </div>

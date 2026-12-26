@@ -120,7 +120,7 @@ test('no home: a pick outside a limit, a pay-per-use provider, a removed provide
   for (const id of cases) {
     await move(id, 'claude', 'opus');
     assert.equal(store.getTask(id)!.limitFrom, null);
-    assert.equal(lastModelRow(id), 'Model: Opus 5.5');
+    assert.equal(lastModelRow(id), 'Model: Opus 5.6');
     await done(id);
   }
 });

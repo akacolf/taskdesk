@@ -58,6 +58,11 @@ test('search: all words, either word, accents, sender and dates, context, regex'
   assert.equal((await log.searchChat('ann', { query: 'zebra' }, 'Ann')).text, 'No message matches.');
 });
 
+test('search: a word with ı is found when typed with i', async () => {
+  log.appendChat('ali', { at: at('2026-12-03T10:00'), from: 'person', text: 'Kadıköy ofisinde toplantı' });
+  assert.equal((await log.searchChat('ali', { query: 'kadikoy' }, 'Ali')).hits, 1);
+});
+
 test('search: a regex runs off the main thread with a time limit, a broken one fails at once', async () => {
   // Nested quantifiers on one long run of a letter: exponential backtracking (seconds to hours). Built at run time,
   // so code scanning does not take the test's own pattern for a slow regex in the product.
@@ -72,7 +77,7 @@ test('search: a regex runs off the main thread with a time limit, a broken one f
   assert.ok(Date.now() - started < 5000, 'stopped near the limit');
   assert.ok(ticks >= 40, `the event loop kept running (${ticks} ticks)`);
   await assert.rejects(log.regexMatches(slow, ['a'.repeat(40)], 200), /longer than 0.2 s/);
-  assert.deepEqual(await log.regexMatches(slow, ['aab', 'x'], 200), [true, false]);
+  assert.deepEqual(await log.regexMatches(slow, ['aab', 'x']), [true, false]); // default limit: starting the worker can take over 0.2 s on a busy machine
   assert.equal((await log.searchChat('eve', { query: 'a{2}b$', regex: true }, 'Eve')).hits, 1);
   await assert.rejects(log.searchChat('eve', { query: '(', regex: true }, 'Eve'), /Invalid regular expression/);
 });

@@ -3,7 +3,7 @@ import type { ChatEvent, Link, Task } from './api.ts';
 import { isArtifact, viewArtifact } from './Artifact.tsx';
 import { collectArtifacts, type ArtifactItem } from './artifacts.ts';
 import { perEvent } from './evcache.ts';
-import { chatPath } from './filetree.ts';
+import { fileUrlPath } from './filetree.ts';
 import { isFilePreview } from './framehost.ts';
 import { I } from './icons.tsx';
 import { useT } from './i18n.ts';
@@ -46,15 +46,7 @@ export function collectOutputs(task: Task, events: ChatEvent[], fileAccess: bool
   const addLink = ({ label, url }: Link, at: number, preview = false) => {
     if (url.startsWith('file://')) {
       if (!fileAccess) return;
-      let raw: string;
-      try {
-        const fileURL = new URL(url);
-        if (fileURL.host && fileURL.host !== 'localhost') return;
-        raw = decodeURIComponent(fileURL.pathname);
-      } catch {
-        return;
-      }
-      const file = chatPath(raw, task.cwd);
+      const file = fileUrlPath(url, task.cwd);
       if (file) add({ key: `file:${file.path}`, kind: 'file', path: file.path, label: label || file.path.split('/').pop() || file.path, at });
       return;
     }

@@ -19,6 +19,8 @@ process.env.TASKDESK_CLAUDE = path.join(dir, 'no-claude');
 
 /** What the model answers now: an HTTP error status, or 200. `usage`: whether it reports tokens. */
 let status = 200;
+/** The text of its error. */
+let why = 'no';
 let usage = true;
 /** Calls that still work before `status` counts. */
 let fine = 0;
@@ -39,7 +41,7 @@ const model = http.createServer((q, res) => {
     const j = JSON.parse(body) as { messages: { role: string; content: unknown }[]; tools?: unknown[] };
     const step = fine > 0 && !!j.tools;
     if (step) fine--;
-    else if (status !== 200 && j.tools) return void res.writeHead(status).end('{"error": {"message": "no"}}');
+    else if (status !== 200 && j.tools) return void res.writeHead(status).end(JSON.stringify({ error: { message: why } }));
     if (j.tools) read = j.messages.filter((m) => m.role === 'user').map((m) => String(m.content)).join('\n');
     const message = step ? { tool_calls: [{ id: 'c1', function: { name: 'Bash', arguments: '{"command": "true"}' } }] } : { content: 'ok' };
     res.setHeader('content-type', 'application/json');
@@ -117,7 +119,7 @@ test('a model without token counts that answered has read the message', async ()
   assert.equal(times('delete the old logs'), 1);
 });
 
-test('a Stop before the model answered: the messages the turn carried reach the agent once, and are not queued again', async () => {
+test('a Stop before the model answered: the message waits as Queued, out of the session, and reaches the agent once', async () => {
   // The turn of 'check the size' carries the waiting message; the loop's session holds both before the model answers.
   const c = await failed(400);
   status = 200;
@@ -131,8 +133,23 @@ test('a Stop before the model answered: the messages the turn carried reach the 
   await until('the turn ends', () => !isRunning(c.id) && store.getTask(c.id)?.status === 'input');
   hold = null;
   answer();
-  // It is in the session: the chat does not offer it as waiting (a Delete there would not keep it from the agent).
-  assert.equal(c.queued(), false);
+  // As after an error: both wait in Task.unread, Queued (a Delete there keeps them from the agent), not in the session.
+  const size = store.getEvents(c.id).find((e) => e.kind === 'user' && e.text === 'check the size') as { queued?: boolean };
+  assert.deepEqual([c.queued(), !!size.queued], [true, true]);
+  const file = path.join(process.env.TASKDESK_DATA!, 'loop', `${store.getTask(c.id)!.sessionId}.json`);
+  assert.doesNotMatch(fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '', /check the size|delete the old logs/);
   await c.tell('what did you find');
   assert.deepEqual([times('delete the old logs'), times('check the size'), times('what did you find')], [1, 1, 1]);
+  assert.deepEqual([c.queued(), !!size.queued], [false, false]);
+});
+
+test('refused again at the reset its provider named, a chat waits longer instead of starting turn after turn', async () => {
+  why = 'Quota exceeded. Please retry in 0.2s.';
+  const c = await failed(429);
+  const now = () => store.getTask(c.id)!;
+  await until('the second wait is a minute', () => now().pending === 'limit' && (now().limitResetsAt ?? 0) > Date.now() + 50_000);
+  assert.equal(now().wakeups?.tries?.limit, 2);
+  status = 200;
+  await c.tell('go on');
+  assert.equal(now().wakeups?.tries?.limit, undefined, 'a turn that works starts the count again');
 });

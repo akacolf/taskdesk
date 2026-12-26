@@ -318,6 +318,7 @@
   "Started by incoming webhook “{name}”.": "Gestartet vom eingehenden Webhook „{name}“.",
   "Started from": "Gestartet aus",
   "Stays here, not on the Mac": "Bleibt hier, nicht auf dem Mac",
+  "Stays on {place}: {reason}": "Bleibt auf {place}: {reason}",
   "Stop what the agent does": "Stoppen, was der Agent tut",
   "Stop what the agent is doing": "Stoppen, was der Agent gerade tut",
   "Stopped": "Gestoppt",
@@ -548,6 +549,7 @@
   "{to} is ready. Continue where you stopped and check which actions already completed.": "{to} ist bereit. Mach dort weiter, wo du aufgehört hast, und prüfe, welche Aktionen schon erledigt sind.",
   "{to} took it over from {from}": "{to} hat es von {from} übernommen",
   "{to} took it over from {from}; its routines are paused until they resume them": "{to} hat es von {from} übernommen; seine Routinen sind pausiert, bis sie fortgesetzt werden",
+  "{name} takes it over: it moves when this turn ends": "{name} übernimmt es: Es wechselt am Ende dieses Durchgangs",
   "{what}: approval ended with the task": "{what}: Freigabe mit dem Chat beendet",
   "{what}: request closed with the task": "{what}: Anfrage mit dem Chat geschlossen",
   "{what}: request replaced by a newer one": "{what}: Anfrage durch eine neuere ersetzt",
@@ -662,5 +664,8 @@
   "took off what it waited for": "hat entfernt, worauf es wartete",
   "gave it to an agent once the rest is done": "hat es einem Agenten gegeben, sobald der Rest erledigt ist",
   "took it off the agent": "hat es dem Agenten wieder abgenommen",
-  "could not start its chat: {error}": "konnte seinen Chat nicht starten: {error}"
+  "could not start its chat: {error}": "konnte seinen Chat nicht starten: {error}",
+  "{who}'s message waits for {owner}'s OK": "Die Nachricht von {who} wartet auf das OK von {owner}",
+  "{owner} allowed {who}'s message": "{owner} hat die Nachricht von {who} erlaubt",
+  "{owner} declined {who}'s message": "{owner} hat die Nachricht von {who} abgelehnt"
 }

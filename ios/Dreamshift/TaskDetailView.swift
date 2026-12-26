@@ -3428,7 +3428,7 @@ struct DoneCard: View {
     /// The first sentence of a summary as plain text, for a one-line preview (web/headline.ts `headline`).
     static func headline(_ md: String) -> String {
         let line = md.split(separator: "\n").lazy.map { l in
-            String(l).replacingOccurrences(of: #"^[#>*+\-\s]+"#, with: "", options: .regularExpression)
+            String(l).replacingOccurrences(of: #"^\s*(?:>\s*|(?:#{1,6}|[-*+])(?:\s+|$)|-{3,}\s*$)*"#, with: "", options: .regularExpression)
                 // A numbered list mark ("1. Fixed it.") is not the first sentence (web/headline.ts).
                 .replacingOccurrences(of: #"^\d{1,9}[.)]\s+"#, with: "", options: .regularExpression)
                 .noMarks

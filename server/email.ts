@@ -106,14 +106,20 @@ export function serversFor(address: string, body: Record<string, unknown> = {}):
 
 // ---------- text ----------
 
-/** Markdown as a plain-text mail: kept as it reads; links as "label (url)", images as their address. */
+/** Markdown as a plain-text mail: kept as it reads; links as "label (url)", images as their address. Fenced and inline
+ *  code stay as written (set aside as `toChatText` does): a link, an image or blank lines in it are part of the code. */
 export function toEmail(md: string): string {
+  const code: string[] = [];
+  const aside = (m: string) => `\u0000${code.push(m) - 1}\u0000`;
   return md
-    .replace(/\r/g, '')
+    .replace(/[\r\u0000]/g, '')
+    .replace(/```[\s\S]*?```/g, aside)
+    .replace(/`([^`\n]+)`/g, aside)
     .replace(/!\[[^\]]*\]\(((?:[^()\s]|\([^()\s]*\))+)\)/g, '$1')
     .replace(/\[([^\]]+)\]\((https?:(?:[^()\s]|\([^()\s]*\))+)\)/gi, (_m, label: string, url: string) => (label === url ? url : `${label} (${url})`))
     .replace(/\n{3,}/g, '\n\n')
-    .trim();
+    .trim()
+    .replace(/\u0000(\d+)\u0000/g, (m, i: string) => code[Number(i)] ?? m);
 }
 
 // What reaches the agent is never cut, only marked (#1953): the person's own words first, then the rest of the mail
@@ -139,8 +145,12 @@ const SIG = /^-- ?$/;
 /** In any language a phrase between dashes is one too: "-----Mensaje original-----", "---------- Mesaj redirecționat ---------". */
 const SEPARATOR = /^(-{2,}\s*(Original Message|Ursprüngliche Nachricht|Forwarded message|Weitergeleitete Nachricht)\s*-{2,}|-{4,}\s*\p{L}[^-]{0,60}?\s*-{4,}|_{10,}|Begin forwarded message:|Anfang der weitergeleiteten Nachricht:)\s*$/iu;
 const isQuote = (l: string) => /^>/.test(l);
-/** "Sent from my iPhone" and the like, that mail apps add at the end, in the app's languages. */
-const SENT_FROM = /^(sent from (my )?|von meinem |gesendet von |enviado desde mi |envoyé (de|depuis) mon |get outlook for )/i;
+/**
+ * "Sent from my iPhone" and the like, that mail apps add at the end, in the app's languages. In Spanish and French also the
+ * apps that name themselves ("Enviado desde Outlook para iOS", "Envoyé à partir de Outlook pour iOS"), each in full:
+ * "Enviado desde la oficina" can be the person's own line.
+ */
+const SENT_FROM = /^(sent from (my )?|von meinem |gesendet von |enviado desde (mi |outlook para |yahoo mail |correo(<[^\s<>]*>)? para windows)|envoyé (de mon |depuis (mon |yahoo mail )|à partir de (outlook pour |courrier(<[^\s<>]*>)? pour windows))|(télécharger|obtenir) outlook pour (ios|android)\s*(<[^\s<>]*>)?$|get outlook for )/i;
 /** Outlook's header fields of a quoted or forwarded mail, in any language by their shape: a short label and ":" ("From:", "Asunto:", "De :"). */
 const FIELD = /^\p{L}[\p{L} ]{0,20}\s?:\s/u;
 /**
@@ -505,6 +515,9 @@ async function waitUp(person: string | null) {
 
 const MAX_MAIL = 30_000_000;
 
+/** Codes of a refused sign-in that is not about the password (RFC 5530): the same password can work again later. */
+const TEMPORARY = ['UNAVAILABLE', 'INUSE', 'LIMIT', 'SERVERBUG'];
+
 async function connect(person: string | null) {
   const key = keyOf(person);
   const sec = files.secret(person);
@@ -548,8 +561,8 @@ async function connect(person: string | null) {
       });
     } catch (e) {
       if (conn.stop) break;
-      const err = e as Error & { authenticationFailed?: boolean };
-      if (err.authenticationFailed) {
+      const err = e as Error & { authenticationFailed?: boolean; serverResponseCode?: string };
+      if (err.authenticationFailed && !TEMPORARY.includes(err.serverResponseCode ?? '')) {
         conn.state = 'error';
         conn.error = 'The mailbox refused the password. Add it again (an app password).';
         console.error(`[email] ${key}: password refused`);
@@ -644,7 +657,7 @@ async function onMail(person: string | null, mail: ParsedMail) {
     else got.push(saveFile(a.content, a.filename ?? `mail-${Date.now()}`, 'em', person));
   }
   if (!text && !audio && !got.length) return;
-  await inbound(person, 'email', { text, audio, files: got, native: { id } });
+  await inbound(person, 'email', { text, own: command ?? (fresh ? said : parts.own), audio, files: got, native: { id } });
 }
 
 // ---------- the adapter ----------

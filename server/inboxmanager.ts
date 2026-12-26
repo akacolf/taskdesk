@@ -29,6 +29,7 @@ import { getProvider, listProviders, providerModels, tierModelsFor } from './pro
 import { defaultProvider } from './modelready.ts';
 import { openModel } from './openmodels.ts';
 import { aiLimitState, budgetState, spentThisMonth, stuckReason, type BotStats } from './bots.ts';
+import { clip } from '../web/imagerefs.ts';
 
 export const MANAGER_NAME = 'Inbox manager';
 export const MANAGER_FACE = 'g:smile';
@@ -87,7 +88,7 @@ const busy = (t: Task) => t.busy || t.status === 'working';
 /** One line per conversation of a round. Pure. */
 export function roundLine(t: Pick<InboxThread, 'id' | 'subject' | 'people' | 'state' | 'source'>, channel?: string): string {
   const who = t.people.slice(0, 3).join(', ') || 'someone';
-  return `- ${t.id}: ${who}${t.subject ? ` · "${t.subject.slice(0, 120)}"` : ''} (${channel ? channelName(channel) : 'channel'}${t.state === 'fyi' ? ', automatic: sort it' : ''})`;
+  return `- ${t.id}: ${who}${t.subject ? ` · "${clip(t.subject, 120)}"` : ''} (${channel ? channelName(channel) : 'channel'}${t.state === 'fyi' ? ', automatic: sort it' : ''})`;
 }
 
 /** The round's message. Pure. */
