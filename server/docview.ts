@@ -688,12 +688,26 @@ export function hex6(c: string | undefined): string | undefined {
   return c && /^#[0-9a-f]{6}$/i.test(c) ? c : undefined;
 }
 
-function rgbOf(n: XmlNode | undefined, theme: string[] = []): string | undefined {
+/** Excel's standard palette: the colours of the old .xls, kept by a workbook that began as one, as 8 to 63. 0 to 7 are
+ *  the first eight again; 64 and 65 are the system's own text and background, so no colour here. */
+const PALETTE = (
+  '000000 FFFFFF FF0000 00FF00 0000FF FFFF00 FF00FF 00FFFF 800000 008000 000080 808000 800080 008080 C0C0C0 808080 ' +
+  '9999FF 993366 FFFFCC CCFFFF 660066 FF8080 0066CC CCCCFF 000080 FF00FF FFFF00 00FFFF 800080 800000 008080 0000FF ' +
+  '00CCFF CCFFFF CCFFCC FFFF99 99CCFF FF99CC CC99FF FFCC99 3366FF 33CCCC 99CC00 FFCC00 FF9900 FF6600 666699 969696 ' +
+  '003366 339966 003300 333300 993300 993366 333399 333333'
+).split(' ');
+
+function rgbOf(n: XmlNode | undefined, theme: string[] = [], own: string[] = []): string | undefined {
   if (!n) return undefined;
   const rgb = n.attrs.rgb;
   if (rgb && /^[0-9a-f]{8}$/i.test(rgb)) return rgb.slice(0, 2).toUpperCase() === '00' && rgb.slice(2) === '000000' ? undefined : `#${rgb.slice(2)}`;
   if (rgb && /^[0-9a-f]{6}$/i.test(rgb)) return `#${rgb}`;
   if (n.attrs.theme !== undefined) return shaded(hex6(theme[Number(n.attrs.theme)]), Number(n.attrs.tint));
+  if (n.attrs.indexed !== undefined) {
+    const i = Number(n.attrs.indexed);
+    // A workbook that changed the palette writes all of it out, from 0 on (`indexedColors`).
+    return shaded(hex6(`#${own[i] ?? PALETTE[i < 8 ? i : i - 8]}`), Number(n.attrs.tint));
+  }
   return undefined;
 }
 
@@ -739,6 +753,7 @@ export function xlsxPage(name: string, buf: Buffer, shim: string): string {
     for (const f of findAll(find(t, 'numFmts'), 'numFmt')) if ((f.attrs.formatCode ?? '').length <= MAX_FMT) fmts.set(Number(f.attrs.numFmtId), f.attrs.formatCode ?? '');
     const fonts = kids(find(t, 'fonts'), 'font');
     const fills = kids(find(t, 'fills'), 'fill');
+    const palette = kids(find(t, 'indexedColors'), 'rgbColor').map((c) => (c.attrs.rgb ?? '').slice(-6));
     for (const xf of kids(find(t, 'cellXfs'), 'xf')) {
       const own = Number(xf.attrs.numFmtId ?? 0);
       // A format the file writes out wins; else a locale's built-in id reads as the standard one it stands for.
@@ -751,12 +766,12 @@ export function xlsxPage(name: string, buf: Buffer, shim: string): string {
         const struck = child(font, 'strike');
         const lines = [child(font, 'u') ? 'underline' : '', struck && !/^(?:0|false)$/.test(struck.attrs.val ?? '') ? 'line-through' : ''].filter(Boolean);
         if (lines.length) css.push(`text-decoration:${lines.join(' ')}`);
-        const c = rgbOf(child(font, 'color'), theme);
+        const c = rgbOf(child(font, 'color'), theme, palette);
         if (c && c !== '#000000') css.push(`color:${c}`);
       }
       const fill = child(fills[Number(xf.attrs.fillId ?? 0)], 'patternFill');
       if (fill && fill.attrs.patternType && fill.attrs.patternType !== 'none') {
-        const c = rgbOf(child(fill, 'fgColor'), theme);
+        const c = rgbOf(child(fill, 'fgColor'), theme, palette);
         if (c) {
           css.push(`background:${c}`);
           if (!css.some((x) => x.startsWith('color:'))) css.push('color:#1d1d1f');

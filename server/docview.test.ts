@@ -402,6 +402,20 @@ test('xlsx: a lighter or darker theme colour shows as that shade, in fills and t
   assert.ok(html.includes('color:#808080'), 'grey text, not white');
 });
 
+test('xlsx: a colour of the palette (a workbook that began as .xls) shows, in fills and text', () => {
+  const page = (colors: string) => xlsxPage('s.xlsx', zip({
+    'xl/workbook.xml': `<workbook xmlns:r="${R}"><sheets><sheet name="S" sheetId="1" r:id="rId1"/></sheets></workbook>`,
+    'xl/_rels/workbook.xml.rels': `<Relationships><Relationship Id="rId1" Type="${R}/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="${R}/styles" Target="styles.xml"/></Relationships>`,
+    // A yellow fill, red text, and the system's own colours (64, 65), which are none.
+    'xl/styles.xml': `<styleSheet><fonts><font/><font><color indexed="10"/></font><font><color indexed="64"/></font></fonts><fills><fill/><fill><patternFill patternType="solid"><fgColor indexed="13"/><bgColor indexed="64"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor indexed="65"/></patternFill></fill></fills><cellXfs><xf/><xf fillId="1"/><xf fontId="1"/><xf fillId="2" fontId="2"/></cellXfs>${colors}</styleSheet>`,
+    'xl/worksheets/sheet1.xml': '<worksheet><sheetData><row r="1"><c r="A1" s="1"><v>1</v></c><c r="B1" s="2"><v>2</v></c><c r="C1" s="3"><v>3</v></c></row></sheetData></worksheet>',
+  }), '');
+  const styles = (html: string) => [1, 2, 3].map((v) => new RegExp(`<td([^>]*)>${v}<`).exec(html)?.[1]?.match(/style="([^"]*)"/)?.[1]);
+  assert.deepEqual(styles(page('')), ['background:#FFFF00;color:#1d1d1f', 'color:#FF0000', undefined]);
+  const own = Array.from({ length: 64 }, (_, i) => `<rgbColor rgb="00${i === 13 ? 'FFEB9C' : '123456'}"/>`).join('');
+  assert.deepEqual(styles(page(`<colors><indexedColors>${own}</indexedColors></colors>`)), ['background:#FFEB9C;color:#1d1d1f', 'color:#123456', undefined], "the workbook's own palette");
+});
+
 test('xlsx: sheets as tabs, shared strings, styles, merges; hidden sheets left out', () => {
   const buf = zip({
     'xl/workbook.xml': `<workbook xmlns:r="${R}"><sheets><sheet name="Sales &amp; more" sheetId="1" r:id="rId1"/><sheet name="Secret" sheetId="2" r:id="rId2" state="hidden"/><sheet name="Two" sheetId="3" r:id="rId3"/></sheets></workbook>`,
